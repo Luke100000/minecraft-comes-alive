@@ -49,4 +49,25 @@ class CommonConfigGameplayOptionsTest {
         assertTrue(Config.SERVER.destinyOverworldOnly.accepts(true));
         assertTrue(Config.SERVER.destinyDimensionBlacklist.accepts(List.of("minecraft:the_nether", "some_mod:*")));
     }
+
+    @Test
+    void publicSkinContributionsAreOptInAndDoNotChangeManagePermission() {
+        assertFalse(Config.SERVER.allowEveryoneToAddContentGlobally.getDefault());
+        assertEquals(3, Config.SERVER.addContentGloballyPermissionLevel.getDefault());
+        assertTrue(Config.SERVER.allowEveryoneToAddContentGlobally.accepts(true));
+        assertTrue(Config.SERVER.addContentGloballyPermissionLevel.accepts(4));
+
+        boolean previousAllowEveryone = Config.SERVER.allowEveryoneToAddContentGlobally.get();
+        int previousPermissionLevel = Config.SERVER.addContentGloballyPermissionLevel.get();
+        try {
+            Config.SERVER.allowEveryoneToAddContentGlobally.set(true);
+            assertEquals(previousPermissionLevel, Config.SERVER.addContentGloballyPermissionLevel.get());
+            Config.SERVER.addContentGloballyPermissionLevel.set(4);
+            assertTrue(Config.SERVER.allowEveryoneToAddContentGlobally.get());
+            assertEquals(4, Config.SERVER.addContentGloballyPermissionLevel.get());
+        } finally {
+            Config.SERVER.allowEveryoneToAddContentGlobally.set(previousAllowEveryone);
+            Config.SERVER.addContentGloballyPermissionLevel.set(previousPermissionLevel);
+        }
+    }
 }

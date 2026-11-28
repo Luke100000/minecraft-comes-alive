@@ -110,6 +110,8 @@ class ConfigLayoutTest {
         assertTrue(Config.SERVER_SPEC.paths().contains("villager_behavior.enabledTraits"));
         assertTrue(Config.SERVER_SPEC.paths().contains("villager_behavior.babyItemGrowUpTime"));
         assertTrue(Config.SERVER_SPEC.paths().contains("player_customization.addContentGloballyPermissionLevel"));
+        assertTrue(Config.SERVER_SPEC.paths().contains("player_customization.allowEveryoneToAddContentGlobally"),
+                "Server-authorized global skin submissions must use the SERVER config scope");
         assertTrue(Config.SERVER_SPEC.paths().contains("player_customization.allowPlayerSizeAdjustment"));
         assertTrue(Config.SERVER_SPEC.paths().contains("player_customization.scalePlayerHitboxWithSizeAndWidth"));
         assertTrue(Config.SERVER_SPEC.paths().contains("destiny.allowBodyCustomizationInDestiny"));

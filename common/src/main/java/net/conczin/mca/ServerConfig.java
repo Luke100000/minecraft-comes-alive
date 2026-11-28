@@ -21,6 +21,7 @@ public final class ServerConfig {
     public final ConfigValue<Integer> babyItemGrowUpTime;
     public final ConfigValue<Integer> villagerMaxAgeTime;
     public final ConfigValue<Integer> addContentGloballyPermissionLevel;
+    public final ConfigValue<Boolean> allowEveryoneToAddContentGlobally;
     public final ConfigValue<Boolean> allowPlayerSizeAdjustment;
     public final ConfigValue<Boolean> scalePlayerHitboxWithSizeAndWidth;
     public final ConfigValue<Boolean> allowBodyCustomizationInDestiny;
@@ -949,6 +950,11 @@ public final class ServerConfig {
                 .comment("Permission level required to add or remove skins from the server-wide pool.")
                 .translation("mca.configuration.addContentGloballyPermissionLevel")
                 .defineInRange("addContentGloballyPermissionLevel", 3, 0, 4);
+        allowEveryoneToAddContentGlobally = builder
+
+                .comment("Allow non-privileged players to contribute new global skins without replacing or removing existing entries.")
+                .translation("mca.configuration.allowEveryoneToAddContentGlobally")
+                .define("allowEveryoneToAddContentGlobally", false);
         allowPlayerSizeAdjustment = builder
 
                 .comment("Allow players to modify their size.")

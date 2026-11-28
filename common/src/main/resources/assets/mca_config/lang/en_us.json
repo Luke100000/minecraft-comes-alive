@@ -17,6 +17,8 @@
   "mca.configuration.allowDestinyCommandOnce.tooltip": "Allows the player to modify their Destiny once via command.",
   "mca.configuration.allowDestinyTeleportation": "Allow Destiny Teleportation",
   "mca.configuration.allowDestinyTeleportation.tooltip": "Players can teleport to Destiny locations.",
+  "mca.configuration.allowEveryoneToAddContentGlobally": "Allow Everyone to Add Global Skins",
+  "mca.configuration.allowEveryoneToAddContentGlobally.tooltip": "Allow players to contribute new server-wide clothing and hair. Replacing or removing existing entries still requires permission.",
   "mca.configuration.allowFullPlayerEditor": "Allow Full Player Editor",
   "mca.configuration.allowFullPlayerEditor.tooltip": "Allows full access to the player editor including clothing and hair.",
   "mca.configuration.allowGrimReaper": "Allow Grim Reaper",
