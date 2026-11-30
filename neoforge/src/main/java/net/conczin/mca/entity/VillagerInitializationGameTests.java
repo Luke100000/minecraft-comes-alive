@@ -97,6 +97,59 @@ public final class VillagerInitializationGameTests {
     }
 
     @GameTest(batch = BATCH, templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void noAgingTraitSkipsNaturalGrowthWithoutSuppressingAgeEdits(GameTestHelper helper) {
+        var villager = new VillagerEntityMCA(Gender.MALE.getVillagerType(), helper.getLevel(), Gender.MALE) {
+            int stageChanges;
+
+            @Override
+            public boolean setAgeState(AgeState state) {
+                boolean changed = super.setAgeState(state);
+                if (changed) {
+                    stageChanges++;
+                }
+                return changed;
+            }
+        };
+        try {
+            villager.setNoAi(true);
+            villager.getTraits().addTrait(Traits.NO_AGING);
+            for (AgeState stage : List.of(AgeState.BABY, AgeState.TODDLER, AgeState.CHILD)) {
+                int age = stage.toAge();
+                villager.setAge(age);
+                villager.stageChanges = 0;
+                villager.aiStep();
+                helper.assertTrue(villager.getAge() == age, "no-aging " + stage + " aged naturally");
+                helper.assertTrue(villager.getAgeState() == stage, "no-aging " + stage + " changed stage");
+                helper.assertTrue(villager.stageChanges == 0, "no-aging " + stage + " temporarily changed stage");
+            }
+
+            int lastChildAge = AgeState.TEEN.toAge() - 1;
+            villager.setAge(lastChildAge);
+            villager.stageChanges = 0;
+
+            villager.aiStep();
+            helper.assertTrue(villager.getAge() == lastChildAge, "no-aging villager grew naturally");
+            helper.assertTrue(villager.getAgeState() == AgeState.CHILD, "no-aging villager changed stage");
+            helper.assertTrue(villager.stageChanges == 0, "no-aging villager temporarily changed life stage");
+
+            villager.setAge(AgeState.TEEN.toAge());
+            helper.assertTrue(villager.getAgeState() == AgeState.TEEN, "explicit age edit was suppressed");
+            helper.assertTrue(villager.stageChanges == 1, "explicit age edit did not transition to teenager");
+
+            villager.getTraits().removeTrait(Traits.NO_AGING);
+            villager.setAge(lastChildAge);
+            villager.stageChanges = 0;
+            villager.aiStep();
+            helper.assertTrue(villager.getAge() == AgeState.TEEN.toAge(), "normal growth did not resume");
+            helper.assertTrue(villager.getAgeState() == AgeState.TEEN && villager.stageChanges == 1,
+                    "normal growth did not transition to teenager");
+        } finally {
+            villager.discard();
+        }
+        helper.succeed();
+    }
+
+    @GameTest(batch = BATCH, templateNamespace = "minecraft", template = "bastion/blocks/air")
     public static void partialAgePreservesExplicitGrowthAndAppearance(GameTestHelper helper) throws CommandSyntaxException {
         int age = AgeState.CHILD.toAge() + AgeState.getStageDuration() / 2;
         CompoundTag nbt = freshNbt();

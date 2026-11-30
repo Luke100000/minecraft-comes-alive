@@ -198,6 +198,7 @@ public class RealtimeSpeechManager {
                         && info.language.substring(0, 2).toLowerCase(Locale.ROOT).equals(languagePrefix)
                         && gender.equals(info.gender))
                 .map(info -> info.id)
+                .sorted()
                 .toList();
     }
 

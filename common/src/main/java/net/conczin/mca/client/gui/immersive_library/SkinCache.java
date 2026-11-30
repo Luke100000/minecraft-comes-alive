@@ -205,39 +205,69 @@ public class SkinCache {
         CompletableFuture.runAsync(() -> decodeResources(contentid, expectedVersion, load));
     }
 
-    /** Load and reshape a slim-arm texture off-thread, then return ownership on the client thread. */
+    /** Convert arm UVs without blocking the render thread or changing source colors. */
     public static void loadSlimTextureAsync(ResourceLocation source, Consumer<NativeImage> onLoaded) {
         Minecraft client = Minecraft.getInstance();
-        CompletableFuture.runAsync(() -> {
-            NativeImage image = null;
-            try {
-                image = SkinExporter.loadTexture(source);
-                if (image != null) {
-                    if (image.getWidth() == 64 && image.getHeight() == 64) {
-                        SkinPorter.convertDefaultToSlim(image);
-                    } else {
-                        image.close();
-                        image = null;
-                    }
-                }
-            } catch (Exception e) {
-                if (image != null) {
-                    image.close();
-                    image = null;
-                }
-                MCA.LOGGER.warn("Failed to prepare slim MCA texture {}", source, e);
+        boolean librarySource = LIBRARY_NAMESPACE.equals(source.getNamespace());
+        // Copy the registered pixels on their owning thread. The disk cache may
+        // already contain a newer version, and registration can close the old image.
+        NativeImage snapshot = librarySource ? copyRegisteredImage(client, source) : null;
+        try {
+            CompletableFuture.runAsync(() -> convertSlimTexture(client, source, snapshot, onLoaded));
+        } catch (RuntimeException e) {
+            if (snapshot != null) {
+                snapshot.close();
             }
+            throw e;
+        }
+    }
 
-            NativeImage converted = image;
-            try {
-                client.execute(() -> onLoaded.accept(converted));
-            } catch (RuntimeException e) {
-                if (converted != null) {
-                    converted.close();
-                }
-                MCA.LOGGER.warn("Failed to deliver slim MCA texture {}", source, e);
+    private static void convertSlimTexture(Minecraft client, ResourceLocation source,
+                                           NativeImage snapshot, Consumer<NativeImage> onLoaded) {
+        NativeImage image = snapshot;
+        try {
+            if (!LIBRARY_NAMESPACE.equals(source.getNamespace())) {
+                image = SkinExporter.loadTexture(source);
             }
-        });
+            if (image != null) {
+                SkinPorter.convertDefaultToSlim(image);
+            }
+        } catch (Exception e) {
+            if (image != null) {
+                image.close();
+                image = null;
+            }
+            MCA.LOGGER.warn("Failed to prepare MCA player texture {}", source, e);
+        }
+
+        NativeImage converted = image;
+        try {
+            client.execute(() -> onLoaded.accept(converted));
+        } catch (RuntimeException e) {
+            if (converted != null) {
+                converted.close();
+            }
+            MCA.LOGGER.warn("Failed to deliver MCA player texture {}", source, e);
+        }
+    }
+
+    @Nullable
+    private static NativeImage copyRegisteredImage(Minecraft client, ResourceLocation source) {
+        if (!client.isSameThread()) {
+            throw new IllegalStateException("Library texture snapshots must be taken on the client thread");
+        }
+        NativeImage pixels = getRegisteredImage(client, source);
+        if (pixels == null) {
+            return null;
+        }
+        NativeImage copy = new NativeImage(pixels.format(), pixels.getWidth(), pixels.getHeight(), false);
+        try {
+            copy.copyFrom(pixels);
+            return copy;
+        } catch (RuntimeException e) {
+            copy.close();
+            throw e;
+        }
     }
 
     private static boolean isCurrentLoad(int contentid, int expectedVersion, Object load) {
@@ -330,15 +360,20 @@ public class SkinCache {
         if (identifier == null) {
             return Optional.empty();
         }
+        return Optional.ofNullable(getRegisteredImage(client, identifier));
+    }
+
+    @Nullable
+    private static NativeImage getRegisteredImage(Minecraft client, ResourceLocation identifier) {
         TextureManager textureManager = client.getTextureManager();
         if (textureManager == null) {
-            return Optional.empty();
+            return null;
         }
         AbstractTexture texture = textureManager.getTexture(identifier, null);
         if (texture instanceof DynamicTexture dynamicTexture) {
-            return Optional.ofNullable(dynamicTexture.getPixels());
+            return dynamicTexture.getPixels();
         }
-        return Optional.empty();
+        return null;
     }
 
     public static ResourceLocation getTextureIdentifier(LiteContent content) {

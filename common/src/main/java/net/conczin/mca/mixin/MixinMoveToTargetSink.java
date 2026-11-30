@@ -5,6 +5,7 @@ import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import net.conczin.mca.entity.VillagerEntityMCA;
 import net.conczin.mca.entity.ai.brain.WalkTargetFailureMemory;
+import net.conczin.mca.entity.ai.navigation.BedApproachTarget;
 import net.conczin.mca.entity.ai.navigation.CombatEscapePositionTracker;
 import net.conczin.mca.entity.ai.navigation.MCAGroundPathNavigation;
 import net.conczin.mca.entity.ai.navigation.MultiTargetPositionTracker;
@@ -183,7 +184,7 @@ abstract class MixinMoveToTargetSink {
             )
     )
     @Nullable
-    private Vec3 mca$skipRandomFallbackForCombatEscape(
+    private Vec3 mca$skipRandomFallbackForSemanticApproaches(
             PathfinderMob pathfinderMob,
             int horizontalRange,
             int verticalRange,
@@ -194,10 +195,11 @@ abstract class MixinMoveToTargetSink {
             WalkTarget walkTarget,
             long gameTime
     ) {
-        if (walkTarget.getTarget() instanceof CombatEscapePositionTracker) {
-            // Combat escape already supplies vetted tactical endpoints. If none can be
-            // pathfound this tick, let the producer retry instead of walking to an
-            // arbitrary vanilla fallback position that may point back into danger.
+        if (walkTarget.getTarget() instanceof CombatEscapePositionTracker
+                || walkTarget.getTarget() instanceof BedApproachTarget) {
+            // These targets supply vetted interaction or tactical endpoints. If no path
+            // exists, let the producer retry instead of walking to an unrelated position
+            // that cannot establish arrival or may point back into danger.
             return null;
         }
         return original.call(pathfinderMob, horizontalRange, verticalRange, target, maxAngle);

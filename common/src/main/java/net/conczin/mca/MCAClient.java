@@ -2,6 +2,7 @@ package net.conczin.mca;
 
 import net.conczin.mca.client.gui.BlueprintScreen;
 import net.conczin.mca.client.gui.SkinLibraryScreen;
+import net.conczin.mca.client.render.DynamicSkinCache;
 import net.conczin.mca.client.resources.ClientSkinCatalog;
 import net.conczin.mca.client.tts.SpeechManager;
 import net.conczin.mca.entity.PlayerDimensions;
@@ -34,6 +35,10 @@ public class MCAClient {
         fallbackVillager = null;
         ClientSkinCatalog.clear();
         Network.sendToServer(new ConfigRequest());
+        Player player = Minecraft.getInstance().player;
+        if (player != null) {
+            getPlayerData(player.getUUID());
+        }
         ClientSkinCatalog.sync();
     }
 
@@ -112,6 +117,10 @@ public class MCAClient {
 
     public static void addPlayerData(UUID uuid, VillagerEntityMCA villager) {
         playerData.put(uuid, villager);
+
+        if (isPlayerRendererAllowed() && villager.getPlayerModel() == VillagerLike.PlayerModel.VILLAGER) {
+            DynamicSkinCache.preloadPlayerTextures(villager);
+        }
 
         Minecraft client = Minecraft.getInstance();
         if (client.level != null) {

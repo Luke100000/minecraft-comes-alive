@@ -27,6 +27,7 @@ import net.minecraft.world.level.GameRules;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.CropBlock;
 import net.minecraft.world.level.block.AttachedStemBlock;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.StemBlock;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
@@ -125,6 +126,49 @@ public final class HarvestingTaskGameTests {
             helper.assertTrue(helper.getLevel().getBlockState(matureWheat).is(Blocks.WHEAT)
                             && helper.getLevel().getBlockState(matureWheat).getValue(CropBlock.AGE) == 0,
                     "mature wheat was not harvested and replanted");
+        } finally {
+            removeConnectedPlayerIfPresent(helper, assigner);
+            villager.discard();
+        }
+        helper.succeed();
+    }
+
+    @GameTest(batch = "mca_harvesting_pumpkin", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void harvestsPumpkinAndPreservesStem(GameTestHelper helper) {
+        assertFruitHarvest(helper, Blocks.PUMPKIN, Blocks.ATTACHED_PUMPKIN_STEM, Blocks.PUMPKIN_STEM, Items.PUMPKIN);
+    }
+
+    @GameTest(batch = "mca_harvesting_melon", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void harvestsMelonAndPreservesStem(GameTestHelper helper) {
+        assertFruitHarvest(helper, Blocks.MELON, Blocks.ATTACHED_MELON_STEM, Blocks.MELON_STEM, Items.MELON_SLICE);
+    }
+
+    private static void assertFruitHarvest(GameTestHelper helper, Block fruit, Block attachedStem, Block stem, Item drop) {
+        BlockPos start = helper.absolutePos(new BlockPos(4, 2, 4));
+        BlockPos fruitPos = start.east();
+        BlockPos stemPos = fruitPos.east();
+        prepareFarmland(helper, stemPos.below());
+        helper.getLevel().setBlock(fruitPos.below(), Blocks.DIRT.defaultBlockState(), 3);
+        helper.getLevel().setBlock(fruitPos, fruit.defaultBlockState(), 3);
+        helper.getLevel().setBlock(stemPos, attachedStem.defaultBlockState().setValue(AttachedStemBlock.FACING, Direction.WEST), 3);
+
+        VillagerEntityMCA villager = spawnHarvester(helper, start);
+        ServerPlayer assigner = connectedAssigner(villager);
+        villager.getInventory().addItem(new ItemStack(Items.WHEAT_SEEDS, 8));
+        try {
+            HarvestingTask task = new HarvestingTask();
+            long time = helper.getLevel().getGameTime();
+            task.start(helper.getLevel(), villager, time);
+            helper.assertTrue(task.canStillUse(helper.getLevel(), villager, time), "fruit was not selected for harvesting");
+            setIntField(task, "workingTick", 40);
+            task.tick(helper.getLevel(), villager, time);
+
+            helper.assertTrue(helper.getLevel().getBlockState(fruitPos).isAir(), "fruit was not harvested or was replaced with a crop");
+            helper.assertTrue(helper.getLevel().getBlockState(stemPos).is(stem)
+                            && helper.getLevel().getBlockState(stemPos).getValue(StemBlock.AGE) == 7,
+                    "stem did not return to its mature growing state");
+            helper.assertTrue(inventoryItemCount(villager, drop) > 0, "harvested fruit was not collected");
+            helper.assertTrue(inventoryItemCount(villager, Items.WHEAT_SEEDS) == 8, "fruit harvesting consumed seeds");
         } finally {
             removeConnectedPlayerIfPresent(helper, assigner);
             villager.discard();

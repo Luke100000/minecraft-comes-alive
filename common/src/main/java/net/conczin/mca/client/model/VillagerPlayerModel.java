@@ -81,9 +81,9 @@ public class VillagerPlayerModel<T extends LivingEntity & VillagerLike<T>> exten
             float headPitch
     ) {
         if (villager.getAgeState() == AgeState.BABY && !villager.isPassenger()) {
-            limbDistance = (float) Math.sin(villager.tickCount / 12F);
-            limbAngle = (float) Math.cos(villager.tickCount / 9F) * 3;
-            headYaw += (float) Math.sin(villager.tickCount / 2F);
+            limbDistance = (float) Math.sin(animationProgress / 12F);
+            limbAngle = (float) Math.cos(animationProgress / 9F) * 3;
+            headYaw += (float) Math.sin(animationProgress / 2F);
         }
 
         if (villager.isBaby()) {

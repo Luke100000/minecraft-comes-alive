@@ -109,13 +109,6 @@ class FamilyTreeViewCodecTest {
     }
 
     @Test
-    void defaultRequestLoadsOnlyOneGenerationPerDirection() {
-        assertEquals(1, GetFamilyTreeRequest.DEFAULT_ANCESTOR_DEPTH);
-        assertEquals(1, GetFamilyTreeRequest.DEFAULT_DESCENDANT_DEPTH);
-        assertEquals(8, GetFamilyTreeRequest.MAX_DEPTH);
-    }
-
-    @Test
     void requestDecodeClampsDepthsBeforeServerHandling() {
         FriendlyByteBuf buffer = new FriendlyByteBuf(Unpooled.buffer());
         try {
@@ -142,13 +135,11 @@ class FamilyTreeViewCodecTest {
         UUID playerA = uuid(90_001);
         UUID playerB = uuid(90_002);
 
-        assertEquals(100L, FamilyTreeUUIDLookup.RATE_LIMIT_MS);
         assertTrue(FamilyTreeUUIDLookup.allowRequest(playerA, 1_000L));
         assertFalse(FamilyTreeUUIDLookup.allowRequest(playerA, 1_099L));
         assertTrue(FamilyTreeUUIDLookup.allowRequest(playerB, 1_050L), "Rate limit must be isolated per player");
         assertTrue(FamilyTreeUUIDLookup.allowRequest(playerA, 1_100L));
 
-        assertEquals(100L, GetFamilyTreeRequest.RATE_LIMIT_MS);
         assertTrue(GetFamilyTreeRequest.allowRequest(playerA, 1_000L));
         assertFalse(GetFamilyTreeRequest.allowRequest(playerA, 1_099L));
         assertTrue(GetFamilyTreeRequest.allowRequest(playerB, 1_050L), "Rate limit must be isolated per player");

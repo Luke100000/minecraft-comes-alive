@@ -6,6 +6,7 @@
   "compatibilityLevel": "JAVA_21",
   "mixins": [
     "MixinAbstractArrow",
+    "MixinAgeableMob",
     "MixinAbstractFurnaceBlockEntity",
     "MixinAdvancementRewards",
     "MixinCrossbowAttack",

@@ -1,6 +1,7 @@
 package net.conczin.mca.mixin.client;
 
 import com.llamalad7.mixinextras.injector.ModifyReturnValue;
+import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.mojang.blaze3d.vertex.PoseStack;
@@ -9,12 +10,12 @@ import net.conczin.mca.MCAClient;
 import net.conczin.mca.client.model.MCAModelLayers;
 import net.conczin.mca.client.model.VillagerOverlayModel;
 import net.conczin.mca.client.render.DynamicSkinCache;
+import net.conczin.mca.client.render.SkinTintBuffers;
 import net.conczin.mca.client.render.layer.ClothingLayer;
 import net.conczin.mca.client.render.layer.FaceLayer;
 import net.conczin.mca.client.render.layer.HairLayer;
 import net.conczin.mca.client.render.layer.MorphologyLayer;
 import net.conczin.mca.client.render.layer.VillagerLayer;
-import net.conczin.mca.client.resources.SkinExporter;
 import net.conczin.mca.entity.ai.relationship.AgeState;
 import net.minecraft.client.model.PlayerModel;
 import net.minecraft.client.model.geom.ModelLayerLocation;
@@ -26,6 +27,7 @@ import net.minecraft.client.renderer.entity.EntityRendererProvider;
 import net.minecraft.client.renderer.entity.LivingEntityRenderer;
 import net.minecraft.client.renderer.entity.player.PlayerRenderer;
 import net.minecraft.client.renderer.texture.OverlayTexture;
+import net.minecraft.client.resources.PlayerSkin;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.LivingEntity;
 import org.spongepowered.asm.mixin.Mixin;
@@ -145,8 +147,29 @@ public abstract class MixinPlayerRenderer extends LivingEntityRenderer<AbstractC
         if (!MCAClient.useVillagerRenderer(player.getUUID())) {
             return original;
         }
-        ResourceLocation skin = SkinExporter.getSkin(MCAClient.resolveVillager(player));
-        return mca$slim ? DynamicSkinCache.getOrCreateSlimTexture(skin) : skin;
+        var villager = MCAClient.resolveVillager(player);
+        ResourceLocation prepared = DynamicSkinCache.getSkinTexture(villager, mca$slim);
+        if (prepared != null) {
+            return prepared;
+        }
+        PlayerSkin.Model model = mca$slim ? PlayerSkin.Model.SLIM : PlayerSkin.Model.WIDE;
+        return player.getSkin().model() == model ? original
+                : ResourceLocation.withDefaultNamespace(mca$slim
+                        ? "textures/entity/player/slim/steve.png" : "textures/entity/player/wide/steve.png");
+    }
+
+    @WrapMethod(method = "renderRightHand")
+    private void mca$tintRightHand(PoseStack matrices, MultiBufferSource buffers, int light,
+                                   AbstractClientPlayer player, Operation<Void> original) {
+        original.call(matrices, MCAClient.renderArms(player.getUUID(), "right_arm")
+                ? SkinTintBuffers.forEntity(buffers, player) : buffers, light, player);
+    }
+
+    @WrapMethod(method = "renderLeftHand")
+    private void mca$tintLeftHand(PoseStack matrices, MultiBufferSource buffers, int light,
+                                  AbstractClientPlayer player, Operation<Void> original) {
+        original.call(matrices, MCAClient.renderArms(player.getUUID(), "left_arm")
+                ? SkinTintBuffers.forEntity(buffers, player) : buffers, light, player);
     }
 
     @Inject(method = "scale(Lnet/minecraft/client/player/AbstractClientPlayer;Lcom/mojang/blaze3d/vertex/PoseStack;F)V", at = @At("TAIL"))
@@ -165,8 +188,7 @@ public abstract class MixinPlayerRenderer extends LivingEntityRenderer<AbstractC
             method = "renderHand",
             at = @At(
                     value = "INVOKE",
-                    target = "Lnet/minecraft/client/model/geom/ModelPart;render(Lcom/mojang/blaze3d/vertex/PoseStack;Lcom/mojang/blaze3d/vertex/VertexConsumer;II)V",
-                    ordinal = 0
+                    target = "Lnet/minecraft/client/player/AbstractClientPlayer;getSkin()Lnet/minecraft/client/resources/PlayerSkin;"
             ),
             cancellable = true
     )
@@ -184,28 +206,28 @@ public abstract class MixinPlayerRenderer extends LivingEntityRenderer<AbstractC
             return;
         }
 
-        ModelPart skinArm = arm;
-        skinArm.visible = true;
-        var villager = MCAClient.resolveVillager(player);
-        ResourceLocation skin = SkinExporter.getSkin(villager);
-        if (mca$slim) {
-            skin = DynamicSkinCache.getOrCreateSlimTexture(skin);
+        if (mca$clothingLayer == null) {
+            return;
         }
-        if (VillagerLayer.canUse(skin)) {
-            mca$renderArmPart(matrices, buffers, light, skin, SkinExporter.getSkinColor(villager), skinArm);
+        ResourceLocation skin = getTextureLocation(player);
+        if (!VillagerLayer.canUse(skin)) {
+            return;
         }
+        arm.visible = true;
+        mca$renderArmPart(matrices, buffers, light, RenderType.entitySolid(skin), 0xFFFFFFFF, arm);
 
         ResourceLocation clothing = mca$clothingLayer.getSkin(player);
         if (mca$clothingLayer.canUse(clothing)) {
             PlayerModel<AbstractClientPlayer> clothingModel = mca$clothingLayer.model;
             ModelPart clothingArm = right ? clothingModel.rightArm : clothingModel.leftArm;
             ModelPart clothingSleeve = right ? clothingModel.rightSleeve : clothingModel.leftSleeve;
-            clothingArm.copyFrom(skinArm);
+            clothingArm.copyFrom(arm);
             clothingSleeve.copyFrom(clothingArm);
             clothingArm.visible = true;
             clothingSleeve.visible = true;
-            mca$renderArmPart(matrices, buffers, light, clothing, 0xFFFFFFFF, clothingArm);
-            mca$renderArmPart(matrices, buffers, light, clothing, 0xFFFFFFFF, clothingSleeve);
+            RenderType clothingRenderType = clothingModel.renderType(clothing);
+            mca$renderArmPart(matrices, buffers, light, clothingRenderType, 0xFFFFFFFF, clothingArm);
+            mca$renderArmPart(matrices, buffers, light, clothingRenderType, 0xFFFFFFFF, clothingSleeve);
         }
         ci.cancel();
     }
@@ -215,11 +237,11 @@ public abstract class MixinPlayerRenderer extends LivingEntityRenderer<AbstractC
             PoseStack matrices,
             MultiBufferSource buffers,
             int light,
-            ResourceLocation texture,
+            RenderType renderType,
             int color,
             ModelPart part
     ) {
-        VertexConsumer buffer = buffers.getBuffer(RenderType.entityCutoutNoCull(texture));
+        VertexConsumer buffer = buffers.getBuffer(renderType);
         part.render(matrices, buffer, light, OverlayTexture.NO_OVERLAY, color);
     }
 

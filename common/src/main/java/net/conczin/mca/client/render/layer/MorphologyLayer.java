@@ -4,7 +4,6 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import net.conczin.mca.MCAClient;
 import net.conczin.mca.client.model.BreastMorphologyModel;
-import net.conczin.mca.client.resources.SkinExporter;
 import net.conczin.mca.entity.VillagerLike;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.model.PlayerModel;
@@ -15,7 +14,6 @@ import net.minecraft.client.renderer.entity.LivingEntityRenderer;
 import net.minecraft.client.renderer.entity.RenderLayerParent;
 import net.minecraft.client.renderer.entity.layers.RenderLayer;
 import net.minecraft.resources.ResourceLocation;
-import net.minecraft.util.FastColor;
 import net.minecraft.world.entity.LivingEntity;
 
 /** Renders MCA morphology using the authoritative parent model's body transform. */
@@ -83,9 +81,6 @@ public final class MorphologyLayer<T extends LivingEntity> extends RenderLayer<T
         }
 
         int color = translucent ? TRANSLUCENT_WHITE : 0xFFFFFFFF;
-        if (villagerSkin) {
-            color = FastColor.ARGB32.multiply(color, SkinExporter.getSkinColor(villager));
-        }
         VertexConsumer vertices = buffers.getBuffer(renderType);
         morphology.render(
                 parent,

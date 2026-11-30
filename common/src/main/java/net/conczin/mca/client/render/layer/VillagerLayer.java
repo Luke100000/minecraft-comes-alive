@@ -130,7 +130,7 @@ public abstract class VillagerLayer<T extends LivingEntity> extends RenderLayer<
     }
 
     @Nullable
-    protected final ResourceLocation cached(String name, Function<String, ResourceLocation> supplier) {
+    public static ResourceLocation cached(String name, Function<String, ResourceLocation> supplier) {
         return TEXTURE_CACHE.computeIfAbsent(name, s -> {
             try {
                 return supplier.apply(s);

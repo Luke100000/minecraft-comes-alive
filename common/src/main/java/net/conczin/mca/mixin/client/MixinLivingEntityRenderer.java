@@ -2,21 +2,15 @@ package net.conczin.mca.mixin.client;
 
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
-import com.mojang.blaze3d.vertex.PoseStack;
-import com.mojang.blaze3d.vertex.VertexConsumer;
 import net.conczin.mca.MCAClient;
 import net.conczin.mca.client.model.MCAModelMorphology;
-import net.conczin.mca.client.resources.SkinExporter;
 import net.conczin.mca.entity.VillagerLike;
 import net.conczin.mca.entity.ai.relationship.AgeState;
 import net.minecraft.client.model.EntityModel;
 import net.minecraft.client.model.PlayerModel;
 import net.minecraft.client.player.AbstractClientPlayer;
-import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.entity.LivingEntityRenderer;
-import net.minecraft.util.FastColor;
 import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.LivingEntity;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 
@@ -54,9 +48,9 @@ public abstract class MixinLivingEntityRenderer {
         }
 
         if (villager.getAgeState() == AgeState.BABY && !player.isPassenger()) {
-            limbDistance = (float) Math.sin(player.tickCount / 12.0F);
-            limbAngle = (float) Math.cos(player.tickCount / 9.0F) * 3.0F;
-            headYaw += (float) Math.sin(player.tickCount / 2.0F);
+            limbDistance = (float) Math.sin(animationProgress / 12.0F);
+            limbAngle = (float) Math.cos(animationProgress / 9.0F) * 3.0F;
+            headYaw += (float) Math.sin(animationProgress / 2.0F);
         }
 
         original.call(model, entity, limbAngle, limbDistance, animationProgress, headYaw, headPitch);
@@ -72,34 +66,4 @@ public abstract class MixinLivingEntityRenderer {
         }
     }
 
-    @WrapOperation(
-            method = "render(Lnet/minecraft/world/entity/LivingEntity;FFLcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;I)V",
-            at = @At(
-                    value = "INVOKE",
-                    target = "Lnet/minecraft/client/model/EntityModel;renderToBuffer(Lcom/mojang/blaze3d/vertex/PoseStack;Lcom/mojang/blaze3d/vertex/VertexConsumer;III)V"
-            )
-    )
-    private void mca$tintVillagerSkin(
-            EntityModel<?> model,
-            PoseStack matrices,
-            VertexConsumer vertices,
-            int light,
-            int overlay,
-            int color,
-            Operation<Void> original,
-            LivingEntity entity
-    ) {
-        VillagerLike<?> villager = entity instanceof VillagerLike<?> villagerEntity
-                ? villagerEntity
-                : entity instanceof AbstractClientPlayer player && MCAClient.useVillagerRenderer(player.getUUID())
-                        ? MCAClient.resolveVillager(player)
-                        : null;
-        if (villager != null) {
-            color = FastColor.ARGB32.multiply(
-                    color,
-                    SkinExporter.getSkinColor(villager)
-            );
-        }
-        original.call(model, matrices, vertices, light, overlay, color);
-    }
 }
