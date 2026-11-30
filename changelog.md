@@ -1,3 +1,30 @@
+# 7.8.0-beta.2
+
+## Highlights
+
+* Rewrote MCA's villager and player models to use Minecraft's standard player model. This should improve compatibility with other mods, especially those that change player models or animations.
+* Added slim arms for villagers and players, with support for HD skins.
+* Improved villager pathfinding and fixed several issues with sleeping and chores.
+
+## Villager and player appearance
+
+* You can choose wide or slim arms in the Villager Editor for both villagers and your own character. Server owners can use `slimVillagerSpawnChance` to control how often villagers spawn with slim arms.
+* Updated clothing, hair, hats, armour and body shapes for the new models.
+* Slim skins and clothing load in the background, including HD textures from the Immersive Library.
+* Removed ParCool from the default player renderer blacklist. Players with existing configurations may need to remove it manually.
+* With `allowEveryoneToAddContentGlobally` enabled, players can add new clothing and hairstyles to the server's library. Editing or removing existing entries still requires permission.
+
+## Gameplay and fixes
+
+* Villagers are better at jumping diagonally, walking down ledges and getting around doors and gates.
+* Improved how villagers approach their beds and fixed villagers trying to sleep from unsafe or unreachable spots.
+* Improved pathfinding and indoor room scanning performance.
+* Harvesters can now collect pumpkins and melons, and woodcutters recognise more types of dirt under trees.
+* Scythes can now receive Mending and other durability enchantments in survival.
+* Improved how the No Aging trait works.
+* Villagers keep more consistent text-to-speech voices.
+* Fixed an issue where MCA could fail to save its configuration if the config folder was missing.
+
 # 7.8.0-beta.1
 
 **Back up your world before updating.** MCA converts building and floor data from 7.7.36 when you load the world.
