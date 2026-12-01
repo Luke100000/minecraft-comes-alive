@@ -792,7 +792,9 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
 
         super.aiStep();
 
-        burned--;
+        if (burned > 0) {
+            burned--;
+        }
         if (isOnFire()) {
             burned = Config.getInstance().burnedClothingTickLength;
         }
@@ -1047,11 +1049,13 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
 
             // one scream per villager per panic wave, at most one per level per PANIC_SCREAM_INTERVAL
             boolean panicking = mcaBrain.isPanicking();
-            long now = level().getGameTime();
-            Long lastScream = LAST_PANIC_SCREAM.get(level());
-            if (panicking && !wasPanicking && (lastScream == null || now - lastScream > PANIC_SCREAM_INTERVAL)) {
-                LAST_PANIC_SCREAM.put(level(), now);
-                sendChatToAllAround("villager.scream");
+            if (panicking && !wasPanicking) {
+                long now = level().getGameTime();
+                Long lastScream = LAST_PANIC_SCREAM.get(level());
+                if (lastScream == null || now - lastScream > PANIC_SCREAM_INTERVAL) {
+                    LAST_PANIC_SCREAM.put(level(), now);
+                    sendChatToAllAround("villager.scream");
+                }
             }
             wasPanicking = panicking;
 

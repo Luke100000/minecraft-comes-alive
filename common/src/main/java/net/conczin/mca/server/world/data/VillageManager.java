@@ -276,6 +276,7 @@ public class VillageManager extends SavedData implements Iterable<Village> {
     }
 
     void tickOriginGeometryRefresh(long time) {
+        if (originGeometryRefreshRetries.isEmpty()) return;
         Map.Entry<OriginGeometryRefreshKey, OriginGeometryRefreshRetry> due = originGeometryRefreshRetries.entrySet()
                 .stream()
                 .filter(entry -> entry.getValue().retryAt() <= time)
