@@ -13,6 +13,7 @@ import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Proxy;
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -40,27 +41,23 @@ class SkinTintBuffersTest {
                 0, 0, 0x80FFFFFF, null, 0, null);
         assertEquals(0x80FFFFFF, recording.color, "Model collectors must receive the original color before splitting geometry");
         SkinTintBuffers.TintSubmission skinSubmission = () -> recording.context;
-        SkinTintBuffers.withRenderedTint(skinSubmission, RenderTypes.entityTranslucent(SKIN), recording.color,
-                color -> assertEquals(0x80FFFFFF, color, "The model must retain its original color even during vertex emission"));
+        SkinTintBuffers.withRenderedTint(skinSubmission, RenderTypes.entityTranslucent(SKIN),
+                () -> assertEquals(TINT, SkinTintBuffers.currentRenderTint().skinTint()));
 
         tinted.order(3).submitModelPart(null, pose, RenderTypes.entitySolid(SLIM), 0, 0,
                 null, false, false, 0xFF808080, null, 0);
         assertEquals(0xFF808080, recording.color);
         assertEquals(3, recording.order);
-        SkinTintBuffers.withRenderedTint(skinSubmission, RenderTypes.entitySolid(SLIM), recording.color,
-                color -> assertEquals(0xFF808080, color));
+        SkinTintBuffers.withRenderedTint(skinSubmission, RenderTypes.entitySolid(SLIM),
+                () -> assertEquals(TINT, SkinTintBuffers.currentRenderTint().skinTint()));
 
         tinted.submitModel(null, null, pose, RenderTypes.entityCutout(SKIN),
                 0, 0, 0xFFFFFFFF, null, 0, null);
         assertEquals(0xFFFFFFFF, recording.color);
-        SkinTintBuffers.withRenderedTint(skinSubmission, RenderTypes.entityCutout(SKIN), recording.color,
-                color -> assertEquals(0xFFFFFFFF, color));
 
         tinted.submitModel(null, null, pose, RenderTypes.entityTranslucent(CLOTHING),
                 0, 0, 0xFF123456, null, 0, null);
         assertEquals(0xFF123456, recording.color);
-        SkinTintBuffers.withRenderedTint(skinSubmission, RenderTypes.entityTranslucent(CLOTHING), recording.color,
-                color -> assertEquals(0xFF123456, color));
 
         tinted.submitModel(null, null, pose, RenderTypes.outline(SKIN),
                 0, 0, 0xFFFFFFFF, null, 0, null);
@@ -104,10 +101,9 @@ class SkinTintBuffersTest {
                 new SkinTintBuffers.TintContext(SKIN, SLIM, TINT);
 
         assertThrows(IllegalStateException.class, () -> SkinTintBuffers.withRenderedTint(
-                submission, RenderTypes.entitySolid(SKIN), 0x80FFFFFF, color -> {
-            assertEquals(0x80FFFFFF, color);
+                submission, RenderTypes.entitySolid(SKIN), () -> {
             assertEquals(TINT, SkinTintBuffers.currentRenderTint().skinTint());
-            SkinTintBuffers.withRenderedTint(new Object(), RenderTypes.entitySolid(SKIN), 0xFF123456, ignored ->
+            SkinTintBuffers.withRenderedTint(new Object(), RenderTypes.entitySolid(SKIN), () ->
                     assertNull(SkinTintBuffers.currentRenderTint()));
             assertEquals(TINT, SkinTintBuffers.currentRenderTint().skinTint());
             throw new IllegalStateException("render failure");
@@ -121,9 +117,9 @@ class SkinTintBuffersTest {
         SkinTintBuffers.TintSubmission submission = () -> new SkinTintBuffers.TintContext(SKIN, SLIM, TINT);
         int stride = DefaultVertexFormat.ENTITY.getVertexSize();
         SkinTintRanges ranges = new SkinTintRanges();
-        SkinTintBuffers.withRenderedTint(submission, RenderTypes.entitySolid(SLIM), 0xFFFFFFFF, ignored -> {
+        SkinTintBuffers.withRenderedTint(submission, RenderTypes.entitySolid(SLIM), () -> {
             ranges.record(0, 2L * stride, SkinTintBuffers.currentRenderTint());
-            SkinTintBuffers.withRenderedTint(new Object(), RenderTypes.entitySolid(SKIN), 0xFFFFFFFF, nested ->
+            SkinTintBuffers.withRenderedTint(new Object(), RenderTypes.entitySolid(SKIN), () ->
                     ranges.record(2L * stride, 3L * stride, SkinTintBuffers.currentRenderTint()));
             ranges.record(3L * stride, 4L * stride, SkinTintBuffers.currentRenderTint());
         });
@@ -139,17 +135,16 @@ class SkinTintBuffersTest {
         assertEquals(0x80804020, vertexColor(skin, 1));
         assertEquals(0x80FFFFFF, vertexColor(skin, 2));
         assertEquals(0x80804020, vertexColor(skin, 3));
-        SkinTintBuffers.withRenderedTint(submission, RenderTypes.outline(SKIN), 0xFFFFFFFF, color ->
+        SkinTintBuffers.withRenderedTint(submission, RenderTypes.outline(SKIN), () ->
                 assertNull(SkinTintBuffers.currentRenderTint()));
     }
 
     @Test
-    void batchedEntitiesAndRebasedSlicesRetainIndependentVertexColors() {
+    void batchedEntitiesRetainIndependentVertexColorsAndAlpha() {
         int stride = DefaultVertexFormat.ENTITY.getVertexSize();
         SkinTintRanges ranges = new SkinTintRanges();
-        ranges.record(stride, 2L * stride, new SkinTintBuffers.TintContext(SKIN, SLIM, TINT));
-        ranges.record(2L * stride, 3L * stride, new SkinTintBuffers.TintContext(SKIN, SLIM, 0xFF204080));
-        ranges.rebase(stride);
+        ranges.record(0, stride, new SkinTintBuffers.TintContext(SKIN, SLIM, TINT));
+        ranges.record(stride, 2L * stride, new SkinTintBuffers.TintContext(SKIN, SLIM, 0x00204080));
         ByteBuffer vertices = whiteVertices(3);
         int colorOffset = DefaultVertexFormat.ENTITY.getOffset(VertexFormatElement.COLOR);
         vertices.put(colorOffset, (byte) 128);
@@ -161,6 +156,24 @@ class SkinTintBuffersTest {
         assertEquals(0x80204080, vertexColor(vertices, 1));
         assertEquals(0x80FFFFFF, vertexColor(vertices, 2));
         assertEquals(42, vertices.get(0));
+    }
+
+    @Test
+    void packedColorMultiplicationRespectsBufferPositionAndByteOrder() {
+        int stride = DefaultVertexFormat.ENTITY.getVertexSize();
+        ByteBuffer vertices = whiteVertices(3).order(ByteOrder.BIG_ENDIAN);
+        vertices.position(stride);
+        vertices.limit(2 * stride);
+        SkinTintRanges ranges = new SkinTintRanges();
+        ranges.record(0, stride, new SkinTintBuffers.TintContext(SKIN, SLIM, TINT));
+        ranges.apply(RenderTypes.entitySolid(SKIN), vertices, DefaultVertexFormat.ENTITY);
+        assertEquals(stride, vertices.position());
+        assertEquals(2 * stride, vertices.limit());
+        assertEquals(ByteOrder.BIG_ENDIAN, vertices.order());
+        vertices.limit(vertices.capacity());
+        assertEquals(0x80FFFFFF, vertexColor(vertices, 0));
+        assertEquals(0x80804020, vertexColor(vertices, 1));
+        assertEquals(0x80FFFFFF, vertexColor(vertices, 2));
     }
 
     private static ByteBuffer whiteVertices(int count) {

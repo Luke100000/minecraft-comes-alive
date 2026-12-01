@@ -1,8 +1,6 @@
 package net.conczin.mca.mixin.client;
 
 import com.llamalad7.mixinextras.injector.ModifyReturnValue;
-import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
-import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.mojang.blaze3d.vertex.ByteBufferBuilder;
 import net.conczin.mca.client.render.SkinTintBuffers;
 import net.conczin.mca.client.render.SkinTintRanges;
@@ -26,28 +24,20 @@ abstract class MixinSkinTintByteBuffer {
             if (mca$skinTintRanges == null) {
                 mca$skinTintRanges = new SkinTintRanges();
             }
-            mca$skinTintRanges.record(writeOffset - size, writeOffset, context);
+            // Both offsets move together when vanilla compacts the pending bytes.
+            long end = writeOffset - nextResultOffset;
+            mca$skinTintRanges.record(end - size, end, context);
         }
         return pointer;
     }
 
-    @WrapMethod(method = "build")
-    private ByteBufferBuilder.Result mca$transferSkinTintRanges(Operation<ByteBufferBuilder.Result> original) {
-        long start = nextResultOffset;
-        ByteBufferBuilder.Result result = original.call();
+    @ModifyReturnValue(method = "build", at = @At("RETURN"))
+    private ByteBufferBuilder.Result mca$transferSkinTintRanges(ByteBufferBuilder.Result result) {
         if (result != null && mca$skinTintRanges != null) {
-            mca$skinTintRanges.rebase(start);
             ((SkinTintRanges.Result) (Object) result).mca$setSkinTintRanges(mca$skinTintRanges);
             mca$skinTintRanges = null;
         }
         return result;
-    }
-
-    @Inject(method = "discardResults", at = @At("HEAD"))
-    private void mca$rebaseSkinTintRanges(CallbackInfo ci) {
-        if (mca$skinTintRanges != null) {
-            mca$skinTintRanges.rebase(nextResultOffset);
-        }
     }
 
     @Inject(method = "close", at = @At("HEAD"))

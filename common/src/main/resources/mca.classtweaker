@@ -101,3 +101,4 @@ mutable field net/minecraft/world/entity/ai/village/poi/PoiType matchingStates L
 accessible field net/minecraft/client/renderer/rendertype/RenderType state Lnet/minecraft/client/renderer/rendertype/RenderSetup;
 accessible field net/minecraft/client/renderer/rendertype/RenderSetup textures Ljava/util/Map;
 accessible class net/minecraft/client/renderer/rendertype/RenderSetup$TextureBinding
+accessible field com/mojang/blaze3d/vertex/MeshData vertexBuffer Lcom/mojang/blaze3d/vertex/ByteBufferBuilder$Result;

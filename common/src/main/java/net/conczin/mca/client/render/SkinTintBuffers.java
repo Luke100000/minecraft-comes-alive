@@ -1,13 +1,10 @@
 package net.conczin.mca.client.render;
 
 import com.mojang.blaze3d.vertex.PoseStack;
-import net.conczin.mca.MCAClient;
 import net.conczin.mca.client.resources.SkinExporter;
-import net.conczin.mca.entity.VillagerLike;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.model.Model;
 import net.minecraft.client.model.geom.ModelPart;
-import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.client.renderer.OrderedSubmitNodeCollector;
 import net.minecraft.client.renderer.SubmitNodeCollector;
 import net.minecraft.client.renderer.block.MovingBlockRenderState;
@@ -24,13 +21,11 @@ import net.minecraft.client.resources.model.geometry.BakedQuad;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.util.FormattedCharSequence;
-import net.minecraft.world.entity.Entity;
 import net.minecraft.world.item.ItemDisplayContext;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Quaternionf;
 
 import java.util.List;
-import java.util.function.IntConsumer;
 
 /** Applies MCA skin tint to deferred submissions sampling the matching skin texture. */
 public final class SkinTintBuffers implements SubmitNodeCollector {
@@ -39,24 +34,13 @@ public final class SkinTintBuffers implements SubmitNodeCollector {
 
     private final SubmitNodeCollector root;
     private final OrderedSubmitNodeCollector delegate;
-    private final Identifier wideTexture;
-    private final Identifier slimTexture;
-    private final int tint;
+    private final TintContext context;
 
     private SkinTintBuffers(SubmitNodeCollector root, OrderedSubmitNodeCollector delegate,
-                            Identifier wideTexture, Identifier slimTexture, int tint) {
+                            TintContext context) {
         this.root = root;
         this.delegate = delegate;
-        this.wideTexture = wideTexture;
-        this.slimTexture = slimTexture;
-        this.tint = tint | 0xFF000000;
-    }
-
-    public static SubmitNodeCollector forEntity(SubmitNodeCollector collector, Entity entity) {
-        VillagerLike<?> villager = entity instanceof VillagerLike<?> data ? data
-                : entity instanceof AbstractClientPlayer player && MCAClient.useVillagerRenderer(player.getUUID())
-                ? MCAClient.resolveVillager(player) : null;
-        return forVisuals(collector, villager == null ? null : VillagerVisuals.capture(villager));
+        this.context = context;
     }
 
     public static SubmitNodeCollector forVisuals(SubmitNodeCollector collector, VillagerVisuals visuals) {
@@ -75,21 +59,21 @@ public final class SkinTintBuffers implements SubmitNodeCollector {
             collector = tinted.root;
         }
         return wide == null || (tint | 0xFF000000) == 0xFFFFFFFF
-                ? collector : new SkinTintBuffers(collector, collector, wide, slim, tint);
-    }
-
-    private static boolean matches(RenderType type, Identifier wide, Identifier slim) {
-        if (wide == null || type.isOutline()) {
-            return false;
-        }
-        RenderSetup.TextureBinding binding = type.state.textures.get("Sampler0");
-        return binding != null && (wide.equals(binding.location()) || binding.location().equals(slim));
+                ? collector : new SkinTintBuffers(collector, collector, new TintContext(wide, slim, tint));
     }
 
     /** Skin texture identities carried through deferred model submissions. */
     public record TintContext(Identifier wide, Identifier slim, int skinTint) {
+        public TintContext {
+            skinTint |= 0xFF000000;
+        }
+
         boolean matches(RenderType type) {
-            return SkinTintBuffers.matches(type, wide, slim);
+            if (wide == null || type.isOutline()) {
+                return false;
+            }
+            RenderSetup.TextureBinding binding = type.state.textures.get("Sampler0");
+            return binding != null && (wide.equals(binding.location()) || binding.location().equals(slim));
         }
     }
 
@@ -102,9 +86,9 @@ public final class SkinTintBuffers implements SubmitNodeCollector {
         return SUBMISSION_TINT.get();
     }
 
-    public static void withRenderedTint(Object submission, RenderType type, int color, IntConsumer render) {
+    public static void withRenderedTint(Object submission, RenderType type, Runnable render) {
         TintContext context = submission instanceof TintSubmission tinted ? tinted.mca$getSkinTint() : null;
-        withTint(RENDER_TINT, type.isOutline() ? null : context, () -> render.accept(color));
+        withTint(RENDER_TINT, type.isOutline() ? null : context, render);
     }
 
     public static TintContext currentRenderTint() {
@@ -131,14 +115,13 @@ public final class SkinTintBuffers implements SubmitNodeCollector {
 
     @Override
     public OrderedSubmitNodeCollector order(int order) {
-        return new SkinTintBuffers(root, root.order(order), wideTexture, slimTexture, tint);
+        return new SkinTintBuffers(root, root.order(order), context);
     }
 
     @Override
     public <S> void submitModel(Model<? super S> model, S state, PoseStack poseStack, RenderType type,
                                 int light, int overlay, int color, TextureAtlasSprite sprite, int outline,
                                 ModelFeatureRenderer.CrumblingOverlay crumbling) {
-        TintContext context = new TintContext(wideTexture, slimTexture, tint);
         withTint(SUBMISSION_TINT, type.isOutline() ? null : context, () -> delegate.submitModel(model, state, poseStack, type, light,
                 overlay, color, sprite, outline, crumbling));
     }
@@ -147,14 +130,12 @@ public final class SkinTintBuffers implements SubmitNodeCollector {
     public void submitModelPart(ModelPart part, PoseStack poseStack, RenderType type, int light, int overlay,
                                 TextureAtlasSprite sprite, boolean sheeted, boolean hasFoil, int color,
                                 ModelFeatureRenderer.CrumblingOverlay crumbling, int outline) {
-        TintContext context = new TintContext(wideTexture, slimTexture, tint);
         withTint(SUBMISSION_TINT, type.isOutline() ? null : context, () -> delegate.submitModelPart(part, poseStack, type, light,
                 overlay, sprite, sheeted, hasFoil, color, crumbling, outline));
     }
 
     @Override
     public void submitCustomGeometry(PoseStack poseStack, RenderType type, CustomGeometryRenderer renderer) {
-        TintContext context = new TintContext(wideTexture, slimTexture, tint);
         delegate.submitCustomGeometry(poseStack, type, (pose, vertices) ->
                 withTint(RENDER_TINT, type.isOutline() ? null : context, () -> renderer.render(pose, vertices)));
     }

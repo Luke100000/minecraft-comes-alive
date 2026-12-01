@@ -12,8 +12,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 abstract class MixinSkinTintRenderType {
     @Inject(method = "draw", at = @At("HEAD"))
     private void mca$tintSkinMesh(MeshData mesh, CallbackInfo ci) {
-        SkinTintRanges.Result result = (SkinTintRanges.Result) (Object)
-                ((MixinSkinTintMesh) (Object) mesh).mca$getVertexBuffer();
+        SkinTintRanges.Result result = (SkinTintRanges.Result) (Object) mesh.vertexBuffer;
         SkinTintRanges ranges = result.mca$takeSkinTintRanges();
         if (ranges != null) {
             ranges.apply((RenderType) (Object) this, mesh.vertexBuffer(), mesh.drawState().format());

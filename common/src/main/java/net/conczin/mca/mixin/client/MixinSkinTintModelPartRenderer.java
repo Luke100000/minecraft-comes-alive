@@ -22,7 +22,7 @@ abstract class MixinSkinTintModelPartRenderer {
                                         int light, int overlay, int color, Operation<Void> original,
                                         @Local SubmitNodeStorage.ModelPartSubmit submit,
                                         @Local RenderType renderType) {
-        SkinTintBuffers.withRenderedTint(submit, renderType, color,
-                tintedColor -> original.call(part, pose, vertices, light, overlay, tintedColor));
+        SkinTintBuffers.withRenderedTint(submit, renderType,
+                () -> original.call(part, pose, vertices, light, overlay, color));
     }
 }

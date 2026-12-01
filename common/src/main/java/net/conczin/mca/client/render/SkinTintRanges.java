@@ -6,6 +6,7 @@ import net.minecraft.client.renderer.rendertype.RenderType;
 import net.minecraft.util.ARGB;
 
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -22,7 +23,7 @@ public final class SkinTintRanges {
     }
 
     private static final class Range {
-        private long start;
+        private final long start;
         private long end;
         private final SkinTintBuffers.TintContext context;
 
@@ -45,16 +46,6 @@ public final class SkinTintRanges {
         }
     }
 
-    /** Rebase offsets when vanilla moves the remaining bytes or returns a result slice. */
-    public void rebase(long offset) {
-        if (offset != 0) {
-            for (Range range : ranges) {
-                range.start -= offset;
-                range.end -= offset;
-            }
-        }
-    }
-
     public void apply(RenderType type, ByteBuffer vertices, VertexFormat format) {
         if (!format.contains(VertexFormatElement.COLOR) || type.isOutline()) {
             return;
@@ -63,6 +54,9 @@ public final class SkinTintRanges {
         int colorOffset = format.getOffset(VertexFormatElement.COLOR);
         int length = vertices.remaining();
         int base = vertices.position();
+        // RGBA bytes read little-endian form an ABGR integer. Multiply both
+        // colors in that order using vanilla's channel-wise color operation.
+        ByteBuffer colors = vertices.duplicate().order(ByteOrder.LITTLE_ENDIAN);
         for (Range range : ranges) {
             if (!range.context.matches(type)) {
                 continue;
@@ -70,13 +64,10 @@ public final class SkinTintRanges {
             // Only touch complete vertices belonging to this range.
             long first = Math.max(0, (range.start + stride - 1) / stride * stride);
             long end = Math.min(length, range.end);
-            int tint = range.context.skinTint();
-            int red = ARGB.red(tint), green = ARGB.green(tint), blue = ARGB.blue(tint);
+            int tint = ARGB.toABGR(range.context.skinTint());
             for (long offset = first; offset + stride <= end; offset += stride) {
                 int index = base + (int) offset + colorOffset;
-                vertices.put(index, (byte) (Byte.toUnsignedInt(vertices.get(index)) * red / 255));
-                vertices.put(index + 1, (byte) (Byte.toUnsignedInt(vertices.get(index + 1)) * green / 255));
-                vertices.put(index + 2, (byte) (Byte.toUnsignedInt(vertices.get(index + 2)) * blue / 255));
+                colors.putInt(index, ARGB.multiply(colors.getInt(index), tint));
             }
         }
     }
