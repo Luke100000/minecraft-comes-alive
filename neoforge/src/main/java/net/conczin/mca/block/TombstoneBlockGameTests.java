@@ -2,7 +2,9 @@ package net.conczin.mca.block;
 
 import net.conczin.mca.entity.VillagerEntityMCA;
 import net.conczin.mca.entity.VillagerFactory;
+import net.conczin.mca.entity.ZombieVillagerEntityMCA;
 import net.conczin.mca.registry.BlocksMCA;
+import net.conczin.mca.registry.EntitiesMCA;
 import net.conczin.mca.registry.ItemsMCA;
 import net.conczin.mca.server.world.data.FamilyTree;
 import net.conczin.mca.server.world.data.FamilyTreeViewBuilder;
@@ -13,6 +15,7 @@ import net.minecraft.core.registries.Registries;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.MobSpawnType;
 import net.minecraft.world.item.ItemStack;
@@ -25,9 +28,12 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
+import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.entity.EntityJoinLevelEvent;
 
 import java.util.List;
 import java.util.UUID;
+import java.util.function.Consumer;
 @PrefixGameTestTemplate(false)
 public final class TombstoneBlockGameTests {
     private TombstoneBlockGameTests() {
@@ -199,6 +205,163 @@ public final class TombstoneBlockGameTests {
                     "resurrection must clear the exact grave mapping");
             helper.succeed();
         });
+    }
+
+    @GameTest(batch = "mca_tombstone_grave_index", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void resurrectionProgressDoesNotPublishEveryTick(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        BlockPos grave = helper.absolutePos(new BlockPos(1, 1, 1));
+        BlockState state = BlocksMCA.CROSS_HEADSTONE.defaultBlockState();
+        level.setBlock(grave, state, 3);
+        CountingTombstone data = new CountingTombstone(grave, state);
+        level.setBlockEntity(data);
+        VillagerEntityMCA deceased = spawnVillager(helper, new BlockPos(6, 1, 1), "Progress Deceased");
+        try {
+            data.setEntity(deceased);
+            data.publications = 0;
+            data.startResurrecting(false);
+            helper.assertTrue(data.publications == 1, "resurrection start must publish the active state");
+            var chunk = level.getChunkAt(grave);
+            chunk.setUnsaved(false);
+            try {
+                data.tick();
+                helper.assertTrue(chunk.isUnsaved(), "progress increment must dirty the chunk for persistence");
+                helper.assertTrue(data.getUpdateTag(level.registryAccess()).getInt("ResurrectionProgress") == 2,
+                        "late tracking must receive the current resurrection progress");
+                helper.assertTrue(data.publications == 1, "progress-only tick must not publish another block update");
+            } finally {
+                chunk.setUnsaved(true);
+            }
+        } finally {
+            data.setEntity(null);
+            deceased.discard();
+        }
+        helper.succeed();
+    }
+
+    @GameTest(batch = "mca_tombstone_grave_index", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void resurrectionReloadRetainsExactCompletionBoundary(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        BlockPos grave = helper.absolutePos(new BlockPos(1, 1, 1));
+        BlockState state = BlocksMCA.CROSS_HEADSTONE.defaultBlockState();
+        level.setBlock(grave, state, 3);
+        TombstoneBlock.Data data = TombstoneBlock.Data.of(level.getBlockEntity(grave)).orElseThrow();
+        VillagerEntityMCA deceased = spawnVillager(helper, new BlockPos(6, 1, 1), "Reload Deceased");
+        UUID deceasedId = deceased.getUUID();
+        data.setEntity(deceased);
+        deceased.discard();
+        CompoundTag nearCompletion = data.saveWithFullMetadata(level.registryAccess());
+        nearCompletion.putInt("ResurrectionProgress", 498);
+        TombstoneBlock.Data loaded = (TombstoneBlock.Data) BlockEntity.loadStatic(grave, state, nearCompletion, level.registryAccess());
+        level.setBlockEntity(loaded);
+        loaded.tick();
+        CompoundTag saved = loaded.saveWithFullMetadata(level.registryAccess());
+        helper.assertTrue(saved.getInt("ResurrectionProgress") == 499, "loaded tick must persist its progress increment");
+        TombstoneBlock.Data reloaded = (TombstoneBlock.Data) BlockEntity.loadStatic(grave, state, saved, level.registryAccess());
+        level.setBlockEntity(reloaded);
+        try {
+            reloaded.tick();
+            helper.assertTrue(reloaded.hasEntity() && reloaded.isResurrecting(), "progress 500 must remain active and occupied");
+            helper.assertTrue(level.getEntity(deceasedId) == null, "resurrection completed before progress exceeded 500");
+            reloaded.tick();
+            helper.assertTrue(!reloaded.hasEntity() && !reloaded.isResurrecting(), "progress 501 must finish and clear the grave");
+            helper.assertTrue(level.getEntity(deceasedId) instanceof VillagerEntityMCA, "completion must recreate the stored villager");
+            helper.assertTrue(GraveyardManager.getGlobal(level).getOccupiedGrave(deceasedId).isEmpty(),
+                    "successful resurrection must clear its exact grave index");
+        } finally {
+            if (level.getEntity(deceasedId) instanceof VillagerEntityMCA resurrected) {
+                resurrected.discard();
+            }
+            if (reloaded.hasEntity()) {
+                reloaded.setEntity(null);
+            }
+        }
+        helper.succeed();
+    }
+
+    @GameTest(batch = "mca_tombstone_grave_index", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void rejectedResurrectionStopsAndPreservesOccupiedGrave(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        BlockPos grave = helper.absolutePos(new BlockPos(1, 1, 1));
+        level.setBlock(grave, BlocksMCA.CROSS_HEADSTONE.defaultBlockState(), 3);
+        TombstoneBlock.Data data = TombstoneBlock.Data.of(level.getBlockEntity(grave)).orElseThrow();
+        VillagerEntityMCA deceased = spawnVillager(helper, new BlockPos(6, 1, 1), "Rejected Deceased");
+        UUID deceasedId = deceased.getUUID();
+        data.setEntity(deceased);
+        deceased.discard();
+        CompoundTag nearCompletion = data.saveWithFullMetadata(level.registryAccess());
+        nearCompletion.putInt("ResurrectionProgress", 500);
+        data.loadAdditional(nearCompletion, level.registryAccess());
+        int[] rejected = {0};
+        Consumer<EntityJoinLevelEvent> cancellation = event -> {
+            if (event.getLevel() == level && event.getEntity().getUUID().equals(deceasedId)) {
+                rejected[0]++;
+                event.setCanceled(true);
+            }
+        };
+        NeoForge.EVENT_BUS.addListener(EntityJoinLevelEvent.class, cancellation);
+        try {
+            data.tick();
+            helper.assertTrue(rejected[0] == 1, "fixture must reject the resurrection spawn");
+            helper.assertTrue(!data.isResurrecting() && data.hasEntity(), "rejected spawn must stop without emptying the grave");
+            helper.assertTrue(data.getUpdateTag(level.registryAccess()).getInt("ResurrectionProgress") == 0,
+                    "late tracking must see the stopped resurrection");
+            helper.assertTrue(GraveyardManager.getGlobal(level).getOccupiedGrave(deceasedId)
+                            .filter(GlobalPos.of(level.dimension(), grave)::equals).isPresent(),
+                    "rejected spawn must preserve the deceased's exact grave index");
+        } finally {
+            NeoForge.EVENT_BUS.unregister(cancellation);
+            data.setEntity(null);
+        }
+        helper.succeed();
+    }
+
+    @GameTest(batch = "mca_tombstone_grave_index", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void curedResurrectionClearsGraveAndRestoresLivingVillager(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        BlockPos grave = helper.absolutePos(new BlockPos(1, 1, 1));
+        level.setBlock(grave, BlocksMCA.CROSS_HEADSTONE.defaultBlockState(), 3);
+        TombstoneBlock.Data data = TombstoneBlock.Data.of(level.getBlockEntity(grave)).orElseThrow();
+        ZombieVillagerEntityMCA deceased = EntitiesMCA.MALE_ZOMBIE_VILLAGER.create(level);
+        deceased.setCustomName(Component.literal("Cured Deceased"));
+        UUID deceasedId = deceased.getUUID();
+        data.setEntity(deceased);
+        deceased.discard();
+        CompoundTag nearCompletion = data.saveWithFullMetadata(level.registryAccess());
+        nearCompletion.putInt("ResurrectionProgress", 500);
+        nearCompletion.putBoolean("Cure", true);
+        data.loadAdditional(nearCompletion, level.registryAccess());
+        try {
+            data.tick();
+            helper.assertTrue(level.getEntity(deceasedId) instanceof VillagerEntityMCA villager
+                            && villager.getInfectionProgress() == 0.0F,
+                    "cured resurrection must restore a living, uninfected villager with the deceased UUID");
+            helper.assertTrue(!data.hasEntity() && !data.isResurrecting(), "cured resurrection must empty and stop the grave");
+            helper.assertTrue(GraveyardManager.getGlobal(level).getOccupiedGrave(deceasedId).isEmpty(),
+                    "cured resurrection must clear its exact grave index");
+        } finally {
+            if (level.getEntity(deceasedId) instanceof VillagerEntityMCA resurrected) {
+                resurrected.discard();
+            }
+            if (data.hasEntity()) {
+                data.setEntity(null);
+            }
+        }
+        helper.succeed();
+    }
+
+    private static final class CountingTombstone extends TombstoneBlock.Data {
+        private int publications;
+
+        private CountingTombstone(BlockPos pos, BlockState state) {
+            super(pos, state);
+        }
+
+        @Override
+        protected void sync() {
+            publications++;
+            super.sync();
+        }
     }
 
     @GameTest(batch = "mca_tombstone_grave_index", templateNamespace = "minecraft", template = "bastion/blocks/air")

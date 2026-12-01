@@ -97,12 +97,8 @@ public class ServerInteractionManager {
         }
     }
 
-    public void tick() {
-        List<UUID> removals = new ArrayList<>();
-        procreateMap.keySet().stream()
-                .filter((k) -> procreateMap.getLong(k) < System.currentTimeMillis())
-                .forEach(removals::add);
-        removals.forEach(procreateMap::removeLong);
+    public void clearProcreationRequests() {
+        procreateMap.clear();
     }
 
     public void onPlayerJoin(ServerPlayer player) {
@@ -355,6 +351,8 @@ public class ServerInteractionManager {
      * @param sender The person requesting procreation.
      */
     public void procreate(ServerPlayer sender) {
+        long now = System.currentTimeMillis();
+        procreateMap.object2LongEntrySet().removeIf(entry -> entry.getLongValue() < now);
         // Ensure the sender is married.
         PlayerSaveData senderData = PlayerSaveData.get(sender);
         if (!senderData.isMarried()) {
@@ -380,7 +378,7 @@ public class ServerInteractionManager {
             // If the spouse is online and has previously sent a procreation request that hasn't expired, we can continue.
             // Otherwise, we notify the spouse that they must also enter the command.
             if (!procreateMap.containsKey(spouse.getUUID())) {
-                procreateMap.put(sender.getUUID(), System.currentTimeMillis() + 10000);
+                procreateMap.put(sender.getUUID(), now + 10000);
                 infoMessage(spouse, Component.translatable("server.procreationRequest", sender.getScoreboardName()));
             } else {
                 // On success, add a randomly generated baby to the original requester.

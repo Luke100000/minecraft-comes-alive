@@ -685,6 +685,66 @@ public final class FishingSiteGameTests {
         return distantLake(helper, 40);
     }
 
+    @GameTest(templateNamespace = "mca", template = "gametest/isolated_ai_arena")
+    public static void approachRevalidatesSiteOnTenthTick(GameTestHelper helper) throws ReflectiveOperationException {
+        BlockPos start = prepare(helper);
+        BlockPos stance = start.east(6);
+        BlockPos water = stance.east(5).below();
+        pond(helper.getLevel(), water, 0, false);
+        VillagerEntityMCA villager = spawn(helper, start);
+        Session task = new Session(helper.makeMockPlayer(GameType.SURVIVAL));
+        var siteField = FishingTask.class.getDeclaredField("currentSite");
+        siteField.setAccessible(true);
+        var site = new FishingSiteSearch.Site(stance, water, false);
+        try {
+            helper.assertTrue(FishingSiteSearch.isUsable(helper.getLevel(), villager, site), "invalid control site");
+            task.start(helper.getLevel(), villager, 0);
+            siteField.set(task, site);
+            task.tick(helper.getLevel(), villager, 0);
+            helper.assertTrue(villager.getBrain().hasMemoryValue(MemoryModuleType.WALK_TARGET), "did not begin approach");
+            helper.getLevel().setBlock(water, Blocks.STONE.defaultBlockState(), 2);
+            for (int tick = 1; tick < 10; tick++) {
+                task.tick(helper.getLevel(), villager, tick);
+                helper.assertTrue(siteField.get(task) == site, "approach checked geometry again before the deadline at tick " + tick);
+                helper.assertTrue(villager.getFishingBobber() == null, "cast before arriving");
+            }
+            task.tick(helper.getLevel(), villager, 10);
+            helper.assertTrue(siteField.get(task) == null, "invalid site survived the tenth-tick check");
+            helper.assertTrue(villager.getBrain().getMemory(MemoryModuleType.WALK_TARGET).isEmpty(), "rejected site kept movement intent");
+        } finally { cleanup(helper, villager, task); }
+        helper.succeed();
+    }
+
+    @GameTest(templateNamespace = "mca", template = "gametest/isolated_ai_arena")
+    public static void arrivalRevalidatesBeforeCastingDespiteApproachCooldown(GameTestHelper helper) throws ReflectiveOperationException {
+        BlockPos start = prepare(helper);
+        BlockPos stance = start.east(6);
+        BlockPos water = stance.east(5).below();
+        BlockPos alternative = stance.north(5).below();
+        pond(helper.getLevel(), water, 0, false);
+        pond(helper.getLevel(), alternative, 0, false);
+        VillagerEntityMCA villager = spawn(helper, start);
+        Session task = new Session(helper.makeMockPlayer(GameType.SURVIVAL));
+        var siteField = FishingTask.class.getDeclaredField("currentSite");
+        siteField.setAccessible(true);
+        var site = new FishingSiteSearch.Site(stance, water, false);
+        try {
+            helper.assertTrue(FishingSiteSearch.isUsable(helper.getLevel(), villager, site), "invalid control site");
+            helper.assertTrue(FishingSiteSearch.isUsable(helper.getLevel(), villager, new FishingSiteSearch.Site(stance, alternative, false)), "invalid alternative site");
+            task.start(helper.getLevel(), villager, 0);
+            siteField.set(task, site);
+            task.tick(helper.getLevel(), villager, 0);
+            helper.assertTrue(villager.getBrain().hasMemoryValue(MemoryModuleType.WALK_TARGET), "did not begin approach");
+            helper.getLevel().setBlock(water, Blocks.STONE.defaultBlockState(), 2);
+            villager.setPos(Vec3.atBottomCenterOf(stance));
+            task.tick(helper.getLevel(), villager, 1);
+            helper.assertTrue(siteField.get(task) == null, "arrival did not reject the invalid original site immediately");
+            helper.assertTrue(villager.getFishingBobber() == null, "cast before revalidating the original site");
+            helper.assertTrue(villager.getItemInHand(villager.getDominantHand()).isEmpty(), "equipped rod at the rejected site");
+        } finally { cleanup(helper, villager, task); }
+        helper.succeed();
+    }
+
     private static BlockPos distantLake(GameTestHelper helper, int distance) {
         BlockPos start = prepare(helper);
         GameTestTerrain.prepareFlatPath(helper, start, start.east(distance + 8));

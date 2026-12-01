@@ -93,7 +93,7 @@ neoForge {
             systemProperty('neoforge.enabledGameTestNamespaces', "${mod_id},minecraft")
             systemProperty('mca.gametest.enabled', 'true')
             focusedGameTest.orNull?.with { selectedGameTest ->
-                validateFocusedGameTest(selectedGameTest)
+                selectedGameTest.split(',', -1).each { validateFocusedGameTest(it) }
                 systemProperty('mca.gametest.select', selectedGameTest)
             }
         }
