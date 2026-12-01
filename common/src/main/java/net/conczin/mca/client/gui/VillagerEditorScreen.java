@@ -105,6 +105,7 @@ public class VillagerEditorScreen extends Screen implements AppearanceCatalogUpd
     private List<ResourceLocation> filteredEyes = List.of();
     private Gender filterGender = Gender.UNASSIGNED;
     private String searchString = "";
+    private EditBox gallerySearchWidget;
     private int hoveredClothingId;
     private ButtonWidget villagerSkinWidget;
     private ButtonWidget playerSkinWidget;
@@ -281,6 +282,10 @@ public class VillagerEditorScreen extends Screen implements AppearanceCatalogUpd
 
     protected void setPage(String page) {
         String prevPage = this.page;
+        boolean preserveGalleryState = Objects.equals(page, prevPage)
+                && VillagerEditorGalleryPolicy.usesUnifiedGallery(page);
+        boolean restoreSearchFocus = preserveGalleryState && gallerySearchWidget != null
+                && gallerySearchWidget.isFocused();
         boolean keepSelectedPresetPreview = page.equals("presets")
                 && "presets".equals(prevPage)
                 && selectedPreset != null;
@@ -308,6 +313,7 @@ public class VillagerEditorScreen extends Screen implements AppearanceCatalogUpd
         this.page = page;
 
         clearWidgets();
+        gallerySearchWidget = null;
         pageButtonWidget = null;
         previousSelectionPageButton = null;
         nextSelectionPageButton = null;
@@ -825,13 +831,17 @@ public class VillagerEditorScreen extends Screen implements AppearanceCatalogUpd
                 }));
             }
             case "clothing", "hair", "skin", "eyes_catalog", "hair_base", "hair_bangs", "hair_back", "hair_front", "hair_extra" -> {
-                filterGender = villager.getGenetics().getGender();
-                searchString = "";
-                clothingPage = 0;
-
                 boolean spaciousGallery = isAppearanceGallery();
+                if (!preserveGalleryState) {
+                    filterGender = villager.getGenetics().getGender();
+                    searchString = "";
+                    clothingPage = 0;
+                }
                 VillagerEditorGalleryPolicy.GalleryLayout galleryLayout = spaciousGallery
                         ? VillagerEditorGalleryPolicy.layout(width, height)
+                        : null;
+                VillagerEditorGalleryPolicy.NavigationLayout navigation = spaciousGallery
+                        ? VillagerEditorGalleryPolicy.navigation(width)
                         : null;
                 int searchWidth = spaciousGallery ? Math.min(300, width - 32) : DATA_WIDTH;
                 int searchX = (width - searchWidth) / 2;
@@ -839,24 +849,39 @@ public class VillagerEditorScreen extends Screen implements AppearanceCatalogUpd
                         spaciousGallery ? galleryLayout.searchY() : height / 2 - 100, searchWidth, 18,
                         Component.translatable("gui.villager_editor.search")));
                 textFieldWidget.setMaxLength(64);
+                if (spaciousGallery) {
+                    gallerySearchWidget = textFieldWidget;
+                    textFieldWidget.setValue(searchString);
+                    if (restoreSearchFocus) {
+                        setFocused(textFieldWidget);
+                        textFieldWidget.setFocused(true);
+                    }
+                }
                 textFieldWidget.setResponder(v -> {
                     searchString = v;
+                    clothingPage = 0;
                     filter();
                 });
                 y = spaciousGallery ? galleryLayout.footerY() : height / 2 + 85;
-                pageButtonWidget = addRenderableWidget(new ButtonWidget(width / 2 - 30, y, 60, 20, Component.literal(""), b -> {
+                pageButtonWidget = addRenderableWidget(new ButtonWidget(spaciousGallery ? navigation.page().left() : width / 2 - 30,
+                        y, spaciousGallery ? navigation.page().right() - navigation.page().left() : 60, 20, Component.literal(""), b -> {
                 }));
                 pageButtonWidget.active = false;
-                previousSelectionPageButton = addRenderableWidget(new ButtonWidget(width / 2 - 60, y, 28, 20, Component.literal("<"), b -> {
+                previousSelectionPageButton = addRenderableWidget(new ButtonWidget(spaciousGallery ? navigation.previous().left() : width / 2 - 60,
+                        y, spaciousGallery ? navigation.previous().right() - navigation.previous().left() : 28, 20,
+                        Component.literal("<"), b -> {
                     clothingPage = Math.max(0, clothingPage - 1);
                     updateClothingPageWidget();
                 }));
-                nextSelectionPageButton = addRenderableWidget(new ButtonWidget(width / 2 + 32, y, 28, 20, Component.literal(">"), b -> {
+                nextSelectionPageButton = addRenderableWidget(new ButtonWidget(spaciousGallery ? navigation.next().left() : width / 2 + 32,
+                        y, spaciousGallery ? navigation.next().right() - navigation.next().left() : 28, 20,
+                        Component.literal(">"), b -> {
                     clothingPage = Math.max(0, Math.min(clothingPageCount - 1, clothingPage + 1));
                     updateClothingPageWidget();
                 }));
-                int backX = spaciousGallery ? Math.max(4, width / 2 - 158) : width / 2 + 64;
-                addRenderableWidget(new ButtonWidget(backX, y, 64, 20,
+                int backX = spaciousGallery ? navigation.back().left() : width / 2 + 64;
+                int backWidth = spaciousGallery ? navigation.back().right() - navigation.back().left() : 64;
+                addRenderableWidget(new ButtonWidget(backX, y, backWidth, 20,
                         Component.translatable(spaciousGallery ? "gui.button.back" : "gui.button.done"), b -> {
                     if (page.equals("clothing")) {
                         setPage("clothing_style");
@@ -871,8 +896,9 @@ public class VillagerEditorScreen extends Screen implements AppearanceCatalogUpd
                     }
                 }));
                 if (page.equals("clothing") || page.equals("hair")) {
-                    int libraryX = spaciousGallery ? Math.min(width - 68, width / 2 + 94) : width / 2 + 128;
-                    addRenderableWidget(new ButtonWidget(libraryX, y, 64, 20, Component.translatable("gui.button.library"), b -> {
+                    int libraryX = spaciousGallery ? navigation.library().left() : width / 2 + 128;
+                    int libraryWidth = spaciousGallery ? navigation.library().right() - navigation.library().left() : 64;
+                    addRenderableWidget(new ButtonWidget(libraryX, y, libraryWidth, 20, Component.translatable("gui.button.library"), b -> {
                         Minecraft.getInstance().setScreen(new SkinLibraryScreen(this, villagerVisualization));
                     }));
                 }
@@ -955,28 +981,30 @@ public class VillagerEditorScreen extends Screen implements AppearanceCatalogUpd
     private void addPreviewRotationWidgets() {
         if (isAppearanceGallery()) {
             VillagerEditorGalleryPolicy.GalleryLayout galleryLayout = VillagerEditorGalleryPolicy.layout(width, height);
-            // Include the clothing lock when centering the complete control group.
-            int centerX = width / 2 - (page.equals("clothing") ? 15 : 0);
-            addPreviewControlRow(centerX, galleryLayout.previewControlsY(), 24, 20, 2);
+            VillagerEditorGalleryPolicy.NavigationLayout navigation = VillagerEditorGalleryPolicy.navigation(width);
+            addPreviewControlRow(navigation.previewLeft(), galleryLayout.previewControlsY(),
+                    navigation.buttonWidth(), 20, navigation.gap());
+            addPreviewControlRowExtraButtons(navigation.clothingLockLeft(ClothingLockButtonWidget.SIZE),
+                    galleryLayout.previewControlsY(), 20);
             return;
         }
 
         boolean selectionPage = isSelectionPage();
         int centerX = selectionPage ? width / 2 : width / 2 - DATA_WIDTH / 2;
-        if (selectionPage) {
-            addPreviewControlRow(centerX, height / 2 - 78, 24, 20, 2);
-        } else {
-            addPreviewControlRow(centerX, height / 2 + 75, 28, 20, 2);
-        }
+        int buttonWidth = selectionPage ? 24 : 28;
+        int y = selectionPage ? height / 2 - 78 : height / 2 + 75;
+        int gap = 2;
+        int rowWidth = 5 * buttonWidth + 4 * gap;
+        addPreviewControlRow(centerX - rowWidth / 2, y, buttonWidth, 20, gap);
     }
 
-    private void addPreviewControlRow(int centerX, int y, int buttonWidth, int buttonHeight, int gap) {
+    private void addPreviewControlRow(int x, int y, int buttonWidth, int buttonHeight, int gap) {
         int step = buttonWidth + gap;
-        int rowWidth = 5 * buttonWidth + 4 * gap;
-        int x = centerX - rowWidth / 2;
 
-        addRenderableWidget(new ButtonWidget(x, y, buttonWidth, buttonHeight, Component.literal("-"), b -> zoomPreview(-0.1F)));
-        addRenderableWidget(new ButtonWidget(x + step, y, buttonWidth, buttonHeight, Component.literal("<"), b -> rotatePreview(22.5F)));
+        addRenderableWidget(new ButtonWidget(x, y, buttonWidth, buttonHeight, Component.literal("-"),
+                b -> zoomPreview(-0.1F), Component.translatable("gui.villager_editor.preview_zoom_out.tooltip")));
+        addRenderableWidget(new ButtonWidget(x + step, y, buttonWidth, buttonHeight, Component.literal("<"),
+                b -> rotatePreview(22.5F), Component.translatable("gui.villager_editor.preview_rotate_left.tooltip")));
         addRenderableWidget(new ToggleableTextureButtonWidget(
                 x + step * 2,
                 y,
@@ -990,18 +1018,19 @@ public class VillagerEditorScreen extends Screen implements AppearanceCatalogUpd
                     setPage(page);
                 }
         ));
-        addRenderableWidget(new ButtonWidget(x + step * 3, y, buttonWidth, buttonHeight, Component.literal(">"), b -> rotatePreview(-22.5F)));
-        addRenderableWidget(new ButtonWidget(x + step * 4, y, buttonWidth, buttonHeight, Component.literal("+"), b -> zoomPreview(0.1F)));
-        addPreviewControlRowExtraButtons(x + rowWidth + gap, y, buttonWidth, buttonHeight, gap);
+        addRenderableWidget(new ButtonWidget(x + step * 3, y, buttonWidth, buttonHeight, Component.literal(">"),
+                b -> rotatePreview(-22.5F), Component.translatable("gui.villager_editor.preview_rotate_right.tooltip")));
+        addRenderableWidget(new ButtonWidget(x + step * 4, y, buttonWidth, buttonHeight, Component.literal("+"),
+                b -> zoomPreview(0.1F), Component.translatable("gui.villager_editor.preview_zoom_in.tooltip")));
     }
 
-    private void addPreviewControlRowExtraButtons(int x, int y, int buttonWidth, int buttonHeight, int gap) {
+    private void addPreviewControlRowExtraButtons(int x, int y, int buttonHeight) {
         if (!page.equals("clothing")) {
             return;
         }
 
         addRenderableWidget(new ClothingLockButtonWidget(
-                x + 8,
+                x,
                 y + (buttonHeight - ClothingLockButtonWidget.SIZE) / 2,
                 villager.isClothingLocked(),
                 Component.translatable("gui.villager_editor.clothing_lock.tooltip"),
@@ -1508,7 +1537,9 @@ public class VillagerEditorScreen extends Screen implements AppearanceCatalogUpd
 
     private void updateClothingPageWidget() {
         if (pageButtonWidget != null) {
-            pageButtonWidget.setMessage(Component.literal(String.format("%d / %d", clothingPage + 1, clothingPageCount)));
+            Component counter = Component.literal((clothingPage + 1) + " / " + clothingPageCount);
+            pageButtonWidget.setMessage(isAppearanceGallery()
+                    ? Component.translatable("gui.villager_editor.page", counter) : counter);
         }
         if (previousSelectionPageButton != null) {
             previousSelectionPageButton.active = clothingPage > 0;
@@ -1896,37 +1927,48 @@ public class VillagerEditorScreen extends Screen implements AppearanceCatalogUpd
                 }
             }
         }
-        if (page.equals("clothing") && (hoveredClothingId >= 0 && filteredClothing.size() > hoveredClothingId)) {
-            villager.setClothes(filteredClothing.get(hoveredClothingId));
-            markClothingSelected();
-            setPage("clothing_style");
-            eventCallback("clothing");
+        if (isAppearanceGallery()) {
+            // Mounted controls receive their clicks before the portrait hit test.
+            if (super.mouseClicked(mouseX, mouseY, button)) {
+                return true;
+            }
+            if (button != 0) {
+                return false;
+            }
+            VillagerEditorGalleryPolicy.GalleryLayout layout = VillagerEditorGalleryPolicy.layout(width, height);
+            int itemsPerPage = layout.itemsPerPage();
+            int visible = Math.min(itemsPerPage,
+                    Math.max(0, getFilteredSelectionSize() - clothingPage * itemsPerPage));
+            int indexOnPage = VillagerEditorGalleryPolicy.hitIndex(layout, width, visible, mouseX, mouseY);
+            if (indexOnPage < 0) {
+                return false;
+            }
+            int index = clothingPage * itemsPerPage + indexOnPage;
+            switch (page) {
+                case "clothing" -> {
+                    villager.setClothes(filteredClothing.get(index));
+                    markClothingSelected();
+                    setPage("clothing_style");
+                    eventCallback("clothing");
+                }
+                case "hair" -> {
+                    applyHairStyle(villager, filteredHairStyles.get(index));
+                    setPage("hair_style");
+                    eventCallback("hair");
+                }
+                case "skin" -> {
+                    villager.setSkin(filteredBodySkins.get(index));
+                    setPage("body");
+                    eventCallback("skin");
+                }
+                case "eyes_catalog" -> {
+                    villager.setEyeTexture(filteredEyes.get(index));
+                    setPage("eyes");
+                }
+                default -> throw new IllegalStateException("Unexpected gallery page: " + page);
+            }
             return true;
-
         }
-
-        if (page.equals("hair") && (hoveredClothingId >= 0 && filteredHairStyles.size() > hoveredClothingId)) {
-            applyHairStyle(villager, filteredHairStyles.get(hoveredClothingId));
-            setPage("hair_style");
-            eventCallback("hair");
-            return true;
-
-        }
-
-        if (page.equals("skin") && (hoveredClothingId >= 0 && filteredBodySkins.size() > hoveredClothingId)) {
-            villager.setSkin(filteredBodySkins.get(hoveredClothingId));
-            setPage("body");
-            eventCallback("skin");
-            return true;
-        }
-
-        if (page.equals("eyes_catalog") && (hoveredClothingId >= 0 && filteredEyes.size() > hoveredClothingId)) {
-            ResourceLocation selection = filteredEyes.get(hoveredClothingId);
-            villager.setEyeTexture(selection);
-            setPage("eyes");
-            return true;
-        }
-
         if (isLayeredHairPage() && (hoveredClothingId >= 0 && filteredLayeredHair.size() > hoveredClothingId)) {
             String selectedLayerPage = page;
             villager.setHair("");
@@ -2127,6 +2169,9 @@ public class VillagerEditorScreen extends Screen implements AppearanceCatalogUpd
                     : null;
             int itemsPerPage = getSelectionItemsPerPage();
             int totalOnPage = Math.min(itemsPerPage, Math.max(0, getFilteredSelectionSize() - clothingPage * itemsPerPage));
+            int hoveredOnPage = spaciousGallery
+                    ? VillagerEditorGalleryPolicy.hitIndex(galleryLayout, width, totalOnPage, mouseX, mouseY)
+                    : -1;
             int row0Count = Math.min(totalOnPage, spaciousGallery ? galleryLayout.columns() : isLayeredHairPage() ? LAYERED_HAIR_PER_PAGE : CLOTHES_H);
             int row1Count = Math.max(0, totalOnPage - row0Count);
             String selectedGalleryId = switch (page) {
@@ -2167,37 +2212,43 @@ public class VillagerEditorScreen extends Screen implements AppearanceCatalogUpd
 
                 boolean layeredHairSelection = isLayeredHairPage();
                 boolean eyeSelection = page.equals("eyes_catalog");
-                int spacing = spaciousGallery ? galleryLayout.spacing()
-                        : layeredHairSelection ? 56 : eyeSelection ? 42 : 40;
-                double stagger = spaciousGallery ? 0.0 : 0.5 * (row % 2);
-                int cx = width / 2 + (int) ((column - countInRow / 2.0 + 0.5 - stagger) * spacing);
-                int cy = spaciousGallery ? (row == 0 ? galleryLayout.row0CenterY() : galleryLayout.row1CenterY())
-                        : layeredHairSelection ? height / 2 + 8 : height / 2 + (int) ((row - CLOTHES_V / 2.0 + 0.5) * 65) + 10;
-
-                int rx = spaciousGallery ? galleryLayout.cardRadius() : layeredHairSelection ? 25 : eyeSelection ? 21 : 20;
-                int ry0 = spaciousGallery ? galleryLayout.cardHalfHeight() : layeredHairSelection ? 60 : 35;
-                int ry1 = spaciousGallery ? galleryLayout.cardHalfHeight() : layeredHairSelection ? 60 : 45;
-
-                int x0 = cx - rx;
-                int y0 = cy - ry0;
-                int x1 = cx + rx;
-                int y1 = cy + ry1;
+                int x0, y0, x1, y1, cx;
+                if (spaciousGallery) {
+                    VillagerEditorGalleryPolicy.SlotBounds slot =
+                            VillagerEditorGalleryPolicy.slotBounds(galleryLayout, width, i, totalOnPage);
+                    x0 = slot.left();
+                    y0 = slot.top();
+                    x1 = slot.right();
+                    y1 = slot.bottom();
+                    cx = (x0 + x1) / 2;
+                } else {
+                    int spacing = layeredHairSelection ? 56 : eyeSelection ? 42 : 40;
+                    double stagger = 0.5 * (row % 2);
+                    cx = width / 2 + (int) ((column - countInRow / 2.0 + 0.5 - stagger) * spacing);
+                    int cy = layeredHairSelection ? height / 2 + 8
+                            : height / 2 + (int) ((row - CLOTHES_V / 2.0 + 0.5) * 65) + 10;
+                    int rx = layeredHairSelection ? 25 : eyeSelection ? 21 : 20;
+                    int ry0 = layeredHairSelection ? 60 : 35;
+                    int ry1 = layeredHairSelection ? 60 : 45;
+                    x0 = cx - rx;
+                    y0 = cy - ry0;
+                    x1 = cx + rx;
+                    y1 = cy + ry1;
+                }
 
                 int hoverYMax = spaciousGallery || layeredHairSelection ? y1 : y1 - 5;
-                if (mouseX >= x0 && mouseX <= x1 && mouseY >= y0 && mouseY <= hoverYMax) {
+                if (spaciousGallery ? hoveredOnPage == i
+                        : mouseX >= x0 && mouseX <= x1 && mouseY >= y0 && mouseY <= hoverYMax) {
                     hoveredClothingId = index;
                 }
 
                 boolean hovered = hoveredClothingId == index;
                 boolean selected = spaciousGallery && selectedGalleryId.equals(getFilteredSelectionIdentifier(index));
-                if (spaciousGallery) {
-                    context.fill(x0, y0, x1, y1, selected ? 0x663B3520 : hovered ? 0x66505050 : 0x44232323);
-                }
                 int previewPadding = spaciousGallery ? 0 : hovered ? 5 : 0;
                 float rotationOffset = layeredHairSelection && getLayeredHairCategory() == LayeredHair.Category.BACK ? 180.0F : 0.0F;
                 int previewSize = eyeSelection ? (hovered ? 50 : 45)
                         : hovered ? (layeredHairSelection ? 45 : 35) : (layeredHairSelection ? 40 : 30);
-                renderPreviewEntity(
+                int markerY = renderPreviewEntity(
                         context,
                         x0 - previewPadding,
                         y0 - previewPadding,
@@ -2210,11 +2261,15 @@ public class VillagerEditorScreen extends Screen implements AppearanceCatalogUpd
                         rotationOffset
                 );
                 if (spaciousGallery) {
-                    context.renderOutline(x0, y0, x1 - x0, y1 - y0,
-                            selected ? 0xFFFFD35A : hovered ? 0xFFBFBFBF : 0x556E6E6E);
+                    if (selected || hovered) {
+                        int halfWidth = Math.min(12, Math.max(1, (x1 - x0) / 3));
+                        context.fill(cx - halfWidth, markerY, cx + halfWidth, markerY + 2,
+                                selected ? 0xFFFFD35A : 0xFFBFBFBF);
+                    }
                 }
                 if (eyeSelection) {
-                    context.drawCenteredString(font, Integer.toString(index + 1), cx, y1 - 10, 0xFFFFFFFF);
+                    context.drawCenteredString(font, Integer.toString(index + 1), cx,
+                            spaciousGallery ? Math.min(y1 - 10, markerY + 3) : y1 - 10, 0xFFFFFFFF);
                 }
             }
             if (totalOnPage == 0) {
@@ -2233,7 +2288,7 @@ public class VillagerEditorScreen extends Screen implements AppearanceCatalogUpd
         }
     }
 
-    private void renderPreviewEntity(GuiGraphics context, int x0, int y0, int x1, int y1, int size, float mouseX, float mouseY, LivingEntity entity, float rotationOffset) {
+    private int renderPreviewEntity(GuiGraphics context, int x0, int y0, int x1, int y1, int size, float mouseX, float mouseY, LivingEntity entity, float rotationOffset) {
         float centerX = (x0 + x1) / 2.0F;
         float centerY = (y0 + y1) / 2.0F;
         float baseXAngle = previewFollowsMouse ? (float)Math.atan((centerX - mouseX) / 40.0F) : 0.0F;
@@ -2264,6 +2319,7 @@ public class VillagerEditorScreen extends Screen implements AppearanceCatalogUpd
 
         float scale = Math.max(1.0F, size * previewZoom) / entity.getScale();
         Vector3f translate = new Vector3f(0.0F, entity.getBbHeight() / 2.0F, 0.0F);
+        int markerY = y1 - 3;
         if (isAppearanceGallery()) {
             // Collision dimensions cap genetic size at 0.999; the renderer uses raw size.
             // Include that size and head/hair/turning room when fitting the visual model.
@@ -2271,7 +2327,7 @@ public class VillagerEditorScreen extends Screen implements AppearanceCatalogUpd
                     villagerVisualization.getVisualVerticalScaleFactor() * 2.0F * entity.getScale());
             float modelWidth = Math.max(entity.getBbWidth(),
                     villagerVisualization.getVisualHorizontalScaleFactor() * 1.35F * entity.getScale());
-            int labelHeight = page.equals("eyes_catalog") ? 10 : 0;
+            int labelHeight = page.equals("eyes_catalog") ? 12 : 0;
             centerY -= labelHeight / 2.0F;
             scale = VillagerEditorGalleryPolicy.fitPreviewScale(x1 - x0, y1 - y0 - labelHeight,
                     modelHeight * 1.15F, modelWidth, previewZoom);
@@ -2280,6 +2336,7 @@ public class VillagerEditorScreen extends Screen implements AppearanceCatalogUpd
             translate.set(0.0F, modelHeight / 2.0F, 0.0F);
             pose.transform(translate);
             translate.negate();
+            markerY = Math.min(y1 - labelHeight - 3, Mth.ceil(centerY + Math.abs(translate.y()) * scale) + 2);
         }
         context.enableScissor(x0, y0, x1, y1);
         PreviewEntityAnimation.renderEntityInInventory(context, centerX, centerY, scale, translate, pose, cameraOrientation, entity);
@@ -2294,6 +2351,7 @@ public class VillagerEditorScreen extends Screen implements AppearanceCatalogUpd
         entity.xRotO = previousXRotO;
         entity.yHeadRotO = previousHeadRotO;
         entity.yHeadRot = previousHeadRot;
+        return markerY;
     }
 
     protected boolean shouldDrawEntity() {
