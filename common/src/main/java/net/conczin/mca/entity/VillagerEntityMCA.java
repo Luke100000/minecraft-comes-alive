@@ -81,7 +81,6 @@ import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.projectile.AbstractArrow;
 import net.minecraft.world.entity.projectile.ProjectileUtil;
-import net.minecraft.world.entity.schedule.Activity;
 import net.minecraft.world.food.FoodProperties;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.ChestMenu;
@@ -342,6 +341,11 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
         SpawnGroupData data = super.finalizeSpawn(level, difficulty, spawnType, groupData);
 
         initialize(spawnType);
+
+        if (spawnType != MobSpawnType.CONVERSION) {
+            float chance = Config.getInstance().slimVillagerSpawnChance;
+            setSlim(chance > 0.0f && random.nextFloat() < chance);
+        }
 
         setAgeState(AgeState.byCurrentAge(getAge()));
 
@@ -784,14 +788,9 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
 
     @Override
     public void aiStep() {
-        int oldAge = getAge();
         updateSwingTime();
 
         super.aiStep();
-
-        if (getTraits().hasTrait(Traits.NO_AGING)) {
-            setAge(oldAge);
-        }
 
         burned--;
         if (isOnFire()) {
@@ -817,6 +816,9 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
             }
 
             tickDespawnDelay();
+            if (isRemoved()) {
+                return;
+            }
 
             residency.tick();
 
@@ -1367,6 +1369,7 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
             return;
         }
 
+        Component deathMessage = getCombatTracker().getDeathMessage();
         super.die(cause);
 
         // NeoForge can cancel LivingDeathEvent inside super.die(). Leave MCA's persistent
@@ -1382,8 +1385,8 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
             return;
         }
 
-        //death message
-        getResidency().getHomeVillage().flatMap(Village::getCivilRegistry).ifPresent(r -> r.addText(getCombatTracker().getDeathMessage()));
+        getResidency().getHomeVillage().flatMap(Village::getCivilRegistry)
+                .ifPresent(registry -> registry.addText(deathMessage));
 
         //drop stuff
         InventoryUtils.dropAllItems(this, inventory);
@@ -1401,6 +1404,9 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
         }
 
         //move out
+        if (!requiresHome()) {
+            residency.clearGuestHomeClaims();
+        }
         residency.leaveVillage();
 
         if (interactedWith) {
@@ -2113,6 +2119,11 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
                 setProfession(VillagerProfession.NONE);
                 setDespawnDelay(0);
             } else {
+                if (isSleeping() && residency.mayReleaseHomePoi()) {
+                    stopSleeping();
+                }
+                releasePoi(MemoryModuleType.HOME);
+                residency.clearGuestHomeClaims();
                 this.discard();
             }
         }

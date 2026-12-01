@@ -47,7 +47,7 @@ abstract class MixinSleepInBed {
             ServerLevel world,
             LivingEntity entity
     ) {
-        if (original || !(entity instanceof VillagerEntityMCA villager)) {
+        if (!(entity instanceof VillagerEntityMCA villager)) {
             return original;
         }
 
