@@ -1,18 +1,35 @@
 package net.conczin.mca.client.gui;
 
+import com.mojang.blaze3d.platform.NativeImage;
 import net.minecraft.SharedConstants;
 import net.minecraft.client.multiplayer.ClientChunkCache;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Holder;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.server.Bootstrap;
+import net.minecraft.tags.BlockTags;
+import net.minecraft.tags.FluidTags;
+import net.minecraft.tags.TagKey;
 import net.minecraft.util.profiling.ProfilerFiller;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.biome.BiomeGenerationSettings;
+import net.minecraft.world.level.biome.BiomeSpecialEffects;
+import net.minecraft.world.level.biome.MobSpawnSettings;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.chunk.LevelChunkSection;
+import net.minecraft.world.level.chunk.PalettedContainer;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.level.levelgen.Heightmap;
+import net.minecraft.world.level.material.Fluid;
+import net.minecraft.world.level.material.Fluids;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import sun.misc.Unsafe;
@@ -21,6 +38,7 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.BitSet;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Supplier;
@@ -32,6 +50,242 @@ class BlueprintTerrainRendererTest {
     static void bootstrapMinecraft() {
         SharedConstants.tryDetectVersion();
         Bootstrap.bootStrap();
+    }
+
+    @Test
+    void decorativeVegetationRevealsTheGroundColor() throws ReflectiveOperationException {
+        SamplingFixture fixture = samplingFixture();
+        fixture.level.biome = testBiome();
+        fixture.chunk.groundState = Blocks.GRASS_BLOCK.defaultBlockState();
+        fixture.chunk.cover = Map.ofEntries(
+                Map.entry(49, List.of(Blocks.SHORT_GRASS.defaultBlockState())),
+                Map.entry(50, List.of(Blocks.TALL_GRASS.defaultBlockState(), Blocks.TALL_GRASS.defaultBlockState()
+                        .setValue(BlockStateProperties.DOUBLE_BLOCK_HALF, DoubleBlockHalf.UPPER))),
+                Map.entry(51, List.of(Blocks.FERN.defaultBlockState())),
+                Map.entry(52, List.of(Blocks.LARGE_FERN.defaultBlockState(), Blocks.LARGE_FERN.defaultBlockState()
+                        .setValue(BlockStateProperties.DOUBLE_BLOCK_HALF, DoubleBlockHalf.UPPER))),
+                Map.entry(53, List.of(Blocks.OAK_LEAVES.defaultBlockState())),
+                Map.entry(54, List.of(Blocks.WHEAT.defaultBlockState())),
+                Map.entry(55, List.of(Blocks.DANDELION.defaultBlockState())),
+                Map.entry(56, List.of(Blocks.BROWN_MUSHROOM.defaultBlockState())),
+                Map.entry(57, List.of(Blocks.OAK_SAPLING.defaultBlockState())),
+                Map.entry(58, List.of(Blocks.CACTUS.defaultBlockState(), Blocks.CACTUS.defaultBlockState())),
+                Map.entry(59, List.of(Blocks.SUGAR_CANE.defaultBlockState())),
+                Map.entry(60, List.of(Blocks.BAMBOO.defaultBlockState())),
+                Map.entry(61, List.of(Blocks.MELON_STEM.defaultBlockState())),
+                Map.entry(62, List.of(Blocks.MOSS_BLOCK.defaultBlockState())),
+                Map.entry(63, List.of(Blocks.BAMBOO_BLOCK.defaultBlockState())));
+
+        sampleFrame(fixture, 0L);
+        Object tile = cachedTile(0, 0);
+        int grassColor = terrainColor(tile, 49, 49);
+        // Decorative ground cover retains its own plant tint independently of tree leaves.
+        int foliageColor = 0xff004300;
+        assertAll(
+                () -> assertSubtleGroundCover(grassColor, foliageColor, terrainColor(tile, 50, 49), "short grass"),
+                () -> assertSubtleGroundCover(grassColor, foliageColor, terrainColor(tile, 51, 49), "tall grass"),
+                () -> assertSubtleGroundCover(grassColor, foliageColor, terrainColor(tile, 52, 49), "fern"),
+                () -> assertSubtleGroundCover(grassColor, foliageColor, terrainColor(tile, 53, 49), "large fern"),
+                () -> assertEquals(64, terrainHeight(tile, 51, 49), "tall grass does not change ground elevation"),
+                () -> assertNotEquals(grassColor, terrainColor(tile, 54, 49), "leaves remain visible"),
+                () -> assertNotEquals(grassColor, terrainColor(tile, 55, 49), "crops remain visible"),
+                () -> assertEquals(grassColor, terrainColor(tile, 56, 49), "flowers"),
+                () -> assertEquals(grassColor, terrainColor(tile, 57, 49), "mushrooms"),
+                () -> assertEquals(grassColor, terrainColor(tile, 58, 49), "saplings"),
+                () -> assertNotEquals(grassColor, terrainColor(tile, 59, 49), "cactus remains visible"),
+                () -> assertEquals(64, terrainHeight(tile, 59, 49), "cactus does not create terrain relief"),
+                () -> assertNotEquals(grassColor, terrainColor(tile, 60, 49), "sugar cane remains visible"),
+                () -> assertNotEquals(grassColor, terrainColor(tile, 61, 49), "bamboo remains visible"),
+                () -> assertNotEquals(grassColor, terrainColor(tile, 62, 49), "crop stems remain visible"),
+                () -> assertNotEquals(grassColor, terrainColor(tile, 63, 49), "moss remains visible"),
+                () -> assertNotEquals(grassColor, terrainColor(tile, 64, 49), "solid bamboo remains visible"));
+    }
+
+    private static void assertSubtleGroundCover(int groundColor, int foliageColor, int coverColor, String description) {
+        assertNotEquals(groundColor, coverColor, description + " should add faint texture");
+        for (int shift : new int[]{16, 8, 0}) {
+            int ground = (groundColor >>> shift) & 255;
+            int foliage = (foliageColor >>> shift) & 255;
+            int cover = (coverColor >>> shift) & 255;
+            assertTrue(Math.abs(ground - cover) <= Math.abs(ground - foliage) / 4.0 + 1,
+                    description + " should retain at least three quarters of the ground color");
+        }
+    }
+
+    @Test
+    void spriteAveragePreservesColorChannelsAndWeightsVisiblePixels() {
+        try (NativeImage image = new NativeImage(3, 1, true)) {
+            image.setPixelRGBA(0, 0, 0xff2814f0);
+            image.setPixelRGBA(1, 0, 0x55c86400);
+            image.setPixelRGBA(2, 0, 0x00ffffff);
+
+            assertEquals(0xffb42850, BlueprintTerrainRenderer.averageSpriteColor(image));
+        }
+    }
+
+    @Test
+    void transparentSpriteUsesNeutralColor() {
+        try (NativeImage image = new NativeImage(1, 1, true)) {
+            image.setPixelRGBA(0, 0, 0x00ff0000);
+            assertEquals(0xffffffff, BlueprintTerrainRenderer.averageSpriteColor(image));
+        }
+    }
+
+    @Test
+    void leafColorPreservesBiomeHueInsteadOfPureGreen() throws ReflectiveOperationException {
+        SamplingFixture fixture = samplingFixture();
+        fixture.level.biome = testBiome();
+        fixture.chunk.cover = Map.of(49, List.of(Blocks.OAK_LEAVES.defaultBlockState()));
+        sampleFrame(fixture, 0L);
+        int color = terrainColor(cachedTile(0, 0), 50, 49);
+        assertTrue(((color >>> 16) & 255) > 0 && (color & 255) > 0,
+                "oak foliage should retain the red and blue components of its biome tint");
+    }
+
+    @Test
+    void canopySlopeReceivesLightingWithoutCreatingGroundContours() throws ReflectiveOperationException {
+        SamplingFixture fixture = samplingFixture();
+        fixture.level.biome = testBiome();
+        BlockState air = Blocks.AIR.defaultBlockState();
+        BlockState leaves = Blocks.OAK_LEAVES.defaultBlockState();
+        fixture.chunk.cover = Map.of(
+                49, List.of(air, air, leaves),
+                50, List.of(air, air, air, leaves),
+                51, List.of(air, air, air, air, leaves),
+                54, List.of(air, air, air, leaves),
+                55, List.of(air, air, air, leaves),
+                56, List.of(air, air, air, leaves));
+        sampleFrame(fixture, 0L);
+        Object tile = cachedTile(0, 0);
+        assertEquals(64, terrainHeight(tile, 51, 49));
+        assertEquals(64, terrainHeight(tile, 56, 49));
+        assertEquals(terrainColor(tile, 51, 49), terrainColor(tile, 56, 49));
+        Method update = BlueprintTerrainRenderer.class.getDeclaredMethod("updatePixels", tile.getClass(), NativeImage.class,
+                BlueprintTerrainRenderer.SampleRegion.class);
+        update.setAccessible(true);
+        try (NativeImage image = new NativeImage(128, 128, true)) {
+            update.invoke(null, tile, image, new BlueprintTerrainRenderer.SampleRegion(50, 48, 56, 49));
+            int slopeGreen = (image.getPixelRGBA(50, 48) >>> 8) & 255;
+            int flatGreen = (image.getPixelRGBA(55, 48) >>> 8) & 255;
+            assertTrue(slopeGreen < flatGreen, "canopy slope should be shaded even on flat ground");
+        }
+    }
+
+    @Test
+    void groundContourStopsAtVisibleLeaves() throws ReflectiveOperationException {
+        SamplingFixture fixture = samplingFixture();
+        fixture.level.biome = testBiome();
+        BlockState air = Blocks.AIR.defaultBlockState();
+        BlockState leaves = Blocks.OAK_LEAVES.defaultBlockState();
+        BlockState stone = Blocks.STONE.defaultBlockState();
+        List<BlockState> raisedCanopy = List.of(stone, stone, leaves);
+        fixture.chunk.cover = Map.of(
+                49, List.of(air, air, leaves),
+                50, raisedCanopy,
+                51, raisedCanopy,
+                52, raisedCanopy);
+        sampleFrame(fixture, 0L);
+        Object tile = cachedTile(0, 0);
+        assertEquals(64, terrainHeight(tile, 50, 49));
+        assertEquals(66, terrainHeight(tile, 51, 49));
+
+        Method update = BlueprintTerrainRenderer.class.getDeclaredMethod("updatePixels", tile.getClass(), NativeImage.class,
+                BlueprintTerrainRenderer.SampleRegion.class);
+        update.setAccessible(true);
+        try (NativeImage image = new NativeImage(128, 128, true)) {
+            update.invoke(null, tile, image, new BlueprintTerrainRenderer.SampleRegion(50, 48, 52, 49));
+            assertNotEquals(0, image.getPixelRGBA(51, 48), "canopy must be visible");
+            assertEquals(image.getPixelRGBA(51, 48), image.getPixelRGBA(50, 48),
+                    "leaves at equal canopy height should look alike across the ground contour");
+        }
+    }
+
+    @Test
+    void treeCanopiesAndTrunksRemainVisibleWithoutCreatingTerrainRelief() throws ReflectiveOperationException {
+        Map<TagKey<Block>, List<Holder<Block>>> previousTags = new HashMap<>();
+        BuiltInRegistries.BLOCK.getTags().forEach(pair ->
+                previousTags.put(pair.getFirst(), pair.getSecond().stream().toList()));
+        Map<TagKey<Block>, List<Holder<Block>>> tags = new HashMap<>(previousTags);
+        tags.put(BlockTags.LOGS, List.of(BuiltInRegistries.BLOCK.wrapAsHolder(Blocks.OAK_LOG)));
+        tags.put(BlockTags.LEAVES, List.of(BuiltInRegistries.BLOCK.wrapAsHolder(Blocks.OAK_LEAVES)));
+        BuiltInRegistries.BLOCK.bindTags(tags);
+        try {
+            SamplingFixture fixture = samplingFixture();
+            fixture.level.biome = testBiome();
+            fixture.chunk.cover = Map.of(
+                    49, List.of(Blocks.OAK_LOG.defaultBlockState(), Blocks.OAK_LOG.defaultBlockState(),
+                            Blocks.OAK_LEAVES.defaultBlockState()),
+                    50, List.of(Blocks.OAK_LOG.defaultBlockState(), Blocks.OAK_LOG.defaultBlockState()),
+                    51, List.of(Blocks.AIR.defaultBlockState(), Blocks.AIR.defaultBlockState(),
+                            Blocks.OAK_LEAVES.defaultBlockState()),
+                    52, List.of(Blocks.OAK_PLANKS.defaultBlockState(), Blocks.OAK_PLANKS.defaultBlockState()),
+                    53, List.of(Blocks.STONE.defaultBlockState(), Blocks.STONE.defaultBlockState()));
+            sampleFrame(fixture, 0L);
+            Object tile = cachedTile(0, 0);
+            int groundColor = terrainColor(tile, 49, 49);
+            assertAll(
+                    () -> assertEquals(64, terrainHeight(tile, 50, 49), "tree canopy over trunk"),
+                    () -> assertEquals(64, terrainHeight(tile, 51, 49), "exposed trunk"),
+                    () -> assertEquals(64, terrainHeight(tile, 52, 49), "overhanging canopy"),
+                    () -> assertNotEquals(groundColor, terrainColor(tile, 50, 49), "canopy color"),
+                    () -> assertNotEquals(groundColor, terrainColor(tile, 51, 49), "trunk color"),
+                    () -> assertEquals(66, terrainHeight(tile, 53, 49), "wooden construction"),
+                    () -> assertEquals(66, terrainHeight(tile, 54, 49), "natural rise"));
+        } finally {
+            BuiltInRegistries.BLOCK.resetTags();
+            BuiltInRegistries.BLOCK.bindTags(previousTags);
+        }
+    }
+
+    @Test
+    void hiddenAquaticVegetationPreservesWaterTintAndDepth() throws ReflectiveOperationException {
+        Map<TagKey<Fluid>, List<Holder<Fluid>>> previousTags = new HashMap<>();
+        BuiltInRegistries.FLUID.getTags().forEach(pair ->
+                previousTags.put(pair.getFirst(), pair.getSecond().stream().toList()));
+        Map<TagKey<Fluid>, List<Holder<Fluid>>> tags = new HashMap<>(previousTags);
+        tags.put(FluidTags.WATER, List.of(BuiltInRegistries.FLUID.wrapAsHolder(Fluids.WATER),
+                BuiltInRegistries.FLUID.wrapAsHolder(Fluids.FLOWING_WATER)));
+        BuiltInRegistries.FLUID.bindTags(tags);
+        try {
+            assertAquaticVegetationPreservesWater();
+        } finally {
+            BuiltInRegistries.FLUID.resetTags();
+            BuiltInRegistries.FLUID.bindTags(previousTags);
+        }
+    }
+
+    private static void assertAquaticVegetationPreservesWater() throws ReflectiveOperationException {
+        SamplingFixture fixture = samplingFixture();
+        fixture.level.biome = testBiome();
+        fixture.chunk.groundSection = new LevelChunkSection(new PalettedContainer<>(Block.BLOCK_STATE_REGISTRY,
+                fixture.chunk.groundState, PalettedContainer.Strategy.SECTION_STATES), null);
+        fixture.chunk.cover = Map.of(
+                48, List.of(Blocks.WATER.defaultBlockState()),
+                49, List.of(Blocks.WATER.defaultBlockState(), Blocks.LILY_PAD.defaultBlockState()),
+                50, List.of(Blocks.SEAGRASS.defaultBlockState()));
+
+        sampleFrame(fixture, 0L);
+        Object tile = cachedTile(0, 0);
+        int waterColor = terrainColor(tile, 49, 49);
+        int waterTint = waterTint(tile, 49, 49);
+        assertNotEquals(-1, waterTint);
+        assertAll(
+                () -> assertEquals(waterColor, terrainColor(tile, 50, 49), "lily pad ground color"),
+                () -> assertEquals(waterTint, waterTint(tile, 50, 49), "lily pad water tint"),
+                () -> assertEquals(64, terrainHeight(tile, 50, 49), "lily pad ground height"),
+                () -> assertEquals(waterColor, terrainColor(tile, 51, 49), "seagrass ground color"),
+                () -> assertEquals(waterTint, waterTint(tile, 51, 49), "seagrass water tint"),
+                () -> assertEquals(64, terrainHeight(tile, 51, 49), "seagrass ground height"));
+    }
+
+    private static Holder<Biome> testBiome() {
+        return Holder.direct(new Biome.BiomeBuilder()
+                .temperature(0.8F).downfall(0.4F)
+                .specialEffects(new BiomeSpecialEffects.Builder()
+                        .fogColor(0).waterColor(0x3F76E4).waterFogColor(0).skyColor(0)
+                        .grassColorOverride(0x91BD59).foliageColorOverride(0x538A28).build())
+                .mobSpawnSettings(MobSpawnSettings.EMPTY)
+                .generationSettings(BiomeGenerationSettings.EMPTY).build());
     }
 
     @Test
@@ -242,6 +496,8 @@ class BlueprintTerrainRendererTest {
     private static SamplingFixture samplingFixture() throws ReflectiveOperationException {
         FlatStoneChunk chunk = allocate(FlatStoneChunk.class);
         chunk.surfaceHeight = 63;
+        chunk.groundState = Blocks.STONE.defaultBlockState();
+        chunk.cover = Map.of();
         chunk.nanosPerColumn = 1_000L;
         chunk.samplingOrder = new ArrayList<>();
         CountingClientChunkCache chunks = allocate(CountingClientChunkCache.class);
@@ -303,6 +559,18 @@ class BlueprintTerrainRendererTest {
         return (int) height.invoke(tile, cellX, cellZ);
     }
 
+    private static int terrainColor(Object tile, int cellX, int cellZ) throws ReflectiveOperationException {
+        Method color = tile.getClass().getDeclaredMethod("terrainColor", int.class, int.class);
+        color.setAccessible(true);
+        return (int) color.invoke(tile, cellX, cellZ);
+    }
+
+    private static int waterTint(Object tile, int cellX, int cellZ) throws ReflectiveOperationException {
+        Method tint = tile.getClass().getDeclaredMethod("waterTint", int.class, int.class);
+        tint.setAccessible(true);
+        return (int) tint.invoke(tile, cellX, cellZ);
+    }
+
     private static <T> T allocate(Class<T> type) throws ReflectiveOperationException {
         Field field = Unsafe.class.getDeclaredField("theUnsafe");
         field.setAccessible(true);
@@ -311,6 +579,7 @@ class BlueprintTerrainRendererTest {
 
     private static final class CountingClientLevel extends ClientLevel {
         private CountingClientChunkCache chunks;
+        private Holder<Biome> biome;
         private long gameTime;
         private long nanos;
         private long nanosOnGameTimeRead;
@@ -326,6 +595,11 @@ class BlueprintTerrainRendererTest {
         @Override
         public ClientChunkCache getChunkSource() {
             return chunks;
+        }
+
+        @Override
+        public Holder<Biome> getBiome(BlockPos pos) {
+            return biome;
         }
 
         @Override
@@ -367,6 +641,9 @@ class BlueprintTerrainRendererTest {
 
     private static final class FlatStoneChunk extends LevelChunk {
         private int surfaceHeight;
+        private BlockState groundState;
+        private Map<Integer, List<BlockState>> cover;
+        private LevelChunkSection groundSection;
         private int sampledColumns;
         private long nanos;
         private long nanosPerColumn;
@@ -386,14 +663,37 @@ class BlueprintTerrainRendererTest {
                     samplingOrder.add(pos);
                     lastSampledChunk = pos;
                 }
+                return surfaceHeight + cover.getOrDefault(x, List.of()).size();
+            }
+            List<BlockState> states = cover.getOrDefault(x, List.of());
+            for (int index = states.size() - 1; index >= 0; index--) {
+                if (type.isOpaque().test(states.get(index))) return surfaceHeight + index + 1;
             }
             return surfaceHeight;
         }
 
         @Override
+        public int getMinBuildHeight() {
+            return -64;
+        }
+
+        @Override
+        public int getHeight() {
+            return 384;
+        }
+
+        @Override
+        public LevelChunkSection getSection(int index) {
+            return groundSection;
+        }
+
+        @Override
         public BlockState getBlockState(BlockPos pos) {
             nanos += nanosPerColumn;
-            return Blocks.STONE.defaultBlockState();
+            if (pos.getY() <= surfaceHeight) return groundState;
+            List<BlockState> states = cover.getOrDefault(pos.getX(), List.of());
+            int index = pos.getY() - surfaceHeight - 1;
+            return index < states.size() ? states.get(index) : Blocks.AIR.defaultBlockState();
         }
     }
 
