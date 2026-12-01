@@ -163,7 +163,6 @@ public final class MCAFabric implements ModInitializer {
         });
         ServerLifecycleEvents.SERVER_STOPPED.register(MCA::finishServerStop);
         ServerTickEvents.END_WORLD_TICK.register(w -> VillageManager.get(w).tick());
-        ServerTickEvents.END_SERVER_TICK.register(s -> ServerInteractionManager.getInstance().tick());
         ServerLifecycleEvents.SYNC_DATA_PACK_CONTENTS.register((player, joined) -> AppearanceCatalogSync.send(player));
 
         ServerPlayConnectionEvents.JOIN.register((handler, sender, server) ->

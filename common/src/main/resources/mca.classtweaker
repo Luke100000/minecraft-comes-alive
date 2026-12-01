@@ -55,6 +55,9 @@ extendable method net/minecraft/world/entity/ai/control/MoveControl isWalkable (
 # Widen the vanilla action-bar renderer so BlueprintScreen can place it above its blur.
 accessible method net/minecraft/client/gui/Gui renderOverlayMessage (Lnet/minecraft/client/gui/GuiGraphics;Lnet/minecraft/client/DeltaTracker;)V
 
+# Reuse the client level's UUID index to resolve speech speakers.
+accessible method net/minecraft/client/multiplayer/ClientLevel getEntities ()Lnet/minecraft/world/level/entity/LevelEntityGetter;
+
 # Reuse vanilla's fishing-line curve primitive for MCA villager bobbers.
 accessible method net/minecraft/client/renderer/entity/FishingHookRenderer stringVertex (FFFLcom/mojang/blaze3d/vertex/VertexConsumer;Lcom/mojang/blaze3d/vertex/PoseStack$Pose;FF)V
 
