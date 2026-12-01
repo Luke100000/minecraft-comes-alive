@@ -49,6 +49,13 @@
     "client.MixinLivingEntityRenderState",
     "client.MixinModel",
     "client.MixinPlayerRenderer",
+    "client.MixinSkinTintSubmit",
+    "client.MixinSkinTintModelRenderer",
+    "client.MixinSkinTintModelPartRenderer",
+    "client.MixinSkinTintByteBuffer",
+    "client.MixinSkinTintBufferResult",
+    "client.MixinSkinTintMesh",
+    "client.MixinSkinTintRenderType",
     "client.MixinSoundBufferLibrary"
   ],
   "injectors": {

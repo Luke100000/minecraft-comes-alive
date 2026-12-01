@@ -16,9 +16,7 @@ public final class OptionalModMixinPlugin implements IMixinConfigPlugin {
     private static final Map<String, OptionalMixins> INTEGRATIONS = Map.of(
             "net.conczin.mca.mixin.compat",
             new OptionalMixins("fuzs.opentogether.common.world.level.block.DoubleFenceGateLogic",
-                    List.of("MixinOpenTogetherFenceGate")),
-            "net.conczin.mca.mixin.emf",
-            new OptionalMixins("traben.entity_model_features.models.parts.EMFModelPart", List.of())
+                    List.of("MixinOpenTogetherFenceGate"))
     );
 
     private OptionalMixins integration;

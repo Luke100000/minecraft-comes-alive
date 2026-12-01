@@ -13,9 +13,6 @@ config = "${mod_id}.neoforge.mixins.json"
 config = "${mod_id}.opentogether.mixins.json"
 requiredMods = ["opentogether"]
 
-[[mixins]]
-config = "${mod_id}.emf.mixins.json"
-
 [[mods]]
 modId = "${mod_id}"
 version = "${version}"

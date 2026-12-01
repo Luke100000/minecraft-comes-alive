@@ -1,4 +1,4 @@
-package net.conczin.mca.mixin.emf;
+package net.conczin.mca.mixin.client;
 
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
@@ -9,6 +9,7 @@ import net.conczin.mca.client.render.SkinTintBuffers;
 import net.minecraft.client.model.Model;
 import net.minecraft.client.renderer.SubmitNodeStorage;
 import net.minecraft.client.renderer.feature.ModelFeatureRenderer;
+import net.minecraft.client.renderer.rendertype.RenderType;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 
@@ -19,8 +20,9 @@ abstract class MixinSkinTintModelRenderer {
             ordinal = 0))
     private void mca$renderWithSkinTint(Model<?> model, PoseStack pose, VertexConsumer vertices,
                                         int light, int overlay, int color, Operation<Void> original,
-                                        @Local(argsOnly = true) SubmitNodeStorage.ModelSubmit<?> submit) {
-        SkinTintBuffers.withRenderedTint(submit,
-                () -> original.call(model, pose, vertices, light, overlay, color));
+                                        @Local(argsOnly = true) SubmitNodeStorage.ModelSubmit<?> submit,
+                                        @Local(argsOnly = true) RenderType renderType) {
+        SkinTintBuffers.withRenderedTint(submit, renderType, color,
+                tintedColor -> original.call(model, pose, vertices, light, overlay, tintedColor));
     }
 }

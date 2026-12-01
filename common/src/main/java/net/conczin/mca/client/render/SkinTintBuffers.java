@@ -1,7 +1,6 @@
 package net.conczin.mca.client.render;
 
 import com.mojang.blaze3d.vertex.PoseStack;
-import com.mojang.blaze3d.vertex.VertexConsumer;
 import net.conczin.mca.MCAClient;
 import net.conczin.mca.client.resources.SkinExporter;
 import net.conczin.mca.entity.VillagerLike;
@@ -24,7 +23,6 @@ import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.client.resources.model.geometry.BakedQuad;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
-import net.minecraft.util.ARGB;
 import net.minecraft.util.FormattedCharSequence;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.item.ItemDisplayContext;
@@ -32,6 +30,7 @@ import net.minecraft.world.phys.Vec3;
 import org.joml.Quaternionf;
 
 import java.util.List;
+import java.util.function.IntConsumer;
 
 /** Applies MCA skin tint to deferred submissions sampling the matching skin texture. */
 public final class SkinTintBuffers implements SubmitNodeCollector {
@@ -87,18 +86,14 @@ public final class SkinTintBuffers implements SubmitNodeCollector {
         return binding != null && (wide.equals(binding.location()) || binding.location().equals(slim));
     }
 
-    public static int tintColor(RenderType type, Identifier wide, Identifier slim, int skinTint, int color) {
-        return matches(type, wide, slim) ? ARGB.multiply(color, skinTint | 0xFF000000) : color;
-    }
-
-    /** Original untinted color and skin texture identities for EMF's deferred texture overrides. */
-    public record TintContext(Identifier wide, Identifier slim, int skinTint, int originalColor) {
-        int colorFor(RenderType type) {
-            return tintColor(type, wide, slim, skinTint, originalColor);
+    /** Skin texture identities carried through deferred model submissions. */
+    public record TintContext(Identifier wide, Identifier slim, int skinTint) {
+        boolean matches(RenderType type) {
+            return SkinTintBuffers.matches(type, wide, slim);
         }
     }
 
-    /** Implemented by the optional EMF mixin on vanilla's immutable submission records. */
+    /** Implemented by the client mixin on vanilla's immutable submission records. */
     public interface TintSubmission {
         TintContext mca$getSkinTint();
     }
@@ -107,18 +102,17 @@ public final class SkinTintBuffers implements SubmitNodeCollector {
         return SUBMISSION_TINT.get();
     }
 
-    public static void withRenderedTint(Object submission, Runnable render) {
+    public static void withRenderedTint(Object submission, RenderType type, int color, IntConsumer render) {
         TintContext context = submission instanceof TintSubmission tinted ? tinted.mca$getSkinTint() : null;
-        withTint(RENDER_TINT, context, render);
+        withTint(RENDER_TINT, type.isOutline() ? null : context, () -> render.accept(color));
     }
 
-    public static int colorForTextureOverride(RenderType type, int incomingColor) {
-        TintContext context = RENDER_TINT.get();
-        return context == null ? incomingColor : context.colorFor(type);
+    public static TintContext currentRenderTint() {
+        return RENDER_TINT.get();
     }
 
-    private static void withTint(ThreadLocal<TintContext> slot, TintContext context, Runnable action) {
-        TintContext previous = slot.get();
+    private static <T> void withTint(ThreadLocal<T> slot, T context, Runnable action) {
+        T previous = slot.get();
         if (context == null) {
             slot.remove();
         } else {
@@ -144,24 +138,25 @@ public final class SkinTintBuffers implements SubmitNodeCollector {
     public <S> void submitModel(Model<? super S> model, S state, PoseStack poseStack, RenderType type,
                                 int light, int overlay, int color, TextureAtlasSprite sprite, int outline,
                                 ModelFeatureRenderer.CrumblingOverlay crumbling) {
-        TintContext context = new TintContext(wideTexture, slimTexture, tint, color);
+        TintContext context = new TintContext(wideTexture, slimTexture, tint);
         withTint(SUBMISSION_TINT, type.isOutline() ? null : context, () -> delegate.submitModel(model, state, poseStack, type, light,
-                overlay, context.colorFor(type), sprite, outline, crumbling));
+                overlay, color, sprite, outline, crumbling));
     }
 
     @Override
     public void submitModelPart(ModelPart part, PoseStack poseStack, RenderType type, int light, int overlay,
                                 TextureAtlasSprite sprite, boolean sheeted, boolean hasFoil, int color,
                                 ModelFeatureRenderer.CrumblingOverlay crumbling, int outline) {
-        TintContext context = new TintContext(wideTexture, slimTexture, tint, color);
+        TintContext context = new TintContext(wideTexture, slimTexture, tint);
         withTint(SUBMISSION_TINT, type.isOutline() ? null : context, () -> delegate.submitModelPart(part, poseStack, type, light,
-                overlay, sprite, sheeted, hasFoil, context.colorFor(type), crumbling, outline));
+                overlay, sprite, sheeted, hasFoil, color, crumbling, outline));
     }
 
     @Override
     public void submitCustomGeometry(PoseStack poseStack, RenderType type, CustomGeometryRenderer renderer) {
-        delegate.submitCustomGeometry(poseStack, type, matches(type, wideTexture, slimTexture)
-                ? (pose, vertices) -> renderer.render(pose, new TintedVertices(vertices, tint)) : renderer);
+        TintContext context = new TintContext(wideTexture, slimTexture, tint);
+        delegate.submitCustomGeometry(poseStack, type, (pose, vertices) ->
+                withTint(RENDER_TINT, type.isOutline() ? null : context, () -> renderer.render(pose, vertices)));
     }
 
     @Override
@@ -218,58 +213,4 @@ public final class SkinTintBuffers implements SubmitNodeCollector {
         delegate.submitParticleGroup(renderer);
     }
 
-    private record TintedVertices(VertexConsumer delegate, int tint) implements VertexConsumer {
-        @Override
-        public VertexConsumer addVertex(float x, float y, float z) {
-            delegate.addVertex(x, y, z);
-            return this;
-        }
-
-        @Override
-        public VertexConsumer setColor(int red, int green, int blue, int alpha) {
-            return setColor(ARGB.color(alpha, red, green, blue));
-        }
-
-        @Override
-        public VertexConsumer setColor(int color) {
-            delegate.setColor(ARGB.multiply(color, tint));
-            return this;
-        }
-
-        @Override
-        public VertexConsumer setUv(float u, float v) {
-            delegate.setUv(u, v);
-            return this;
-        }
-
-        @Override
-        public VertexConsumer setUv1(int u, int v) {
-            delegate.setUv1(u, v);
-            return this;
-        }
-
-        @Override
-        public VertexConsumer setUv2(int u, int v) {
-            delegate.setUv2(u, v);
-            return this;
-        }
-
-        @Override
-        public VertexConsumer setNormal(float x, float y, float z) {
-            delegate.setNormal(x, y, z);
-            return this;
-        }
-
-        @Override
-        public VertexConsumer setLineWidth(float width) {
-            delegate.setLineWidth(width);
-            return this;
-        }
-
-        @Override
-        public void addVertex(float x, float y, float z, int color, float u, float v, int overlay,
-                              int light, float normalX, float normalY, float normalZ) {
-            delegate.addVertex(x, y, z, ARGB.multiply(color, tint), u, v, overlay, light, normalX, normalY, normalZ);
-        }
-    }
 }

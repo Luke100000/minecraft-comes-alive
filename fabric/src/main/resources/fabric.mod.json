@@ -26,11 +26,7 @@
   "mixins": [
     "${mod_id}.mixins.json",
     "${mod_id}.fabric.mixins.json",
-    "${mod_id}.opentogether.mixins.json",
-    {
-      "config": "${mod_id}.emf.mixins.json",
-      "environment": "client"
-    }
+    "${mod_id}.opentogether.mixins.json"
   ],
   "accessWidener": "${mod_id}.classtweaker",
   "custom": {

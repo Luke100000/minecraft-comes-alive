@@ -1,4 +1,4 @@
-package net.conczin.mca.mixin.emf;
+package net.conczin.mca.mixin.client;
 
 import net.conczin.mca.client.render.SkinTintBuffers;
 import net.minecraft.client.renderer.SubmitNodeStorage;
