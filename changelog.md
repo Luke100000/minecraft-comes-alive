@@ -5,7 +5,8 @@
 
 # 7.7.2
 
-* Security fixes - update both client and server
+* Improved network security by restricting packet contents and sizes. Update MCA on both the client and server.
+* Addons with custom village tasks need to register their packet payload types for Blueprint responses.
 
 # 7.7.1-beta.6
 
