@@ -1,6 +1,6 @@
 plugins {
-    id 'fabric-loom' version '1.17.17' apply false
-    id 'net.neoforged.moddev.legacyforge' version '2.0.142' apply false
+    id 'fabric-loom' version '1.19.6' apply false
+    id 'net.neoforged.moddev.legacyforge' version '2.0.149' apply false
     id 'io.github.pacifistmc.forgix' version '1.2.9'
     id 'maven-publish'
 }
