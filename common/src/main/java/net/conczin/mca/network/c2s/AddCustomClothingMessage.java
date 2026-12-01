@@ -35,10 +35,17 @@ public record AddCustomClothingMessage(String identifier, boolean isHair, String
 
     @Override
     public void handleServer(ServerPlayer player) {
-        if (!CustomClothingManager.canEdit(player) || !isValidLibraryId(identifier) || json.length() > 4096) {
+        if (!isValidLibraryId(identifier) || json.length() > 4096) {
             return;
         }
 
+        MinecraftServer server = player.serverLevel().getServer();
+        boolean alreadyExists = isHair
+                ? CustomClothingManager.getHair(server).getEntries().containsKey(identifier)
+                : CustomClothingManager.getClothing(server).getEntries().containsKey(identifier);
+        if (!CustomClothingManager.canAdd(player, alreadyExists)) {
+            return;
+        }
         SkinListEntry entry;
         try {
             JsonObject obj = JsonParser.parseString(json).getAsJsonObject();
@@ -47,7 +54,6 @@ public record AddCustomClothingMessage(String identifier, boolean isHair, String
             MCA.LOGGER.warn("Ignoring invalid global skin data for {}", identifier);
             return;
         }
-        MinecraftServer server = player.serverLevel().getServer();
         if (entry instanceof Hair hair) {
             if (CustomClothingManager.getHair(server).addEntry(identifier, hair)) {
                 AppearanceHairUpdate.broadcast(server, identifier);
@@ -65,6 +71,9 @@ public record AddCustomClothingMessage(String identifier, boolean isHair, String
                 || !id.getPath().matches("[0-9]{1,10}")) {
             return false;
         }
+
+        // The library and its client-side texture cache both use integer content IDs.
+        // Reject aliases ("0012") so server entry keys match client cache keys.
         try {
             return id.getPath().equals(Integer.toString(Integer.parseInt(id.getPath())));
         } catch (NumberFormatException outOfRange) {

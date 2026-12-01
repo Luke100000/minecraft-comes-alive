@@ -26,7 +26,7 @@ public record RemoveCustomClothingMessage(Type kind, String identifier) implemen
 
     @Override
     public void handleServer(ServerPlayer player) {
-        if (!CustomClothingManager.canEdit(player) || !AddCustomClothingMessage.isValidLibraryId(identifier)) {
+        if (!CustomClothingManager.canManage(player) || !AddCustomClothingMessage.isValidLibraryId(identifier)) {
             return;
         }
 

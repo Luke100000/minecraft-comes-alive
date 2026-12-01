@@ -2,6 +2,7 @@ package net.conczin.mca.gametest;
 
 import net.conczin.mca.MCA;
 import net.conczin.mca.block.TombstoneBlockGameTests;
+import net.conczin.mca.item.ScytheEnchantmentGameTests;
 import net.conczin.mca.entity.VillagerBedAlignmentGameTests;
 import net.conczin.mca.entity.VillagerCarryPositionGameTests;
 import net.conczin.mca.entity.VillageDefenseGameTests;
@@ -104,6 +105,7 @@ public final class McaGameTestsRegistration {
     private static final List<Class<?>> GAME_TEST_CLASSES = List.of(
             TombstoneBlockGameTests.class,
             EyeGeneticsGameTests.class,
+            ScytheEnchantmentGameTests.class,
             VillagerBedAlignmentGameTests.class,
             VillagerCarryPositionGameTests.class,
             VillageDefenseGameTests.class,

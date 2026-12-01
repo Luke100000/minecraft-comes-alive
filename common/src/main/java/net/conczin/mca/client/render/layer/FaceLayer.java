@@ -3,7 +3,8 @@ package net.conczin.mca.client.render.layer;
 import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.blaze3d.vertex.PoseStack;
 import net.conczin.mca.MCA;
-import net.conczin.mca.client.model.CommonVillagerModel;
+import net.conczin.mca.MCAClient;
+import net.conczin.mca.client.model.VillagerOverlayModel;
 import net.conczin.mca.client.resources.ClientAppearanceCatalog;
 import net.conczin.mca.client.resources.EyeTextureLayers;
 import net.conczin.mca.entity.VillagerLike;
@@ -11,7 +12,7 @@ import net.conczin.mca.entity.ai.Genetics;
 import net.conczin.mca.entity.ai.Traits;
 import net.conczin.mca.resources.EyeDefinition;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.model.HumanoidModel;
+import net.minecraft.client.model.PlayerModel;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.entity.LivingEntityRenderer;
 import net.minecraft.client.renderer.entity.RenderLayerParent;
@@ -29,19 +30,18 @@ import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Stream;
 
-public class FaceLayer<T extends LivingEntity, M extends HumanoidModel<T>> extends VillagerLayer<T, M> {
+public class FaceLayer<T extends LivingEntity> extends VillagerLayer<T> {
     private static final int OPAQUE_WHITE = 0xFFFFFFFF;
     private static final Map<ResourceLocation, EyeLayerTextures> EYE_TEXTURE_CACHE = new ConcurrentHashMap<>();
 
-    public FaceLayer(RenderLayerParent<T, M> renderer, M model) {
+    public FaceLayer(RenderLayerParent<T, PlayerModel<T>> renderer, VillagerOverlayModel<T> model) {
         super(renderer, model);
     }
 
     @Override
-    public void render(PoseStack transform, MultiBufferSource provider, int light, T villager, float limbAngle, float limbDistance, float tickDelta, float animationProgress, float headYaw, float headPitch) {
+    protected void configureModel(T villager) {
         model.setAllVisible(false);
-        model.head.visible = true;
-        super.render(transform, provider, light, villager, limbAngle, limbDistance, tickDelta, animationProgress, headYaw, headPitch);
+        model.head.visible = getParentModel().head.visible;
     }
 
     @Override
@@ -50,13 +50,13 @@ public class FaceLayer<T extends LivingEntity, M extends HumanoidModel<T>> exten
     }
 
     @Override
-    public void renderFinal(PoseStack transform, MultiBufferSource provider, int light, T villager, float tickDelta, boolean visible, boolean glowing) {
+    public void renderFinal(PoseStack transform, MultiBufferSource provider, int light, T villager, float tickDelta, Visibility visibility) {
         int overlay = LivingEntityRenderer.getOverlayCoords(villager, 0);
         ResourceLocation skin = getSkin(villager);
         if (isBlinking(villager)) {
             ResourceLocation blink = getBlinkSkin();
             if (canUse(blink)) {
-                renderModel(transform, provider, light, model, OPAQUE_WHITE, blink, overlay, visible, glowing);
+                renderModel(transform, provider, light, OPAQUE_WHITE, blink, overlay, visibility);
             }
             return;
         }
@@ -64,39 +64,35 @@ public class FaceLayer<T extends LivingEntity, M extends HumanoidModel<T>> exten
         if (canUse(skin)) {
             EyeDefinition definition = ClientAppearanceCatalog.eyeDefinition(skin);
             if (definition == null) {
-                renderModel(transform, provider, light, model, OPAQUE_WHITE, skin, overlay, visible, glowing);
+                renderModel(transform, provider, light, OPAQUE_WHITE, skin, overlay, visibility);
             } else {
                 EyeLayerTextures layers = getOrGenerateEyeLayers(skin);
-                renderEyes(transform, provider, light, villager, tickDelta, visible, glowing, overlay, definition, layers);
+                renderEyes(transform, provider, light, villager, tickDelta, visibility, overlay, definition, layers);
             }
         }
 
-        ResourceLocation extraOverlay = getOverlay(villager);
-        if (!Objects.equals(skin, extraOverlay) && canUse(extraOverlay)) {
-            renderModel(transform, provider, light, model, OPAQUE_WHITE, extraOverlay, overlay, visible, glowing);
-        }
     }
 
-    private void renderEyes(PoseStack transform, MultiBufferSource provider, int light, T villager, float tickDelta, boolean visible, boolean glowing, int overlay, EyeDefinition definition, EyeLayerTextures layers) {
+    private void renderEyes(PoseStack transform, MultiBufferSource provider, int light, T villager, float tickDelta, Visibility visibility, int overlay, EyeDefinition definition, EyeLayerTextures layers) {
         boolean heterochromia = getVillager(villager).getTraits().hasTrait(Traits.HETEROCHROMIA);
         if (heterochromia) {
-            renderTones(transform, provider, light, visible, glowing, overlay, layers, tones(villager, tickDelta, true, definition), EyeTextureLayers.Side.LEFT);
-            renderTones(transform, provider, light, visible, glowing, overlay, layers, tones(villager, tickDelta, false, definition), EyeTextureLayers.Side.RIGHT);
+            renderTones(transform, provider, light, visibility, overlay, layers, tones(villager, tickDelta, true, definition), EyeTextureLayers.Side.LEFT);
+            renderTones(transform, provider, light, visibility, overlay, layers, tones(villager, tickDelta, false, definition), EyeTextureLayers.Side.RIGHT);
         } else {
-            renderTones(transform, provider, light, visible, glowing, overlay, layers, tones(villager, tickDelta, false, definition), EyeTextureLayers.Side.FULL);
+            renderTones(transform, provider, light, visibility, overlay, layers, tones(villager, tickDelta, false, definition), EyeTextureLayers.Side.FULL);
         }
-        renderEyeModel(transform, provider, light, OPAQUE_WHITE, layers.fixed(), overlay, visible, glowing);
+        renderEyeModel(transform, provider, light, OPAQUE_WHITE, layers.fixed(), overlay, visibility);
     }
 
-    private void renderTones(PoseStack transform, MultiBufferSource provider, int light, boolean visible, boolean glowing, int overlay, EyeLayerTextures layers, EyeDefinition.Tones tones, EyeTextureLayers.Side side) {
-        renderEyeModel(transform, provider, light, tones.shadow(), layers.shadow(side), overlay, visible, glowing);
-        renderEyeModel(transform, provider, light, tones.primary(), layers.primary(side), overlay, visible, glowing);
-        renderEyeModel(transform, provider, light, tones.highlight(), layers.highlight(side), overlay, visible, glowing);
+    private void renderTones(PoseStack transform, MultiBufferSource provider, int light, Visibility visibility, int overlay, EyeLayerTextures layers, EyeDefinition.Tones tones, EyeTextureLayers.Side side) {
+        renderEyeModel(transform, provider, light, tones.shadow(), layers.shadow(side), overlay, visibility);
+        renderEyeModel(transform, provider, light, tones.primary(), layers.primary(side), overlay, visibility);
+        renderEyeModel(transform, provider, light, tones.highlight(), layers.highlight(side), overlay, visibility);
     }
 
-    private void renderEyeModel(PoseStack transform, MultiBufferSource provider, int light, int color, ResourceLocation texture, int overlay, boolean visible, boolean glowing) {
+    private void renderEyeModel(PoseStack transform, MultiBufferSource provider, int light, int color, ResourceLocation texture, int overlay, Visibility visibility) {
         if (texture != null) {
-            renderModel(transform, provider, light, model, color, texture, overlay, visible, glowing);
+            renderModel(transform, provider, light, color, texture, overlay, visibility);
         }
     }
 
@@ -108,11 +104,6 @@ public class FaceLayer<T extends LivingEntity, M extends HumanoidModel<T>> exten
 
     private ResourceLocation getBlinkSkin() {
         return cached("skins/face/normal/blink.png", MCA::locate);
-    }
-
-    @Override
-    protected ResourceLocation getOverlay(T villager) {
-        return null;
     }
 
     public static void clearGeneratedEyeTextureCache() {
@@ -226,7 +217,7 @@ public class FaceLayer<T extends LivingEntity, M extends HumanoidModel<T>> exten
     }
 
     private VillagerLike<?> getVillager(T villager) {
-        return CommonVillagerModel.getVillager(villager);
+        return MCAClient.resolveVillager(villager);
     }
 
     private record EyeLayerTextures(ResourceLocation fixed, ResourceLocation shadowFull, ResourceLocation primaryFull, ResourceLocation highlightFull, ResourceLocation shadowLeft, ResourceLocation primaryLeft, ResourceLocation highlightLeft, ResourceLocation shadowRight, ResourceLocation primaryRight, ResourceLocation highlightRight) {

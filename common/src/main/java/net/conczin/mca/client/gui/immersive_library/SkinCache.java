@@ -10,12 +10,15 @@ import net.conczin.mca.client.gui.immersive_library.responses.Response;
 import net.conczin.mca.client.gui.immersive_library.types.Content;
 import net.conczin.mca.client.gui.immersive_library.types.LiteContent;
 import net.conczin.mca.client.render.DynamicSkinCache;
+import net.conczin.mca.client.resources.SkinExporter;
 import net.conczin.mca.client.resources.SkinMeta;
+import net.conczin.mca.client.resources.SkinPorter;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.texture.AbstractTexture;
 import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.client.renderer.texture.TextureManager;
 import net.minecraft.resources.ResourceLocation;
+import org.jetbrains.annotations.Nullable;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -28,10 +31,14 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 
 import static net.conczin.mca.client.gui.immersive_library.Api.request;
 
 public class SkinCache {
+    private static final String LIBRARY_NAMESPACE = "immersive_library";
+    private static final String LIBRARY_PREFIX = LIBRARY_NAMESPACE + ":";
     static final Path CACHE_DIR = Path.of("immersive_library");
     static final Map<Integer, Boolean> requested = new ConcurrentHashMap<>();
     static final Map<Integer, Object> loading = new ConcurrentHashMap<>();
@@ -157,6 +164,16 @@ public class SkinCache {
         }
     }
 
+    public static synchronized void updateAfterUpload(int contentId, Content content, BooleanSupplier isCurrentAccount) {
+        // The account can change while the upload is waiting for another cache write.
+        if (!isCurrentAccount.getAsBoolean()) return;
+        if (content == null) {
+            enforceSync(contentId);
+        } else {
+            store(content);
+        }
+    }
+
     public static synchronized void store(Content content) {
         int contentid = content.content_id();
         int cachedVersion = cachedVersions.computeIfAbsent(contentid, SkinCache::readDiskVersion);
@@ -186,6 +203,71 @@ public class SkinCache {
             return;
         }
         CompletableFuture.runAsync(() -> decodeResources(contentid, expectedVersion, load));
+    }
+
+    /** Convert arm UVs without blocking the render thread or changing source colors. */
+    public static void loadSlimTextureAsync(ResourceLocation source, Consumer<NativeImage> onLoaded) {
+        Minecraft client = Minecraft.getInstance();
+        boolean librarySource = LIBRARY_NAMESPACE.equals(source.getNamespace());
+        // Copy the registered pixels on their owning thread. The disk cache may
+        // already contain a newer version, and registration can close the old image.
+        NativeImage snapshot = librarySource ? copyRegisteredImage(client, source) : null;
+        try {
+            CompletableFuture.runAsync(() -> convertSlimTexture(client, source, snapshot, onLoaded));
+        } catch (RuntimeException e) {
+            if (snapshot != null) {
+                snapshot.close();
+            }
+            throw e;
+        }
+    }
+
+    private static void convertSlimTexture(Minecraft client, ResourceLocation source,
+                                           NativeImage snapshot, Consumer<NativeImage> onLoaded) {
+        NativeImage image = snapshot;
+        try {
+            if (!LIBRARY_NAMESPACE.equals(source.getNamespace())) {
+                image = SkinExporter.loadTexture(source);
+            }
+            if (image != null) {
+                SkinPorter.convertDefaultToSlim(image);
+            }
+        } catch (Exception e) {
+            if (image != null) {
+                image.close();
+                image = null;
+            }
+            MCA.LOGGER.warn("Failed to prepare MCA player texture {}", source, e);
+        }
+
+        NativeImage converted = image;
+        try {
+            client.execute(() -> onLoaded.accept(converted));
+        } catch (RuntimeException e) {
+            if (converted != null) {
+                converted.close();
+            }
+            MCA.LOGGER.warn("Failed to deliver MCA player texture {}", source, e);
+        }
+    }
+
+    @Nullable
+    private static NativeImage copyRegisteredImage(Minecraft client, ResourceLocation source) {
+        if (!client.isSameThread()) {
+            throw new IllegalStateException("Library texture snapshots must be taken on the client thread");
+        }
+        NativeImage pixels = getRegisteredImage(client, source);
+        if (pixels == null) {
+            return null;
+        }
+        NativeImage copy = new NativeImage(pixels.format(), pixels.getWidth(), pixels.getHeight(), false);
+        try {
+            copy.copyFrom(pixels);
+            return copy;
+        } catch (RuntimeException e) {
+            copy.close();
+            throw e;
+        }
     }
 
     private static boolean isCurrentLoad(int contentid, int expectedVersion, Object load) {
@@ -244,7 +326,7 @@ public class SkinCache {
             if (textureManager == null) {
                 return;
             }
-            ResourceLocation identifier = ResourceLocation.fromNamespaceAndPath("immersive_library", String.valueOf(contentid));
+            ResourceLocation identifier = ResourceLocation.fromNamespaceAndPath(LIBRARY_NAMESPACE, String.valueOf(contentid));
             texture = new DynamicTexture(image);
             textureManager.register(identifier, texture);
             registered = true;
@@ -278,15 +360,20 @@ public class SkinCache {
         if (identifier == null) {
             return Optional.empty();
         }
+        return Optional.ofNullable(getRegisteredImage(client, identifier));
+    }
+
+    @Nullable
+    private static NativeImage getRegisteredImage(Minecraft client, ResourceLocation identifier) {
         TextureManager textureManager = client.getTextureManager();
         if (textureManager == null) {
-            return Optional.empty();
+            return null;
         }
         AbstractTexture texture = textureManager.getTexture(identifier, null);
         if (texture instanceof DynamicTexture dynamicTexture) {
-            return Optional.ofNullable(dynamicTexture.getPixels());
+            return dynamicTexture.getPixels();
         }
-        return Optional.empty();
+        return null;
     }
 
     public static ResourceLocation getTextureIdentifier(LiteContent content) {
@@ -302,5 +389,37 @@ public class SkinCache {
     public static ResourceLocation getTextureIdentifier(int contentid) {
         sync(contentid, -2);
         return textureIdentifiers.getOrDefault(contentid, DEFAULT_SKIN);
+    }
+
+    public static String libraryIdentifier(int contentId) {
+        return LIBRARY_PREFIX + contentId;
+    }
+
+    public static boolean isLibraryIdentifier(String identifier) {
+        return !MCA.isBlankString(identifier) && identifier.startsWith(LIBRARY_PREFIX);
+    }
+
+    @Nullable
+    public static Integer getContentId(String identifier) {
+        if (!isLibraryIdentifier(identifier)) {
+            return null;
+        }
+        try {
+            return Integer.parseInt(identifier.substring(LIBRARY_PREFIX.length()));
+        } catch (NumberFormatException exception) {
+            return null;
+        }
+    }
+
+    @Nullable
+    public static ResourceLocation resolveTextureIdentifier(String identifier) {
+        if (MCA.isBlankString(identifier)) {
+            return null;
+        }
+        if (!isLibraryIdentifier(identifier)) {
+            return ResourceLocation.tryParse(identifier);
+        }
+        Integer contentId = getContentId(identifier);
+        return contentId == null ? null : getTextureIdentifier(contentId);
     }
 }

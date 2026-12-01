@@ -8,12 +8,15 @@ import net.conczin.mca.entity.ai.PathingBlockInteraction;
 import net.conczin.mca.entity.ai.Traits;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.tags.BlockTags;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.MobSpawnType;
 import net.minecraft.world.level.PathNavigationRegion;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.FenceGateBlock;
 import net.minecraft.world.level.block.StairBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
@@ -33,6 +36,20 @@ public final class FenceGateInteractionGameTests {
     private static final double RAISED_EPSILON = 1.0E-3D;
 
     private FenceGateInteractionGameTests() {
+    }
+
+    @GameTest(batch = "mca_fence_gate_config", templateNamespace = "minecraft", template = "bastion/blocks/air", timeoutTicks = 40)
+    public static void fenceGatePolicyMatchesRegistryForAllRegisteredBlocks(GameTestHelper helper) {
+        helper.assertTrue(Blocks.OAK_FENCE_GATE.defaultBlockState().is(BlockTags.FENCE_GATES),
+                "fence gate tag must be populated before checking registry policy");
+        for (var block : BuiltInRegistries.BLOCK) {
+            for (BlockState state : block.getStateDefinition().getPossibleStates()) {
+                boolean expected = state.is(BlockTags.FENCE_GATES) && block instanceof FenceGateBlock;
+                helper.assertTrue(PathingBlockInteraction.isFenceGate(state) == expected,
+                        "fence gate policy changed for " + state);
+            }
+        }
+        helper.succeed();
     }
 
     @GameTest(batch = "mca_fence_gate_config", templateNamespace = "minecraft", template = "bastion/blocks/air", timeoutTicks = 40)

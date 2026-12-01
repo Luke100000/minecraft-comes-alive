@@ -3,11 +3,14 @@ package net.conczin.mca.client.tts;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.sun.net.httpserver.HttpServer;
+import net.conczin.mca.Config;
 import net.conczin.mca.client.tts.sound.PCMAudioStream;
 import net.minecraft.SharedConstants;
 import net.minecraft.server.Bootstrap;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
 import java.io.OutputStream;
@@ -21,6 +24,7 @@ import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.HexFormat;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -186,6 +190,71 @@ class AudioCacheConcurrencyTest {
     }
 
     @Test
+    void truncatedOnlineAudioCanBeRetriedWithoutPublishingPartialFile() throws Exception {
+        byte[] audio = new byte[512];
+        ThreadLocalRandom.current().nextBytes(audio);
+        HttpServer server = startAudioServer("/v1/tts/xtts-v2", audio);
+        String identifier = "concurrency_test/" + UUID.randomUUID() + ".ogg";
+        Path targetPath = Path.of("tts_cache").resolve(identifier);
+        Config config = Config.getInstance();
+        String previousUrl = config.onlineTTSServer;
+        try {
+            config.onlineTTSServer = "http://127.0.0.1:" + server.getAddress().getPort() + "/";
+            OnlineSpeechManager manager = new OnlineSpeechManager();
+            assertFalse(AudioCache.cachedRetrieve(identifier, out -> manager.downloadAudio(out, "en", "male_0", "Hello")));
+            assertFalse(Files.exists(targetPath));
+            assertTrue(AudioCache.cachedRetrieve(identifier, out -> manager.downloadAudio(out, "en", "male_0", "Hello")));
+            assertArrayEquals(audio, Files.readAllBytes(targetPath));
+        } finally {
+            config.onlineTTSServer = previousUrl;
+            server.stop(0);
+            Files.deleteIfExists(targetPath);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void truncatedRealtimeAudioCanBeRetriedWithoutPublishingPartialStream(boolean persistent) throws Exception {
+        byte[] audio = new byte[512];
+        ThreadLocalRandom.current().nextBytes(audio);
+        HttpServer server = startAudioServer("/v1/tts/piper/speak", audio);
+        String identifier = "concurrency_test/" + UUID.randomUUID();
+        Path targetPath = Path.of("tts_cache").resolve(identifier);
+        try {
+            String url = "http://127.0.0.1:" + server.getAddress().getPort() + "/";
+            RealtimeSpeechManager manager = new RealtimeSpeechManager(url);
+            assertFalse(AudioCache.get(identifier, out -> manager.downloadAudio(out, "voice", "Hello"), persistent));
+            assertFalse(Files.exists(targetPath));
+            assertFalse(AudioCache.inMemory.containsKey(identifier));
+            assertTrue(AudioCache.get(identifier, out -> manager.downloadAudio(out, "voice", "Hello"), persistent));
+            assertArrayEquals(audio, readBytes(AudioCache.getPCMAudioStream(identifier), audio.length));
+        } finally {
+            server.stop(0);
+            AudioCache.inMemory.remove(identifier);
+            Files.deleteIfExists(targetPath);
+        }
+    }
+
+    private static HttpServer startAudioServer(String path, byte[] audio) throws IOException {
+        AtomicInteger requests = new AtomicInteger();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext(path, exchange -> {
+            try {
+                exchange.getRequestBody().readAllBytes();
+                exchange.getResponseHeaders().set("Connection", "close");
+                exchange.sendResponseHeaders(200, audio.length);
+                int bytesToSend = requests.getAndIncrement() == 0 ? 256 : audio.length;
+                exchange.getResponseBody().write(audio, 0, bytesToSend);
+                exchange.getResponseBody().flush();
+            } finally {
+                exchange.close();
+            }
+        });
+        server.start();
+        return server;
+    }
+
+    @Test
     void jsonPayloadsEscapeQuotesAndNewlinesAndShortLanguageCodesAreGuarded() throws Exception {
         String dialogue = "He whispered \"Run!\"\nLine two \\ tab\there.";
 
@@ -211,6 +280,36 @@ class AudioCacheConcurrencyTest {
         assertEquals(List.of(), manager.getVoicesAsync("", "male").get(5, TimeUnit.SECONDS));
         assertEquals(List.of(), manager.getVoicesAsync(null, "male").get(5, TimeUnit.SECONDS));
         assertEquals(List.of("en_male"), manager.getVoicesAsync("en_gb", "male").get(5, TimeUnit.SECONDS));
+    }
+
+    @Test
+    void realtimeVoicesHaveStableOrderIndependentOfInputMapOrder() throws Exception {
+        RealtimeSpeechManager.VoiceInfo alpha = new RealtimeSpeechManager.VoiceInfo("a_voice", "en_GB", "male");
+        RealtimeSpeechManager.VoiceInfo middle = new RealtimeSpeechManager.VoiceInfo("m_voice", "en_US", "male");
+        RealtimeSpeechManager.VoiceInfo last = new RealtimeSpeechManager.VoiceInfo("z_voice", "en_AU", "male");
+        RealtimeSpeechManager.VoiceInfo otherGender = new RealtimeSpeechManager.VoiceInfo("b_voice", "en_GB", "female");
+        RealtimeSpeechManager.VoiceInfo otherLanguage = new RealtimeSpeechManager.VoiceInfo("c_voice", "fr_FR", "male");
+
+        Map<String, RealtimeSpeechManager.VoiceInfo> firstOrder = new LinkedHashMap<>();
+        firstOrder.put(last.id, last);
+        firstOrder.put(middle.id, middle);
+        firstOrder.put(otherGender.id, otherGender);
+        firstOrder.put(alpha.id, alpha);
+        firstOrder.put(otherLanguage.id, otherLanguage);
+
+        Map<String, RealtimeSpeechManager.VoiceInfo> secondOrder = new LinkedHashMap<>();
+        secondOrder.put(alpha.id, alpha);
+        secondOrder.put(otherLanguage.id, otherLanguage);
+        secondOrder.put(middle.id, middle);
+        secondOrder.put(last.id, last);
+        secondOrder.put(otherGender.id, otherGender);
+
+        RealtimeSpeechManager manager = new RealtimeSpeechManager("http://127.0.0.1:1/");
+        List<String> expected = List.of("a_voice", "m_voice", "z_voice");
+        manager.voiceInfoMap = firstOrder;
+        assertEquals(expected, manager.getVoicesAsync("en_gb", "male").get(5, TimeUnit.SECONDS));
+        manager.voiceInfoMap = secondOrder;
+        assertEquals(expected, manager.getVoicesAsync("en_gb", "male").get(5, TimeUnit.SECONDS));
     }
 
     @Test
