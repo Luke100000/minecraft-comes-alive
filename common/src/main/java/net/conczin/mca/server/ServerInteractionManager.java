@@ -4,7 +4,6 @@ import it.unimi.dsi.fastutil.objects.Object2LongArrayMap;
 import net.conczin.mca.Config;
 import net.conczin.mca.MCA;
 import net.conczin.mca.entity.PlayerDimensions;
-import net.conczin.mca.entity.ai.Genetics;
 import net.conczin.mca.entity.ai.relationship.EntityRelationship;
 import net.conczin.mca.entity.ai.relationship.RelationshipState;
 import net.conczin.mca.item.BabyItem;
@@ -376,10 +375,6 @@ public class ServerInteractionManager {
 
         // Ensure the spouse is online.
         senderData.getPartner().filter(e -> e instanceof Player).map(Player.class::cast).ifPresentOrElse(spouse -> {
-            if (!Genetics.canInheritEyes(sender, spouse)) {
-                failMessage(sender, Component.translatable("interaction.procreate.fail.eyegenetics"));
-                return;
-            }
             // If the spouse is online and has previously sent a procreation request that hasn't expired, we can continue.
             // Otherwise, we notify the spouse that they must also enter the command.
             if (!procreateMap.containsKey(spouse.getUUID())) {

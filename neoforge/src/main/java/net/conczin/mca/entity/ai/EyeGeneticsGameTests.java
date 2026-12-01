@@ -192,20 +192,36 @@ public final class EyeGeneticsGameTests {
     }
 
     @GameTest(templateNamespace = "minecraft", template = "bastion/blocks/air")
-    public static void opaqueFutureEyesSurviveReloadAndDeclineBreeding(GameTestHelper helper) {
+    public static void opaqueFutureEyesSurviveReloadAndUseRandomContribution(GameTestHelper helper) {
         CompoundTag future = new CompoundTag(); future.putInt("Format", 99); future.putString("Evidence", "unchanged");
         var parent = villager(helper); parent.getGenetics().setEyePayload(future);
         CompoundTag saved = new CompoundTag(); parent.save(saved);
         var reloaded = villager(helper); reloaded.load(saved);
         helper.assertTrue(future.equals(reloaded.getGenetics().getEyePayload()), "unknown DNA was replaced on load");
+        var known = villager(helper);
+        var knownDna = new EyeGenetics.Genotype(new EyeGenetics.Locus(2, 2), new EyeGenetics.Locus(1, 1));
+        known.getGenetics().setEyePayload(EyeGenetics.encode(knownDna, null, new CompoundTag()));
+        var contributions = new java.util.HashSet<String>();
+        for (long seed = 347; seed < 363; seed++) {
+            var child = villager(helper);
+            child.getGenetics().combine(reloaded.getGenetics(), known.getGenetics(), seed);
+            var genotype = EyeGenetics.decodeGenotype(child.getGenetics().getEyePayload());
+            helper.assertTrue(genotype.pigmentation().second() == 2 && genotype.modifier().second() == 1,
+                    "fallback discarded the compatible parent's alleles");
+            contributions.add(genotype.pigmentation().first() + ":" + genotype.modifier().first());
+        }
+        helper.assertTrue(contributions.size() > 1, "unknown parent always contributed the same alleles");
         var child = villager(helper);
-        try { child.getGenetics().combine(reloaded.getGenetics(), null, 347); helper.fail("unknown DNA used as a missing parent"); }
-        catch (IllegalArgumentException expected) { helper.assertTrue(child.getGenetics().getEyePayload().isEmpty(), "failed birth partially changed child eyes"); }
+        child.getGenetics().combine(parent.getGenetics(), reloaded.getGenetics(), 347);
+        helper.assertTrue(EyeGenetics.hasGenotype(child.getGenetics().getEyePayload()), "two unknown parents produced unsupported child DNA");
+        helper.assertTrue(future.equals(parent.getGenetics().getEyePayload()), "breeding rewrote the other unknown parent's DNA");
+        helper.assertTrue(future.equals(reloaded.getGenetics().getEyePayload()), "breeding rewrote unknown parent DNA");
+        helper.assertTrue(EyeGenetics.decodeGenotype(known.getGenetics().getEyePayload()).equals(knownDna), "breeding rewrote known parent DNA");
         helper.succeed();
     }
 
     @GameTest(templateNamespace = "minecraft", template = "bastion/blocks/air", skyAccess = true)
-    public static void futureEyesDeferBirthUntilCompatibleDataReturns(GameTestHelper helper) {
+    public static void futureEyesAllowBirthWithRandomContribution(GameTestHelper helper) {
         var mother = villager(helper);
         var father = villager(helper);
         mother.getGenetics().setGender(Gender.FEMALE);
@@ -217,32 +233,38 @@ public final class EyeGeneticsGameTests {
         helper.getLevel().addFreshEntity(father);
         mother.getRelationships().marry(father);
         father.getRelationships().marry(mother);
-        father.getGenetics().initializeEyesIfMissing();
-        CompoundTag supported = father.getGenetics().getEyePayload();
         CompoundTag future = new CompoundTag();
         future.putInt("Format", 99);
         father.getGenetics().setEyePayload(future);
         var pregnancy = mother.getRelationships().getPregnancy();
-        helper.assertTrue(!pregnancy.tryStartGestation(), "unsupported parent started gestation");
-        helper.assertTrue(!pregnancy.isPregnant(), "declined gestation changed pregnancy state");
-        pregnancy.setPregnant(true);
+        helper.assertTrue(pregnancy.tryStartGestation(), "unknown parental DNA blocked gestation");
+        helper.assertTrue(pregnancy.isPregnant(), "gestation did not start");
         pregnancy.setBabyAge(Config.getInstance().babyItemGrowUpTime - 60);
-        pregnancy.tick();
-        helper.assertTrue(pregnancy.isPregnant(), "unsupported parent consumed existing pregnancy");
-        helper.assertTrue(pregnancy.getBabyAge() == Config.getInstance().babyItemGrowUpTime, "declined birth reset gestation progress");
-        helper.assertTrue(!mother.getRelationships().startProcreating(father, helper.getLevel().getGameTime()), "unsupported parent started procreation animation");
-        helper.assertTrue(future.equals(father.getGenetics().getEyePayload()), "declined birth rewrote future DNA");
-        helper.assertTrue(mother.getBreedOffspring(helper.getLevel(), father) == null, "offspring hook accepted unsupported DNA");
-        helper.assertTrue(!pregnancy.procreate(father, 1), "baby-item procreation accepted unsupported DNA");
-
         var childType = pregnancy.getGender().getVillagerType();
-        helper.assertTrue(helper.getEntities(childType).stream().noneMatch(villager -> villager != mother && villager != father),
-                "birth spawned a child while parental DNA was unsupported");
-        father.getGenetics().setEyePayload(supported);
         pregnancy.tick();
         var children = helper.getEntities(childType).stream().filter(villager -> villager != mother && villager != father).toList();
-        helper.assertTrue(children.size() == 1, "deferred birth did not spawn exactly one child after restoring compatible DNA");
-        helper.assertTrue(!pregnancy.isPregnant(), "successful retry left the pregnancy active");
+        helper.assertTrue(children.size() == 1, "birth did not spawn exactly one child with fallback DNA");
+        helper.assertTrue(!pregnancy.isPregnant(), "successful birth left the pregnancy active");
+        helper.assertTrue(EyeGenetics.hasGenotype(children.getFirst().getGenetics().getEyePayload()), "child has no supported genotype");
+        helper.assertTrue(future.equals(father.getGenetics().getEyePayload()), "birth rewrote unknown parental DNA");
+        pregnancy.tick();
+        helper.assertTrue(helper.getEntities(childType).stream().filter(villager -> villager != mother && villager != father).count() == 1,
+                "finished pregnancy spawned another child");
+        var offspring = mother.getBreedOffspring(helper.getLevel(), father);
+        helper.assertTrue(offspring != null && EyeGenetics.hasGenotype(offspring.getGenetics().getEyePayload()),
+                "offspring hook rejected unknown parental DNA");
+        offspring.discard();
+        var baby = BabyItem.createItem(mother, father, 431);
+        helper.assertTrue(EyeGenetics.hasGenotype(baby.get(DataComponentsMCA.BABY_NBT).copyTag().getCompound(EyeGenetics.KEY)),
+                "baby item did not receive supported fallback DNA");
+        helper.assertTrue(mother.getRelationships().startProcreating(father, helper.getLevel().getGameTime()),
+                "unknown parental DNA blocked procreation animation");
+        for (int tick = 0; tick <= 60; tick++) {
+            mother.getRelationships().tick(1);
+        }
+        helper.assertTrue(!mother.getRelationships().isProcreating(), "procreation animation did not finish");
+        helper.assertTrue(mother.getInventory().getItem(0).has(DataComponentsMCA.BABY_NBT), "procreation did not deliver a baby item");
+        helper.assertTrue(future.equals(father.getGenetics().getEyePayload()), "procreation rewrote unknown parental DNA");
         children.getFirst().discard();
         mother.discard();
         father.discard();

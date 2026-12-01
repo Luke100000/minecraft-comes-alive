@@ -1,7 +1,6 @@
 package net.conczin.mca.entity.ai;
 
 import net.conczin.mca.Config;
-import net.conczin.mca.MCA;
 import net.conczin.mca.entity.VillagerEntityMCA;
 import net.conczin.mca.entity.ai.relationship.AgeState;
 import net.conczin.mca.entity.ai.relationship.Gender;
@@ -31,7 +30,6 @@ public class Pregnancy {
     private static final CDataParameter<Boolean> IS_BABY_MALE = CParameter.create("IsBabyMale", false);
     private static final CDataParameter<Integer> BABY_AGE = CParameter.create("BabyAge", 0);
     private final VillagerEntityMCA mother;
-    private boolean warnedUnsupportedBirth;
 
     Pregnancy(VillagerEntityMCA entity) {
         this.mother = entity;
@@ -47,9 +45,6 @@ public class Pregnancy {
 
     public void setPregnant(boolean pregnant) {
         mother.setTrackedValue(HAS_BABY, pregnant);
-        if (!pregnant) {
-            warnedUnsupportedBirth = false;
-        }
     }
 
     public int getBabyAge() {
@@ -79,14 +74,6 @@ public class Pregnancy {
         }
 
         getFather().ifPresentOrElse(father -> {
-            if (!Genetics.canInheritEyes(mother, father)) {
-                if (!warnedUnsupportedBirth) {
-                    MCA.LOGGER.warn("Deferring birth for {} and {} because a parent has unsupported eye genetics", mother.getUUID(), father.getUUID());
-                    warnedUnsupportedBirth = true;
-                }
-                return;
-            }
-
             VillagerEntityMCA child = createChild(getGender(), father);
             setBabyAge(0);
             setPregnant(false);
@@ -104,7 +91,7 @@ public class Pregnancy {
         }
 
         return getFather().map(father -> {
-            if (father.getTraits().hasTrait(Traits.INFERTILE) || !Genetics.canInheritEyes(mother, father)) {
+            if (father.getTraits().hasTrait(Traits.INFERTILE)) {
                 return false;
             }
 
@@ -188,7 +175,7 @@ public class Pregnancy {
 
     public boolean procreate(Entity spouse, int count) {
         // Verify capacity for all children before generating any of them.
-        if (!Genetics.canInheritEyes(mother, spouse) || !hasRoomForBabies(spouse, count)) {
+        if (!hasRoomForBabies(spouse, count)) {
             return false;
         }
 
