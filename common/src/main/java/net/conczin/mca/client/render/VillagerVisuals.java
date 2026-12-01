@@ -47,7 +47,9 @@ public record VillagerVisuals(
         int tickCount,
         int entityId,
         boolean sleeping,
-        boolean deadOrDying
+        boolean deadOrDying,
+        boolean slim,
+        boolean zombie
 ) {
     private static final int MIN_BLINK_INTERVAL_A = 50;
     private static final int MIN_BLINK_INTERVAL_B = 57;
@@ -126,7 +128,9 @@ public record VillagerVisuals(
                 animationTickCount(entity),
                 entity.getId(),
                 entity.isSleeping(),
-                entity.isDeadOrDying()
+                entity.isDeadOrDying(),
+                villager.isSlim(),
+                villager instanceof net.conczin.mca.entity.ZombieVillagerEntityMCA
         );
     }
 

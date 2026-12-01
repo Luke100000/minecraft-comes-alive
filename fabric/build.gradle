@@ -20,6 +20,9 @@ dependencies {
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
     compileOnly "net.conczin:immersive_melodies:${immersive_melodies_version}+${minecraft_version}+fabric"
     localRuntime "net.conczin:immersive_melodies:${immersive_melodies_version}+${minecraft_version}+fabric"
+    localRuntime "maven.modrinth:entity-model-features:${emf_fabric_version}"
+    localRuntime "maven.modrinth:entitytexturefeatures:${etf_fabric_version}"
+    localRuntime "maven.modrinth:h1E7sQNL:${cpm_fabric_version}"
 }
 
 tasks.withType(Test).configureEach {

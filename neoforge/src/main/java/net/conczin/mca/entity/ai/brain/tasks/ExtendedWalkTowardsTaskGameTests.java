@@ -206,6 +206,7 @@ public final class ExtendedWalkTowardsTaskGameTests {
     @GameTest(templateNamespace = "minecraft", template = "bastion/blocks/air", timeoutTicks = 80)
     public static void diagonalTargetWithinFollowRangeRemainsDirect(GameTestHelper helper) {
         VillagerEntityMCA villager = spawnVillagerOnFlatArea(helper);
+        villager.getAttribute(Attributes.FOLLOW_RANGE).setBaseValue(48.0D);
         double followRange = villager.getAttributeValue(Attributes.FOLLOW_RANGE);
         BlockPos home = villager.blockPosition().offset(30, 0, 30);
         helper.assertTrue(villager.blockPosition().distSqr(home) < followRange * followRange,

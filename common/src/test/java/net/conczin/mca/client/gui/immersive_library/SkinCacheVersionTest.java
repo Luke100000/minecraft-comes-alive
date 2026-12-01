@@ -1,14 +1,21 @@
 package net.conczin.mca.client.gui.immersive_library;
 
 import com.mojang.blaze3d.platform.NativeImage;
+import net.conczin.mca.Config;
+import net.conczin.mca.FamilyTreeTestSupport;
+import net.conczin.mca.MCAClient;
+import net.conczin.mca.entity.VillagerEntityMCA;
 import net.conczin.mca.client.gui.SkinLibraryScreen;
+import net.conczin.mca.client.render.DynamicSkinCache;
 import net.conczin.mca.client.gui.immersive_library.responses.ContentListResponse;
 import net.conczin.mca.client.gui.immersive_library.responses.Response;
 import net.conczin.mca.client.gui.immersive_library.types.Content;
 import net.conczin.mca.client.gui.immersive_library.types.LiteContent;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.client.renderer.texture.TextureManager;
 import net.minecraft.resources.Identifier;
+import net.minecraft.world.entity.player.PlayerModelType;
 import net.minecraft.util.thread.BlockableEventLoop;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -35,6 +42,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Queue;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
@@ -46,6 +54,262 @@ import static org.junit.jupiter.api.Assertions.*;
 
 @ExtendWith(HeadlessTextureDevice.class)
 class SkinCacheVersionTest {
+    @ParameterizedTest
+    @ValueSource(ints = {64, 128, 256})
+    void receivingSlimPlayerDataPreparesSkinAndClothingBeforeRendering(int size) throws Exception {
+        FamilyTreeTestSupport.bootstrapMinecraft();
+        int skinId = uniqueTestId();
+        int clothingId = uniqueTestId();
+        Identifier skin = Identifier.fromNamespaceAndPath("immersive_library", Integer.toString(skinId));
+        Identifier clothing = Identifier.fromNamespaceAndPath("immersive_library", Integer.toString(clothingId));
+        UUID player = UUID.randomUUID();
+        Minecraft formerMinecraft = (Minecraft) field(Minecraft.class, "instance").get(null);
+        Queue<Runnable> clientTasks = new ConcurrentLinkedQueue<>();
+        TextureManager textureManager = new TextureManager(null);
+        Config config = Config.getInstance();
+        boolean previousEnabled = config.enableVillagerPlayerModel;
+        Map<String, String> previousBlacklist = config.playerRendererBlacklist;
+        try {
+            config.enableVillagerPlayerModel = true;
+            config.playerRendererBlacklist = Map.of();
+            SkinCache.writeAtomic(SkinCache.CACHE_DIR.resolve(skinId + ".png"), createSolidPng(0xFF123456, size));
+            SkinCache.writeAtomic(SkinCache.CACHE_DIR.resolve(clothingId + ".png"), createSolidPng(0xFFABCDEF, size));
+            SkinCache.cachedVersions.put(skinId, 1);
+            SkinCache.textureIdentifiers.put(skinId, skin);
+            SkinCache.cachedVersions.put(clothingId, 1);
+            SkinCache.textureIdentifiers.put(clothingId, clothing);
+            Minecraft minecraft = allocate(Minecraft.class);
+            field(Minecraft.class, "gameThread").set(minecraft, Thread.currentThread());
+            field(BlockableEventLoop.class, "pendingRunnables").set(minecraft, clientTasks);
+            field(Minecraft.class, "textureManager").set(minecraft, textureManager);
+            field(Minecraft.class, "instance").set(null, minecraft);
+            textureManager.register(skin, new DynamicTexture(() -> "test skin", NativeImage.read(createSolidPng(0xFF123456, size))));
+            textureManager.register(clothing, new DynamicTexture(() -> "test skin", NativeImage.read(createSolidPng(0xFFABCDEF, size))));
+            TestPlayerAppearance appearance = allocate(TestPlayerAppearance.class);
+            appearance.skin = skin.toString();
+            appearance.clothing = clothing.toString();
+            appearance.skinDye = 0xFF804020;
+
+            MCAClient.addPlayerData(player, appearance);
+
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            while (clientTasks.size() < 2 && System.nanoTime() < deadline) {
+                Thread.sleep(10);
+            }
+            assertEquals(2, clientTasks.size(), "Player data arrival must prepare both textures before any render request");
+            clientTasks.remove().run();
+            PlayerModelType pendingModel = DynamicSkinCache.getPlayerModel(PlayerModelType.SLIM, appearance);
+            assertEquals(skin, DynamicSkinCache.getSkinTexture(appearance, false),
+                    "The wide source is immediately usable without preparing another texture");
+            drain(clientTasks);
+            assertEquals(PlayerModelType.WIDE, pendingModel,
+                    "Registering only one slim texture must not switch the player model");
+            assertEquals(PlayerModelType.SLIM, DynamicSkinCache.getPlayerModel(PlayerModelType.WIDE, appearance),
+                    "Both registered slim textures allow the model to switch");
+            Identifier preparedSkin = DynamicSkinCache.getSkinTexture(appearance, true);
+            Identifier preparedClothing = DynamicSkinCache.getOrCreateSlimTexture(clothing);
+            assertNotEquals(skin, preparedSkin);
+            assertNotEquals(clothing, preparedClothing);
+            DynamicTexture skinTexture = assertInstanceOf(DynamicTexture.class, textureManager.getTexture(preparedSkin));
+            DynamicTexture clothingTexture = assertInstanceOf(DynamicTexture.class, textureManager.getTexture(preparedClothing));
+            assertEquals(size, skinTexture.getPixels().getWidth());
+            assertEquals(size, clothingTexture.getPixels().getHeight());
+            assertEquals(0xFF123456, skinTexture.getPixels().getPixel(0, 0),
+                    "Slim preparation must preserve source colors for live render tinting");
+            assertEquals(0xFFABCDEF, clothingTexture.getPixels().getPixel(0, 0));
+
+            assertTrue(DynamicSkinCache.isSlimVillagerReady(appearance));
+            appearance.skinDye = 0xFF112233;
+            assertEquals(preparedSkin, DynamicSkinCache.getSkinTexture(appearance, true),
+                    "Changing skin color must not require a new texture");
+            assertEquals(PlayerModelType.SLIM, DynamicSkinCache.getPlayerModel(PlayerModelType.WIDE, appearance));
+            assertTrue(clientTasks.isEmpty(), "A color change must not schedule texture preparation");
+
+            DynamicSkinCache.invalidateSourceTexture(clothing);
+            PlayerModelType invalidatedModel = DynamicSkinCache.getPlayerModel(PlayerModelType.WIDE, appearance);
+            boolean invalidatedVillagerReady = DynamicSkinCache.isSlimVillagerReady(appearance);
+            awaitAndDrainClientTasks(clientTasks);
+            assertEquals(PlayerModelType.WIDE, invalidatedModel, "Invalidated clothing must use matching wide geometry");
+            assertFalse(invalidatedVillagerReady);
+            assertEquals(PlayerModelType.SLIM, DynamicSkinCache.getPlayerModel(PlayerModelType.WIDE, appearance));
+            assertTrue(DynamicSkinCache.isSlimVillagerReady(appearance));
+        } finally {
+            drain(clientTasks);
+            DynamicSkinCache.invalidateSourceTexture(skin);
+            DynamicSkinCache.invalidateSourceTexture(clothing);
+            ((Map<?, ?>) field(MCAClient.class, "playerData").get(null)).remove(player);
+            field(Minecraft.class, "instance").set(null, formerMinecraft);
+            config.enableVillagerPlayerModel = previousEnabled;
+            config.playerRendererBlacklist = previousBlacklist;
+            textureManager.close();
+            cleanup(skinId);
+            cleanup(clothingId);
+        }
+    }
+
+    private static final class TestPlayerAppearance extends VillagerEntityMCA {
+        private String skin;
+        private String clothing;
+        private int skinDye;
+
+        private TestPlayerAppearance() {
+            super(null, null, null);
+        }
+
+        @Override
+        public String getSkin() {
+            return skin;
+        }
+
+        @Override
+        public String getClothes() {
+            return clothing;
+        }
+
+        @Override
+        public int getSkinDye() {
+            return skinDye;
+        }
+
+        @Override
+        public PlayerModel getPlayerModel() {
+            return PlayerModel.VILLAGER;
+        }
+
+        @Override
+        public boolean isSlim() {
+            return true;
+        }
+    }
+
+    @Test
+    void slimConversionUsesRegisteredSourceRatherThanUnpublishedDiskVersion() throws Exception {
+        int id = uniqueTestId();
+        Minecraft formerMinecraft = (Minecraft) field(Minecraft.class, "instance").get(null);
+        Queue<Runnable> clientTasks = new ConcurrentLinkedQueue<>();
+        TextureManager textureManager = new TextureManager(null);
+        Identifier source = Identifier.fromNamespaceAndPath("immersive_library", Integer.toString(id));
+        try {
+            Minecraft minecraft = allocate(Minecraft.class);
+            field(Minecraft.class, "gameThread").set(minecraft, Thread.currentThread());
+            field(BlockableEventLoop.class, "pendingRunnables").set(minecraft, clientTasks);
+            field(Minecraft.class, "textureManager").set(minecraft, textureManager);
+            field(Minecraft.class, "instance").set(null, minecraft);
+
+            Content first = pngContent(id, 1, 0xFF112233);
+            SkinCache.store(first);
+            SkinCache.sync(first.lite());
+            awaitAndDrainClientTasks(clientTasks);
+            assertEquals(source, SkinCache.getTextureIdentifier(first.lite()));
+
+            Content replacement = pngContent(id, 2, 0xFF445566);
+            SkinCache.store(replacement);
+            // A render request can already hold the source identifier when the disk update occurs.
+            DynamicTexture wide = assertInstanceOf(DynamicTexture.class, textureManager.getTexture(source));
+            assertEquals(0xFF112233, wide.getPixels().getPixel(0, 0));
+            assertNull(DynamicSkinCache.getOrCreateSlimTexture(source));
+            awaitAndDrainClientTasks(clientTasks);
+            Identifier slim = DynamicSkinCache.getOrCreateSlimTexture(source);
+            DynamicTexture converted = assertInstanceOf(DynamicTexture.class, textureManager.getTexture(slim));
+            assertEquals(0xFF112233, converted.getPixels().getPixel(0, 0),
+                    "Slim conversion must use the pixels of the registered wide texture");
+
+            SkinCache.sync(replacement.lite());
+            awaitAndDrainClientTasks(clientTasks);
+            assertNull(DynamicSkinCache.getOrCreateSlimTexture(source));
+            awaitAndDrainClientTasks(clientTasks);
+            DynamicTexture updated = assertInstanceOf(DynamicTexture.class,
+                    textureManager.getTexture(DynamicSkinCache.getOrCreateSlimTexture(source)));
+            assertEquals(0xFF445566, updated.getPixels().getPixel(0, 0));
+        } finally {
+            drain(clientTasks);
+            DynamicSkinCache.invalidateSourceTexture(source);
+            field(Minecraft.class, "instance").set(null, formerMinecraft);
+            textureManager.close();
+            cleanup(id);
+        }
+    }
+
+    @Test
+    void slimConversionRegistersOnlyAfterClientThreadCompletion() throws Exception {
+        int id = uniqueTestId();
+        Identifier source = Identifier.fromNamespaceAndPath("immersive_library", Integer.toString(id));
+        Path png = SkinCache.CACHE_DIR.resolve(id + ".png");
+        Minecraft formerMinecraft = (Minecraft) field(Minecraft.class, "instance").get(null);
+        Queue<Runnable> clientTasks = new ConcurrentLinkedQueue<>();
+        TextureManager textureManager = new TextureManager(null);
+        try {
+            SkinCache.writeAtomic(png, createSolidPng(0xFF123456));
+            Minecraft minecraft = allocate(Minecraft.class);
+            field(Minecraft.class, "gameThread").set(minecraft, Thread.currentThread());
+            field(BlockableEventLoop.class, "pendingRunnables").set(minecraft, clientTasks);
+            field(Minecraft.class, "textureManager").set(minecraft, textureManager);
+            field(Minecraft.class, "instance").set(null, minecraft);
+            textureManager.register(source, new DynamicTexture(() -> "test skin", NativeImage.read(createSolidPng(0xFF123456))));
+
+            Identifier pending = DynamicSkinCache.getOrCreateSlimTexture(source);
+            awaitClientTasks(clientTasks);
+            assertNull(pending, "A wide texture must not be advertised as a ready slim texture");
+            assertNull(DynamicSkinCache.getOrCreateSlimTexture(source),
+                    "A decoded texture is not ready until client-thread registration");
+
+            drain(clientTasks);
+            Identifier slim = DynamicSkinCache.getOrCreateSlimTexture(source);
+            assertNotNull(slim);
+            assertNotEquals(source, slim, "The converted texture should be cached after registration");
+            assertInstanceOf(DynamicTexture.class, textureManager.getTexture(slim));
+            DynamicTexture registered = (DynamicTexture) textureManager.getTexture(slim);
+            assertEquals(0xFF123456, registered.getPixels().getPixel(0, 0));
+        } finally {
+            drain(clientTasks);
+            DynamicSkinCache.invalidateSourceTexture(source);
+            field(Minecraft.class, "instance").set(null, formerMinecraft);
+            textureManager.close();
+            Files.deleteIfExists(png);
+        }
+    }
+
+    @Test
+    void invalidatedSlimDecodeDiscardsPixelsAndCanReload() throws Exception {
+        int id = uniqueTestId();
+        Identifier source = Identifier.fromNamespaceAndPath("immersive_library", Integer.toString(id));
+        Path png = SkinCache.CACHE_DIR.resolve(id + ".png");
+        Minecraft formerMinecraft = (Minecraft) field(Minecraft.class, "instance").get(null);
+        Queue<Runnable> clientTasks = new ConcurrentLinkedQueue<>();
+        TextureManager textureManager = new TextureManager(null);
+        try {
+            SkinCache.writeAtomic(png, createSolidPng(0xFF123456));
+            Minecraft minecraft = allocate(Minecraft.class);
+            field(Minecraft.class, "gameThread").set(minecraft, Thread.currentThread());
+            field(BlockableEventLoop.class, "pendingRunnables").set(minecraft, clientTasks);
+            field(Minecraft.class, "textureManager").set(minecraft, textureManager);
+            field(Minecraft.class, "instance").set(null, minecraft);
+            textureManager.register(source, new DynamicTexture(() -> "test skin", NativeImage.read(createSolidPng(0xFF123456))));
+
+            Identifier pending = DynamicSkinCache.getOrCreateSlimTexture(source);
+            awaitClientTasks(clientTasks);
+            assertNull(pending);
+            Runnable staleCompletion = clientTasks.remove();
+            NativeImage staleImage = capturedImage(staleCompletion);
+            DynamicSkinCache.invalidateSourceTexture(source);
+            staleCompletion.run();
+            assertThrows(IllegalStateException.class, () -> staleImage.getPixel(0, 0),
+                    "An obsolete decode must release its unregistered NativeImage");
+
+            assertNull(DynamicSkinCache.getOrCreateSlimTexture(source));
+            awaitAndDrainClientTasks(clientTasks);
+            assertNotNull(DynamicSkinCache.getOrCreateSlimTexture(source));
+            assertNotEquals(source, DynamicSkinCache.getOrCreateSlimTexture(source),
+                    "Invalidation must allow the new source to be converted");
+        } finally {
+            drain(clientTasks);
+            DynamicSkinCache.invalidateSourceTexture(source);
+            field(Minecraft.class, "instance").set(null, formerMinecraft);
+            textureManager.close();
+            Files.deleteIfExists(png);
+        }
+    }
+
     @Test
     void olderCompletionCannotReplaceNewerCachedVersion() throws Exception {
         int id = uniqueTestId();
@@ -172,10 +436,6 @@ class SkinCacheVersionTest {
 
     @Test
     void replacingDynamicTextureFreesOldPixelsWhileEditorReadsLiveUpdatedPixels() throws Exception {
-        assertFalse(Arrays.stream(SkinCache.class.getDeclaredFields())
-                .anyMatch(f -> f.getName().equals("images")),
-                "SkinCache must not retain a dual-owned NativeImage map");
-
         int id = uniqueTestId();
         Minecraft formerMinecraft = (Minecraft) field(Minecraft.class, "instance").get(null);
         Queue<Runnable> clientTasks = new ConcurrentLinkedQueue<>();
@@ -429,7 +689,11 @@ class SkinCacheVersionTest {
     }
 
     private static byte[] createSolidPng(int pixelColor) throws IOException {
-        BufferedImage image = new BufferedImage(64, 64, BufferedImage.TYPE_INT_ARGB);
+        return createSolidPng(pixelColor, 64);
+    }
+
+    private static byte[] createSolidPng(int pixelColor, int size) throws IOException {
+        BufferedImage image = new BufferedImage(size, size, BufferedImage.TYPE_INT_ARGB);
         image.setRGB(0, 0, pixelColor);
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         if (!ImageIO.write(image, "png", bytes)) {

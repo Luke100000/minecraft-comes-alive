@@ -10,6 +10,7 @@ import net.conczin.mca.entity.ai.SchedulesMCA;
 import net.conczin.mca.entity.ai.brain.VillagerTasksMCA;
 import net.conczin.mca.entity.ai.brain.WalkTargetFailureMemory;
 import net.conczin.mca.entity.ai.relationship.AgeState;
+import net.conczin.mca.registry.ProfessionsMCA;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.GlobalPos;
@@ -33,6 +34,7 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BedPart;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
+import net.minecraft.world.level.block.state.properties.Half;
 import net.minecraft.world.phys.Vec3;
 import net.conczin.mca.neoforge.gametest.AfterBatch;
 import net.conczin.mca.neoforge.gametest.GameTest;
@@ -61,6 +63,132 @@ public final class HomeArrivalGameTests {
     private static Boolean originalFenceGates;
 
     private HomeArrivalGameTests() {
+    }
+
+    @GameTest(batch = "mca_home_rear_wall", templateNamespace = "minecraft",
+            template = "bastion/blocks/air", timeoutTicks = 600)
+    public static void restWalksAroundRearWallToBed(GameTestHelper helper) {
+        BlockPos start = helper.absolutePos(new BlockPos(3, 4, 5));
+        BlockPos door = start.east(6);
+        BlockPos head = door.east(5);
+        prepareHouse(helper, start, door, head.west());
+        configureNight(helper.getLevel());
+        VillagerEntityMCA villager = spawnResident(helper, head.east(2), head);
+        villager.getGenetics().setGene(Genetics.WIDTH, 0.0F);
+        villager.snapTo(head.getX() + 2.27D, head.getY(), head.getZ() + 0.5D);
+        helper.assertTrue(helper.getLevel().noCollision(villager)
+                        && head.closerToCenterThan(villager.position(), 2.0D),
+                "rear-wall fixture must be collision-free and within vanilla sleep range");
+        boolean[] crossedEntrance = {false};
+        helper.onEachTick(() -> {
+            crossedEntrance[0] |= villager.getBlockX() == door.getX()
+                    && villager.getBlockZ() == door.getZ();
+            if (villager.isSleeping()) {
+                helper.assertTrue(crossedEntrance[0], "resident slept through the rear wall: " + describe(villager));
+                helper.assertTrue(villager.getSleepingPos().filter(head::equals).isPresent(),
+                        "resident slept in a different bed");
+                helper.succeed();
+            }
+            if (helper.getTick() >= 550) {
+                helper.fail("resident failed to walk around the rear wall: " + describe(villager));
+            }
+        });
+    }
+
+    @GameTest(batch = "mca_home_guard_bedroom", templateNamespace = "minecraft",
+            template = "bastion/blocks/air", timeoutTicks = 900)
+    public static void guardsReturnFromBehindFurnishedBedroom(GameTestHelper helper) {
+        BlockPos start = helper.absolutePos(new BlockPos(3, 4, 5));
+        BlockPos door = start.east(6);
+        BlockPos firstHead = door.east(5);
+        BlockPos secondHead = firstHead.south(2);
+        prepareHouse(helper, start, door, firstHead.west());
+        ServerLevel level = helper.getLevel();
+        BlockState bed = level.getBlockState(firstHead);
+        level.setBlock(secondHead.west(), bed.setValue(BedBlock.PART, BedPart.FOOT), 3);
+        level.setBlock(secondHead, bed, 3);
+        // Both beds have their head against the exterior wall and furniture at their feet.
+        // The shared aisle between them is the only unobstructed bedside approach.
+        for (BlockPos pos : List.of(firstHead.north(), firstHead.west().north(),
+                firstHead.west(2), secondHead.west(2))) {
+            level.setBlock(pos, Blocks.BARREL.defaultBlockState(), 3);
+        }
+        for (int z = -3; z <= 3; z++) {
+            level.setBlock(firstHead.east(2).offset(0, 0, z),
+                    Blocks.DEEPSLATE_BRICK_STAIRS.defaultBlockState()
+                            .setValue(BlockStateProperties.HORIZONTAL_FACING, Direction.WEST), 3);
+            for (int y = 0; y <= 2; y++) {
+                level.setBlock(firstHead.east(4).offset(0, y, z), Blocks.STONE.defaultBlockState(), 3);
+            }
+        }
+        configureNight(level);
+        VillagerEntityMCA first = spawnResident(helper, firstHead.east(2).above(), firstHead);
+        VillagerEntityMCA second = spawnResident(helper, secondHead.east(3), secondHead);
+        List<VillagerEntityMCA> guards = List.of(first, second);
+        List<BlockPos> heads = List.of(firstHead, secondHead);
+        boolean[] crossedEntrance = new boolean[guards.size()];
+        for (int i = 0; i < guards.size(); i++) {
+            VillagerEntityMCA guard = guards.get(i);
+            guard.setProfession(ProfessionsMCA.GUARD);
+            guard.getBrain().setSchedule(SchedulesMCA.GUARD);
+            guard.getBrain().setActiveActivityIfPossible(Activity.REST);
+            helper.assertTrue(guard.isGuard() && level.noCollision(guard)
+                            && !heads.get(i).closerToCenterThan(guard.position(), 2.0D),
+                    "guard must start awake and outside the bedroom beyond vanilla sleep range");
+        }
+        helper.onEachTick(() -> {
+            for (int i = 0; i < guards.size(); i++) {
+                VillagerEntityMCA guard = guards.get(i);
+                crossedEntrance[i] |= guard.getBlockX() == door.getX() && guard.getBlockZ() == door.getZ();
+                if (guard.isSleeping()) {
+                    helper.assertTrue(crossedEntrance[i] && guard.getSleepingPos().filter(heads.get(i)::equals).isPresent(),
+                            "guard slept without reaching its assigned bed through the entrance: " + describe(guard));
+                }
+            }
+            if (first.isSleeping() && second.isSleeping()) {
+                helper.succeed();
+            } else if (helper.getTick() >= 850) {
+                helper.fail("guards did not return to their bedroom: " + describe(first) + "; " + describe(second));
+            }
+        });
+    }
+
+    @GameTest(batch = "mca_home_small_guard_clearance", templateNamespace = "minecraft",
+            template = "bastion/blocks/air", timeoutTicks = 900)
+    public static void smallGuardReturnsToBedUnderLowCeiling(GameTestHelper helper) {
+        BlockPos start = helper.absolutePos(new BlockPos(3, 4, 5));
+        BlockPos door = start.east(6);
+        BlockPos head = door.east(5);
+        BlockPos approach = head.south();
+        prepareHouse(helper, start, door, head.west());
+        ServerLevel level = helper.getLevel();
+        for (BlockPos blocked : List.of(head.north(), head.west().north(),
+                head.west().south(), head.west(2))) {
+            level.setBlock(blocked, Blocks.BARREL.defaultBlockState(), 3);
+            level.setBlock(blocked.above(), Blocks.STONE.defaultBlockState(), 3);
+        }
+        level.setBlock(approach.above(), Blocks.OAK_TRAPDOOR.defaultBlockState()
+                .setValue(BlockStateProperties.HALF, Half.TOP), 3);
+        configureNight(level);
+        VillagerEntityMCA guard = spawnResident(helper, head.east(3), head);
+        guard.setProfession(ProfessionsMCA.GUARD);
+        guard.getGenetics().setGene(Genetics.SIZE, 0.0F);
+        guard.getBrain().setSchedule(SchedulesMCA.GUARD);
+        guard.getBrain().setActiveActivityIfPossible(Activity.REST);
+        helper.assertTrue(level.noCollision(guard, PathNodeGeometry.bodyAt(guard, Vec3.atBottomCenterOf(approach))),
+                "small guard must physically fit under the bedside ceiling: " + guard.getBbHeight());
+        boolean[] crossedEntrance = {false};
+        helper.onEachTick(() -> {
+            crossedEntrance[0] |= guard.getBlockX() == door.getX() && guard.getBlockZ() == door.getZ();
+            if (guard.isSleeping()) {
+                helper.assertTrue(crossedEntrance[0] && guard.getSleepingPos().filter(head::equals).isPresent(),
+                        "guard slept without reaching the assigned bed through the entrance: " + describe(guard));
+                helper.succeed();
+            } else if (helper.getTick() >= 850) {
+                helper.fail("small guard did not reach its physically accessible bed: " + describe(guard)
+                        + ", approaches=" + BedApproachTarget.create(level, head).orElseThrow().getPathTargets(guard));
+            }
+        });
     }
 
     @GameTest(batch = "mca_home_bedside_corner", templateNamespace = "minecraft",
@@ -325,6 +453,54 @@ public final class HomeArrivalGameTests {
             player.discard();
         }
         helper.succeed();
+    }
+
+    @GameTest(batch = "mca_home_no_random_bed_fallback", templateNamespace = "minecraft",
+            template = "bastion/blocks/air", timeoutTicks = 700)
+    public static void restWaitsForBedsideApproachRatherThanWalkingToRandomPositions(GameTestHelper helper) {
+        BlockPos start = helper.absolutePos(new BlockPos(3, 4, 5));
+        BlockPos door = start.east(6);
+        BlockPos foot = door.east(3);
+        BlockPos head = foot.east();
+        prepareHouse(helper, start, door, foot);
+        ServerLevel level = helper.getLevel();
+        for (BlockPos approach : List.of(head.east(), head.north(), head.south(),
+                foot.north(), foot.south(), foot.west())) {
+            level.setBlock(approach, Blocks.STONE.defaultBlockState(), 3);
+            level.setBlock(approach.above(), Blocks.STONE.defaultBlockState(), 3);
+        }
+        configureNight(level);
+        VillagerEntityMCA villager = spawnResident(helper, start, head);
+        BedApproachTarget target = BedApproachTarget.create(level, head).orElseThrow();
+        helper.assertTrue(target.getPathTargets(villager).isEmpty(), "fixture has an accessible bedside approach");
+        long started = level.getGameTime();
+        boolean[] sawFailure = {false};
+        boolean[] repaired = {false};
+        helper.onEachTick(() -> {
+            long elapsed = level.getGameTime() - started;
+            if (!repaired[0]) {
+                sawFailure[0] |= WalkTargetFailureMemory.hasFailureFor(villager, head);
+                var walk = villager.getBrain().getMemoryInternal(MemoryModuleType.WALK_TARGET).orElse(null);
+                Path path = villager.getNavigation().getPath();
+                helper.assertTrue(walk == null || !(walk.getTarget() instanceof BedApproachTarget) || path == null,
+                        "sealed HOME admitted a random fallback path despite no bedside approaches: " + describe(villager));
+                helper.assertTrue(!villager.isSleeping(), "villager slept before a bedside approach was opened");
+                if (elapsed >= 120L) {
+                    helper.assertTrue(sawFailure[0], "sealed HOME was never attempted");
+                    level.setBlock(head.south(), Blocks.AIR.defaultBlockState(), 3);
+                    level.setBlock(head.south().above(), Blocks.AIR.defaultBlockState(), 3);
+                    helper.assertTrue(target.getPathTargets(villager).contains(head.south()),
+                            "repair did not expose a safe bedside approach");
+                    repaired[0] = true;
+                }
+            } else if (villager.isSleeping()) {
+                helper.assertTrue(villager.getSleepingPos().filter(head::equals).isPresent(),
+                        "resident slept in the wrong bed after repair");
+                helper.succeed();
+            } else if (elapsed >= 650L) {
+                helper.fail("resident did not recover after opening the bedside approach: " + describe(villager));
+            }
+        });
     }
 
     @GameTest(batch = "mca_home_compact_door", templateNamespace = "minecraft",
@@ -649,6 +825,21 @@ public final class HomeArrivalGameTests {
         cleanup(level);
     }
 
+    @AfterBatch(batch = "mca_home_rear_wall")
+    public static void cleanupRearWall(ServerLevel level) {
+        cleanup(level);
+    }
+
+    @AfterBatch(batch = "mca_home_guard_bedroom")
+    public static void cleanupGuardBedroom(ServerLevel level) {
+        cleanup(level);
+    }
+
+    @AfterBatch(batch = "mca_home_small_guard_clearance")
+    public static void cleanupSmallGuardClearance(ServerLevel level) {
+        cleanup(level);
+    }
+
     @AfterBatch(batch = "mca_home_flat_fence_gate")
     public static void cleanupFenceGate(ServerLevel level) {
         cleanup(level);
@@ -706,6 +897,11 @@ public final class HomeArrivalGameTests {
 
     @AfterBatch(batch = "mca_home_compact_door")
     public static void cleanupCompactDoor(ServerLevel level) {
+        cleanup(level);
+    }
+
+    @AfterBatch(batch = "mca_home_no_random_bed_fallback")
+    public static void cleanupNoRandomBedFallback(ServerLevel level) {
         cleanup(level);
     }
 

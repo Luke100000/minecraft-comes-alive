@@ -1,42 +1,37 @@
 package net.conczin.mca.client.render.layer;
 
+import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.blaze3d.vertex.PoseStack;
 import net.conczin.mca.MCA;
+import net.conczin.mca.client.model.VillagerOverlayModel;
 import net.conczin.mca.client.render.VillagerVisuals;
 import net.conczin.mca.client.resources.EyeTextureLayers;
 import net.conczin.mca.resources.FaceList;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.model.HumanoidModel;
+import net.minecraft.client.model.player.PlayerModel;
 import net.minecraft.client.renderer.SubmitNodeCollector;
-import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.client.renderer.entity.LivingEntityRenderer;
 import net.minecraft.client.renderer.entity.RenderLayerParent;
-import net.minecraft.client.renderer.entity.state.HumanoidRenderState;
+import net.minecraft.client.renderer.entity.state.AvatarRenderState;
+import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.resources.Identifier;
 import net.minecraft.util.ARGB;
 
-import com.mojang.blaze3d.platform.NativeImage;
-
 import java.io.InputStream;
 import java.util.Locale;
-import java.util.Objects;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
-public class FaceLayer<S extends HumanoidRenderState, M extends HumanoidModel<S>> extends VillagerLayer<S, M> {
+public class FaceLayer extends VillagerLayer {
     private static final int OPAQUE_WHITE = 0xFFFFFFFF;
 
-    private final String variant;
-
-    public FaceLayer(RenderLayerParent<S, M> renderer, M model, String variant) {
+    public FaceLayer(RenderLayerParent<AvatarRenderState, PlayerModel> renderer, VillagerOverlayModel model) {
         super(renderer, model);
-        this.variant = variant;
     }
 
     @Override
-    protected void prepareModel(S state) {
-        setAllVisible(this.model, false);
-        this.model.head.visible = true;
+    protected AvatarRenderState captureModel(VillagerVisuals visuals) {
+        return model.capture(getParentModel(), visuals, false, false, true);
     }
 
     @Override
@@ -45,43 +40,40 @@ public class FaceLayer<S extends HumanoidRenderState, M extends HumanoidModel<S>
     }
 
     @Override
-    public int getColor(S state, float tickDelta) {
-        return VillagerVisuals.require(state).eyeDye();
-    }
-
-    @Override
-    public void renderFinal(PoseStack poseStack, SubmitNodeCollector submitNodeCollector, int lightCoords, S state, float tickDelta, boolean visible, boolean glowing) {
-        int tint = LivingEntityRenderer.getOverlayCoords(state, 0.0F);
-
-        Identifier skin = getSkin(state);
-        var visuals = VillagerVisuals.require(state);
-        Identifier renderedSkin = visuals.isBlinking() ? getBlinkSkin() : skin;
-        if (canUse(renderedSkin)) {
-            if (visuals.isBlinking()) {
-                renderModel(poseStack, submitNodeCollector, lightCoords, this.model, OPAQUE_WHITE, renderedSkin, tint, visible, glowing, state);
-            } else if (visuals.heterochromia()) {
-                renderModel(poseStack, submitNodeCollector, lightCoords, this.model, OPAQUE_WHITE, getOrGenerateEyeLayer(skin, EyeTextureLayers.Layer.SCLERA, EyeTextureLayers.Side.FULL), tint, visible, glowing, state);
-                renderModel(poseStack, submitNodeCollector, lightCoords, this.model, EyeTextureLayers.DETAILS_TINT, getOrGenerateEyeLayer(skin, EyeTextureLayers.Layer.DETAILS, EyeTextureLayers.Side.FULL), tint, visible, glowing, state);
-                renderModel(poseStack, submitNodeCollector, lightCoords, this.model, getEyeColor(visuals, tickDelta, true), getOrGenerateEyeLayer(skin, EyeTextureLayers.Layer.IRIS, EyeTextureLayers.Side.LEFT), tint, visible, glowing, state);
-                renderModel(poseStack, submitNodeCollector, lightCoords, this.model, getEyeColor(visuals, tickDelta, false), getOrGenerateEyeLayer(skin, EyeTextureLayers.Layer.IRIS, EyeTextureLayers.Side.RIGHT), tint, visible, glowing, state);
-            } else {
-                renderModel(poseStack, submitNodeCollector, lightCoords, this.model, OPAQUE_WHITE, getOrGenerateEyeLayer(skin, EyeTextureLayers.Layer.SCLERA, EyeTextureLayers.Side.FULL), tint, visible, glowing, state);
-                renderModel(poseStack, submitNodeCollector, lightCoords, this.model, EyeTextureLayers.DETAILS_TINT, getOrGenerateEyeLayer(skin, EyeTextureLayers.Layer.DETAILS, EyeTextureLayers.Side.FULL), tint, visible, glowing, state);
-                renderModel(poseStack, submitNodeCollector, lightCoords, this.model, getEyeColor(visuals, tickDelta, false), getOrGenerateEyeLayer(skin, EyeTextureLayers.Layer.IRIS, EyeTextureLayers.Side.FULL), tint, visible, glowing, state);
+    protected void renderFinal(PoseStack poseStack, SubmitNodeCollector collector, int light, AvatarRenderState state,
+                               AvatarRenderState modelState, VillagerVisuals visuals, float tickDelta, Visibility visibility) {
+        int overlay = LivingEntityRenderer.getOverlayCoords(state, 0.0F);
+        if (visuals.isBlinking()) {
+            Identifier blink = getBlinkSkin();
+            if (canUse(blink)) {
+                renderModel(poseStack, collector, light, state, modelState, OPAQUE_WHITE, blink, overlay, visibility);
             }
+            return;
         }
 
-        Identifier overlay = getOverlay(state);
-        if (!Objects.equals(skin, overlay) && canUse(overlay)) {
-            renderModel(poseStack, submitNodeCollector, lightCoords, this.model, OPAQUE_WHITE, overlay, tint, visible, glowing, state);
+        Identifier skin = getSkin(visuals);
+        if (!canUse(skin)) {
+            return;
+        }
+        renderModel(poseStack, collector, light, state, modelState, OPAQUE_WHITE,
+                getOrGenerateEyeLayer(skin, EyeTextureLayers.Layer.SCLERA, EyeTextureLayers.Side.FULL), overlay, visibility);
+        renderModel(poseStack, collector, light, state, modelState, EyeTextureLayers.DETAILS_TINT,
+                getOrGenerateEyeLayer(skin, EyeTextureLayers.Layer.DETAILS, EyeTextureLayers.Side.FULL), overlay, visibility);
+        if (visuals.heterochromia()) {
+            renderModel(poseStack, collector, light, state, modelState, visuals.eyeColor(tickDelta, true),
+                    getOrGenerateEyeLayer(skin, EyeTextureLayers.Layer.IRIS, EyeTextureLayers.Side.LEFT), overlay, visibility);
+            renderModel(poseStack, collector, light, state, modelState, visuals.eyeColor(tickDelta, false),
+                    getOrGenerateEyeLayer(skin, EyeTextureLayers.Layer.IRIS, EyeTextureLayers.Side.RIGHT), overlay, visibility);
+        } else {
+            renderModel(poseStack, collector, light, state, modelState, visuals.eyeColor(tickDelta, false),
+                    getOrGenerateEyeLayer(skin, EyeTextureLayers.Layer.IRIS, EyeTextureLayers.Side.FULL), overlay, visibility);
         }
     }
 
     @Override
-    public Identifier getSkin(S state) {
-        var visuals = VillagerVisuals.require(state);
+    public Identifier getSkin(VillagerVisuals visuals) {
         FaceList list = FaceList.getInstance();
-        return list == null ? getBlinkSkin() : list.pick(variant, visuals.faceGene());
+        return list == null ? getBlinkSkin() : list.pick("normal", visuals.faceGene());
     }
 
     private Identifier getBlinkSkin() {
@@ -101,10 +93,6 @@ public class FaceLayer<S extends HumanoidRenderState, M extends HumanoidModel<S>
     }
 
     private record EyeLayerKey(Identifier texture, EyeTextureLayers.Layer layer, EyeTextureLayers.Side side) {
-    }
-
-    private static int getEyeColor(VillagerVisuals visuals, float tickDelta, boolean left) {
-        return visuals.eyeColor(tickDelta, left);
     }
 
     private Identifier getOrGenerateEyeLayer(Identifier original, EyeTextureLayers.Layer layer, EyeTextureLayers.Side side) {

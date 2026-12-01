@@ -2,6 +2,7 @@ package net.conczin.mca;
 
 import net.conczin.mca.client.gui.BlueprintScreen;
 import net.conczin.mca.client.gui.SkinLibraryScreen;
+import net.conczin.mca.client.render.DynamicSkinCache;
 import net.conczin.mca.client.resources.ClientSkinCatalog;
 import net.conczin.mca.client.tts.SpeechManager;
 import net.conczin.mca.entity.VillagerEntityMCA;
@@ -9,15 +10,19 @@ import net.conczin.mca.entity.VillagerLike;
 import net.conczin.mca.network.Network;
 import net.conczin.mca.network.c2s.ConfigRequest;
 import net.conczin.mca.network.c2s.PlayerDataRequest;
+import net.conczin.mca.registry.EntitiesMCA;
 import net.minecraft.client.Minecraft;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.player.Player;
 
 import java.util.*;
 
 public class MCAClient {
-    public static final Map<UUID, VillagerLike<?>> playerData = new HashMap<>();
-    public static final Set<UUID> playerDataRequests = new HashSet<>();
+    private static final Map<UUID, VillagerLike<?>> playerData = new HashMap<>();
+    private static final Set<UUID> playerDataRequests = new HashSet<>();
     private static final DestinyManager destinyManager = new DestinyManager();
+    private static VillagerEntityMCA fallbackVillager;
 
     public static DestinyManager getDestinyManager() {
         return destinyManager;
@@ -27,8 +32,13 @@ public class MCAClient {
         Config.setServerConfig(null);
         playerData.clear();
         playerDataRequests.clear();
+        fallbackVillager = null;
         ClientSkinCatalog.clear();
         Network.sendToServer(new ConfigRequest());
+        Player player = Minecraft.getInstance().player;
+        if (player != null) {
+            getPlayerData(player.getUUID());
+        }
         ClientSkinCatalog.sync();
     }
 
@@ -48,6 +58,19 @@ public class MCAClient {
         return Optional.ofNullable(playerData.get(uuid));
     }
 
+    public static VillagerLike<?> resolveVillager(Entity entity) {
+        if (entity instanceof VillagerLike<?> villager) {
+            return villager;
+        }
+        if (fallbackVillager == null || fallbackVillager.level() != entity.level()) {
+            fallbackVillager = Objects.requireNonNull(
+                    EntitiesMCA.MALE_VILLAGER.create(entity.level(), EntitySpawnReason.LOAD),
+                    "Failed to create fallback MCA villager"
+            );
+        }
+        return playerData.getOrDefault(entity.getUUID(), fallbackVillager);
+    }
+
     public static boolean useExpandedPersonalityTranslations() {
         boolean isTTSPackActive = Minecraft.getInstance().getResourceManager().listPacks().anyMatch(pack -> {
             return pack.packId().contains("MCAVoices");
@@ -59,7 +82,7 @@ public class MCAClient {
         return getRenderedGeneticsPlayerData(uuid).isPresent();
     }
 
-    static Optional<VillagerLike<?>> getRenderedGeneticsPlayerData(UUID uuid) {
+    public static Optional<VillagerLike<?>> getRenderedGeneticsPlayerData(UUID uuid) {
         if (!isPlayerRendererAllowed()) {
             return Optional.empty();
         }
@@ -95,6 +118,10 @@ public class MCAClient {
 
     public static void addPlayerData(UUID uuid, VillagerEntityMCA villager) {
         playerData.put(uuid, villager);
+
+        if (isPlayerRendererAllowed() && villager.getPlayerModel() == VillagerLike.PlayerModel.VILLAGER) {
+            DynamicSkinCache.preloadPlayerTextures(villager);
+        }
 
         Minecraft client = Minecraft.getInstance();
         if (client.level != null) {

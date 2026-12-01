@@ -36,7 +36,8 @@ public final class ValidateNearbyPoiGameTests {
     private ValidateNearbyPoiGameTests() {
     }
 
-    @GameTest(templateNamespace = "minecraft", template = "bastion/blocks/air")
+    // The ported air template is one block high; this bedside fixture extends above it.
+    @GameTest(templateNamespace = "minecraft", template = "bastion/blocks/air", skyAccess = true)
     public static void untaggedBedBlockAllowsMcaVillagerToSleep(GameTestHelper helper) {
         BlockPos foot = helper.absolutePos(new BlockPos(3, 1, 3));
         BlockPos head = BedPoiCompatibilityGameTests.placeUntaggedBedPoi(helper, foot, Direction.EAST);
@@ -47,6 +48,8 @@ public final class ValidateNearbyPoiGameTests {
         villager.getBrain().setMemory(MemoryModuleType.HOME,
                 GlobalPos.of(helper.getLevel().dimension(), head));
 
+        helper.assertTrue(helper.getLevel().noCollision(villager, villager.getBoundingBox()),
+                "fixture did not provide a collision-free bedside position");
         SleepInBed sleepInBed = new SleepInBed();
         helper.assertTrue(sleepInBed.tryStart(helper.getLevel(), villager, helper.getLevel().getGameTime()),
                 "SleepInBed rejected an MCA-compatible BedBlock outside #minecraft:beds");

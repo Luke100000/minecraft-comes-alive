@@ -18,8 +18,7 @@ class IndoorRoomCacheTest {
     }
 
     @Test
-    void unregisteredShelterCacheUsesBounded100TickTtlAndImmutableRoomCells() {
-        assertEquals(100L, IndoorRoomCache.TTL_TICKS);
+    void roomCellsAreImmutable() {
         BlockPos cell = new BlockPos(4, 64, 4);
         IndoorRoomCache.Room room = new IndoorRoomCache.Room(Set.of(cell));
         assertTrue(room.floorCells().contains(cell));

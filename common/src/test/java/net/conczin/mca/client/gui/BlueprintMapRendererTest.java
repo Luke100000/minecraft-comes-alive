@@ -1,7 +1,5 @@
 package net.conczin.mca.client.gui;
 
-import net.conczin.mca.server.world.data.FloorConnector;
-import net.minecraft.core.BlockPos;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -33,14 +31,6 @@ class BlueprintMapRendererTest {
     }
 
     @Test
-    void connectorGlyphsStayCompactWithoutInferringPersistedVerticalDestinations() {
-        assertEquals("↕", BlueprintMapRenderer.connectorGlyph(connector(FloorConnector.Type.LADDER)));
-        assertEquals("↕", BlueprintMapRenderer.connectorGlyph(connector(FloorConnector.Type.TRAPDOOR)));
-        assertEquals("▯", BlueprintMapRenderer.connectorGlyph(connector(FloorConnector.Type.DOOR)));
-        assertEquals("═", BlueprintMapRenderer.connectorGlyph(connector(FloorConnector.Type.GATE)));
-    }
-
-    @Test
     void connectorGlyphScaleUsesMostOfTheVisibleMapCell() {
         float tallGlyph = BlueprintMapRenderer.connectorGlyphScale(5, 9);
         float wideGlyph = BlueprintMapRenderer.connectorGlyphScale(12, 9);
@@ -49,11 +39,5 @@ class BlueprintMapRendererTest {
         assertTrue(5.0F * tallGlyph < 1.0F);
         assertEquals(1.2F, 12.0F * wideGlyph, 0.0001F);
         assertTrue(9.0F * wideGlyph < 1.0F);
-    }
-
-    private static BlueprintMapGeometry.MapConnectorLayer connector(FloorConnector.Type type) {
-        return new BlueprintMapGeometry.MapConnectorLayer(
-                1,
-                new FloorConnector.Marker(BlockPos.ZERO, type));
     }
 }

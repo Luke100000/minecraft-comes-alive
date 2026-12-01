@@ -4,6 +4,7 @@ import com.google.common.collect.ImmutableMap;
 import net.conczin.mca.entity.VillagerEntityMCA;
 import net.conczin.mca.entity.ai.Chore;
 import net.conczin.mca.entity.ai.TaskUtils;
+import net.conczin.mca.registry.TagsMCA;
 import net.conczin.mca.util.InventoryUtils;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
@@ -105,7 +106,7 @@ public class HarvestingTask extends AbstractChoreTask {
 
     private boolean isValidMature(BlockPos pos) {
         BlockState state = villager.level().getBlockState(pos);
-        return state.getBlock() instanceof CropBlock crop && crop.isMaxAge(state);
+        return state.getBlock() instanceof CropBlock crop ? crop.isMaxAge(state) : state.is(TagsMCA.Blocks.HARVESTABLE_FRUITS);
     }
 
     private boolean isValidImmature(BlockPos pos) {
@@ -115,7 +116,7 @@ public class HarvestingTask extends AbstractChoreTask {
 
     private void searchCrop(int rangeX, int rangeY) {
         List<BlockPos> nearbyCrops = TaskUtils.getNearbyBlocks(villager.blockPosition(), villager.level(),
-                blockState -> blockState.getBlock() instanceof CropBlock, rangeX, rangeY);
+                blockState -> blockState.getBlock() instanceof CropBlock || blockState.is(TagsMCA.Blocks.HARVESTABLE_FRUITS), rangeX, rangeY);
 
         harvestable.addAll(nearbyCrops.stream().filter(this::isValidMature).toList());
 
@@ -174,7 +175,9 @@ public class HarvestingTask extends AbstractChoreTask {
                     if (equipChoreTool(villager, Chore.HARVEST, "chore.harvesting.nohoe")) {
                         BlockState state = world.getBlockState(currentPos);
                         harvestCrops(world, currentPos);
-                        plantSeeds(world, villager, currentPos, state.getBlock());
+                        if (state.getBlock() instanceof CropBlock) {
+                            plantSeeds(world, villager, currentPos, state.getBlock());
+                        }
                     }
                 } else if (isValidImmature(currentPos)) {
                     bonemealCrop(world, villager, currentPos);

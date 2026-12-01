@@ -1,0 +1,16 @@
+{
+  "required": false,
+  "minVersion": "0.8",
+  "package": "net.conczin.mca.mixin.emf",
+  "plugin": "net.conczin.mca.mixin.OptionalModMixinPlugin",
+  "compatibilityLevel": "JAVA_25",
+  "client": [
+    "MixinSkinTintSubmit",
+    "MixinSkinTintModelRenderer",
+    "MixinSkinTintModelPartRenderer",
+    "MixinEmfTextureTint"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

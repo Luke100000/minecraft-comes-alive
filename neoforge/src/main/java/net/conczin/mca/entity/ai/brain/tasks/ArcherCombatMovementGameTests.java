@@ -3264,6 +3264,7 @@ public final class ArcherCombatMovementGameTests {
         }
 
         VillagerEntityMCA archer = spawnArcher(helper, start);
+        archer.setYRot(-90.0F);
         Zombie target = spawnTarget(helper, start.east(5));
         helper.getLevel().setBlock(target.blockPosition().below(), Blocks.STONE.defaultBlockState(), 3);
         target.getAttribute(Attributes.MAX_HEALTH).setBaseValue(200.0D);

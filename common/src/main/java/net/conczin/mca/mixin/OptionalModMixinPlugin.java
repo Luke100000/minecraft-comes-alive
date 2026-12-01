@@ -16,7 +16,9 @@ public final class OptionalModMixinPlugin implements IMixinConfigPlugin {
     private static final Map<String, OptionalMixins> INTEGRATIONS = Map.of(
             "net.conczin.mca.mixin.compat",
             new OptionalMixins("fuzs.opentogether.common.world.level.block.DoubleFenceGateLogic",
-                    List.of("MixinOpenTogetherFenceGate"))
+                    List.of("MixinOpenTogetherFenceGate")),
+            "net.conczin.mca.mixin.emf",
+            new OptionalMixins("traben.entity_model_features.models.parts.EMFModelPart", List.of())
     );
 
     private OptionalMixins integration;
@@ -36,7 +38,7 @@ public final class OptionalModMixinPlugin implements IMixinConfigPlugin {
 
     @Override
     public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
-        return true;
+        return !integration.mixins().isEmpty() || targetExists();
     }
 
     @Override
@@ -45,11 +47,15 @@ public final class OptionalModMixinPlugin implements IMixinConfigPlugin {
 
     @Override
     public List<String> getMixins() {
+        return !integration.mixins().isEmpty() && targetExists() ? integration.mixins() : List.of();
+    }
+
+    private boolean targetExists() {
         try {
             MixinService.getService().getBytecodeProvider().getClassNode(integration.targetClass());
-            return integration.mixins();
+            return true;
         } catch (ClassNotFoundException e) {
-            return List.of();
+            return false;
         } catch (IOException e) {
             throw new IllegalStateException("Unable to check optional mixin target " + integration.targetClass(), e);
         }

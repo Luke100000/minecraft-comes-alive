@@ -3,6 +3,7 @@ package net.conczin.mca.neoforge.gametest;
 import com.mojang.serialization.MapCodec;
 import net.conczin.mca.MCA;
 import net.conczin.mca.block.TombstoneBlockGameTests;
+import net.conczin.mca.item.ScytheEnchantmentGameTests;
 import net.conczin.mca.entity.VillagerBedAlignmentGameTests;
 import net.conczin.mca.entity.VillagerCarryPositionGameTests;
 import net.conczin.mca.entity.VillagerChildSuffocationGameTests;
@@ -127,6 +128,7 @@ public final class McaGameTestRegistration {
     private static final Identifier LEGACY_AIR_TEMPLATE = Identifier.withDefaultNamespace("bastion/blocks/air");
     private static final Identifier ISOLATED_AIR_TEMPLATE = MCA.locate("ported_1_21_1/isolated_air");
     private static final List<Class<?>> TEST_CLASSES = List.of(
+            ScytheEnchantmentGameTests.class,
             CreeperSafetyGameTests.class,
             SleepingVillagerSensorGameTests.class,
             ArcherTerrainCombatGameTests.class,

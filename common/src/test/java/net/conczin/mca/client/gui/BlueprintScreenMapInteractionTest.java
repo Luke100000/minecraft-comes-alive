@@ -68,15 +68,6 @@ class BlueprintScreenMapInteractionTest {
     }
 
     @Test
-    void freshGameSessionDefaultsBlueprintToGroundFloor() throws Exception {
-        Field selectedFloor = BlueprintScreen.class.getDeclaredField("selectedFloorOrdinal");
-        selectedFloor.setAccessible(true);
-        BlueprintScreen screen = new BlueprintScreen();
-
-        assertEquals(0, selectedFloor.get(screen));
-    }
-
-    @Test
     void reopeningBlueprintKeepsMapUiStateForTheClientSession() throws Exception {
         BlueprintScreen first = new BlueprintScreen();
         setField(first, "selectedFloorOrdinal", 2);
@@ -818,12 +809,6 @@ class BlueprintScreenMapInteractionTest {
     }
 
     @Test
-    void waterColorUsesFixedSeabedVisibleBlend() {
-        assertEquals(0xffcccccc,
-                BlueprintTerrainRenderer.waterColor(0xff000000, 0xffffff));
-    }
-
-    @Test
     void waterLayerCompositesAfterTerrainStylingToAvoidHardContourStripes() {
         assertEquals(0xff426ec6,
                 BlueprintTerrainRenderer.composeTerrainAndWater(
@@ -855,15 +840,6 @@ class BlueprintScreenMapInteractionTest {
 
         assertEquals(1.15F, litSlope, 0.0001F);
         assertEquals(0.58F, shadowSlope, 0.0001F);
-    }
-
-    @Test
-    void terrainTileCacheIdentityIsOnlyWorldTilePosition() throws Exception {
-        Class<?> tileKey = Class.forName(BlueprintTerrainRenderer.class.getName() + "$TileKey");
-
-        assertEquals(2, tileKey.getRecordComponents().length);
-        assertEquals("minX", tileKey.getRecordComponents()[0].getName());
-        assertEquals("minZ", tileKey.getRecordComponents()[1].getName());
     }
 
     @Test

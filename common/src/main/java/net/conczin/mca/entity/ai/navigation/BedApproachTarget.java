@@ -164,49 +164,45 @@ public final class BedApproachTarget implements MultiTargetPositionTracker {
 
     @Nullable
     private static Vec3 findSafeApproachPosition(Mob mob, BlockPos approach) {
-        Vec3 standPosition = DismountHelper.findSafeDismountLocation(
-                mob.getType(), mob.level(), approach, true
-        );
         BlockState state = mob.level().getBlockState(approach);
+        if (mob.getType().isBlockDangerous(state)) {
+            return null;
+        }
+        double floor = mob.level().getBlockFloorHeight(
+                DismountHelper.nonClimbableShape(mob.level(), approach),
+                () -> DismountHelper.nonClimbableShape(mob.level(), approach.below())
+        );
+        Vec3 standPosition = findSafeStandPosition(mob, approach, floor, mob.level());
         boolean doorway = state.getBlock() instanceof DoorBlock
                 || PathingBlockInteraction.canInteractWithFenceGate(state)
                 || PathingBlockInteraction.isDramaticDoorOpenable(state);
         if (standPosition == null && doorway) {
-            // DismountHelper rejects 1-block-tall door panels and closed operable gates.
+            // The closed door panel or gate can obscure the supporting floor.
             // Measure the supporting floor below and project operable doorways open here;
             // isReached still requires live noCollision before sleep can start.
-            double floor = mob.level().getBlockFloorHeight(
+            floor = mob.level().getBlockFloorHeight(
                     Shapes.empty(),
                     () -> DismountHelper.nonClimbableShape(mob.level(), approach.below())
             );
-            if (DismountHelper.isBlockFloorValid(floor)
-                    && (floor > 0.0D || !mob.getType().isBlockDangerous(mob.level().getBlockState(approach.below())))) {
-                Vec3 candidate = Vec3.upFromBottomCenterOf(approach, floor);
-                AABB typeBox = mob.getType().getDimensions().makeBoundingBox(candidate);
-                AABB mobBox = mob.getBoundingBox().move(
-                        candidate.x - mob.getX(),
-                        candidate.y - mob.getY(),
-                        candidate.z - mob.getZ()
-                );
-                CollisionGetter openedDoorway = new PathingCollisionView(mob.level(), approach, mob);
-                if (mob.level().getWorldBorder().isWithinBounds(typeBox)
-                        && hasLoadedCollisionChunks(mob.level(), typeBox)
-                        && openedDoorway.noBlockCollision(null, typeBox)
-                        && openedDoorway.noCollision(mob, mobBox)) {
-                    return candidate;
-                }
-            }
+            return findSafeStandPosition(mob, approach, floor,
+                    new PathingCollisionView(mob.level(), approach, mob));
         }
-        if (standPosition == null) {
+        return standPosition;
+    }
+
+    @Nullable
+    private static Vec3 findSafeStandPosition(Mob mob, BlockPos approach, double floor, CollisionGetter collision) {
+        if (!DismountHelper.isBlockFloorValid(floor)
+                || (floor <= 0.0D && mob.getType().isBlockDangerous(mob.level().getBlockState(approach.below())))) {
             return null;
         }
-
-        AABB box = mob.getBoundingBox().move(
-                standPosition.x - mob.getX(),
-                standPosition.y - mob.getY(),
-                standPosition.z - mob.getZ()
-        );
-        return mob.level().noCollision(mob, box) ? standPosition : null;
+        Vec3 candidate = Vec3.upFromBottomCenterOf(approach, floor);
+        // Villager genes, age and traits affect clearance. Use the same physical
+        // body as navigation instead of DismountHelper's registered entity type size.
+        AABB box = PathNodeGeometry.bodyAt(mob, candidate);
+        return collision.getWorldBorder().isWithinBounds(box)
+                && hasLoadedCollisionChunks(collision, box)
+                && collision.noCollision(mob, box) ? candidate : null;
     }
 
     private static boolean hasLoadedCollisionChunks(CollisionGetter level, AABB box) {

@@ -30,7 +30,6 @@ import net.minecraft.world.entity.monster.zombie.Zombie;
 import net.minecraft.world.entity.npc.villager.Villager;
 import net.minecraft.world.entity.ai.village.poi.PoiTypes;
 import net.minecraft.world.entity.ai.attributes.Attributes;
-import net.minecraft.world.entity.ai.behavior.BehaviorUtils;
 import net.minecraft.world.entity.ai.memory.MemoryModuleType;
 import net.minecraft.world.entity.ai.memory.WalkTarget;
 import net.minecraft.world.entity.schedule.Activity;
@@ -1076,7 +1075,7 @@ public final class ShelterDistributionGameTests {
         });
     }
 
-    @GameTest(batch = BATCH, templateNamespace = "minecraft", template = "bastion/blocks/air", timeoutTicks = 120)
+    @GameTest(batch = BATCH, templateNamespace = "minecraft", template = "bastion/blocks/air", timeoutTicks = 360)
     public static void staleRegisteredRoomDoesNotImposePartialCapacity(GameTestHelper helper) {
         BlockPos center = arena(helper, 32);
         BlockPos first = house(helper.getLevel(), center);
@@ -1095,6 +1094,9 @@ public final class ShelterDistributionGameTests {
                 put(helper.getLevel(), center.offset(x, 3, z), Blocks.AIR.defaultBlockState());
             }
             helper.startSequence().thenIdle(41).thenExecute(() -> {
+                helper.assertTrue(manager.getIndoorRooms().resolveHouse(first).orElseThrow().membershipKnown(),
+                        "registered house was revalidated before the 300-tick cache expiry");
+            }).thenIdle(260).thenExecute(() -> {
                 var before = village.save();
                 var house = manager.getIndoorRooms().resolveHouse(first).orElseThrow();
                 helper.assertTrue(!house.membershipKnown(), "stale registered house imposed a guessed partial cap");

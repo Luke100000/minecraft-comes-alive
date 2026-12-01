@@ -1,5 +1,6 @@
 package net.conczin.mca.entity.ai.brain.tasks.chore;
 
+import net.conczin.mca.Config;
 import net.conczin.mca.gametest.GameTestBrain;
 import com.mojang.authlib.GameProfile;
 import net.conczin.mca.entity.VillagerEntityMCA;
@@ -23,11 +24,13 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.gamerules.GameRules;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.Vec3;
 
 import java.lang.reflect.Field;
 
+import java.util.List;
 import java.util.UUID;
 
 @GameTestHolder("minecraft")
@@ -134,13 +137,36 @@ public final class ChoppingTaskGameTests {
 
     @GameTest(batch = "mca_chopping_immediate_walk", templateNamespace = "minecraft", template = "bastion/blocks/air")
     public static void discoveredTreeStartsWalkingImmediatelyWithoutFailureCooldown(GameTestHelper helper) {
+        assertTreeOnSubstrateStartsWalking(helper, Blocks.DIRT);
+    }
+
+    @GameTest(batch = "mca_chopping_grass", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void treeOnGrassStartsWalking(GameTestHelper helper) {
+        assertTreeOnSubstrateStartsWalking(helper, Blocks.GRASS_BLOCK);
+    }
+
+    @GameTest(batch = "mca_chopping_mud", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void treeOnMudStartsWalking(GameTestHelper helper) {
+        assertTreeOnSubstrateStartsWalking(helper, Blocks.MUD);
+    }
+
+    @GameTest(batch = "mca_chopping_moss", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void treeOnMossStartsWalking(GameTestHelper helper) {
+        assertTreeOnSubstrateStartsWalking(helper, Blocks.MOSS_BLOCK);
+    }
+
+    private static void assertTreeOnSubstrateStartsWalking(GameTestHelper helper, Block substrate) {
         BlockPos start = helper.absolutePos(new BlockPos(4, 2, 4));
         BlockPos tree = start.east(5);
         placeValidOakTree(helper, tree);
+        helper.getLevel().setBlock(tree.below(), substrate.defaultBlockState(), 3);
 
         ConnectedChopper fixture = spawnConnectedChopper(helper, start);
         VillagerEntityMCA villager = fixture.villager();
+        Config config = Config.getInstance();
+        List<String> previousTreeSources = config.validTreeSources;
         try {
+            config.validTreeSources = new Config().validTreeSources;
             ChoppingTask task = new ChoppingTask();
             long time = helper.getLevel().getGameTime();
             task.start(helper.getLevel(), villager, time);
@@ -154,6 +180,7 @@ public final class ChoppingTaskGameTests {
             helper.assertTrue(walkTarget != null && walkTarget.getTarget().currentBlockPosition().equals(tree),
                     "chopping did not publish movement to the discovered tree on the same tick");
         } finally {
+            config.validTreeSources = previousTreeSources;
             clearOakTree(helper, tree);
             fixture.close(helper);
         }

@@ -5,6 +5,7 @@
   "compatibilityLevel": "JAVA_25",
   "mixins": [
     "MixinAbstractArrow",
+    "MixinAgeableMob",
     "MixinAbstractFurnaceBlockEntity",
     "MixinAdvancementRewards",
     "MixinCrossbowAttack",
@@ -39,6 +40,7 @@
     "client.MixinClientLanguage",
     "client.MixinDeltaTrackerTimer",
     "client.MixinEntity",
+    "client.MixinEntityRenderDispatcher",
     "client.MixinGameRenderer",
     "client.MixinGuiEntityRenderer",
     "client.MixinHumanoidArmorLayer",
