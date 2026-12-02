@@ -3,6 +3,10 @@
 * Backup your world before using.
 * Some addons may not work/crash, if so either use 7.6.28-beta or 7.7.0-beta.2
 
+# 7.7.3
+
+* Fixed a client crash when rendering MCA villagers with Goety: Mastery of Magic installed.
+
 # 7.7.2
 
 * Improved network security by restricting packet contents and sizes. Update MCA on both the client and server.

@@ -1291,7 +1291,7 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
     @Nullable
     public final Component getCustomName() {
         String value = getTrackedValue(VILLAGER_NAME);
-        return MCA.isBlankString(value) ? null : Component.literal(value);
+        return MCA.isBlankString(value) ? super.getCustomName() : Component.literal(value);
     }
 
     @Override

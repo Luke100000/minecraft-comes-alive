@@ -118,7 +118,7 @@ public class ZombieVillagerEntityMCA extends ZombieVillager implements VillagerL
     @Nullable
     public final Component getCustomName() {
         String value = getTrackedValue(VILLAGER_NAME);
-        return MCA.isBlankString(value) ? null : Component.literal(value).withStyle(ChatFormatting.RED);
+        return MCA.isBlankString(value) ? super.getCustomName() : Component.literal(value).withStyle(ChatFormatting.RED);
     }
 
     @Override
