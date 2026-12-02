@@ -12,6 +12,7 @@ import java.io.File;
 import java.io.FileReader;
 import java.io.FileWriter;
 import java.io.IOException;
+import java.nio.file.Files;
 import java.util.*;
 
 public final class Config extends CommonConfig {
@@ -359,6 +360,11 @@ public final class Config extends CommonConfig {
      * Chance (0–1) that a villager will spawn with colored hair.
      */
     public float coloredHairChance = 0.02f;
+
+    /**
+     * Chance (0–1) that a newly spawned or bred MCA villager has the slim body type.
+     */
+    public float slimVillagerSpawnChance = 0.0f;
 
     /**
      * Minimum hearts required for a villager to automatically appear
@@ -747,8 +753,7 @@ public final class Config extends CommonConfig {
      * List of valid blocks that can serve as the base of trees.
      */
     public List<String> validTreeSources = List.of(
-            "minecraft:grass_block",
-            "minecraft:dirt"
+            "#minecraft:substrate_overworld"
     );
 
     //////////////////////////
@@ -912,7 +917,6 @@ public final class Config extends CommonConfig {
             "cpm", "all",
             "walkers", "arms",
             "remorphed", "arms",
-            "parcool", "all",
             "mobends", "all"
     );
 
@@ -955,7 +959,10 @@ public final class Config extends CommonConfig {
     }
 
     public static Config loadOrCreate() {
-        File file = getConfigFile();
+        return loadOrCreate(getConfigFile());
+    }
+
+    static Config loadOrCreate(File file) {
         if (file.exists()) {
             try (FileReader reader = new FileReader(file)) {
                 Gson gson = new GsonBuilder().setPrettyPrinting().create();
@@ -968,7 +975,7 @@ public final class Config extends CommonConfig {
                     config.playerRendererBlacklist = mergeDefaults(config.playerRendererBlacklist, defaults.playerRendererBlacklist);
                     config.configDefaultsVersion = DEFAULTS_VERSION;
                 }
-                config.save();
+                config.save(file);
                 return config;
             } catch (JsonSyntaxException e) {
                 MCA.LOGGER.error("");
@@ -983,7 +990,7 @@ public final class Config extends CommonConfig {
         }
 
         Config config = new Config();
-        config.save();
+        config.save(file);
         return config;
     }
 
@@ -1026,13 +1033,20 @@ public final class Config extends CommonConfig {
     }
 
     public void save() {
+        save(getConfigFile());
+    }
+
+    private void save(File file) {
         autocomplete();
 
-        try (FileWriter writer = new FileWriter(getConfigFile())) {
-            version = VERSION;
-            configDefaultsVersion = DEFAULTS_VERSION;
-            Gson gson = new GsonBuilder().setPrettyPrinting().create();
-            gson.toJson(this, writer);
+        try {
+            Files.createDirectories(file.toPath().toAbsolutePath().getParent());
+            try (FileWriter writer = new FileWriter(file)) {
+                version = VERSION;
+                configDefaultsVersion = DEFAULTS_VERSION;
+                Gson gson = new GsonBuilder().setPrettyPrinting().create();
+                gson.toJson(this, writer);
+            }
         } catch (IOException e) {
             MCA.LOGGER.error(e);
         }

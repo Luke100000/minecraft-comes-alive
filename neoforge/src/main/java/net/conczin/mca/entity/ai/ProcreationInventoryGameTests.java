@@ -2,31 +2,67 @@ package net.conczin.mca.entity.ai;
 
 import com.mojang.authlib.GameProfile;
 import net.conczin.mca.Config;
+import net.conczin.mca.MCA;
+import net.conczin.mca.entity.UpdatableInventory;
 import net.conczin.mca.entity.VillagerEntityMCA;
 import net.conczin.mca.entity.VillagerFactory;
+import net.conczin.mca.entity.ZombieVillagerEntityMCA;
 import net.conczin.mca.entity.ai.relationship.Gender;
 import net.conczin.mca.item.BabyItem;
+import net.conczin.mca.registry.DataComponentsMCA;
+import net.conczin.mca.registry.ItemsMCA;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.GlobalPos;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.util.ProblemReporter;
 import net.minecraft.world.level.storage.TagValueInput;
 import net.minecraft.world.level.storage.TagValueOutput;
 import net.conczin.mca.neoforge.gametest.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.ConversionParams;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntitySpawnReason;
+import net.minecraft.world.entity.EntityTypes;
+import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.component.LodestoneTracker;
 import net.minecraft.world.phys.Vec3;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.common.util.FakePlayer;
 import net.conczin.mca.neoforge.gametest.PrefixGameTestTemplate;
+import net.neoforged.neoforge.registries.RegisterEvent;
 
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
+import java.util.stream.IntStream;
 
 @PrefixGameTestTemplate(false)
+@EventBusSubscriber(modid = MCA.MOD_ID)
 public final class ProcreationInventoryGameTests {
+    private static final ResourceKey<Item> CALLBACK_ITEM = ResourceKey.create(Registries.ITEM, MCA.locate("gametest_inventory_callback"));
+    private static InventoryCallbackItem inventoryCallbackItem;
+
     private ProcreationInventoryGameTests() {
+    }
+
+    @SubscribeEvent
+    public static void registerInventoryCallbackItem(RegisterEvent event) {
+        if (event.getRegistryKey() != Registries.ITEM || !Boolean.getBoolean("mca.gametest.enabled")) return;
+        event.register(Registries.ITEM, CALLBACK_ITEM.identifier(), () -> {
+            inventoryCallbackItem = new InventoryCallbackItem();
+            return inventoryCallbackItem;
+        });
     }
 
     @GameTest(batch = "mca_procreation_inventory", templateNamespace = "minecraft", template = "bastion/blocks/air")
@@ -221,6 +257,168 @@ public final class ProcreationInventoryGameTests {
         villager.saveWithoutId(output);
         villager.load(TagValueInput.create(ProblemReporter.DISCARDING, helper.getLevel().registryAccess(), output.buildResult()));
         helper.assertTrue(!relationship.mayProcreateAgain(time), "reload lost the successful cooldown");
+        helper.succeed();
+    }
+
+    @GameTest(batch = "mca_procreation_inventory", templateNamespace = "minecraft", template = "bastion/blocks/air", timeoutTicks = 130)
+    public static void inventoryVisitsEachSlotOnceAndTicksLiveStacks(GameTestHelper helper) {
+        VillagerEntityMCA owner = VillagerFactory.newVillager(helper.getLevel()).withAge(0).build();
+        CountingInventory inventory = new CountingInventory();
+        List<Integer> ascendingSlots = IntStream.range(0, 27).boxed().toList();
+        helper.startSequence().thenWaitUntil(() -> helper.assertTrue(helper.getLevel().getGameTime() % 100 == 0,
+                "waiting for the baby item growth boundary")).thenExecute(() -> {
+            try {
+                inventory.update(owner);
+                helper.assertTrue(inventory.visits.equals(ascendingSlots), "empty inventory must visit each slot exactly once in order");
+
+                ItemStack baby = new ItemStack(ItemsMCA.BABY_BOY);
+                ItemStack compass = new ItemStack(Items.COMPASS);
+                BlockPos missingLodestone = helper.absolutePos(new BlockPos(1, 1, 1));
+                compass.set(DataComponents.LODESTONE_TRACKER,
+                        new LodestoneTracker(Optional.of(GlobalPos.of(helper.getLevel().dimension(), missingLodestone)), true));
+                // Addon code may mutate the backing list directly, bypassing inventory listeners.
+                inventory.getItems().set(0, baby);
+                inventory.getItems().set(26, compass);
+                inventory.visits.clear();
+                inventory.update(owner);
+                helper.assertTrue(baby.getOrDefault(DataComponentsMCA.BABY_AGE, 0) == 100,
+                        "baby item must receive its normal growth callback");
+                helper.assertTrue(compass.get(DataComponents.LODESTONE_TRACKER).target().isEmpty(),
+                        "vanilla compass callback must invalidate a missing lodestone");
+                helper.assertTrue(inventory.visits.equals(ascendingSlots), "sparse inventory must visit each slot exactly once in order");
+
+                for (int slot = 0; slot < 27; slot++) {
+                    inventory.getItems().set(slot, new ItemStack(Items.COBBLESTONE));
+                }
+                inventory.visits.clear();
+                inventory.update(owner);
+                helper.assertTrue(inventory.visits.equals(ascendingSlots), "full inventory must visit each slot exactly once in order");
+            } finally {
+                owner.discard();
+            }
+        }).thenSucceed();
+    }
+
+    private static final class CountingInventory extends UpdatableInventory {
+        private final List<Integer> visits = new ArrayList<>();
+
+        private CountingInventory() {
+            super(27);
+        }
+
+        @Override
+        public ItemStack getItem(int slot) {
+            visits.add(slot);
+            return super.getItem(slot);
+        }
+    }
+
+    @GameTest(batch = "mca_procreation_inventory", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void inventoryCallbacksObserveLaterSlotMutations(GameTestHelper helper) {
+        helper.assertTrue(inventoryCallbackItem != null, "dev-only inventory callback item was not registered");
+        VillagerEntityMCA owner = VillagerFactory.newVillager(helper.getLevel()).withAge(0).build();
+        UpdatableInventory inventory = (UpdatableInventory) owner.getInventory();
+        ItemStack first = new ItemStack(inventoryCallbackItem);
+        ItemStack mutator = new ItemStack(inventoryCallbackItem);
+        ItemStack removed = new ItemStack(inventoryCallbackItem);
+        ItemStack last = new ItemStack(inventoryCallbackItem);
+        inventoryCallbackItem.visits.clear();
+        try {
+            inventory.clearContent();
+            inventory.getItems().set(0, first);
+            inventory.getItems().set(2, mutator);
+            inventory.getItems().set(9, removed);
+            inventory.getItems().set(26, last);
+
+            inventory.update(owner);
+            helper.assertTrue(inventory.getItem(9).isEmpty(), "earlier callback must remove the later stack");
+            ItemStack inserted = inventory.getItem(17);
+            helper.assertTrue(inserted.is(inventoryCallbackItem), "earlier callback must insert a new later stack");
+            List<InventoryVisit> expected = List.of(
+                    new InventoryVisit(first, helper.getLevel(), owner, null),
+                    new InventoryVisit(mutator, helper.getLevel(), owner, null),
+                    new InventoryVisit(inserted, helper.getLevel(), owner, null),
+                    new InventoryVisit(last, helper.getLevel(), owner, null));
+            helper.assertTrue(inventoryCallbackItem.visits.equals(expected),
+                    "callbacks must skip the removed stack and tick the inserted stack in ascending order with live arguments");
+
+            inventoryCallbackItem.visits.clear();
+            inventory.update(owner);
+            helper.assertTrue(inventoryCallbackItem.visits.equals(expected),
+                    "every occupied slot must receive the same callback on the next update");
+        } finally {
+            inventory.clearContent();
+            inventoryCallbackItem.visits.clear();
+            owner.discard();
+        }
+        helper.succeed();
+    }
+
+    private record InventoryVisit(ItemStack stack, ServerLevel level, Entity owner, EquipmentSlot slot) {
+    }
+
+    private static final class InventoryCallbackItem extends Item {
+        private final List<InventoryVisit> visits = new ArrayList<>();
+
+        private InventoryCallbackItem() {
+            super(new Item.Properties().setId(CALLBACK_ITEM));
+        }
+
+        @Override
+        public void inventoryTick(ItemStack stack, ServerLevel level, Entity entity, EquipmentSlot slot) {
+            visits.add(new InventoryVisit(stack, level, entity, slot));
+            if (entity instanceof VillagerEntityMCA villager && stack == villager.getInventory().getItem(2)) {
+                // Addon callbacks may mutate the backing list while inventory.update is traversing it.
+                var items = villager.getInventory().getItems();
+                items.set(9, ItemStack.EMPTY);
+                if (items.get(17).isEmpty()) {
+                    items.set(17, new ItemStack(this));
+                }
+            }
+        }
+    }
+
+    @GameTest(batch = "mca_procreation_inventory", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void inventoryCallbacksSurviveReloadAndZombieConversion(GameTestHelper helper) {
+        VillagerEntityMCA source = spawnVillager(helper);
+        ZombieVillagerEntityMCA zombie = null;
+        VillagerEntityMCA cured = null;
+        try {
+            source.getInventory().clearContent();
+            ItemStack compass = new ItemStack(Items.COMPASS);
+            BlockPos missingLodestone = helper.absolutePos(new BlockPos(1, 1, 1));
+            LodestoneTracker missing = new LodestoneTracker(Optional.of(GlobalPos.of(helper.getLevel().dimension(), missingLodestone)), true);
+            compass.set(DataComponents.LODESTONE_TRACKER, missing);
+            source.getInventory().setItem(26, compass);
+            TagValueOutput output = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, helper.getLevel().registryAccess());
+            source.saveWithoutId(output);
+            source.load(TagValueInput.create(ProblemReporter.DISCARDING, helper.getLevel().registryAccess(), output.buildResult()));
+            // SimpleContainer serializes nonempty stacks and repacks them on load.
+            ItemStack reloaded = source.getInventory().getItem(0);
+            helper.assertTrue(reloaded.is(Items.COMPASS) && missing.equals(reloaded.get(DataComponents.LODESTONE_TRACKER)),
+                    "reload must retain the tracked compass and its target");
+            ((UpdatableInventory) source.getInventory()).update(source);
+            helper.assertTrue(reloaded.get(DataComponents.LODESTONE_TRACKER).target().isEmpty(),
+                    "reloaded inventory must continue ticking its compass");
+
+            reloaded.set(DataComponents.LODESTONE_TRACKER, missing);
+            zombie = (ZombieVillagerEntityMCA) source.convertTo(EntityTypes.ZOMBIE_VILLAGER, ConversionParams.single(source, false, false), mob -> {});
+            helper.assertTrue(zombie != null && helper.getLevel().getEntity(source.getUUID()) == zombie,
+                    "fixture must successfully replace the source with its zombie");
+            cured = (VillagerEntityMCA) zombie.convertTo(EntityTypes.VILLAGER, ConversionParams.single(zombie, true, false), mob -> {});
+            helper.assertTrue(cured != null && helper.getLevel().getEntity(source.getUUID()) == cured,
+                    "fixture must successfully restore its villager");
+            ItemStack restored = cured.getInventory().getItem(0);
+            helper.assertTrue(restored.is(Items.COMPASS) && missing.equals(restored.get(DataComponents.LODESTONE_TRACKER)),
+                    "conversion must preserve the tracked compass and its target");
+            ((UpdatableInventory) cured.getInventory()).update(cured);
+            helper.assertTrue(restored.get(DataComponents.LODESTONE_TRACKER).target().isEmpty(),
+                    "cured inventory must resume ticking its compass");
+        } finally {
+            if (cured != null) cured.discard();
+            if (zombie != null) zombie.discard();
+            source.discard();
+        }
         helper.succeed();
     }
 

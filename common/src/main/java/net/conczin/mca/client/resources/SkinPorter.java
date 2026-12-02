@@ -73,6 +73,23 @@ public class SkinPorter {
         stretch(image, 48, 52);
     }
 
+    /**
+     * Converts the four default-width arm UV islands to the vanilla slim layout.
+     * Four-pixel-wide side faces stay intact while the faces that become three
+     * pixels wide lose one center column.
+     */
+    public static void convertDefaultToSlim(NativeImage image) {
+        int width = image.getWidth();
+        if (width < 64 || width % 64 != 0 || width != image.getHeight()) {
+            throw new IllegalArgumentException("Slim conversion requires a square multiple of 64 pixels");
+        }
+        int scale = width / 64;
+        squeeze(image, 40, 20, scale);
+        squeeze(image, 40, 36, scale);
+        squeeze(image, 32, 52, scale);
+        squeeze(image, 48, 52, scale);
+    }
+
     private static void stretch(NativeImage image, int offsetX, int offsetY) {
         int target = offsetX + 16 - 1;
         int original = offsetX + 14 - 1;
@@ -96,6 +113,33 @@ public class SkinPorter {
             target--;
             if (p != 1 && p != 5) {
                 original--;
+            }
+        }
+    }
+
+    private static void squeeze(NativeImage image, int offsetX, int offsetY, int scale) {
+        // Side strip: default uses 4 + 4 + 4 columns after the west face,
+        // while slim uses 3 + 4 + 3. Preserve the 4-wide east face intact.
+        squeezeStrip(image, offsetX, offsetY, 12, scale, new int[]{4, 5, 7, 8, 9, 10, 11, 12, 13, 15});
+
+        // Top and bottom faces shrink from 4+4 columns to 3+3 columns.
+        squeezeStrip(image, offsetX, offsetY - 4, 4, scale, new int[]{4, 5, 7, 8, 9, 11});
+    }
+
+    private static void squeezeStrip(NativeImage image, int offsetX, int offsetY, int height, int scale, int[] sourceColumns) {
+        int x = offsetX * scale;
+        int y = offsetY * scale;
+        for (int dy = 0; dy < height * scale; dy++) {
+            // Copy complete logical columns left to right, preserving HD subpixels.
+            for (int p = 0; p < sourceColumns.length; p++) {
+                for (int dx = 0; dx < scale; dx++) {
+                    image.setPixel(x + (4 + p) * scale + dx, y + dy,
+                            image.getPixel(x + sourceColumns[p] * scale + dx, y + dy));
+                }
+            }
+            int end = (4 + sourceColumns.length) * scale;
+            for (int dx = end; dx < end + 2 * scale; dx++) {
+                image.setPixel(x + dx, y + dy, 0);
             }
         }
     }

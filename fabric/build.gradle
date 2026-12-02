@@ -15,9 +15,13 @@ dependencies {
     localRuntime "maven.modrinth:immediatelyfast:${immediatelyfast_fabric_version}"
     localRuntime "maven.modrinth:packet-fixer:${packetfixer_fabric_version}"
 
+    testImplementation "net.fabricmc:fabric-loader-junit:${loader_version}"
     testImplementation platform('org.junit:junit-bom:6.1.3')
     testImplementation 'org.junit.jupiter:junit-jupiter'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+    localRuntime "maven.modrinth:entity-model-features:${emf_fabric_version}"
+    localRuntime "maven.modrinth:entitytexturefeatures:${etf_fabric_version}"
+    localRuntime "maven.modrinth:h1E7sQNL:${cpm_fabric_version}"
 }
 
 tasks.withType(Test).configureEach {

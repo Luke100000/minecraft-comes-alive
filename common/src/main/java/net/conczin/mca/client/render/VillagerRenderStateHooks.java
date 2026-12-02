@@ -20,12 +20,13 @@ public final class VillagerRenderStateHooks {
             return;
         }
 
-        VillagerLike<?> visualsSource = MCAClient.getGeneticsRendererData(entity.getUUID()).orElse(null);
+        VillagerLike<?> visualsSource = MCAClient.getRenderedGeneticsPlayerData(entity.getUUID()).orElse(null);
         VillagerLike.PlayerModel playerModel = visualsSource != null
                 ? visualsSource.getPlayerModel()
                 : VillagerLike.PlayerModel.VANILLA;
 
-        if (Minecraft.getInstance().gui.screen() instanceof VillagerEditorScreen editor && editor.hasVillagerData() && editor.isEditingPlayer(entity.getUUID())) {
+        if (Minecraft.getInstance().gui.screen() instanceof VillagerEditorScreen editor && editor.hasVillagerData()
+                && editor.isEditingPlayer(entity.getUUID()) && MCAClient.isPlayerRendererAllowed()) {
             visualsSource = editor.getVillager();
             playerModel = editor.getSelectedPlayerModel();
         }

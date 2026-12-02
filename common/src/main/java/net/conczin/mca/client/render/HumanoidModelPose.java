@@ -1,6 +1,7 @@
 package net.conczin.mca.client.render;
 
 import net.minecraft.client.model.HumanoidModel;
+import net.minecraft.client.model.geom.ModelPart;
 import net.minecraft.client.model.geom.PartPose;
 
 /**
@@ -17,14 +18,19 @@ public record HumanoidModelPose(
 ) {
     public static HumanoidModelPose capture(HumanoidModel<?> model) {
         return new HumanoidModelPose(
-                model.root().storePose(),
-                model.head.storePose(),
-                model.body.storePose(),
-                model.leftArm.storePose(),
-                model.rightArm.storePose(),
-                model.leftLeg.storePose(),
-                model.rightLeg.storePose()
+                capturePart(model.root()),
+                capturePart(model.head),
+                capturePart(model.body),
+                capturePart(model.leftArm),
+                capturePart(model.rightArm),
+                capturePart(model.leftLeg),
+                capturePart(model.rightLeg)
         );
+    }
+
+    private static PartPose capturePart(ModelPart part) {
+        return new PartPose(part.x, part.y, part.z, part.xRot, part.yRot, part.zRot,
+                part.xScale, part.yScale, part.zScale);
     }
 
     public void applyTo(HumanoidModel<?> model) {

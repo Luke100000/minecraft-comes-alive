@@ -180,7 +180,7 @@ public class VillagerTasksMCA {
             brain.setSchedule(EnvironmentAttributes.BABY_VILLAGER_ACTIVITY);
             // Babies do not play, work, or claim homes, but still need basic survival movement.
             brain.addActivity(Activity.CORE, ImmutableList.of(
-                    Pair.of(0, new Swim(0.8F)),
+                    Pair.of(0, new Swim<>(0.8F)),
                     Pair.of(1, new WanderOrTeleportToTargetTask())), ImmutableSet.of(), ImmutableSet.of());
             brain.setCoreActivities(ImmutableSet.of(Activity.CORE));
             brain.setDefaultActivity(Activity.IDLE);
@@ -258,7 +258,7 @@ public class VillagerTasksMCA {
                 Pair.of(0, EraseMemoryIf.<VillagerEntityMCA>create(v -> !v.getBrain().isActive(Activity.REST)
                         || v.getBrain().hasMemoryValue(MemoryModuleType.HOME),
                         MemoryModuleTypeMCA.SHELTER_BED)),
-                Pair.of(0, new Swim(0.8F)),
+                Pair.of(0, new Swim<>(0.8F)),
                 Pair.of(0, new SmarterOpenDoorsTask()),
                 Pair.of(0, new LookAtTargetSink(45, 90)),
                 Pair.of(0, WakeUp.create()),

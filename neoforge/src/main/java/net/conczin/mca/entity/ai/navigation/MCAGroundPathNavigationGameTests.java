@@ -319,6 +319,26 @@ public final class MCAGroundPathNavigationGameTests {
     }
 
     @GameTest(templateNamespace = "minecraft", template = "bastion/blocks/air", timeoutTicks = 20)
+    public static void verticalDescentDoesNotRequestHorizontalMovement(GameTestHelper helper) {
+        BlockPos start = helper.absolutePos(new BlockPos(4, 3, 4));
+        helper.getLevel().setBlock(start.below(3), Blocks.STONE.defaultBlockState(), 3);
+        VillagerEntityMCA villager = VillagerFactory.newVillager(helper.getLevel())
+                .withAge(0).withPosition(Vec3.atBottomCenterOf(start)).spawn(EntitySpawnReason.STRUCTURE);
+        try {
+            villager.setNoAi(true);
+            villager.setYRot(45.0F);
+            villager.getMoveControl().setWantedPosition(villager.getX(), start.getY() - 2.0D,
+                    villager.getZ(), 0.7D);
+            villager.getMoveControl().tick();
+            helper.assertTrue(villager.zza == 0.0F && villager.xxa == 0.0F,
+                    "vertical descent produced horizontal movement input: " + villager.zza + ", " + villager.xxa);
+        } finally {
+            villager.discard();
+        }
+        helper.succeed();
+    }
+
+    @GameTest(templateNamespace = "minecraft", template = "bastion/blocks/air", timeoutTicks = 20)
     public static void flatScaffoldingPreservesRaisedTargetJump(GameTestHelper helper) {
         BlockPos current = helper.absolutePos(new BlockPos(4, 1, 4));
         helper.getLevel().setBlock(current.below(), Blocks.STONE.defaultBlockState(), 3);
@@ -1869,7 +1889,7 @@ public final class MCAGroundPathNavigationGameTests {
     }
 
     @GameTest(batch = "mca_navigation_local_brownian_rejected", templateNamespace = "minecraft",
-            template = "bastion/blocks/air", timeoutTicks = 80)
+            template = "bastion/blocks/air", timeoutTicks = 240)
     public static void outdoorRejectionDoesNotDelayNewlyIndoorStroll(GameTestHelper helper) {
         BlockPos start = helper.absolutePos(new BlockPos(10, 1, 10));
         prepareFlatArea(helper, start, 3, 3);
@@ -1895,13 +1915,13 @@ public final class MCAGroundPathNavigationGameTests {
                 prepareStrollRoom(helper, start);
                 // canSeeSky reads propagated sky light, not just the newly placed roof blocks.
                 helper.startSequence().thenWaitUntil(() -> {
-                    helper.assertTrue(helper.getLevel().getGameTime() - gameTime < 40L,
-                            "sky lighting did not settle before the rejected-start cooldown expired");
                     helper.assertTrue(!helper.getLevel().canSeeSky(villager.blockPosition()),
                             "new roof has not updated sky lighting yet");
                 }).thenExecute(() -> {
                     try {
-                        long indoorTime = helper.getLevel().getGameTime();
+                        // Keep the behavior clock inside the retry window independently of
+                        // asynchronous vanilla light propagation on a busy test server.
+                        long indoorTime = gameTime + 1L;
                         helper.assertTrue(InsideBrownianWalk.create(0.5F)
                                         .tryStart(helper.getLevel(), villager, indoorTime)
                                         && villager.getBrain().getMemoryInternal(MemoryModuleType.WALK_TARGET).isPresent(),

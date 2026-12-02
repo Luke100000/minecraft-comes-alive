@@ -128,15 +128,21 @@ public class MCAMoveControl<T extends Mob> extends MoveControl<T> {
         double dx = this.wantedX - this.mob.getX();
         double dy = this.wantedY - this.mob.getY();
         double dz = this.wantedZ - this.mob.getZ();
-        if (dx * dx + dy * dy + dz * dz < MIN_SPEED_SQR) {
+        double horizontalDistanceSqr = dx * dx + dz * dz;
+        if (horizontalDistanceSqr + dy * dy < MIN_SPEED_SQR) {
             this.mob.setZza(0.0F);
+            return;
+        }
+        if (dy < 0.0D && horizontalDistanceSqr < MIN_SPEED_SQR) {
+            // Gravity handles a same-column descent; forward input would push the mob off course.
+            this.mob.setSpeed(0.0F);
+            this.mob.setXxa(0.0F);
             return;
         }
 
         float wantedYaw = (float)(Mth.atan2(dz, dx) * 180.0F / (float)Math.PI) - 90.0F;
         this.mob.setYRot(this.rotlerp(this.mob.getYRot(), wantedYaw, MAX_TURN));
         this.mob.setSpeed((float)(this.speedModifier * this.mob.getAttributeValue(Attributes.MOVEMENT_SPEED)));
-        double horizontalDistanceSqr = dx * dx + dz * dz;
         // Include the adjacent block-centre boundary that vanilla excludes.
         boolean raisedTarget = dy > this.mob.maxUpStep()
                 && horizontalDistanceSqr <= Math.max(1.0F, this.mob.getBbWidth()) + MOVEMENT_EPSILON;
@@ -146,6 +152,11 @@ public class MCAMoveControl<T extends Mob> extends MoveControl<T> {
         boolean insideShape = !shape.isEmpty() && this.mob.getY() < pos.getY() + shape.max(Direction.Axis.Y)
                 && !state.is(BlockTags.DOORS) && !state.is(BlockTags.FENCES);
         if ((raisedTarget || insideShape) && !canStepTowards(dx, dz, horizontalDistanceSqr)) {
+            // JUMPING retains its takeoff heading until landing. Face the actual
+            // waypoint before jumping, even when it requires a larger turn.
+            if (horizontalDistanceSqr >= MIN_SPEED_SQR) {
+                this.mob.setYRot(wantedYaw);
+            }
             this.mob.getJumpControl().jump();
             this.operation = Operation.JUMPING;
         }

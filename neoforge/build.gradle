@@ -22,6 +22,9 @@ dependencies {
     runtimeOnly "maven.modrinth:ferrite-core:${ferritecore_neoforge_version}"
     runtimeOnly "maven.modrinth:immediatelyfast:${immediatelyfast_neoforge_version}"
     runtimeOnly "maven.modrinth:packet-fixer:${packetfixer_neoforge_version}"
+    runtimeOnly "maven.modrinth:entity-model-features:${emf_neoforge_version}"
+    runtimeOnly "maven.modrinth:entitytexturefeatures:${etf_neoforge_version}"
+    runtimeOnly "maven.modrinth:h1E7sQNL:${cpm_neoforge_version}"
 }
 
 def focusedGameTest = providers.gradleProperty('mcaGameTest')
@@ -95,8 +98,9 @@ neoForge {
             systemProperty('mca.gametest.enabled', 'true')
             systemProperty('mca.gametest.repairChunkTickets', 'true')
             systemProperty('mca.gametest.smallBatches', 'true')
+            programArguments.addAll '--report', 'gametest-results.xml'
             focusedGameTest.orNull?.with { selectedGameTest ->
-                validateFocusedGameTest(selectedGameTest)
+                selectedGameTest.split(',', -1).each { validateFocusedGameTest(it) }
                 systemProperty('mca.gametest.select', selectedGameTest)
             }
         }

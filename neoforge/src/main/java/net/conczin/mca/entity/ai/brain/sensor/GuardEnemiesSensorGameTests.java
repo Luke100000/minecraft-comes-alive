@@ -22,6 +22,7 @@ import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.EntitySpawnReason;
+import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.ai.memory.MemoryModuleType;
 import net.minecraft.world.entity.monster.zombie.Zombie;
 import net.minecraft.world.entity.ai.village.poi.PoiTypes;
@@ -625,12 +626,16 @@ public final class GuardEnemiesSensorGameTests {
                             .orElse(null) == followedPlayer && enemy.getTarget() == followedPlayer,
                     "fixture must expose the enemy to the player query and preserve the follow and attack targets");
 
-            new GuardEnemiesSensor().doTick(level, guard);
+            // A different mob's sensor may have run immediately before this guard's sensor.
+            enemy.getAttribute(Attributes.FOLLOW_RANGE).setBaseValue(8.0D);
+            new GuardEnemiesSensor().tick(level, enemy);
+            new GuardEnemiesSensor().tick(level, guard);
             var nearby = guard.getBrain().getMemory(MemoryModuleType.NEAREST_LIVING_ENTITIES).orElseThrow();
             var visible = guard.getBrain().getMemory(MemoryModuleType.NEAREST_VISIBLE_LIVING_ENTITIES).orElseThrow();
-            helper.assertTrue(nearby.stream().filter(actor -> actor == cow).count() == 1
-                            && visible.contains(cow),
+            helper.assertTrue(nearby.stream().filter(actor -> actor == cow).count() == 1,
                     "followed-player query lost or duplicated the overlapping nearby cow");
+            helper.assertTrue(visible.contains(cow),
+                    "overlapping nearby cow was missing from visible memory");
             helper.assertTrue(!nearby.contains(enemy) && !visible.contains(enemy),
                     "followed-player query leaked a distant enemy into vanilla nearby memories");
             helper.assertTrue(guard.getBrain().getMemory(MemoryModuleTypeMCA.NEAREST_GUARD_ENEMY)

@@ -834,6 +834,7 @@ public final class SavedDataDiskRecoveryGameTests {
             CompoundTag payload = new CompoundTag();
             payload.putInt("lastVillageId", 37);
             payload.putInt("lastBuildingId", 42);
+            payload.put("villages", new ListTag());
             CompoundTag oldData = new CompoundTag();
             oldData.putInt("DataVersion", 3955);
             oldData.put("data", payload);
@@ -890,6 +891,7 @@ public final class SavedDataDiskRecoveryGameTests {
         CompoundTag initialData = new CompoundTag();
         initialData.putInt("lastVillageId", 37);
         initialData.putInt("lastBuildingId", 42);
+        initialData.put("villages", new ListTag());
         CompoundTag root = new CompoundTag();
         root.put("data", initialData);
         NbtUtils.addCurrentDataVersion(root);

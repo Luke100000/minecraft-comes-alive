@@ -34,7 +34,7 @@ public abstract class MixinGameRenderer {
             return villager;
         }
         if (entity instanceof Player player) {
-            return MCAClient.getPlayerData(player.getUUID()).orElse(null);
+            return MCAClient.resolveVillager(player);
         }
         return null;
     }

@@ -49,6 +49,9 @@ accessible method net/minecraft/world/entity/ai/navigation/PathNavigation getMax
 # Keep native STRAFE inputs while admitting safe local steps and drops.
 extendable method net/minecraft/world/entity/ai/control/MoveControl isWalkable (FF)Z
 
+# Reuse the client level's UUID index to resolve speech speakers.
+accessible method net/minecraft/client/multiplayer/ClientLevel getEntities ()Lnet/minecraft/world/level/entity/LevelEntityGetter;
+
 # Reuse the vanilla action-bar extraction above the Blueprint screen background.
 accessible method net/minecraft/client/gui/Hud extractOverlayMessage (Lnet/minecraft/client/gui/GuiGraphicsExtractor;Lnet/minecraft/client/DeltaTracker;)V
 
@@ -92,3 +95,10 @@ accessible class net/minecraft/world/entity/ai/behavior/CrossbowAttack$CrossbowS
 accessible method net/minecraft/world/entity/ai/village/poi/PoiTypes registerBlockStates (Lnet/minecraft/core/Holder;Ljava/util/Set;)V
 accessible field net/minecraft/world/entity/ai/village/poi/PoiType matchingStates Ljava/util/Set;
 mutable field net/minecraft/world/entity/ai/village/poi/PoiType matchingStates Ljava/util/Set;
+
+# Read the actual deferred render texture binding to tint only MCA skin submissions.
+accessible field net/minecraft/client/renderer/rendertype/RenderType state Lnet/minecraft/client/renderer/rendertype/RenderSetup;
+accessible field net/minecraft/client/renderer/rendertype/RenderSetup textures Ljava/util/Map;
+accessible class net/minecraft/client/renderer/rendertype/RenderSetup$TextureBinding
+# Sample the original atlas sprite once for Blueprint foliage colors.
+accessible field net/minecraft/client/renderer/texture/SpriteContents originalImage Lcom/mojang/blaze3d/platform/NativeImage;
