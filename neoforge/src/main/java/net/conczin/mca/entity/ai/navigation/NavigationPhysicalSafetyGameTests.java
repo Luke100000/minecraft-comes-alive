@@ -29,6 +29,7 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.FenceBlock;
 import net.minecraft.world.level.block.LadderBlock;
+import net.minecraft.world.level.block.ScaffoldingBlock;
 import net.minecraft.world.level.block.TrapDoorBlock;
 import net.minecraft.world.level.block.state.BlockBehaviour;
 import net.minecraft.world.level.block.state.BlockState;
@@ -1120,6 +1121,170 @@ public final class NavigationPhysicalSafetyGameTests {
             villager.discard();
         }
         helper.succeed();
+    }
+
+    @GameTest(batch = "mca_scaffolding_bridge", templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 300)
+    public static void villagerClimbsScaffoldingCrossesBridgeAndDescendsSafely(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        BlockPos columnBase = helper.absolutePos(new BlockPos(16, 1, 16));
+        GameTestTerrain.prepareFlatArea(helper, columnBase, 7, 12);
+
+        List<BlockPos> scaffoldingPositions = new ArrayList<>();
+        BlockState columnState = Blocks.SCAFFOLDING.defaultBlockState()
+                .setValue(ScaffoldingBlock.DISTANCE, 0)
+                .setValue(ScaffoldingBlock.BOTTOM, false);
+        for (int y = 0; y <= 5; y++) {
+            BlockPos pos = columnBase.above(y);
+            level.setBlock(pos, columnState, 3);
+            scaffoldingPositions.add(pos);
+        }
+        for (int distance = 1; distance <= 4; distance++) {
+            BlockPos pos = columnBase.offset(distance, 5, 0);
+            level.setBlock(pos, Blocks.SCAFFOLDING.defaultBlockState()
+                    .setValue(ScaffoldingBlock.DISTANCE, distance)
+                    .setValue(ScaffoldingBlock.BOTTOM, true), 3);
+            scaffoldingPositions.add(pos);
+        }
+
+        BlockPos tipStand = columnBase.offset(4, 6, 0);
+        BlockPos groundReturn = columnBase.west(2);
+        VillagerEntityMCA villager = spawnScaffoldingTraveler(level, groundReturn);
+        float initialHealth = villager.getHealth();
+        boolean[] descending = {false};
+        boolean[] started = {false};
+
+        helper.runAfterDelay(2, () -> {
+            for (BlockPos pos : scaffoldingPositions) {
+                helper.assertTrue(level.getBlockState(pos).is(Blocks.SCAFFOLDING),
+                        "scaffolding fixture did not remain settled at " + pos);
+            }
+            Path ascend = villager.getNavigation().createPath(Set.of(tipStand), 0);
+            helper.assertTrue(ascend != null && ascend.canReach(),
+                    "navigation failed to find path up 6-block scaffolding column and across 4-block arm to " + tipStand);
+            helper.assertTrue(villager.getNavigation().moveTo(ascend, 0.5D),
+                    "ascent/bridge path did not start");
+            started[0] = true;
+        });
+
+        helper.onEachTick(() -> {
+            if (!started[0]) {
+                return;
+            }
+            helper.assertTrue(villager.getHealth() >= initialHealth,
+                    "villager took damage traversing scaffolding bridge: health=" + villager.getHealth()
+                            + " initial=" + initialHealth + " pos=" + villager.position());
+            if (villager.getX() > columnBase.getX() + 0.9D) {
+                helper.assertTrue(villager.getY() >= columnBase.getY() + 5.0D - 0.1D,
+                        "villager fell off floating scaffolding bridge arm at " + villager.position());
+            }
+            if (!descending[0]) {
+                if (villager.blockPosition().equals(tipStand) && villager.onGround()) {
+                    descending[0] = true;
+                    Path descend = villager.getNavigation().createPath(Set.of(groundReturn), 0);
+                    helper.assertTrue(descend != null && descend.canReach(),
+                            "navigation failed to find return path from bridge tip " + tipStand + " to " + groundReturn
+                                    + "; pos=" + villager.position() + "; path=" + describePath(descend)
+                                    + "; startNeighbors=" + neighbors(level, villager, tipStand));
+                    helper.assertTrue(villager.getNavigation().moveTo(descend, 0.5D),
+                            "descent path from bridge tip did not start");
+                }
+            } else if (villager.blockPosition().equals(groundReturn) && villager.onGround()) {
+                villager.discard();
+                helper.succeed();
+            }
+        });
+    }
+
+    @GameTest(batch = "mca_scaffolding_standalone", templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 300)
+    public static void villagerClimbsStandaloneScaffoldingColumnTopAndDescendsDirectly(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        BlockPos columnBase = helper.absolutePos(new BlockPos(16, 1, 16));
+        GameTestTerrain.prepareFlatArea(helper, columnBase, 5, 10);
+
+        List<BlockPos> scaffoldingPositions = new ArrayList<>();
+        BlockState columnState = Blocks.SCAFFOLDING.defaultBlockState()
+                .setValue(ScaffoldingBlock.DISTANCE, 0)
+                .setValue(ScaffoldingBlock.BOTTOM, false);
+        for (int y = 0; y <= 3; y++) {
+            BlockPos pos = columnBase.above(y);
+            level.setBlock(pos, columnState, 3);
+            scaffoldingPositions.add(pos);
+        }
+
+        BlockPos topStand = columnBase.above(4);
+        BlockPos groundReturn = columnBase.west(2);
+        VillagerEntityMCA villager = spawnScaffoldingTraveler(level, groundReturn);
+        float initialHealth = villager.getHealth();
+        boolean[] descending = {false};
+        boolean[] started = {false};
+
+        helper.runAfterDelay(2, () -> {
+            for (BlockPos pos : scaffoldingPositions) {
+                helper.assertTrue(level.getBlockState(pos).is(Blocks.SCAFFOLDING),
+                        "standalone scaffolding column did not remain settled at " + pos);
+            }
+            Path ascend = villager.getNavigation().createPath(Set.of(topStand), 0);
+            helper.assertTrue(ascend != null && ascend.canReach(),
+                    "navigation failed to find path to top of standalone scaffolding column at " + topStand);
+            helper.assertTrue(villager.getNavigation().moveTo(ascend, 0.5D),
+                    "standalone scaffolding ascent did not start");
+            started[0] = true;
+        });
+
+        helper.onEachTick(() -> {
+            if (!started[0]) {
+                return;
+            }
+            helper.assertTrue(villager.getHealth() >= initialHealth,
+                    "villager took damage traversing standalone scaffolding column: health=" + villager.getHealth()
+                            + " pos=" + villager.position());
+            if (!descending[0]) {
+                if (villager.blockPosition().equals(topStand) && villager.onGround()) {
+                    descending[0] = true;
+                    Path descend = villager.getNavigation().createPath(Set.of(groundReturn), 0);
+                    helper.assertTrue(descend != null && descend.canReach(),
+                            "navigation failed to find direct descent path from " + topStand + " to " + groundReturn
+                                    + "; pos=" + villager.position() + "; path=" + describePath(descend)
+                                    + "; startNeighbors=" + neighbors(level, villager, topStand)
+                                    + "; topColumnNeighbors=" + neighborsAtPlannedNode(level, villager, topStand.below())
+                                    + "; baseNeighbors=" + neighborsAtPlannedNode(level, villager, columnBase));
+                    helper.assertTrue(villager.getNavigation().moveTo(descend, 0.5D),
+                            "direct scaffolding descent did not start");
+                }
+            } else if (villager.blockPosition().equals(groundReturn) && villager.onGround()) {
+                villager.discard();
+                helper.succeed();
+            }
+        });
+    }
+
+    private static String describePath(Path path) {
+        if (path == null) {
+            return "null";
+        }
+        List<String> nodes = new ArrayList<>(path.getNodeCount());
+        for (int i = 0; i < path.getNodeCount(); i++) {
+            Node n = path.getNode(i);
+            nodes.add(n.x + "," + n.y + "," + n.z + "(" + n.type + ")");
+        }
+        return "canReach=" + path.canReach() + " nodes=" + nodes;
+    }
+
+    private static VillagerEntityMCA spawnScaffoldingTraveler(ServerLevel level, BlockPos start) {
+        VillagerEntityMCA villager = VillagerFactory.newVillager(level).withAge(0).withGender(Gender.MALE)
+                .withPosition(Vec3.atBottomCenterOf(start)).spawn(MobSpawnType.STRUCTURE);
+        villager.getGenetics().setGene(Genetics.SIZE, 0.5F);
+        villager.getGenetics().setGene(Genetics.WIDTH, 0.5F);
+        villager.getTraits().removeTrait(Traits.DWARFISM);
+        villager.getTraits().removeTrait(Traits.TOUGH);
+        villager.getTraits().removeTrait(Traits.WEAK);
+        villager.refreshDimensions();
+        villager.refreshBrain(level);
+        villager.getBrain().removeAllBehaviors();
+        villager.setOnGround(true);
+        return villager;
     }
 
     private static void surroundWithOpenTrapdoors(ServerLevel level, BlockPos origin) {
