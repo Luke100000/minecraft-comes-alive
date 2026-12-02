@@ -310,8 +310,9 @@ public final class ArcherLiveRegressionGameTests {
         helper.assertTrue(a.archer.getBrain().getMemory(MemoryModuleType.ATTACK_TARGET).orElse(null) == a.target,
                 "distant neighbour alarm overwrote the archer's valid fight");
         a.archer.getBrain().eraseMemory(MemoryModuleType.ATTACK_TARGET);
-        victim.setInvulnerableTime(0);
-        victim.hurtServer(helper.getLevel(), helper.getLevel().damageSources().mobAttack(alarm), 1);
+        victim.damageCooldownTime = 0;
+        helper.assertTrue(victim.hurtServer(helper.getLevel(), helper.getLevel().damageSources().mobAttack(alarm), 1),
+                "second fixture hit did not trigger a neighbour's alarm");
         helper.assertTrue(a.archer.getBrain().getMemory(MemoryModuleType.ATTACK_TARGET).orElse(null) == alarm,
                 "idle archer no longer responded to the neighbour's alarm");
         a.succeed();
@@ -513,15 +514,21 @@ public final class ArcherLiveRegressionGameTests {
             }
         };
         player.setGameMode(GameType.SURVIVAL);
+        // FakePlayer is permanently invulnerable by default, which excludes it from vanilla targeting.
+        // Keep damage immunity through isInvulnerableTo without making the bait untargetable.
+        player.setPermanentlyInvulnerable(false);
         player.snapTo(a.origin.x + 8, a.origin.y, a.origin.z);
         helper.getLevel().addNewPlayer(player);
         a.extraEntities.add(player);
+        helper.assertTrue(phantom.canAttack(player), "phantom bait must be eligible for native targeting");
         float startingHealth = phantom.getHealth();
         helper.assertTrue(startingHealth == 20, "phantom must start with its full vanilla health");
         int[] shootingOpportunities = {0};
         int[] arrowHits = {0};
+        boolean[] acquiredBait = {false};
         float[] previousHealth = {startingHealth};
         a.observe(() -> {
+            acquiredBait[0] |= phantom.getTarget() == player;
             helper.assertTrue(a.archer.isAlive(), "archer died before killing the native swooping phantom; seed="
                     + seed + ", phantomHealth=" + phantom.getHealth() + a.describe());
             if (a.archer.distanceToSqr(phantom) <= 225 && a.archer.hasLineOfSight(phantom)) {
@@ -536,6 +543,7 @@ public final class ArcherLiveRegressionGameTests {
             }
             previousHealth[0] = phantom.getHealth();
             if (!phantom.isAlive()) {
+                helper.assertTrue(acquiredBait[0], "phantom never naturally acquired its player bait; seed=" + seed);
                 helper.assertTrue(phantom.getHealth() <= 0 && damage != null && damage.getEntity() == a.archer
                                 && damage.getDirectEntity() instanceof AbstractArrow,
                         "phantom died without a lethal archer-owned arrow; seed=" + seed + a.describe());

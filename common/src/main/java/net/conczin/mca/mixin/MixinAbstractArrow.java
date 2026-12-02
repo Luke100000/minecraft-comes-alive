@@ -30,14 +30,13 @@ abstract class MixinAbstractArrow {
                     target = "Lnet/minecraft/world/entity/Entity;hurtOrSimulate(Lnet/minecraft/world/damagesource/DamageSource;F)Z"
             )
     )
-    @SuppressWarnings("deprecation")
     private boolean mca$allowMcaArcherArrowsThroughHurtCooldown(Entity target, DamageSource source, float damage, Operation<Boolean> original) {
         VillagerEntityMCA archer = mca$getMcaArcherOwner();
         if (target.level().isClientSide() || !(target instanceof LivingEntity livingTarget) || archer == null) {
             return original.call(target, source, damage);
         }
 
-        livingTarget.setInvulnerableTime(0);
+        livingTarget.damageCooldownTime = 0;
         boolean hurt = original.call(target, source, damage);
         if (hurt) {
             archer.onRangedAttackLanded(target);

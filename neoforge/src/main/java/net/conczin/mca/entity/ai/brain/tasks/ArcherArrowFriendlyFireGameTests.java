@@ -9,6 +9,7 @@ import net.conczin.mca.registry.ProfessionsMCA;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.world.entity.EntitySpawnReason;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.EquipmentSlot;
@@ -16,15 +17,66 @@ import net.minecraft.world.entity.animal.golem.IronGolem;
 import net.minecraft.world.entity.monster.zombie.Zombie;
 import net.minecraft.world.entity.projectile.ProjectileUtil;
 import net.minecraft.world.entity.projectile.arrow.AbstractArrow;
+import net.minecraft.world.entity.projectile.arrow.Arrow;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.EntityHitResult;
 
 @GameTestHolder("minecraft")
 @PrefixGameTestTemplate(false)
 public final class ArcherArrowFriendlyFireGameTests {
     private ArcherArrowFriendlyFireGameTests() {
+    }
+
+    @GameTest(batch = "mca_archer_arrow_damage_cooldown", templateNamespace = "minecraft", template = "bastion/hoglin_stable/air_base", timeoutTicks = 80)
+    public static void archerArrowDamagesTargetDuringHurtCooldown(GameTestHelper helper) {
+        VillagerEntityMCA archer = spawnVillager(helper, helper.absolutePos(new BlockPos(2, 2, 4)), true);
+        VillagerEntityMCA ordinary = spawnVillager(helper, helper.absolutePos(new BlockPos(4, 2, 4)), false);
+        Zombie target = EntityTypes.ZOMBIE.create(helper.getLevel(), EntitySpawnReason.STRUCTURE);
+        if (target == null) throw new IllegalStateException("failed to create zombie target");
+        target.setPos(Vec3.atBottomCenterOf(helper.absolutePos(new BlockPos(8, 2, 4))));
+        target.setNoAi(true);
+        target.setNoGravity(true);
+        helper.getLevel().addFreshEntity(target);
+
+        try {
+            float initialHealth = target.getHealth();
+            new ImpactArrow(ordinary).hit(target);
+            float damagedHealth = target.getHealth();
+            helper.assertTrue(damagedHealth < initialHealth, "first ordinary arrow did not damage the target");
+
+            new ImpactArrow(ordinary).hit(target);
+            helper.assertTrue(target.getHealth() == damagedHealth,
+                    "ordinary arrow incorrectly bypassed the native hurt cooldown");
+
+            new ImpactArrow(archer).hit(target);
+            helper.assertTrue(target.getHealth() < damagedHealth,
+                    "MCA archer arrow was rejected during the hurt cooldown");
+            helper.succeed();
+        } finally {
+            archer.discard();
+            ordinary.discard();
+            target.discard();
+        }
+    }
+
+    private static final class ImpactArrow extends Arrow {
+        ImpactArrow(LivingEntity owner) {
+            super(owner.level(), owner, Items.ARROW.getDefaultInstance(), Items.BOW.getDefaultInstance());
+            setBaseDamage(2.0D);
+            setDeltaMovement(new Vec3(1.0D, 0.0D, 0.0D));
+        }
+
+        void hit(LivingEntity target) {
+            // Exercise the real arrow hit pipeline at a controlled, same-tick impact boundary.
+            try {
+                onHitEntity(new EntityHitResult(target));
+            } finally {
+                discard();
+            }
+        }
     }
 
     @GameTest(batch = "mca_archer_arrow_friendly_fire", templateNamespace = "minecraft", template = "bastion/hoglin_stable/air_base", timeoutTicks = 80)

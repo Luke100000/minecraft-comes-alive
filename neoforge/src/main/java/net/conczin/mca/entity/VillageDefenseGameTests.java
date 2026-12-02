@@ -76,7 +76,7 @@ public final class VillageDefenseGameTests {
                 helper.assertTrue(defender.getBrain().getMemory(MemoryModuleType.ATTACK_TARGET).isEmpty(), "guard skipped the first warning");
             }
 
-            golem.setInvulnerableTime(0);
+            golem.damageCooldownTime = 0;
             helper.assertTrue(golem.hurtServer(helper.getLevel(), helper.getLevel().damageSources().playerAttack(attacker), 1), "second hit did not damage golem");
             for (VillagerEntityMCA defender : new VillagerEntityMCA[]{guard, archer}) {
                 helper.assertTrue(defender.getBrain().getMemory(MemoryModuleType.ATTACK_TARGET).orElse(null) == attacker,
@@ -227,7 +227,7 @@ public final class VillageDefenseGameTests {
         try {
             victim.hurtServer(helper.getLevel(), helper.getLevel().damageSources().mobAttack(peaceful), 1);
             helper.assertTrue(guard.getBrain().getMemory(MemoryModuleType.ATTACK_TARGET).isEmpty(), "peaceful villager triggered a guard alarm");
-            victim.setInvulnerableTime(0);
+            victim.damageCooldownTime = 0;
             victim.hurtServer(helper.getLevel(), helper.getLevel().damageSources().mobAttack(outlaw), 1);
             helper.assertTrue(guard.getBrain().getMemory(MemoryModuleType.ATTACK_TARGET).orElse(null) == outlaw,
                     "guard treated the outlaw attacking a villager as friendly");
@@ -247,9 +247,9 @@ public final class VillageDefenseGameTests {
         VillagerEntityMCA peaceful = spawnVillager(helper, new BlockPos(4, 2, 2), BuiltInRegistries.VILLAGER_PROFESSION.getOrThrow(VillagerProfession.NONE).value());
         VillagerEntityMCA outlaw = spawnVillager(helper, new BlockPos(4, 2, 4), ProfessionsMCA.OUTLAW);
         try {
-            golem.hurtServer(helper.getLevel(), helper.getLevel().damageSources().mobAttack(peaceful), 1);
+            helper.assertTrue(golem.hurtServer(helper.getLevel(), helper.getLevel().damageSources().mobAttack(peaceful), 1), "peaceful villager did not damage golem");
             helper.assertTrue(guard.getBrain().getMemory(MemoryModuleType.ATTACK_TARGET).isEmpty(), "peaceful villager triggered a guard alarm");
-            golem.setInvulnerableTime(0);
+            golem.damageCooldownTime = 0;
             helper.assertTrue(golem.hurtServer(helper.getLevel(), helper.getLevel().damageSources().mobAttack(outlaw), 1), "outlaw did not damage golem");
             helper.assertTrue(guard.getBrain().getMemory(MemoryModuleType.ATTACK_TARGET).orElse(null) == outlaw,
                     "guard did not respond to outlaw attacking a village golem");
