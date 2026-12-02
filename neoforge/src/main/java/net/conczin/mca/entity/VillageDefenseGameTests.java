@@ -247,7 +247,7 @@ public final class VillageDefenseGameTests {
         VillagerEntityMCA peaceful = spawnVillager(helper, new BlockPos(4, 2, 2), BuiltInRegistries.VILLAGER_PROFESSION.getOrThrow(VillagerProfession.NONE).value());
         VillagerEntityMCA outlaw = spawnVillager(helper, new BlockPos(4, 2, 4), ProfessionsMCA.OUTLAW);
         try {
-            golem.hurtServer(helper.getLevel(), helper.getLevel().damageSources().mobAttack(peaceful), 1);
+            helper.assertTrue(golem.hurtServer(helper.getLevel(), helper.getLevel().damageSources().mobAttack(peaceful), 1), "peaceful villager did not damage golem");
             helper.assertTrue(guard.getBrain().getMemory(MemoryModuleType.ATTACK_TARGET).isEmpty(), "peaceful villager triggered a guard alarm");
             golem.invulnerableTime = 0;
             helper.assertTrue(golem.hurtServer(helper.getLevel(), helper.getLevel().damageSources().mobAttack(outlaw), 1), "outlaw did not damage golem");
