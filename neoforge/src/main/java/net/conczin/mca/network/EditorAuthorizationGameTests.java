@@ -1,6 +1,7 @@
 package net.conczin.mca.network;
 
 import com.mojang.authlib.GameProfile;
+import it.unimi.dsi.fastutil.objects.Object2LongArrayMap;
 import net.conczin.mca.Config;
 import net.conczin.mca.entity.VillagerEntityMCA;
 import net.conczin.mca.entity.VillagerFactory;
@@ -8,7 +9,9 @@ import net.conczin.mca.entity.ai.MoveState;
 import net.conczin.mca.entity.ai.Traits;
 import net.conczin.mca.entity.ai.relationship.Gender;
 import net.conczin.mca.entity.ai.relationship.Personality;
+import net.conczin.mca.entity.ai.relationship.RelationshipState;
 import net.conczin.mca.gametest.GameTestTerrain;
+import net.conczin.mca.item.BabyItem;
 import net.conczin.mca.network.c2s.CallToPlayerMessage;
 import net.conczin.mca.network.c2s.GetVillagerRequest;
 import net.conczin.mca.network.c2s.InteractionVillagerMessage;
@@ -44,6 +47,7 @@ import net.neoforged.neoforge.common.util.FakePlayer;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 
 import java.util.ArrayList;
+import java.lang.reflect.Field;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
@@ -51,6 +55,66 @@ import java.util.UUID;
 @PrefixGameTestTemplate(false)
 public final class EditorAuthorizationGameTests {
     private EditorAuthorizationGameTests() {
+    }
+
+    @GameTest(batch = "mca_procreation_request_expiry", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void expiredProcreationRequestCannotBeAcceptedBeforeCleanup(GameTestHelper helper) throws ReflectiveOperationException {
+        ServerPlayer sender = createPlayer(helper, "expiry-sender", new BlockPos(2, 2, 2));
+        ServerPlayer spouse = createPlayer(helper, "expiry-spouse", new BlockPos(4, 2, 2));
+        helper.getLevel().addNewPlayer(sender);
+        helper.getLevel().addNewPlayer(spouse);
+        ServerInteractionManager manager = ServerInteractionManager.getInstance();
+        Field field = ServerInteractionManager.class.getDeclaredField("procreateMap");
+        field.setAccessible(true);
+        @SuppressWarnings("unchecked")
+        Object2LongArrayMap<UUID> requests = (Object2LongArrayMap<UUID>) field.get(manager);
+        UUID expiredUnrelated = UUID.randomUUID();
+        UUID activeUnrelated = UUID.randomUUID();
+        try {
+            PlayerSaveData.get(sender).marry(spouse);
+            PlayerSaveData.get(spouse).marry(sender);
+            helper.assertTrue(PlayerSaveData.get(sender).getPartner().orElse(null) == spouse,
+                    "married spouse must resolve through the live level");
+            manager.procreate(sender);
+            helper.assertTrue(requests.containsKey(sender.getUUID()) && spouse.getInventory().isEmpty(),
+                    "a request without a pending spouse request must not immediately deliver a baby");
+            requests.removeLong(sender.getUUID());
+            long now = System.currentTimeMillis();
+            requests.put(spouse.getUUID(), now - 1_000L);
+            requests.put(expiredUnrelated, now - 1_000L);
+            requests.put(activeUnrelated, now + 60_000L);
+
+            manager.procreate(sender);
+            helper.assertTrue(spouse.getInventory().isEmpty(),
+                    "an expired request must not produce a baby before cleanup");
+            helper.assertTrue(!requests.containsKey(spouse.getUUID()) && !requests.containsKey(expiredUnrelated),
+                    "access must prune expired requests");
+            helper.assertTrue(requests.containsKey(activeUnrelated), "access must retain unrelated active requests");
+            helper.assertTrue(requests.getLong(sender.getUUID()) >= now + 10_000L,
+                    "the rejected acceptance must create a fresh ten-second request");
+
+            manager.procreate(spouse);
+            helper.assertTrue(sender.getInventory().items.stream().anyMatch(stack -> stack.getItem() instanceof BabyItem),
+                    "accepting a fresh request must still deliver a baby to the requester");
+            long originalDeadline = requests.getLong(sender.getUUID());
+            int babies = sender.getInventory().items.stream().filter(stack -> stack.getItem() instanceof BabyItem)
+                    .mapToInt(ItemStack::getCount).sum();
+            manager.procreate(spouse);
+            helper.assertTrue(requests.getLong(sender.getUUID()) == originalDeadline
+                            && sender.getInventory().items.stream().filter(stack -> stack.getItem() instanceof BabyItem)
+                            .mapToInt(ItemStack::getCount).sum() == babies + 1,
+                    "successful acceptance must preserve the existing request and its original deadline");
+        } finally {
+            requests.removeLong(sender.getUUID());
+            requests.removeLong(spouse.getUUID());
+            requests.removeLong(expiredUnrelated);
+            requests.removeLong(activeUnrelated);
+            PlayerSaveData.get(sender).endRelationShip(RelationshipState.SINGLE);
+            PlayerSaveData.get(spouse).endRelationShip(RelationshipState.SINGLE);
+            helper.getLevel().removePlayerImmediately(sender, Entity.RemovalReason.DISCARDED);
+            helper.getLevel().removePlayerImmediately(spouse, Entity.RemovalReason.DISCARDED);
+        }
+        helper.succeed();
     }
 
     @GameTest(batch = "mca_editor_authorization", templateNamespace = "minecraft", template = "bastion/blocks/air")

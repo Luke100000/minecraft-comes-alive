@@ -609,6 +609,8 @@ public final class AutonomousPathfindingGameTests {
         originalTeleportConfig = Config.getInstance().allowVillagerTeleporting;
         Config.getInstance().allowVillagerTeleporting = false;
         VillagerEntityMCA villager = spawnAutonomousVillager(helper, start, target, 0.7F, true);
+        // Start facing diagonally toward the panel so vertical movement must not steer sideways.
+        villager.setYRot(45.0F);
         long started = level.getGameTime();
         boolean[] openedHatch = {false};
         boolean[] descended = {false};
@@ -627,7 +629,7 @@ public final class AutonomousPathfindingGameTests {
                         "villager reached the lower exit without opening and descending through the hatch");
                 helper.succeed();
             } else if (elapsed >= 600L) {
-                helper.fail("villager stood on the sole safe exit hatch without opening it; pos=" + position
+                helper.fail("villager did not traverse the sole safe exit hatch; pos=" + position
                         + ", hatchOpened=" + openedHatch[0]
                         + ", descended=" + descended[0]
                         + ", path=" + villager.getNavigation().getPath());

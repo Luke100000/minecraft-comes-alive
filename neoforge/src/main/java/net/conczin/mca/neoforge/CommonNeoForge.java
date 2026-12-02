@@ -149,7 +149,6 @@ public final class CommonNeoForge {
 
     @SubscribeEvent
     public static void onServerTick(ServerTickEvent.Post event) {
-        ServerInteractionManager.getInstance().tick();
         MCA.getDialogueEngine().ifPresent(engine -> engine.tick(event.getServer()));
     }
 

@@ -4,6 +4,7 @@ import net.conczin.mca.server.AsyncStructureLocator;
 import net.conczin.mca.dialogue.DialogueEngine;
 import net.conczin.mca.entity.interaction.InteractionCommands;
 import net.conczin.mca.resources.DialogueEvents;
+import net.conczin.mca.server.ServerInteractionManager;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.entity.EntityType;
@@ -57,6 +58,7 @@ public final class MCA {
                 dialogueEngine.clear(server);
                 dialogueEngine = null;
             }
+            ServerInteractionManager.getInstance().clearProcreationRequests();
             structureLocator.close();
             MCA.server = null;
         }

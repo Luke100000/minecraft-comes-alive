@@ -353,15 +353,16 @@ public class TombstoneBlock extends BaseEntityBlock implements SimpleWaterlogged
             resurrectionProgress = 1;
             this.cure = cure;
             generateLightning();
-            setChanged();
             sync();
         }
 
         public void tick() {
             if (hasEntity() && resurrectionProgress > 0) {
                 resurrectionProgress++;
-                setChanged();
-                sync();
+                if (resurrectionProgress <= 500) {
+                    // Progress must survive saving, but clients only need the start/stop transition.
+                    level.blockEntityChanged(worldPosition);
+                }
 
                 if (resurrectionProgress % 30 == 0) {
                     level.playSound(null, worldPosition.getX(), worldPosition.getY(), worldPosition.getZ(), cure ? SoundEvents.BELL_BLOCK : SoundEvents.POLAR_BEAR_AMBIENT, SoundSource.BLOCKS, 1, 1);

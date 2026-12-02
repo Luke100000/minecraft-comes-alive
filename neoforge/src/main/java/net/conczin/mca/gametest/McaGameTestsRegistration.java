@@ -7,6 +7,7 @@ import net.conczin.mca.dialogue.DialogueActionGameTests;
 import net.conczin.mca.dialogue.DialogueEngineGameTests;
 import net.conczin.mca.dialogue.DialogueLifeEventGameTests;
 import net.conczin.mca.dialogue.DialogueReferenceGameTests;
+import net.conczin.mca.item.ScytheEnchantmentGameTests;
 import net.conczin.mca.entity.VillagerBedAlignmentGameTests;
 import net.conczin.mca.entity.VillagerCarryPositionGameTests;
 import net.conczin.mca.entity.VillageDefenseGameTests;
@@ -93,14 +94,22 @@ import net.conczin.mca.server.world.data.VillageMourningGameTests;
 import net.minecraft.gametest.framework.AfterBatch;
 import net.minecraft.gametest.framework.BeforeBatch;
 import net.minecraft.gametest.framework.GameTest;
+import net.minecraft.gametest.framework.GameTestInfo;
+import net.minecraft.gametest.framework.GlobalTestReporter;
+import net.minecraft.gametest.framework.JUnitLikeTestReporter;
+import net.minecraft.gametest.framework.LogTestReporter;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.RegisterGameTestsEvent;
 
+import javax.xml.parsers.ParserConfigurationException;
+import java.io.IOException;
 import java.lang.reflect.Method;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 
-/** Central GameTest registration with an optional strict class or method selector for development runs. */
+/** Central GameTest registration with optional strict class and method selectors for development runs. */
 @EventBusSubscriber(modid = MCA.MOD_ID)
 public final class McaGameTestsRegistration {
     private static final String SELECTOR_PROPERTY = "mca.gametest.select";
@@ -112,6 +121,7 @@ public final class McaGameTestsRegistration {
             DialogueEngineGameTests.class,
             DialogueLifeEventGameTests.class,
             DialogueReferenceGameTests.class,
+            ScytheEnchantmentGameTests.class,
             VillagerBedAlignmentGameTests.class,
             VillagerCarryPositionGameTests.class,
             VillageDefenseGameTests.class,
@@ -206,24 +216,48 @@ public final class McaGameTestsRegistration {
             return;
         }
 
+        if (Boolean.getBoolean("neoforge.gameTestServer")) {
+            configureReport();
+        }
+
         String selector = System.getProperty(SELECTOR_PROPERTY);
-        if (selector == null || selector.isBlank()) {
+        if (selector == null) {
             GAME_TEST_CLASSES.forEach(event::register);
             return;
         }
 
-        Selection selection = parseSelection(selector);
-        Class<?> testClass = findClass(selection.className());
-        if (selection.methodName() == null) {
-            MCA.LOGGER.info("[MCA GameTest] registering focused class {}", testClass.getSimpleName());
-            event.register(testClass);
-            return;
-        }
+        // NeoForge's registration event stores methods in a set, including batch hooks.
+        for (String entry : selector.split(",", -1)) {
+            Selection selection = parseSelection(entry);
+            Class<?> testClass = findClass(selection.className());
+            if (selection.methodName() == null) {
+                MCA.LOGGER.info("[MCA GameTest] registering focused class {}", testClass.getSimpleName());
+                event.register(testClass);
+                continue;
+            }
 
-        Method testMethod = findGameTestMethod(testClass, selection.methodName());
-        registerBatchHooks(event, testClass, testMethod.getAnnotation(GameTest.class).batch());
-        event.register(testMethod);
-        MCA.LOGGER.info("[MCA GameTest] registering focused test {}#{}", testClass.getSimpleName(), testMethod.getName());
+            Method testMethod = findGameTestMethod(testClass, selection.methodName());
+            registerBatchHooks(event, testClass, testMethod.getAnnotation(GameTest.class).batch());
+            event.register(testMethod);
+            MCA.LOGGER.info("[MCA GameTest] registering focused test {}#{}", testClass.getSimpleName(), testMethod.getName());
+        }
+    }
+
+    private static void configureReport() {
+        Path report = Path.of("gametest-results.xml");
+        try {
+            Files.deleteIfExists(report);
+            LogTestReporter logReporter = new LogTestReporter();
+            GlobalTestReporter.replaceWith(new JUnitLikeTestReporter(report.toFile()) {
+                @Override
+                public void onTestFailed(GameTestInfo info) {
+                    logReporter.onTestFailed(info);
+                    super.onTestFailed(info);
+                }
+            });
+        } catch (IOException | ParserConfigurationException e) {
+            throw new IllegalStateException("Could not initialize MCA GameTest report", e);
+        }
     }
 
     private static Selection parseSelection(String selector) {
