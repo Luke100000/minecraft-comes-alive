@@ -4,6 +4,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.level.BlockGetter;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.pathfinder.PathComputationType;
 import net.minecraft.world.level.pathfinder.WalkNodeEvaluator;
@@ -46,6 +47,10 @@ public final class PathNodeGeometry {
 
     public static double walkingFloorY(BlockGetter level, BlockPos pos, Mob mob, double floorY) {
         BlockState state = level.getBlockState(pos);
+        if (state.is(Blocks.SCAFFOLDING)) return floorY;
+        if (level.getBlockState(pos.below()).is(Blocks.SCAFFOLDING)) {
+            floorY = Math.max(floorY, pos.getY());
+        }
         if (state.isAir() || !state.isPathfindable(PathComputationType.LAND)) return floorY;
 
         VoxelShape collisionShape = state.getCollisionShape(level, pos, CollisionContext.of(mob));

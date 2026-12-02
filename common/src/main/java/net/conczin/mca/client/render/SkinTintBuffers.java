@@ -60,7 +60,11 @@ public final class SkinTintBuffers implements MultiBufferSource {
                 ? new TintedVertices(vertices, tint) : vertices;
     }
 
-    private record TintedVertices(VertexConsumer delegate, int tint) implements VertexConsumer {
+    public record TintedVertices(VertexConsumer delegate, int tint) implements VertexConsumer {
+        public int tintColor(int color) {
+            return FastColor.ARGB32.multiply(color, tint);
+        }
+
         @Override
         public VertexConsumer addVertex(float x, float y, float z) {
             delegate.addVertex(x, y, z);
@@ -69,13 +73,12 @@ public final class SkinTintBuffers implements MultiBufferSource {
 
         @Override
         public VertexConsumer setColor(int red, int green, int blue, int alpha) {
-            delegate.setColor(FastColor.ARGB32.multiply(FastColor.ARGB32.color(alpha, red, green, blue), tint));
-            return this;
+            return setColor(FastColor.ARGB32.color(alpha, red, green, blue));
         }
 
         @Override
         public VertexConsumer setColor(int color) {
-            delegate.setColor(FastColor.ARGB32.multiply(color, tint));
+            delegate.setColor(tintColor(color));
             return this;
         }
 
@@ -105,7 +108,7 @@ public final class SkinTintBuffers implements MultiBufferSource {
 
         @Override
         public void addVertex(float x, float y, float z, int color, float u, float v, int overlay, int light, float normalX, float normalY, float normalZ) {
-            delegate.addVertex(x, y, z, FastColor.ARGB32.multiply(color, tint), u, v, overlay, light, normalX, normalY, normalZ);
+            delegate.addVertex(x, y, z, tintColor(color), u, v, overlay, light, normalX, normalY, normalZ);
         }
     }
 }

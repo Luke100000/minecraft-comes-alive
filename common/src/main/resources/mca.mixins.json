@@ -45,6 +45,7 @@
     "client.MixinHumanoidArmorLayer",
     "client.MixinItemInHandLayer",
     "client.MixinLivingEntityRenderer",
+    "client.MixinModelPart",
     "client.MixinPlayerRenderer",
     "client.MixinSoundBufferLibrary"
   ],

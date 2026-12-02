@@ -5,13 +5,32 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.BiomeColors;
+import net.minecraft.client.renderer.block.model.BakedQuad;
 import net.minecraft.client.renderer.texture.DynamicTexture;
+import net.minecraft.client.renderer.texture.SpriteContents;
+import net.minecraft.client.resources.model.BakedModel;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.SectionPos;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.tags.BlockTags;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.util.FastColor;
+import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.ColorResolver;
+import net.minecraft.world.level.block.AttachedStemBlock;
+import net.minecraft.world.level.block.BambooStalkBlock;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.BushBlock;
+import net.minecraft.world.level.block.CactusBlock;
+import net.minecraft.world.level.block.CropBlock;
+import net.minecraft.world.level.block.LeavesBlock;
+import net.minecraft.world.level.block.NetherWartBlock;
+import net.minecraft.world.level.block.PitcherCropBlock;
+import net.minecraft.world.level.block.StemBlock;
+import net.minecraft.world.level.block.SugarCaneBlock;
+import net.minecraft.world.level.block.SweetBerryBushBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
@@ -35,22 +54,34 @@ final class BlueprintTerrainRenderer {
     private static final long TERRAIN_REGION_STALE_TICKS = 600L;
     private static final long TERRAIN_SAMPLE_BUDGET_NANOS = 1_500_000L;
     private static final int TERRAIN_ALPHA = 0xff;
-    private static final int CONTOUR_COLOR = 0x66000000;
-    private static final int CONTOUR_INTERVAL = 4;
+    private static final int CONTOUR_COLOR = 0x40000000;
+    private static final int CONTOUR_INTERVAL = 2;
     private static final float BASE_BRIGHTNESS = MapColor.Brightness.NORMAL.modifier / 255.0f;
-    private static final float SLOPE_BRIGHTNESS_PER_BLOCK = 0.055f;
+    private static final float SLOPE_BRIGHTNESS_PER_BLOCK = 0.08f;
     private static final float MIN_BRIGHTNESS = 0.58f;
     private static final float MAX_BRIGHTNESS = 1.15f;
+    private static final float LEAF_COLOR_BRIGHTNESS = 0.85f;
+    private static final float GROUND_COVER_BLEND = 0.22f;
     private static final float WATER_BLEND = 0.80f;
     private static final int NO_WATER_TINT = -1;
 
     private static final LinkedHashMap<TileKey, TerrainTile> tiles = new LinkedHashMap<>(16, 0.75f, true);
     private static Object cacheLevelIdentity;
+    private static BakedModel modelGeneration;
+    private static final Map<BlockState, LeafAppearance> leafAppearances = new IdentityHashMap<>();
+    private static final Map<SpriteContents, Integer> spriteColors = new IdentityHashMap<>();
 
     void render(GuiGraphics context, BlueprintMapViewport viewport) {
         Minecraft minecraft = Minecraft.getInstance();
         if (minecraft.level == null) return;
 
+        BakedModel currentGeneration = minecraft.getModelManager().getMissingModel();
+        if (modelGeneration != currentGeneration) {
+            modelGeneration = currentGeneration;
+            leafAppearances.clear();
+            spriteColors.clear();
+            clearCache();
+        }
         sampleTerrain(minecraft.level, viewport, System::nanoTime);
 
         int radius = samplingRadius(viewport);
@@ -264,7 +295,15 @@ final class BlueprintTerrainRenderer {
                 int southHeight = tile.heightAt(cellX, cellZ + 1, height);
                 int westHeight = tile.heightAt(cellX - 1, cellZ, height);
                 int eastHeight = tile.heightAt(cellX + 1, cellZ, height);
+                int surfaceHeight = tile.shadingHeight(cellX, cellZ);
                 float brightness = hillshadeBrightness(westHeight, eastHeight, northHeight, southHeight);
+                if (surfaceHeight != height) {
+                    brightness = hillshadeBrightness(
+                            tile.shadingHeightAt(cellX - 1, cellZ, surfaceHeight),
+                            tile.shadingHeightAt(cellX + 1, cellZ, surfaceHeight),
+                            tile.shadingHeightAt(cellX, cellZ - 1, surfaceHeight),
+                            tile.shadingHeightAt(cellX, cellZ + 1, surfaceHeight));
+                }
                 boolean northContour = Math.floorDiv(height, CONTOUR_INTERVAL)
                         != Math.floorDiv(northHeight, CONTOUR_INTERVAL);
                 boolean westContour = Math.floorDiv(height, CONTOUR_INTERVAL)
@@ -272,7 +311,7 @@ final class BlueprintTerrainRenderer {
 
                 int color = composeTerrainAndWater(
                         tile.terrainColor(cellX, cellZ), tile.waterTint(cellX, cellZ), brightness,
-                        northContour || westContour);
+                        !tile.hasVisibleLeaves(cellX, cellZ) && (northContour || westContour));
                 terrainImage.setPixelRGBA(pixelX, pixelZ, FastColor.ABGR32.fromArgb32(color));
             }
         }
@@ -303,6 +342,44 @@ final class BlueprintTerrainRenderer {
         return 0xff000000 | (red << 16) | (green << 8) | blue;
     }
 
+    private record LeafAppearance(int color, int tintIndex) {
+    }
+
+    private static LeafAppearance leafAppearance(Minecraft minecraft, BlockState state) {
+        BakedModel model = minecraft.getBlockRenderer().getBlockModel(state);
+        if (model == minecraft.getModelManager().getMissingModel()) {
+            return new LeafAppearance(0xffffffff, 0);
+        }
+        List<BakedQuad> quads = model.getQuads(state, Direction.UP, RandomSource.create(42));
+        if (quads.isEmpty()) {
+            quads = model.getQuads(state, null, RandomSource.create(42));
+        }
+        BakedQuad quad = quads.isEmpty() ? null : quads.getFirst();
+        SpriteContents sprite = (quad == null ? model.getParticleIcon() : quad.getSprite()).contents();
+        int color = spriteColors.computeIfAbsent(sprite, contents -> averageSpriteColor(contents.originalImage));
+        return new LeafAppearance(color, quad == null ? 0 : quad.getTintIndex());
+    }
+
+    static int averageSpriteColor(NativeImage image) {
+        long red = 0;
+        long green = 0;
+        long blue = 0;
+        long weight = 0;
+        for (int y = 0; y < image.getHeight(); y++) {
+            for (int x = 0; x < image.getWidth(); x++) {
+                int pixel = image.getPixelRGBA(x, y);
+                int alpha = pixel >>> 24;
+                red += (long) (pixel & 255) * alpha;
+                green += (long) ((pixel >>> 8) & 255) * alpha;
+                blue += (long) ((pixel >>> 16) & 255) * alpha;
+                weight += alpha;
+            }
+        }
+        if (weight == 0) return 0xffffffff;
+        return 0xff000000 | ((int) (red / weight) << 16)
+                | ((int) (green / weight) << 8) | (int) (blue / weight);
+    }
+
     static int waterColor(int groundColor, int biomeWaterColor) {
         return blendOpaque(groundColor, biomeWaterColor, WATER_BLEND);
     }
@@ -326,6 +403,31 @@ final class BlueprintTerrainRenderer {
 
     private static boolean isWater(BlockState state) {
         return state.getFluidState().is(FluidTags.WATER);
+    }
+
+    private static boolean isDecorativeVegetation(BlockState state) {
+        Block block = state.getBlock();
+        return block instanceof BushBlock && !state.is(BlockTags.LEAVES)
+                && !(block instanceof CropBlock) && !state.is(BlockTags.CROPS)
+                && !(block instanceof StemBlock) && !(block instanceof AttachedStemBlock)
+                && !(block instanceof PitcherCropBlock) && !(block instanceof NetherWartBlock)
+                && !(block instanceof SweetBerryBushBlock);
+    }
+
+    private static boolean isNaturalTrunk(BlockState state) {
+        return state.is(BlockTags.OVERWORLD_NATURAL_LOGS)
+                || state.is(Blocks.CRIMSON_STEM) || state.is(Blocks.WARPED_STEM);
+    }
+
+    private static boolean isLeaves(BlockState state) {
+        return state.is(BlockTags.LEAVES) || state.getBlock() instanceof LeavesBlock;
+    }
+
+    private static boolean isTopographyVegetation(BlockState state) {
+        Block block = state.getBlock();
+        return isNaturalTrunk(state) || isLeaves(state) || block instanceof BushBlock
+                || block instanceof CactusBlock || block instanceof SugarCaneBlock
+                || block instanceof BambooStalkBlock;
     }
 
     private static int blendOpaque(int baseColor, int overlayColor, float opacity) {
@@ -402,8 +504,10 @@ final class BlueprintTerrainRenderer {
         private final int minX;
         private final int minZ;
         private final int[] heights = new int[TERRAIN_GRID_SIZE * TERRAIN_GRID_SIZE];
+        private final int[] shadingHeights = new int[TERRAIN_GRID_SIZE * TERRAIN_GRID_SIZE];
         private final int[] terrainColors = new int[TERRAIN_GRID_SIZE * TERRAIN_GRID_SIZE];
         private final int[] waterTints = new int[TERRAIN_GRID_SIZE * TERRAIN_GRID_SIZE];
+        private final BitSet visibleLeaves = new BitSet(TERRAIN_GRID_SIZE * TERRAIN_GRID_SIZE);
         private final boolean[] validCells = new boolean[TERRAIN_GRID_SIZE * TERRAIN_GRID_SIZE];
         private final BitSet dirtyRegions = new BitSet(SAMPLE_REGION_COUNT);
         private final long[] regionSampledAtGameTimes = new long[SAMPLE_REGION_COUNT];
@@ -422,6 +526,10 @@ final class BlueprintTerrainRenderer {
             return isCellValid(x, z) ? heights[cellIndex(x, z)] : fallbackHeight;
         }
 
+        private int shadingHeightAt(int x, int z, int fallbackHeight) {
+            return isCellValid(x, z) ? shadingHeight(x, z) : fallbackHeight;
+        }
+
         private boolean isCellValid(int x, int z) {
             return x >= 0 && z >= 0 && x < TERRAIN_GRID_SIZE && z < TERRAIN_GRID_SIZE
                     && validCells[cellIndex(x, z)];
@@ -429,6 +537,14 @@ final class BlueprintTerrainRenderer {
 
         private int height(int x, int z) {
             return heights[cellIndex(x, z)];
+        }
+
+        private int shadingHeight(int x, int z) {
+            return shadingHeights[cellIndex(x, z)];
+        }
+
+        private boolean hasVisibleLeaves(int x, int z) {
+            return visibleLeaves.get(cellIndex(x, z));
         }
 
         private int terrainColor(int x, int z) {
@@ -447,11 +563,13 @@ final class BlueprintTerrainRenderer {
             validCells[cellIndex(x, z)] = false;
         }
 
-        private void setCell(int x, int z, int height, int terrainColor, int waterTint) {
+        private void setCell(int x, int z, int height, int shadingHeight, int terrainColor, int waterTint, boolean leaves) {
             int index = cellIndex(x, z);
             heights[index] = height;
+            shadingHeights[index] = shadingHeight;
             terrainColors[index] = terrainColor;
             waterTints[index] = waterTint;
+            visibleLeaves.set(index, leaves);
             validCells[index] = true;
         }
 
@@ -508,7 +626,8 @@ final class BlueprintTerrainRenderer {
                     int cellZ = neighborMinZ + pixelZ - minZ + 1;
                     if (isCellValid(cellX, cellZ)) {
                         neighbor.setCell(pixelX + 1, pixelZ + 1,
-                                height(cellX, cellZ), terrainColor(cellX, cellZ), waterTint(cellX, cellZ));
+                                height(cellX, cellZ), shadingHeight(cellX, cellZ),
+                                terrainColor(cellX, cellZ), waterTint(cellX, cellZ), hasVisibleLeaves(cellX, cellZ));
                     } else {
                         neighbor.clearCell(pixelX + 1, pixelZ + 1);
                     }
@@ -529,31 +648,77 @@ final class BlueprintTerrainRenderer {
             int sampleX = minX + cellX - 1;
             int sampleZ = minZ + cellZ - 1;
 
-            int surfaceHeight = chunk.getHeight(Heightmap.Types.WORLD_SURFACE, sampleX, sampleZ) + 1;
-            if (surfaceHeight <= minBuildHeight) {
+            int worldSurfaceHeight = chunk.getHeight(Heightmap.Types.WORLD_SURFACE, sampleX, sampleZ) + 1;
+            if (worldSurfaceHeight <= minBuildHeight) {
                 clearCell(cellX, cellZ);
                 return;
             }
 
-            surfacePos.set(sampleX, surfaceHeight - 1, sampleZ);
+            surfacePos.set(sampleX, worldSurfaceHeight - 1, sampleZ);
             BlockState surfaceState = chunk.getBlockState(surfacePos);
             boolean waterColumn = isWater(surfaceState);
             MapColor mapColor = surfaceState.getMapColor(level, surfacePos);
-            while (mapColor == MapColor.NONE && surfacePos.getY() > minBuildHeight) {
+            boolean skippedVegetation = false;
+            boolean hasGroundCover = false;
+            while (!waterColumn && surfacePos.getY() > minBuildHeight) {
+                boolean vegetation = isDecorativeVegetation(surfaceState);
+                if (mapColor != MapColor.NONE && !vegetation) {
+                    break;
+                }
+                skippedVegetation |= vegetation;
+                hasGroundCover |= vegetation && mapColor == MapColor.PLANT && surfaceState.canBeReplaced();
                 surfacePos.move(0, -1, 0);
                 surfaceState = chunk.getBlockState(surfacePos);
                 mapColor = surfaceState.getMapColor(level, surfacePos);
+                waterColumn = isWater(surfaceState);
             }
 
-            int terrainHeight = surfacePos.getY() + 1;
+            int surfaceHeight = surfacePos.getY() + 1;
+            int terrainHeight = surfaceHeight;
             if (!waterColumn) {
+                int noLeavesHeight = chunk.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, sampleX, sampleZ) + 1;
+                if (skippedVegetation) {
+                    noLeavesHeight = Math.min(noLeavesHeight, surfaceHeight);
+                }
                 terrainHeight = dryTerrainHeight(
-                        chunk.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, sampleX, sampleZ) + 1,
+                        noLeavesHeight,
                         terrainHeight,
                         minBuildHeight);
             }
             int baseColor = mapColor == MapColor.NONE ? FALLBACK_COLOR : mapColor.col;
-            baseColor = biomeTintedColor(level, surfacePos, mapColor, baseColor);
+            boolean leaves = isLeaves(surfaceState);
+            if (leaves) {
+                Minecraft minecraft = Minecraft.getInstance();
+                if (minecraft == null) {
+                    baseColor = 0xff000000 | unblendedBiomeColor(level, surfacePos, BiomeColors.FOLIAGE_COLOR_RESOLVER);
+                } else {
+                    LeafAppearance appearance = leafAppearances.computeIfAbsent(surfaceState,
+                            state -> leafAppearance(minecraft, state));
+                    int tint = appearance.tintIndex() < 0 ? -1 : minecraft.getBlockColors()
+                            .getColor(surfaceState, level, surfacePos, appearance.tintIndex());
+                    baseColor = tint == -1 ? appearance.color() : multiplyTint(appearance.color(), tint);
+                }
+                baseColor = shadeColor(baseColor, LEAF_COLOR_BRIGHTNESS);
+            } else {
+                baseColor = biomeTintedColor(level, surfacePos, mapColor, baseColor);
+            }
+            if (hasGroundCover && mapColor == MapColor.GRASS) {
+                int foliageColor = biomeTintedColor(level, surfacePos, MapColor.PLANT, MapColor.PLANT.col);
+                baseColor = blendOpaque(baseColor, foliageColor, GROUND_COVER_BLEND);
+            }
+
+            // Keep the visible surface color, but measure relief beneath trees and tall plants.
+            if (!waterColumn && (terrainHeight != surfaceHeight || isTopographyVegetation(surfaceState))) {
+                while (terrainHeight > minBuildHeight) {
+                    surfacePos.setY(terrainHeight - 1);
+                    BlockState candidate = chunk.getBlockState(surfacePos);
+                    if (Heightmap.Types.MOTION_BLOCKING_NO_LEAVES.isOpaque().test(candidate)
+                            && !isTopographyVegetation(candidate)) {
+                        break;
+                    }
+                    terrainHeight--;
+                }
+            }
 
             int terrainColor = baseColor;
             int waterTint = NO_WATER_TINT;
@@ -602,7 +767,9 @@ final class BlueprintTerrainRenderer {
                 }
             }
 
-            setCell(cellX, cellZ, terrainHeight, terrainColor, waterTint);
+            // Canopy and trunk relief affects surface lighting; ground height still owns contours.
+            int shadingHeight = !waterColumn && (leaves || isNaturalTrunk(surfaceState)) ? surfaceHeight : terrainHeight;
+            setCell(cellX, cellZ, terrainHeight, shadingHeight, terrainColor, waterTint, leaves && !waterColumn);
         }
 
         private static int biomeTintedColor(ClientLevel level, BlockPos pos, MapColor mapColor, int baseColor) {
