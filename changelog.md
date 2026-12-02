@@ -6,8 +6,8 @@
 
 * Rewrote MCA's villager and player models to use Minecraft's standard player model. This should improve compatibility with other mods, especially those that change player models or animations.
 * Added slim arms for villagers and players, with support for HD skins.
-* Improved villager movement, pathfinding, home assignments, shelter and mourning.
-* More reliable building scans and room editing, with pan and zoom controls on the Blueprint Map.
+* Improved villager movement, pathfinding, home assignments, shelter and mourning. Villagers can traverse scaffolding more reliably.
+* More reliable building scans and room editing, with pan, zoom and improved terrain and foliage rendering on the Blueprint Map.
 * Visible villager fishing, improved harvesting, woodcutting and hunting, and better guard and archer behaviour.
 * Redesigned Family Tree, improved ChatAI and more Destiny destinations across dimensions.
 * Immersive Library v3 brings better search and discovery for community-made hairstyles and clothing.
@@ -21,6 +21,7 @@
 * MCA protects unreadable village save data from being overwritten and warns players when village changes cannot be saved.
 * Added a Remove Floor option for empty floors and improved Main Room selection and shared building requirements.
 * You can now pan the Blueprint Map and zoom towards the mouse cursor. Room tooltips show assigned residents, and floor controls have been improved.
+* The Blueprint Map shows clearer terrain contours and more natural tree and grass colours, with shading that better distinguishes treetops, roofs and changes in ground elevation.
 * The Building Catalog shows current and required block counts for the room you are standing in. Building edits retain their original room and floor if you move before confirming.
 
 ## Villagers and movement
@@ -36,18 +37,22 @@
 * Fixed temporary activity items replacing villagers' equipment after saving and loading.
 * Villagers following a player can hold their position on ladders. Villagers also move to a safe position beside their beds before sleeping.
 * Villagers are better at jumping diagonally, walking down ledges and getting around doors and gates.
+* Villagers can more reliably climb up and down scaffolding and walk across scaffolding platforms.
 * Improved how villagers approach their beds and fixed villagers trying to sleep from unsafe or unreachable spots.
 * Improved how the No Aging trait works.
 
 ## Chores and combat
 
 * Harvesters are better at choosing which crops to pick. Fixed issues with collecting drops, managing inventory and switching jobs when harvesting or woodcutting.
-* Harvesters can now collect pumpkins and melons, and woodcutters recognise more types of dirt under trees.
+* Harvesters can now collect pumpkins and melons without breaking their stems. Datapacks can extend the `mca:harvestable_fruits` block tag.
+* Woodcutters recognise more types of dirt under trees by default. Existing configurations can use `#minecraft:substrate_overworld` in `validTreeSources` to enable this.
 * Scythes can now receive Mending and other durability enchantments in survival.
 * Hunters collect loot from animals they kill and leave anything they cannot carry on the ground.
 * Villagers take a break from assigned chores during their scheduled rest and resume work afterwards.
 * Villagers choose better fishing spots and you can now watch them cast, wait for a bite and reel in their catch. Rain and Lure can speed up bites, and Luck of the Sea affects fishing loot.
+* Improved fishing casts from elevated banks, especially for shorter villagers.
 * Archers aim better at moving enemies, choose targets more reliably and find better places to shoot from on difficult terrain.
+* Archers take their movement speed into account when retreating to help them stay within firing range.
 * Crossbow archers fire sooner after loading. Quick Charge still speeds up loading.
 * Guards respond to threats more reliably and can keep fighting while following a player.
 * Village iron golems can target hostile outlaws and alert nearby guards when attacked.
@@ -97,7 +102,7 @@
 
 * Villagers can play Immersive Melodies instruments while socialising, and nearby villagers can join in. Use `immersiveMelodiesChance` and `immersiveMelodiesNamespace` to configure this.
 * Fixed overlapping voice lines and stale text-to-speech replies. If an audio download is interrupted, MCA discards the partial audio so it can try again.
-* Villagers keep more consistent text-to-speech voices.
+* Villagers keep more consistent text-to-speech voices when using the realtime voice service.
 
 ## Other fixes
 
@@ -105,7 +110,8 @@
 * Fixed blacklisted items opening villager interactions or trades. Added `villagerTagBlacklist` to prevent conversion of villagers with specified scoreboard tags.
 * VillagersPlus professions use matching MCA clothing. Improved player-model compatibility with Mowzie's Mobs, Custom Player Models, Woodwalkers, Remorphed, ParCool and Mo' Bends. Existing config files are supported.
 * Reduced server load from villager bed and workplace searches, pathfinding and building scans, and reduced stalls while loading Blueprint map terrain.
-* Improved pathfinding and indoor room scanning performance.
+* Reduced unnecessary work during villager ticks, pathfinding, fishing and indoor room checks.
+* Reduced network updates during tombstone resurrection and unnecessary server tick processing.
 * Fixed an issue where MCA could fail to save its configuration if the config folder was missing.
 * Restored intended MCA drops and fixed the root and bouquet advancements on 1.21.1.
 * Fixed several baby and crib issues, including carried hitboxes, ageing, zombie villager conversion and crib interactions. Ready, named baby items can be placed directly on safe blocks.
