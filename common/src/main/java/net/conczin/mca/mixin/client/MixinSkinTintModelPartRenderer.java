@@ -5,6 +5,7 @@ import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.llamalad7.mixinextras.sugar.Local;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
+import net.conczin.mca.client.render.FirstPersonArmRender;
 import net.conczin.mca.client.render.SkinTintBuffers;
 import net.minecraft.client.model.geom.ModelPart;
 import net.minecraft.client.renderer.SubmitNodeStorage;
@@ -23,6 +24,7 @@ abstract class MixinSkinTintModelPartRenderer {
                                         @Local SubmitNodeStorage.ModelPartSubmit submit,
                                         @Local RenderType renderType) {
         SkinTintBuffers.withRenderedTint(submit, renderType,
-                () -> original.call(part, pose, vertices, light, overlay, color));
+                () -> FirstPersonArmRender.render(submit, part,
+                        () -> original.call(part, pose, vertices, light, overlay, color)));
     }
 }

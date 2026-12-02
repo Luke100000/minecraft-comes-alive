@@ -49,6 +49,7 @@
     "client.MixinLivingEntityRenderState",
     "client.MixinModel",
     "client.MixinPlayerRenderer",
+    "client.MixinFirstPersonArmSubmit",
     "client.MixinSkinTintSubmit",
     "client.MixinSkinTintModelRenderer",
     "client.MixinSkinTintModelPartRenderer",
