@@ -14,7 +14,10 @@ import net.conczin.mca.neoforge.gametest.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.NbtAccounter;
 import net.minecraft.nbt.NbtIo;
+import net.minecraft.nbt.NbtUtils;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.util.datafix.DataFixTypes;
+import net.minecraft.util.datafix.DataFixers;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.ai.memory.MemoryModuleType;
 import net.minecraft.world.level.ChunkPos;
@@ -155,7 +158,10 @@ public final class ShelterLookupGameTests {
         var resource = level.getServer().getResourceManager().getResourceOrThrow(MCA.locate("gametest/" + fixture + ".nbt"));
         StructureTemplate template = new StructureTemplate();
         try (var input = resource.open()) {
-            template.load(level.registryAccess().lookupOrThrow(net.minecraft.core.registries.Registries.BLOCK), NbtIo.readCompressed(input, NbtAccounter.create(32L * 1024 * 1024)));
+            var tag = NbtIo.readCompressed(input, NbtAccounter.create(32L * 1024 * 1024));
+            // These are original 1.21.1 captures. Apply vanilla's structure data migration before decoding the palette.
+            var migrated = DataFixTypes.STRUCTURE.updateToCurrentVersion(DataFixers.getDataFixer(), tag, NbtUtils.getDataVersion(tag, 500));
+            template.load(level.registryAccess().lookupOrThrow(net.minecraft.core.registries.Registries.BLOCK), migrated);
         }
         for (BlockPos pos : BlockPos.betweenClosed(origin, origin.offset(32, 36, 32))) remember(level, pos);
         helper.assertTrue(template.placeInWorld(level, origin, origin, new StructurePlaceSettings(), level.getRandom(),
