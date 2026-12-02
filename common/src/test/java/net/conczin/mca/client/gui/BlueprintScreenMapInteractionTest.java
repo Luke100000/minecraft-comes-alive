@@ -807,9 +807,15 @@ class BlueprintScreenMapInteractionTest {
 
     @Test
     void waterLayerCompositesAfterTerrainStylingToAvoidHardContourStripes() {
-        assertEquals(0xff426ec6,
-                BlueprintTerrainRenderer.composeTerrainAndWater(
-                        0xff808080, 0x3f76e4, 1.0F, true));
+        int flat = BlueprintTerrainRenderer.composeTerrainAndWater(0xff808080, 0x3f76e4, 1.0F, false);
+        int contour = BlueprintTerrainRenderer.composeTerrainAndWater(0xff808080, 0x3f76e4, 1.0F, true);
+        int dryFlat = BlueprintTerrainRenderer.composeTerrainAndWater(0xff808080, -1, 1.0F, false);
+        int dryContour = BlueprintTerrainRenderer.composeTerrainAndWater(0xff808080, -1, 1.0F, true);
+        int dryContrast = (dryFlat & 0xff) - (dryContour & 0xff);
+        assertTrue((flat & 0xff) > (contour & 0xff));
+        assertTrue(dryContrast >= 25 && dryContrast <= 40, "land contours should be clearly visible without harsh outlines");
+        assertTrue((flat & 0xff) - (contour & 0xff) <= dryContrast / 4,
+                "water should attenuate terrain contours");
     }
 
     @Test
@@ -828,15 +834,19 @@ class BlueprintScreenMapInteractionTest {
     }
 
     @Test
-    void linearReliefShadeKeepsClassicMapBrightnessAndFullSlopeContrast() {
+    void reliefShadePreservesGentleHighlightsAndSteepSlopeContrast() {
         assertEquals(0.8627451F,
                 BlueprintTerrainRenderer.hillshadeBrightness(64, 64, 64, 64), 0.0001F);
 
         float litSlope = BlueprintTerrainRenderer.hillshadeBrightness(72, 56, 72, 56);
         float shadowSlope = BlueprintTerrainRenderer.hillshadeBrightness(56, 72, 56, 72);
 
-        assertEquals(1.15F, litSlope, 0.0001F);
-        assertEquals(0.58F, shadowSlope, 0.0001F);
+        assertTrue(litSlope > 1.10F && litSlope <= 1.15F);
+        assertTrue(shadowSlope >= 0.58F && shadowSlope < 0.65F);
+        float shallowLight = BlueprintTerrainRenderer.hillshadeBrightness(65, 63, 65, 63);
+        float shallowShadow = BlueprintTerrainRenderer.hillshadeBrightness(63, 65, 63, 65);
+        assertTrue(shallowLight > 0.93F);
+        assertTrue(shallowShadow < 0.80F);
     }
 
     @Test

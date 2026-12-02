@@ -7,7 +7,9 @@ import net.conczin.mca.entity.VillagerEntityMCA;
 import net.conczin.mca.entity.VillagerFactory;
 import net.conczin.mca.entity.ai.ActivitiesMCA;
 import net.conczin.mca.entity.ai.Chore;
+import net.conczin.mca.entity.ai.Genetics;
 import net.conczin.mca.entity.ai.TaskUtils;
+import net.conczin.mca.entity.ai.Traits;
 import net.conczin.mca.entity.ai.brain.VillagerTasksMCA;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
@@ -73,6 +75,13 @@ public final class FishingTaskGameTests {
         }
         VillagerEntityMCA villager = spawnFisher(helper, stance);
         try {
+            villager.getGenetics().setGene(Genetics.SIZE, 0.5F);
+            villager.getTraits().addTrait(Traits.DWARFISM);
+            villager.getTraits().removeTrait(Traits.LEFT_HANDED);
+            villager.refreshDimensions();
+            villager.yBodyRot = 0.0F;
+            helper.assertTrue(villager.getEyeHeight() > 0.917 && villager.getEyeHeight() < 1.302,
+                    "short fisher must exercise the bank-edge trajectory: eye=" + villager.getEyeHeight());
             for (int bankHeight = 0; bankHeight <= 3; bankHeight++) {
                 for (BlockPos p : BlockPos.betweenClosed(stance.offset(2, -4, -5), stance.offset(11, 1, 5))) {
                     helper.getLevel().setBlock(p, p.getY() <= stance.getY() - bankHeight
