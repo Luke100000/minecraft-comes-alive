@@ -223,7 +223,10 @@ public final class DestinyLocationResolverGameTests {
     public static void differentPlayersKeepIndependentRumorRequestsForSameVillager(GameTestHelper helper) {
         ServerLevel world = helper.getLevel().getServer().overworld();
         var structures = world.registryAccess().lookupOrThrow(Registries.STRUCTURE);
-        var village = HolderSet.direct(structures.get(Identifier.parse("minecraft:village_plains")).orElseThrow());
+        var desertVillage = structures.get(Identifier.parse("minecraft:village_desert")).orElseThrow();
+        helper.assertTrue(!world.getChunkSource().getGeneratorState().getPlacementsForStructure(desertVillage).isEmpty(),
+                "the desert GameTest Overworld must have an eligible village placement");
+        var village = HolderSet.direct(desertVillage);
         BlockPos origin = helper.absolutePos(BlockPos.ZERO);
         UUID villager = UUID.randomUUID();
         UUID firstPlayer = UUID.randomUUID();
@@ -254,9 +257,11 @@ public final class DestinyLocationResolverGameTests {
         Registry<Structure> structures = overworld.registryAccess().lookupOrThrow(Registries.STRUCTURE);
         Holder.Reference<Structure> stronghold = structures.get(Identifier.parse("minecraft:stronghold"))
                 .orElseThrow();
-        Holder.Reference<Structure> plainsVillage = structures.get(Identifier.parse("minecraft:village_plains"))
+        Holder.Reference<Structure> desertVillage = structures.get(Identifier.parse("minecraft:village_desert"))
                 .orElseThrow();
         ChunkGeneratorStructureState state = overworld.getChunkSource().getGeneratorState();
+        helper.assertTrue(!state.getPlacementsForStructure(desertVillage).isEmpty(),
+                "the fast search must have an eligible village placement");
         ConcentricRingsStructurePlacement ringsPlacement = state.getPlacementsForStructure(stronghold).stream()
                 .filter(ConcentricRingsStructurePlacement.class::isInstance)
                 .map(ConcentricRingsStructurePlacement.class::cast)
@@ -309,7 +314,7 @@ public final class DestinyLocationResolverGameTests {
                     return;
                 }
                 if (stage[0] == 0) {
-                    dynamicFutures[0] = locator.locate(fastOwner, overworld, origin, HolderSet.direct(plainsVillage), 0);
+                    dynamicFutures[0] = locator.locate(fastOwner, overworld, origin, HolderSet.direct(desertVillage), 0);
                     stage[0] = 1;
                 } else if (stage[0] == 1 && dynamicFutures[0].isDone()) {
                     helper.assertTrue(!dynamicFutures[0].isCancelled() && !dynamicFutures[0].isCompletedExceptionally(),
@@ -328,7 +333,7 @@ public final class DestinyLocationResolverGameTests {
                                     && stalled3.isCancelled() && dynamicFutures[1].isCancelled(),
                             "cancelling owners must cancel their result futures");
 
-                    dynamicFutures[2] = locator.locate(postCancelOwner, overworld, origin, HolderSet.direct(plainsVillage), 0);
+                    dynamicFutures[2] = locator.locate(postCancelOwner, overworld, origin, HolderSet.direct(desertVillage), 0);
                     stage[0] = 3;
                 } else if (stage[0] == 3 && dynamicFutures[2].isDone()) {
                     helper.assertTrue(!dynamicFutures[2].isCancelled() && !dynamicFutures[2].isCompletedExceptionally(),

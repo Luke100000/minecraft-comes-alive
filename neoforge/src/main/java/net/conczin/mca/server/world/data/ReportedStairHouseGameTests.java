@@ -30,6 +30,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 @GameTestHolder("mca")
 @PrefixGameTestTemplate(false)
@@ -236,8 +237,10 @@ public final class ReportedStairHouseGameTests {
                 CompoundTag savedManager = (CompoundTag) translateTowerState(snapshot.getCompound("manager").orElseThrow(), delta);
                 VillageManager manager = new VillageManager(level, savedManager);
                 Village village = manager.getOrEmpty(4).orElseThrow();
-                helper.assertTrue(village.getStructures().size() == 3 && village.getStructureCount() == 1,
-                        "snapshot must contain exactly one logical building and three registered sections");
+                helper.assertTrue(village.getStructures().keySet().equals(Set.of(14))
+                                && village.getStructureCount() == 1
+                                && village.getStructure(14).orElseThrow().getFloors().size() == 3,
+                        "snapshot must consolidate into one logical building with three registered Floors");
                 var ordinary = SelectedFloorScanner.scan(level, origin.offset(17, 2, 9), 8192, 320);
                 helper.assertTrue(ordinary.result() == Building.validationResult.SUCCESS,
                         "ordinary downstairs surface must scan");
@@ -251,16 +254,22 @@ public final class ReportedStairHouseGameTests {
 
                 RoomWorkflow workflow = new RoomWorkflow(manager, level);
                 BlockPos downstairs = new BlockPos(7, 74, 14).offset(delta);
+                CompoundTag beforeRefresh = village.save();
                 var update = workflow.scanRoom(downstairs, 21, null);
-                helper.assertTrue(update.status() == RoomWorkflow.Status.COMMITTED,
-                        "updating the saved downstairs Room must adopt its missing stair cells: " + update);
+                helper.assertTrue(update.result() == Building.validationResult.OVERLAP
+                                && beforeRefresh.equals(village.save()),
+                        "single Room refresh must preserve sibling ownership: " + update);
+                Building.validationResult refresh = manager.fullScan(village);
+                helper.assertTrue(refresh == Building.validationResult.SUCCESS,
+                        "whole-village refresh must reconcile the saved downstairs Rooms: " + refresh);
                 var turnPlan = RoomWorkflow.analyze(village, level, new BlockPos(3, 76, 15).offset(delta)).plan();
                 helper.assertTrue(turnPlan.mode() == Village.RoomScanMode.UPDATE_ROOM
                                 && turnPlan.currentRoom().orElseThrow().getId() == 21,
                         "refreshed stair turn lost its existing downstairs Room");
 
-                List<Structure> before = village.getBuildingStructures(14).stream().map(Structure::copy).toList();
+                Structure before = village.getStructure(14).orElseThrow().copy();
                 var roomsBefore = village.getRooms().map(Building::copy).toList();
+                CompoundTag beforePreview = village.save();
                 BlockPos missingFloor = new BlockPos(5, 79, 9).offset(delta);
                 var analysis = RoomWorkflow.analyze(village, level, missingFloor);
                 helper.assertTrue(analysis.result() == Building.validationResult.SUCCESS
@@ -275,18 +284,18 @@ public final class ReportedStairHouseGameTests {
                 RoomWorkflow.Addition addition = workflow.analyzeAttachedRoom(village, analysis, 14);
                 helper.assertTrue(addition.result() == Building.validationResult.SUCCESS,
                         "intermediate Floor could not materialize: " + addition.result());
-                helper.assertTrue(village.getStructure(16).orElseThrow().getFloor(0).orElseThrow().floorNumber() == 1,
-                        "preview must not renumber registered Floors");
+                helper.assertTrue(beforePreview.equals(village.save()),
+                        "preview must not mutate registered Floors or Rooms");
                 helper.assertTrue(manager.commitRoomAddition(addition,
                                 addition.isAmbiguous() ? addition.matchingTypes().getFirst() : null)
                                 == Building.validationResult.SUCCESS,
                         "intermediate Floor did not commit");
-                helper.assertTrue(village.getStructures().size() == 4 && village.getStructureCount() == 1,
-                        "insertion created another logical Building");
-                for (Structure previous : before) {
-                    Structure current = village.getStructure(previous.getId()).orElseThrow();
-                    StructureFloor original = previous.getFloor(0).orElseThrow();
-                    StructureFloor committed = current.getFloor(0).orElseThrow();
+                Structure currentStructure = village.getStructure(14).orElseThrow();
+                helper.assertTrue(village.getStructures().keySet().equals(Set.of(14))
+                                && village.getStructureCount() == 1 && currentStructure.getFloors().size() == 4,
+                        "insertion must add one Floor to the existing logical Building");
+                for (StructureFloor original : before.getFloors()) {
+                    StructureFloor committed = currentStructure.getFloor(original.id()).orElseThrow();
                     helper.assertTrue(committed.floorNumber() == (original.floorNumber() == 0
                                     ? 0 : original.floorNumber() + 1)
                                     && committed.anchorY() == original.anchorY()
@@ -306,10 +315,18 @@ public final class ReportedStairHouseGameTests {
                                 == Building.validationResult.IDENTICAL && committed.equals(village.save()),
                         "repeating an addition must not shift labels again");
                 Village reloaded = new Village(committed, level);
-                helper.assertTrue(reloaded.getStructure(16).orElseThrow().getFloor(0).orElseThrow().floorNumber() == 2
-                                && reloaded.getStructure(18).orElseThrow().getFloor(0).orElseThrow().floorNumber() == 3
+                Structure reloadedStructure = reloaded.getStructure(14).orElseThrow();
+                helper.assertTrue(reloaded.getStructures().keySet().equals(Set.of(14))
+                                && reloadedStructure.getFloors().size() == 4
                                 && reloaded.getLogicalBuilding(14).orElseThrow().mainRoomId() == 15,
                         "save/reload changed inserted Floor labels or the main Room");
+                for (StructureFloor floor : currentStructure.getFloors()) {
+                    StructureFloor reloadedFloor = reloadedStructure.getFloor(floor.id()).orElseThrow();
+                    helper.assertTrue(reloadedFloor.floorNumber() == floor.floorNumber()
+                                    && reloadedFloor.anchorY() == floor.anchorY()
+                                    && reloadedFloor.geometry().sameExactGeometry(floor.geometry()),
+                            "save/reload changed Floor identity, label or geometry");
+                }
             } finally {
                 config.maxBuildingSize = previousSize;
                 config.maxBuildingRadius = previousRadius;
