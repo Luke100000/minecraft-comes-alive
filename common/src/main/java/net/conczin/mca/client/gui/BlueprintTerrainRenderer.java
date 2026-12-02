@@ -742,7 +742,7 @@ final class BlueprintTerrainRenderer {
                     int sectionIndex = chunk.getSectionIndex(y);
                     if (sectionIndex < 0
                             || sectionIndex >= chunk.getSectionsCount()
-                            || !chunk.getSection(sectionIndex).maybeHas(BlueprintTerrainRenderer::blocksMotion)) {
+                            || !chunk.getSection(sectionIndex).maybeHas(Heightmap.Types.OCEAN_FLOOR.isOpaque())) {
                         y = sectionMinY - 1;
                         continue;
                     }
@@ -751,7 +751,7 @@ final class BlueprintTerrainRenderer {
                     while (y >= scanMinY) {
                         surfacePos.set(sampleX, y, sampleZ);
                         BlockState candidate = chunk.getBlockState(surfacePos);
-                        if (blocksMotion(candidate)) {
+                        if (Heightmap.Types.OCEAN_FLOOR.isOpaque().test(candidate)) {
                             groundState = candidate;
                             break;
                         }
@@ -797,9 +797,4 @@ final class BlueprintTerrainRenderer {
         }
     }
 
-    private static boolean blocksMotion(BlockState state) {
-        return state.getBlock() != Blocks.COBWEB
-                && state.getBlock() != Blocks.BAMBOO_SAPLING
-                && state.isSolid();
-    }
 }

@@ -158,6 +158,12 @@ public final class SkinTintBuffers implements SubmitNodeCollector {
     }
 
     @Override
+    public void submitTextBackground(PoseStack poseStack, float x0, float y0, float x1, float y1,
+                                     int color, Font.DisplayMode displayMode, int light) {
+        delegate.submitTextBackground(poseStack, x0, y0, x1, y1, color, displayMode, light);
+    }
+
+    @Override
     public void submitFlame(PoseStack poseStack, EntityRenderState state, Quaternionf rotation) {
         delegate.submitFlame(poseStack, state, rotation);
     }

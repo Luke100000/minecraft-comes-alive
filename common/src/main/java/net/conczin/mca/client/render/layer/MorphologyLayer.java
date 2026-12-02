@@ -39,7 +39,7 @@ public final class MorphologyLayer extends RenderLayer<AvatarRenderState, Player
         boolean translucent = state.isInvisible && !state.isInvisibleToPlayer;
         RenderType layer;
         if (translucent) {
-            layer = RenderTypes.entityTranslucentCullItemTarget(texture);
+            layer = RenderTypes.entityTranslucentCull(texture);
         } else if (!state.isInvisible) {
             layer = parent.renderType(texture);
         } else if (state.appearsGlowing()) {

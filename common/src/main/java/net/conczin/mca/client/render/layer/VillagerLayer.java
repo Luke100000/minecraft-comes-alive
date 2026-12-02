@@ -97,9 +97,9 @@ public abstract class VillagerLayer extends RenderLayer<AvatarRenderState, Playe
                                AvatarRenderState modelState, int color, Identifier texture, int overlay, Visibility visibility) {
         RenderType layer;
         if (visibility.translucent()) {
-            layer = RenderTypes.entityTranslucentCullItemTarget(texture);
+            layer = RenderTypes.entityTranslucentCull(texture);
         } else if (visibility.visible()) {
-            layer = isTranslucent() ? RenderTypes.entityTranslucentCullItemTarget(texture) : model.renderType(texture);
+            layer = isTranslucent() ? RenderTypes.entityTranslucentCull(texture) : model.renderType(texture);
         } else if (visibility.glowing()) {
             layer = RenderTypes.outline(texture);
         } else {

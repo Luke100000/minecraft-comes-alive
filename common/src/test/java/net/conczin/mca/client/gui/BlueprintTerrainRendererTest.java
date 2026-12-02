@@ -33,7 +33,9 @@ import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.material.Fluid;
 import net.minecraft.world.level.material.Fluids;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import sun.misc.Unsafe;
 
@@ -48,10 +50,34 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.*;
 
 class BlueprintTerrainRendererTest {
+    private Map<TagKey<Block>, List<Holder<Block>>> previousHeightmapTags;
+
     @BeforeAll
     static void bootstrapMinecraft() {
         SharedConstants.tryDetectVersion();
         Bootstrap.bootStrap();
+    }
+
+    @BeforeEach
+    void bindFixtureHeightmapTags() {
+        previousHeightmapTags = new HashMap<>();
+        BuiltInRegistries.BLOCK.getTags().forEach(pair ->
+                previousHeightmapTags.put(pair.key(), pair.stream().toList()));
+        Map<TagKey<Block>, List<Holder<Block>>> tags = new HashMap<>(previousHeightmapTags);
+        List<Holder<Block>> withoutLeaves = List.of(Blocks.STONE, Blocks.GRASS_BLOCK, Blocks.OAK_LOG,
+                        Blocks.STRIPPED_OAK_LOG, Blocks.OAK_WOOD, Blocks.OAK_PLANKS, Blocks.CACTUS,
+                        Blocks.MOSS_BLOCK, Blocks.BAMBOO_BLOCK).stream()
+                .map(BuiltInRegistries.BLOCK::wrapAsHolder).toList();
+        List<Holder<Block>> withLeaves = new ArrayList<>(withoutLeaves);
+        withLeaves.add(BuiltInRegistries.BLOCK.wrapAsHolder(Blocks.OAK_LEAVES));
+        tags.put(BlockTags.BLOCKS_MOTION_IN_HEIGHTMAP_NO_LEAVES, withoutLeaves);
+        tags.put(BlockTags.BLOCKS_MOTION_IN_HEIGHTMAP, withLeaves);
+        BuiltInRegistries.BLOCK.prepareTagReload(new TagLoader.LoadResult<>(Registries.BLOCK, tags)).apply();
+    }
+
+    @AfterEach
+    void restoreFixtureHeightmapTags() {
+        BuiltInRegistries.BLOCK.prepareTagReload(new TagLoader.LoadResult<>(Registries.BLOCK, previousHeightmapTags)).apply();
     }
 
     @Test
