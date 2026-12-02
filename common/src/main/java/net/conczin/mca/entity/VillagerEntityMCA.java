@@ -86,7 +86,6 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.entity.projectile.ProjectileUtil;
 import net.minecraft.world.entity.projectile.arrow.AbstractArrow;
-import net.minecraft.world.entity.schedule.Activity;
 import net.minecraft.world.food.FoodProperties;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.ChestMenu;
@@ -431,6 +430,11 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
         SpawnGroupData data = super.finalizeSpawn(level, difficulty, spawnType, groupData);
 
         initialize(spawnType);
+
+        if (spawnType != EntitySpawnReason.CONVERSION) {
+            float chance = Config.getInstance().slimVillagerSpawnChance;
+            setSlim(chance > 0.0f && random.nextFloat() < chance);
+        }
 
         FamilyTreeNode entry = getRelationships().getFamilyEntry();
         if (!FamilyTreeNode.isValid(entry.father()) && !FamilyTreeNode.isValid(entry.mother())) {
@@ -946,7 +950,9 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
 
         super.aiStep();
 
-        burned--;
+        if (burned > 0) {
+            burned--;
+        }
         if (isOnFire()) {
             burned = Config.getInstance().burnedClothingTickLength;
         }
@@ -1203,11 +1209,13 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
 
             // one scream per villager per panic wave, at most one per level per PANIC_SCREAM_INTERVAL
             boolean panicking = mcaBrain.isPanicking();
-            long now = level().getGameTime();
-            Long lastScream = LAST_PANIC_SCREAM.get(level());
-            if (panicking && !wasPanicking && (lastScream == null || now - lastScream > PANIC_SCREAM_INTERVAL)) {
-                LAST_PANIC_SCREAM.put(level(), now);
-                sendChatToAllAround("villager.scream");
+            if (panicking && !wasPanicking) {
+                long now = level().getGameTime();
+                Long lastScream = LAST_PANIC_SCREAM.get(level());
+                if (lastScream == null || now - lastScream > PANIC_SCREAM_INTERVAL) {
+                    LAST_PANIC_SCREAM.put(level(), now);
+                    sendChatToAllAround("villager.scream");
+                }
             }
             wasPanicking = panicking;
 

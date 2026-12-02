@@ -29,10 +29,16 @@ public class CustomClothingManager {
     static final Storage<Clothing> CLOTHING_DUMMY = new Storage<>();
     static final Storage<Hair> HAIR_DUMMY = new Storage<>();
 
-    public static boolean canEdit(ServerPlayer player) {
+    /** Global entries belong to the server; a client-side button is not authorization. */
+    public static boolean canManage(ServerPlayer player) {
         return player.permissions().hasPermission(new Permission.HasCommandLevel(
                 PermissionLevel.byId(Config.getInstance().addContentGloballyPermissionLevel)
         )) || player.level().getServer().isSingleplayerOwner(player.nameAndId());
+    }
+
+    public static boolean canAdd(ServerPlayer player, boolean alreadyExists) {
+        return canManage(player)
+                || (!alreadyExists && Config.getInstance().allowEveryoneToAddContentGlobally);
     }
 
     public static Storage<Clothing> getClothing() {

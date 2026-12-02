@@ -1,19 +1,20 @@
 package net.conczin.mca.client.render;
 
-import net.conczin.mca.client.model.VillagerEntityModelMCA;
+import net.conczin.mca.client.model.MCAModelLayers;
+import net.conczin.mca.client.model.VillagerOverlayModel;
+import net.conczin.mca.client.model.VillagerPlayerModel;
 import net.conczin.mca.client.render.layer.ClothingLayer;
 import net.conczin.mca.client.render.layer.FaceLayer;
 import net.conczin.mca.client.render.layer.HairLayer;
-import net.conczin.mca.client.render.layer.SkinLayer;
+import net.conczin.mca.client.render.layer.MorphologyLayer;
 import net.conczin.mca.client.render.layer.VillagerFishingLineLayer;
 import net.conczin.mca.entity.MCAFishingBobberEntity;
 import net.conczin.mca.entity.VillagerEntityMCA;
 import net.conczin.mca.entity.VillagerLike;
-import net.minecraft.client.model.geom.builders.CubeDeformation;
-import net.minecraft.client.model.geom.builders.LayerDefinition;
-import net.minecraft.client.model.geom.builders.MeshDefinition;
 import net.minecraft.client.model.geom.ModelLayers;
 import net.minecraft.client.renderer.entity.EntityRendererProvider;
+import net.minecraft.client.renderer.entity.state.AvatarRenderState;
+import net.minecraft.world.entity.Pose;
 import net.minecraft.world.item.FishingRodItem;
 import org.jetbrains.annotations.Nullable;
 
@@ -21,26 +22,27 @@ public class VillagerEntityMCARenderer extends VillagerLikeEntityMCARenderer<Vil
     private static final double BOBBER_SEARCH_RADIUS = 32.0;
 
     public VillagerEntityMCARenderer(EntityRendererProvider.Context ctx) {
-        super(ctx, createAnimationModel(ctx).hideWears());
-
-        layers.add(0, new SkinLayer<>(this, createVisibleModel(VillagerEntityModelMCA.bodyData(CubeDeformation.NONE)).hideWears()));
-        addLayer(new FaceLayer<>(this, createVisibleModel(VillagerEntityModelMCA.bodyData(new CubeDeformation(0.01F))).hideWears(), "normal"));
-        addLayer(new ClothingLayer<>(this, createVisibleModel(VillagerEntityModelMCA.bodyData(new CubeDeformation(0.0625F))), "normal"));
-        addLayer(new HairLayer<>(this, createVisibleModel(VillagerEntityModelMCA.hairData(new CubeDeformation(0.125F)))));
+        super(ctx, new VillagerPlayerModel(ctx.bakeLayer(ModelLayers.PLAYER), false),
+                new VillagerPlayerModel(ctx.bakeLayer(ModelLayers.PLAYER_SLIM), true));
+        layers.add(0, new MorphologyLayer(this, ctx.bakeLayer(MCAModelLayers.PLAYER_ATTACHMENTS)));
+        addLayer(new FaceLayer(this, createOverlay(ctx, MCAModelLayers.VILLAGER_FACE).hideWears()));
+        addLayer(new ClothingLayer(this, createOverlay(ctx, MCAModelLayers.VILLAGER_CLOTHING), "normal"));
+        addLayer(new ClothingLayer(this, new VillagerOverlayModel(
+                ctx.bakeLayer(MCAModelLayers.VILLAGER_CLOTHING_SLIM), true), "normal", true));
+        addLayer(new HairLayer(this, createOverlay(ctx, MCAModelLayers.VILLAGER_HAIR)));
         addLayer(new VillagerFishingLineLayer(this));
     }
 
     @Override
-    public void extractRenderState(VillagerEntityMCA entity, VillagerRenderState state, float partialTicks) {
+    public void extractRenderState(VillagerEntityMCA entity, AvatarRenderState state, float partialTicks) {
         super.extractRenderState(entity, state, partialTicks);
-        if (state.bedOrientation != null && entity.hasPose(net.minecraft.world.entity.Pose.SLEEPING)) {
+        if (state.bedOrientation != null && entity.hasPose(Pose.SLEEPING)) {
             state.eyeHeight += VillagerLike.PLAYER_MODEL_EYE_HEIGHT
                     * (entity.getVisualVerticalScaleFactor() - entity.getPhysicalVerticalScaleFactor());
         }
         MCAFishingBobberEntity bobber = findOwnedBobber(entity);
-        state.fishingHookPosition = bobber == null
-                ? null
-                : bobber.getPosition(partialTicks).add(0.0, 0.25, 0.0);
+        ((VillagerRenderState) state).fishingHookPosition = bobber == null
+                ? null : bobber.getPosition(partialTicks).add(0.0, 0.25, 0.0);
     }
 
     @Nullable
@@ -48,25 +50,9 @@ public class VillagerEntityMCARenderer extends VillagerLikeEntityMCARenderer<Vil
         if (!(villager.getItemInHand(villager.getDominantHand()).getItem() instanceof FishingRodItem)) {
             return null;
         }
-
-        return villager.level()
-                .getEntitiesOfClass(
-                        MCAFishingBobberEntity.class,
-                        villager.getBoundingBox().inflate(BOBBER_SEARCH_RADIUS),
-                        bobber -> !bobber.isRemoved() && bobber.getVillagerOwner() == villager
-                )
-                .stream()
-                .findFirst()
-                .orElse(null);
-    }
-
-    private static VillagerEntityModelMCA createAnimationModel(EntityRendererProvider.Context ctx) {
-        return new VillagerEntityModelMCA(ctx.bakeLayer(ModelLayers.PLAYER));
-    }
-
-    private static VillagerEntityModelMCA createVisibleModel(MeshDefinition data) {
-        VillagerEntityModelMCA model = new VillagerEntityModelMCA(LayerDefinition.create(data, 64, 64).bakeRoot());
-        model.receiveDeferredAnimationPose();
-        return model;
+        return villager.level().getEntitiesOfClass(MCAFishingBobberEntity.class,
+                villager.getBoundingBox().inflate(BOBBER_SEARCH_RADIUS),
+                bobber -> !bobber.isRemoved() && bobber.getVillagerOwner() == villager)
+                .stream().findFirst().orElse(null);
     }
 }

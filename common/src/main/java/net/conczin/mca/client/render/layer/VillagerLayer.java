@@ -3,61 +3,51 @@ package net.conczin.mca.client.render.layer;
 import com.google.common.collect.Maps;
 import com.mojang.blaze3d.vertex.PoseStack;
 import net.conczin.mca.MCA;
-import net.conczin.mca.client.model.PlayerArmorExtendedModel;
-import net.conczin.mca.client.model.PlayerEntityExtendedModel;
-import net.conczin.mca.client.model.VillagerEntityModelMCA;
+import net.conczin.mca.client.model.VillagerOverlayModel;
 import net.conczin.mca.client.render.VillagerStateHolder;
+import net.conczin.mca.client.render.VillagerVisuals;
 import net.minecraft.IdentifierException;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.model.HumanoidModel;
+import net.minecraft.client.model.player.PlayerModel;
 import net.minecraft.client.renderer.SubmitNodeCollector;
 import net.minecraft.client.renderer.entity.LivingEntityRenderer;
 import net.minecraft.client.renderer.entity.RenderLayerParent;
 import net.minecraft.client.renderer.entity.layers.RenderLayer;
-import net.minecraft.client.renderer.entity.state.HumanoidRenderState;
+import net.minecraft.client.renderer.entity.state.AvatarRenderState;
 import net.minecraft.client.renderer.rendertype.RenderType;
 import net.minecraft.client.renderer.rendertype.RenderTypes;
 import net.minecraft.resources.Identifier;
+import net.minecraft.util.ARGB;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.Map;
 import java.util.Objects;
 import java.util.function.Function;
 
-@SuppressWarnings({"rawtypes", "unchecked"})
-public abstract class VillagerLayer<S extends HumanoidRenderState, M extends HumanoidModel<S>> extends RenderLayer<S, M> {
+public abstract class VillagerLayer extends RenderLayer<AvatarRenderState, PlayerModel> {
     private static final Map<String, Identifier> TEXTURE_CACHE = Maps.newHashMap();
     private static final Map<Identifier, Boolean> TEXTURE_EXIST_CACHE = Maps.newHashMap();
 
     static {
-        // The temp image is used for temporary canvases and definitely exists.
         TEXTURE_EXIST_CACHE.put(MCA.locate("temp"), true);
     }
 
-    public static void clearTextureCaches() {
-        TEXTURE_CACHE.clear();
-        TEXTURE_EXIST_CACHE.clear();
-        TEXTURE_EXIST_CACHE.put(MCA.locate("temp"), true);
-    }
+    public final VillagerOverlayModel model;
 
-    public final M model;
-
-    public VillagerLayer(RenderLayerParent<S, M> renderer, M model) {
+    public VillagerLayer(RenderLayerParent<AvatarRenderState, PlayerModel> renderer, VillagerOverlayModel model) {
         super(renderer);
         this.model = model;
     }
 
     @Nullable
-    public Identifier getSkin(S state) {
-        return null;
-    }
+    public abstract Identifier getSkin(VillagerVisuals visuals);
 
     @Nullable
-    protected Identifier getOverlay(S state) {
+    protected Identifier getOverlay(VillagerVisuals visuals) {
         return null;
     }
 
-    public int getColor(S state, float tickDelta) {
+    public int getColor(VillagerVisuals visuals, float tickDelta) {
         return 0xFFFFFFFF;
     }
 
@@ -65,139 +55,79 @@ public abstract class VillagerLayer<S extends HumanoidRenderState, M extends Hum
         return false;
     }
 
+    protected boolean accepts(AvatarRenderState state) {
+        return true;
+    }
+
+    protected abstract AvatarRenderState captureModel(VillagerVisuals visuals);
+
     @Override
-    public void submit(PoseStack poseStack, SubmitNodeCollector submitNodeCollector, int lightCoords, S state, float yRot, float xRot) {
-        if (!(state instanceof VillagerStateHolder holder) || !holder.mca$isVillagerRendererActive()) {
+    public void submit(PoseStack poseStack, SubmitNodeCollector collector, int light, AvatarRenderState state, float yRot, float xRot) {
+        if (!(state instanceof VillagerStateHolder holder) || !holder.mca$isVillagerRendererActive() || !accepts(state)) {
             return;
         }
 
-        boolean visible = !state.isInvisible;
-        boolean glowing = state.appearsGlowing();
-
-        copyParentModelState();
-        prepareModel(state);
-        renderFinal(poseStack, submitNodeCollector, lightCoords, state, state.ageInTicks, visible, glowing);
+        VillagerVisuals visuals = VillagerVisuals.require(state);
+        AvatarRenderState modelState = captureModel(visuals);
+        Visibility visibility = Visibility.of(state);
+        float tickDelta = state.ageInTicks - (float)Math.floor(state.ageInTicks);
+        renderFinal(poseStack, collector, light, state, modelState, visuals, tickDelta, visibility);
     }
 
-    protected void prepareModel(S state) {
-    }
-
-    protected void copyParentModelState() {
-        M parentModel = this.getParentModel();
-        copyVisibility(parentModel, this.model);
-
-        if ((Object) parentModel instanceof VillagerEntityModelMCA parentVillager && (Object) this.model instanceof VillagerEntityModelMCA villagerModel) {
-            parentVillager.copyPropertiesTo((HumanoidModel) villagerModel);
-            villagerModel.copyVisibility(parentVillager);
-        }
-
-        if ((Object) parentModel instanceof PlayerEntityExtendedModel parentPlayer && (Object) this.model instanceof PlayerEntityExtendedModel playerModel) {
-            parentPlayer.copyPropertiesTo((HumanoidModel) playerModel);
-            playerModel.copyVisibility(parentPlayer);
-        }
-
-        if ((Object) parentModel instanceof PlayerEntityExtendedModel parentPlayer && (Object) this.model instanceof PlayerArmorExtendedModel armorModel) {
-            parentPlayer.copyPropertiesTo((HumanoidModel) armorModel);
+    protected record Visibility(boolean visible, boolean translucent, boolean glowing) {
+        static Visibility of(AvatarRenderState state) {
+            return new Visibility(!state.isInvisible, state.isInvisible && !state.isInvisibleToPlayer, state.appearsGlowing());
         }
     }
 
-    protected static void copyVisibility(HumanoidModel source, HumanoidModel target) {
-        target.head.visible = source.head.visible;
-        target.hat.visible = source.hat.visible;
-        target.body.visible = source.body.visible;
-        target.rightArm.visible = source.rightArm.visible;
-        target.leftArm.visible = source.leftArm.visible;
-        target.rightLeg.visible = source.rightLeg.visible;
-        target.leftLeg.visible = source.leftLeg.visible;
-    }
-
-    protected static void setAllVisible(HumanoidModel model, boolean visible) {
-        if (model instanceof VillagerEntityModelMCA villagerModel) {
-            villagerModel.setAllVisible(visible);
-            return;
-        }
-
-        if (model instanceof PlayerEntityExtendedModel<?> playerModel) {
-            playerModel.setAllVisible(visible);
-            return;
-        }
-
-        model.head.visible = visible;
-        model.hat.visible = visible;
-        model.body.visible = visible;
-        model.rightArm.visible = visible;
-        model.leftArm.visible = visible;
-        model.rightLeg.visible = visible;
-        model.leftLeg.visible = visible;
-
-        if (model instanceof PlayerArmorExtendedModel<?> armorModel) {
-            armorModel.breasts.visible = visible;
-        }
-    }
-
-    protected static void hideLegs(HumanoidModel model) {
-        model.rightLeg.visible = false;
-        model.leftLeg.visible = false;
-
-        if (model instanceof VillagerEntityModelMCA villagerModel) {
-            villagerModel.leftLegwear.visible = false;
-            villagerModel.rightLegwear.visible = false;
-        }
-
-        if (model instanceof PlayerEntityExtendedModel<?> playerModel) {
-            playerModel.leftPants.visible = false;
-            playerModel.rightPants.visible = false;
-        }
-    }
-
-    public void renderFinal(PoseStack poseStack, SubmitNodeCollector submitNodeCollector, int lightCoords, S state, float tickDelta, boolean visible, boolean glowing) {
-        int tint = LivingEntityRenderer.getOverlayCoords(state, 0.0F);
-
-        Identifier skin = getSkin(state);
+    protected void renderFinal(PoseStack poseStack, SubmitNodeCollector collector, int light, AvatarRenderState state,
+                               AvatarRenderState modelState, VillagerVisuals visuals, float tickDelta, Visibility visibility) {
+        int overlayCoords = LivingEntityRenderer.getOverlayCoords(state, 0.0F);
+        Identifier skin = getSkin(visuals);
         if (canUse(skin)) {
-            int color = getColor(state, tickDelta);
-            renderModel(poseStack, submitNodeCollector, lightCoords, this.model, color, skin, tint, visible, glowing, state);
+            renderModel(poseStack, collector, light, state, modelState, getColor(visuals, tickDelta), skin, overlayCoords, visibility);
         }
-
-        Identifier overlay = getOverlay(state);
+        Identifier overlay = getOverlay(visuals);
         if (!Objects.equals(skin, overlay) && canUse(overlay)) {
-            renderModel(poseStack, submitNodeCollector, lightCoords, this.model, 0xFFFFFF, overlay, tint, visible, glowing, state);
+            renderModel(poseStack, collector, light, state, modelState, 0xFFFFFFFF, overlay, overlayCoords, visibility);
         }
     }
 
-    @Nullable
-    protected RenderType getRenderLayer(Identifier texture, boolean showBody, boolean translucent, boolean showOutline) {
-        if (showBody) {
-            return translucent ? RenderTypes.entityTranslucent(texture) : this.model.renderType(texture);
-        }
-        return showOutline ? RenderTypes.outline(texture) : null;
-    }
-
-    protected void renderModel(
-        PoseStack poseStack, SubmitNodeCollector submitNodeCollector, int lightCoords, M model, int color, Identifier texture, int overlay, boolean visible, boolean glowing, S state
-    ) {
-        RenderType layer = getRenderLayer(texture, visible, isTranslucent(), glowing);
-        if (layer == null) {
+    protected void renderModel(PoseStack poseStack, SubmitNodeCollector collector, int light, AvatarRenderState state,
+                               AvatarRenderState modelState, int color, Identifier texture, int overlay, Visibility visibility) {
+        RenderType layer;
+        if (visibility.translucent()) {
+            layer = RenderTypes.entityTranslucentCullItemTarget(texture);
+        } else if (visibility.visible()) {
+            layer = isTranslucent() ? RenderTypes.entityTranslucentCullItemTarget(texture) : model.renderType(texture);
+        } else if (visibility.glowing()) {
+            layer = RenderTypes.outline(texture);
+        } else {
             return;
         }
-
-        submitNodeCollector.submitModel(model, state, poseStack, layer, lightCoords, overlay, color, null, state.outlineColor, null);
+        int tint = visibility.translucent() ? ARGB.multiply(color, 0x26FFFFFF) : color;
+        collector.submitModel(model, modelState, poseStack, layer, light, overlay, tint, null, state.outlineColor, null);
     }
 
-    public final boolean canUse(Identifier texture) {
+    /** Resource packs can add textures or replace variant textures after a reload. */
+    public static void clearTextureCaches() {
+        TEXTURE_CACHE.clear();
+        TEXTURE_EXIST_CACHE.clear();
+        TEXTURE_EXIST_CACHE.put(MCA.locate("temp"), true);
+    }
+
+    public static boolean canUse(@Nullable Identifier texture) {
         if (texture == null || MCA.isBlankString(texture.getPath())) {
             return false;
         }
-        return TEXTURE_EXIST_CACHE.computeIfAbsent(texture, s -> {
-            if (texture.getNamespace().equals("immersive_library")) {
-                return true;
-            }
-            return Minecraft.getInstance().getResourceManager().getResource(texture).isPresent();
-        });
+        return TEXTURE_EXIST_CACHE.computeIfAbsent(texture, id ->
+                id.getNamespace().equals("immersive_library")
+                || (id.getNamespace().equals(MCA.MOD_ID) && id.getPath().startsWith("dynamic/"))
+                || Minecraft.getInstance().getResourceManager().getResource(id).isPresent());
     }
 
     @Nullable
-    protected final Identifier cached(String name, Function<String, Identifier> supplier) {
+    public static Identifier cached(String name, Function<String, Identifier> supplier) {
         return TEXTURE_CACHE.computeIfAbsent(name, s -> {
             try {
                 return supplier.apply(s);

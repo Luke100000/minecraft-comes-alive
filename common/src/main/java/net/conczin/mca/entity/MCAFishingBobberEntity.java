@@ -134,7 +134,8 @@ public final class MCAFishingBobberEntity extends Projectile {
         Vec3 direction = destination.subtract(origin);
         // Give elevated banks enough flight time to clear the shoreline lip.
         // A short, fast downward throw can hit the bank before reaching water.
-        int flightTicks = Mth.clamp((int)Math.ceil(direction.horizontalDistance() / 0.35), 10, 30);
+        int downhillTicks = (int)Math.ceil(Math.max(0.0, ownerPosition.y - surfaceY));
+        int flightTicks = Mth.clamp((int)Math.ceil(direction.horizontalDistance() / 0.35) + downhillTicks, 10, 30);
         double dragSum = 0;
         double drag = 1;
         double fallingVelocity = 0;

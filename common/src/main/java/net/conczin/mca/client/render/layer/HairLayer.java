@@ -3,80 +3,84 @@ package net.conczin.mca.client.render.layer;
 import com.mojang.blaze3d.vertex.PoseStack;
 import net.conczin.mca.MCA;
 import net.conczin.mca.client.gui.immersive_library.SkinCache;
-import net.conczin.mca.client.model.CommonVillagerModel;
+import net.conczin.mca.client.model.VillagerOverlayModel;
 import net.conczin.mca.client.render.RainbowColor;
 import net.conczin.mca.client.render.VillagerVisuals;
 import net.conczin.mca.client.resources.ColorPalette;
 import net.conczin.mca.resources.data.skin.LayeredHair;
-import net.conczin.mca.util.ImmersiveLibraryIds;
-import net.minecraft.client.model.HumanoidModel;
+import net.minecraft.client.model.player.PlayerModel;
 import net.minecraft.client.renderer.SubmitNodeCollector;
 import net.minecraft.client.renderer.entity.LivingEntityRenderer;
 import net.minecraft.client.renderer.entity.RenderLayerParent;
-import net.minecraft.client.renderer.entity.state.HumanoidRenderState;
+import net.minecraft.client.renderer.entity.state.AvatarRenderState;
 import net.minecraft.resources.Identifier;
 
-public class HairLayer<S extends HumanoidRenderState, M extends HumanoidModel<S>> extends VillagerLayer<S, M> {
-    public HairLayer(RenderLayerParent<S, M> renderer, M model) {
+public class HairLayer extends VillagerLayer {
+    public HairLayer(RenderLayerParent<AvatarRenderState, PlayerModel> renderer, VillagerOverlayModel model) {
         super(renderer, model);
     }
 
     @Override
-    protected void prepareModel(S state) {
-        setAllVisible(this.model, true);
-        hideLegs(this.model);
-        hideBreasts(this.model);
-    }
-
-    private static void hideBreasts(HumanoidModel<?> model) {
-        if (model instanceof CommonVillagerModel<?> villagerModel) {
-            villagerModel.getBreastParts().forEach(part -> part.visible = false);
-        }
+    protected AvatarRenderState captureModel(VillagerVisuals visuals) {
+        return model.capture(getParentModel(), visuals, true, true);
     }
 
     @Override
-    public void renderFinal(PoseStack poseStack, SubmitNodeCollector submitNodeCollector, int lightCoords, S state, float tickDelta, boolean visible, boolean glowing) {
-        VillagerVisuals visuals = VillagerVisuals.require(state);
-
+    protected void renderFinal(PoseStack poseStack, SubmitNodeCollector collector, int light, AvatarRenderState state,
+                               AvatarRenderState modelState, VillagerVisuals visuals, float tickDelta, Visibility visibility) {
         int overlay = LivingEntityRenderer.getOverlayCoords(state, 0.0F);
-        int color = getColor(state, tickDelta);
+        int color = getColor(visuals, tickDelta);
+        boolean hasLayeredHair = false;
         for (LayeredHair.Category category : LayeredHair.Category.RENDER_ORDER) {
             String identifier = visuals.layeredHair(category);
             if (MCA.isBlankString(identifier)) {
                 continue;
             }
-
+            hasLayeredHair = true;
             Identifier texture = getTexture(identifier);
             if (canUse(texture)) {
-                renderModel(poseStack, submitNodeCollector, lightCoords, this.model, color, texture, overlay, visible, glowing, state);
+                renderModel(poseStack, collector, light, state, modelState, color, texture, overlay, visibility);
             }
 
             Identifier overlayTexture = getOverlayTexture(identifier);
             if (canUse(overlayTexture)) {
-                renderModel(poseStack, submitNodeCollector, lightCoords, this.model, 0xFFFFFFFF, overlayTexture, overlay, visible, glowing, state);
+                renderModel(poseStack, collector, light, state, modelState, 0xFFFFFFFF, overlayTexture, overlay, visibility);
             }
         }
-    }
-
-    private Identifier getTexture(String identifier) {
-        var contentId = ImmersiveLibraryIds.contentId(identifier);
-        if (contentId.isPresent()) {
-            return SkinCache.getTextureIdentifier(contentId.getAsInt());
+        if (!hasLayeredHair) {
+            super.renderFinal(poseStack, collector, light, state, modelState, visuals, tickDelta, visibility);
         }
-        return cached(identifier, Identifier::parse);
-    }
-
-    private Identifier getOverlayTexture(String identifier) {
-        if (ImmersiveLibraryIds.contentId(identifier).isPresent() || !identifier.endsWith(".png")) {
-            return null;
-        }
-        String overlay = identifier.replace(".png", "_overlay.png");
-        return cached(overlay, Identifier::parse);
     }
 
     @Override
-    public int getColor(S state, float tickDelta) {
-        var visuals = VillagerVisuals.require(state);
+    public Identifier getSkin(VillagerVisuals visuals) {
+        return getTexture(visuals.hairBase());
+    }
+
+    private Identifier getTexture(String identifier) {
+        if (MCA.isBlankString(identifier)) {
+            return null;
+        }
+        if (SkinCache.isLibraryIdentifier(identifier)) {
+            return SkinCache.resolveTextureIdentifier(identifier);
+        }
+        return cached(identifier, Identifier::tryParse);
+    }
+
+    @Override
+    protected Identifier getOverlay(VillagerVisuals visuals) {
+        return getOverlayTexture(visuals.hairBase());
+    }
+
+    private Identifier getOverlayTexture(String identifier) {
+        if (MCA.isBlankString(identifier) || SkinCache.isLibraryIdentifier(identifier) || !identifier.endsWith(".png")) {
+            return null;
+        }
+        return cached(identifier.replace(".png", "_overlay.png"), Identifier::tryParse);
+    }
+
+    @Override
+    public int getColor(VillagerVisuals visuals, float tickDelta) {
         if (visuals.rainbowHair()) {
             return RainbowColor.sheep(visuals.tickCount() + tickDelta);
         }
@@ -85,13 +89,8 @@ public class HairLayer<S extends HumanoidRenderState, M extends HumanoidModel<S>
         if (hairDye != 0xFF000000) {
             return hairDye;
         }
-
-        float albinism = visuals.albinism() ? 0.1f : 1.0f;
-
-        return ColorPalette.HAIR.getColor(
-                visuals.eumelaninGene() * albinism,
-                visuals.pheomelaninGene() * albinism,
-                0
-        );
+        float albinism = visuals.albinism() ? 0.1F : 1.0F;
+        return ColorPalette.HAIR.getColor(visuals.eumelaninGene() * albinism,
+                visuals.pheomelaninGene() * albinism, 0);
     }
 }

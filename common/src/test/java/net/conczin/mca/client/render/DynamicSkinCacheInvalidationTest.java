@@ -14,26 +14,38 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class DynamicSkinCacheInvalidationTest {
     @Test
-    void replacingLibraryTextureEvictsDependentStitchedSkins() throws ReflectiveOperationException {
+    void replacingLibraryTextureEvictsDependentStitchedSkinsAndFaces() throws ReflectiveOperationException {
         Object key = skinKeyWithHair("immersive_library:42");
         Object unrelatedKey = skinKeyWithHair("immersive_library:43");
         Map<Object, Identifier> skins = getField("CACHE");
         Set<Object> incompleteSkins = getField("INCOMPLETE_CACHE");
+        Map<Object, Identifier> faces = getField("FACE_CACHE");
+        Set<Object> incompleteFaces = getField("INCOMPLETE_FACE_CACHE");
+        Identifier derivedFace = Identifier.fromNamespaceAndPath("test", "face");
         Identifier derivedSkin = Identifier.fromNamespaceAndPath("test", "stitched");
         try {
             skins.put(key, derivedSkin);
             skins.put(unrelatedKey, derivedSkin);
             incompleteSkins.add(key);
+            faces.put(key, derivedFace);
+            faces.put(unrelatedKey, derivedFace);
+            incompleteFaces.add(key);
 
             DynamicSkinCache.invalidateSourceTexture(Identifier.fromNamespaceAndPath("immersive_library", "42"));
 
             assertFalse(skins.containsKey(key));
             assertFalse(incompleteSkins.contains(key));
             assertTrue(skins.containsKey(unrelatedKey));
+            assertFalse(faces.containsKey(key));
+            assertFalse(incompleteFaces.contains(key));
+            assertTrue(faces.containsKey(unrelatedKey));
         } finally {
             skins.remove(key);
             skins.remove(unrelatedKey);
             incompleteSkins.remove(key);
+            faces.remove(key);
+            faces.remove(unrelatedKey);
+            incompleteFaces.remove(key);
         }
     }
 

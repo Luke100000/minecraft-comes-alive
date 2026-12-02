@@ -36,7 +36,7 @@ public final class OptionalModMixinPlugin implements IMixinConfigPlugin {
 
     @Override
     public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
-        return true;
+        return !integration.mixins().isEmpty() || targetExists();
     }
 
     @Override
@@ -45,11 +45,15 @@ public final class OptionalModMixinPlugin implements IMixinConfigPlugin {
 
     @Override
     public List<String> getMixins() {
+        return !integration.mixins().isEmpty() && targetExists() ? integration.mixins() : List.of();
+    }
+
+    private boolean targetExists() {
         try {
             MixinService.getService().getBytecodeProvider().getClassNode(integration.targetClass());
-            return integration.mixins();
+            return true;
         } catch (ClassNotFoundException e) {
-            return List.of();
+            return false;
         } catch (IOException e) {
             throw new IllegalStateException("Unable to check optional mixin target " + integration.targetClass(), e);
         }

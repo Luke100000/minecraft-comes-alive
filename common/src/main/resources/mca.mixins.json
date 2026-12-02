@@ -5,6 +5,7 @@
   "compatibilityLevel": "JAVA_25",
   "mixins": [
     "MixinAbstractArrow",
+    "MixinAgeableMob",
     "MixinAbstractFurnaceBlockEntity",
     "MixinAdvancementRewards",
     "MixinCrossbowAttack",
@@ -39,6 +40,7 @@
     "client.MixinClientLanguage",
     "client.MixinDeltaTrackerTimer",
     "client.MixinEntity",
+    "client.MixinEntityRenderDispatcher",
     "client.MixinGameRenderer",
     "client.MixinGuiEntityRenderer",
     "client.MixinHumanoidArmorLayer",
@@ -47,6 +49,12 @@
     "client.MixinLivingEntityRenderState",
     "client.MixinModel",
     "client.MixinPlayerRenderer",
+    "client.MixinSkinTintSubmit",
+    "client.MixinSkinTintModelRenderer",
+    "client.MixinSkinTintDrawGroup",
+    "client.MixinSkinTintByteBuffer",
+    "client.MixinSkinTintBufferResult",
+    "client.MixinSkinTintStagedDraw",
     "client.MixinSoundBufferLibrary"
   ],
   "injectors": {

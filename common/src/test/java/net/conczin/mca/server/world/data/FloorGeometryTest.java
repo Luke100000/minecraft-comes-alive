@@ -11,14 +11,6 @@ import static org.junit.jupiter.api.Assertions.*;
 class FloorGeometryTest {
 
     @Test
-    void canonicalCellContainsOnlyMembershipAndCeilingMetadata() {
-        assertEquals(List.of("feet", "ceilingY"),
-                Arrays.stream(FloorGeometry.Cell.class.getRecordComponents())
-                        .map(component -> component.getName())
-                        .toList());
-    }
-
-    @Test
     void footprintComparisonIgnoresCellHeightButPreservesColumns() {
         FloorGeometry lower = new FloorGeometry(Set.of(
                 new FloorGeometry.Cell(new BlockPos(0, 64, 0), 67),

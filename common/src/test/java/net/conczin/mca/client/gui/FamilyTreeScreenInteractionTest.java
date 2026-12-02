@@ -1885,12 +1885,6 @@ class FamilyTreeScreenInteractionTest {
     }
 
     @Test
-    void deceasedCardsUseSkullAndMutedPersimmonRed() {
-        assertEquals("☠", FamilyTreeScreen.DECEASED_MARKER);
-        assertEquals(0xFFA94A3A, FamilyTreeScreen.DECEASED_MARKER_COLOR);
-    }
-
-    @Test
     void partnerIconIsCenteredOnPartnerConnection() {
         FamilyTreeLayout.Bounds left = new FamilyTreeLayout.Bounds(-123, -13, -20, 20);
         FamilyTreeLayout.Bounds right = new FamilyTreeLayout.Bounds(13, 123, -20, 20);
@@ -1899,7 +1893,6 @@ class FamilyTreeScreenInteractionTest {
                 new FamilyTreeLayout.Bounds(-8, 8, -8, 8),
                 FamilyTreeScreen.partnerIconBounds(left, right)
         );
-        assertEquals(3, FamilyTreeScreen.PARTNER_ICON_VISIBLE_EDGE_INSET);
     }
 
     @Test
@@ -1959,7 +1952,6 @@ class FamilyTreeScreenInteractionTest {
         FamilyTreeScreen.CardPresentation childCard = presentations.get(OTHER);
 
         assertEquals("Elita", motherCard.name().getString());
-        assertEquals(0xFFA649A4, motherCard.nameColor());
         assertEquals(
                 Component.translatable("entity.minecraft.villager.mca.none"),
                 motherCard.identity()

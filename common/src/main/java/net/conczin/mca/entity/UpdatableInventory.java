@@ -3,6 +3,7 @@ package net.conczin.mca.entity;
 import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.Container;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.item.ItemStack;
 
 import java.util.function.Consumer;
 
@@ -25,8 +26,9 @@ public class UpdatableInventory extends SimpleContainer {
 
     public void update(Entity entity) {
         for (int slot = 0; slot < getContainerSize(); slot++) {
-            if (!getItem(slot).isEmpty()) {
-                getItem(slot).inventoryTick(entity.level(), entity, null);
+            ItemStack stack = getItem(slot);
+            if (!stack.isEmpty()) {
+                stack.inventoryTick(entity.level(), entity, null);
             }
         }
     }

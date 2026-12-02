@@ -53,6 +53,7 @@ public record VillagerEditorSyncRequest(String command, UUID uuid, CompoundTag d
             "Clothes",
             "ClothingLocked",
             "Skin",
+            "Slim",
             "Hair",
             "HairStyle",
             "HairBase",
@@ -89,7 +90,8 @@ public record VillagerEditorSyncRequest(String command, UUID uuid, CompoundTag d
     private static final Set<String> LIMITED_PLAYER_KEYS = Set.of(
             "CustomName",
             "CustomNameVisible",
-            "PlayerModel"
+            "PlayerModel",
+            "Slim"
     );
 
     private static final Set<String> DYE_KEYS = Set.of(

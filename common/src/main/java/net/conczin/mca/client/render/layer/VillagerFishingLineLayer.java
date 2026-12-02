@@ -2,7 +2,8 @@ package net.conczin.mca.client.render.layer;
 
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.math.Axis;
-import net.conczin.mca.client.model.VillagerEntityModelMCA;
+import net.minecraft.client.model.player.PlayerModel;
+import net.minecraft.client.renderer.entity.state.AvatarRenderState;
 import net.conczin.mca.client.render.VillagerRenderState;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.SubmitNodeCollector;
@@ -17,8 +18,8 @@ import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
 
-public final class VillagerFishingLineLayer extends RenderLayer<VillagerRenderState, VillagerEntityModelMCA> {
-    public VillagerFishingLineLayer(RenderLayerParent<VillagerRenderState, VillagerEntityModelMCA> parent) {
+public final class VillagerFishingLineLayer extends RenderLayer<AvatarRenderState, PlayerModel> {
+    public VillagerFishingLineLayer(RenderLayerParent<AvatarRenderState, PlayerModel> parent) {
         super(parent);
     }
 
@@ -27,11 +28,11 @@ public final class VillagerFishingLineLayer extends RenderLayer<VillagerRenderSt
             PoseStack poseStack,
             SubmitNodeCollector submitNodeCollector,
             int lightCoords,
-            VillagerRenderState state,
+            AvatarRenderState renderState,
             float yRot,
             float xRot
     ) {
-        if (!(state.getMainHandItemStack().getItem() instanceof FishingRodItem) || state.fishingHookPosition == null) {
+        if (!(renderState instanceof VillagerRenderState state) || !(state.getMainHandItemStack().getItem() instanceof FishingRodItem) || state.fishingHookPosition == null) {
             return;
         }
 
