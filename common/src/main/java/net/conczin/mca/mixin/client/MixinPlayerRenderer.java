@@ -7,9 +7,9 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import net.conczin.mca.MCAClient;
 import net.conczin.mca.client.model.MCALayerDefinitions;
 import net.conczin.mca.client.model.MCAModelLayers;
-import net.conczin.mca.client.model.McaModelAnimationDriver;
 import net.conczin.mca.client.model.VillagerOverlayModel;
 import net.conczin.mca.client.render.DynamicSkinCache;
+import net.conczin.mca.client.render.FirstPersonArmRender;
 import net.conczin.mca.client.render.SkinTintBuffers;
 import net.conczin.mca.client.render.VillagerRenderStateHooks;
 import net.conczin.mca.client.render.VillagerStateHolder;
@@ -22,7 +22,6 @@ import net.conczin.mca.client.render.layer.VillagerLayer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.model.geom.ModelLayerLocation;
 import net.minecraft.client.model.geom.ModelPart;
-import net.minecraft.client.model.geom.PartPose;
 import net.minecraft.client.model.player.PlayerModel;
 import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.client.renderer.SubmitNodeCollector;
@@ -129,23 +128,16 @@ public abstract class MixinPlayerRenderer extends LivingEntityRenderer<LivingEnt
         }
 
         ModelPart sleeve = right ? model.rightSleeve : model.leftSleeve;
-        sleeve.visible = false;
-        McaModelAnimationDriver.animate(arm, matrices, light, overlay);
-        original.call(SkinTintBuffers.forVisuals(collector, visuals), arm, matrices,
-                RenderTypes.entitySolid(skin), light, overlay, sprite);
-
         Identifier clothing = mca$clothingLayer.getSkin(visuals);
-        if (mca$clothingLayer.canUse(clothing)) {
-            VillagerOverlayModel clothingModel = right ? mca$rightClothingModel : mca$leftClothingModel;
-            ModelPart clothingArm = right ? clothingModel.rightArm : clothingModel.leftArm;
-            ModelPart clothingSleeve = right ? clothingModel.rightSleeve : clothingModel.leftSleeve;
-            clothingArm.loadPose(new PartPose(arm.x, arm.y, arm.z, arm.xRot, arm.yRot, arm.zRot,
-                    arm.xScale, arm.yScale, arm.zScale));
-            clothingSleeve.resetPose();
-            clothingArm.visible = true;
-            clothingSleeve.visible = true;
-            collector.submitModelPart(clothingArm, matrices, clothingModel.renderType(clothing), light,
-                    OverlayTexture.NO_OVERLAY, null);
-        }
+        VillagerOverlayModel clothingModel = right ? mca$rightClothingModel : mca$leftClothingModel;
+        ModelPart clothingArm = right ? clothingModel.rightArm : clothingModel.leftArm;
+        ModelPart clothingSleeve = right ? clothingModel.rightSleeve : clothingModel.leftSleeve;
+        FirstPersonArmRender.Clothing clothingParts = mca$clothingLayer.canUse(clothing)
+                ? new FirstPersonArmRender.Clothing(clothingArm, clothingSleeve) : null;
+        FirstPersonArmRender.submit(arm, sleeve,
+                () -> original.call(SkinTintBuffers.forVisuals(collector, visuals), arm, matrices,
+                        RenderTypes.entitySolid(skin), light, overlay, sprite), clothingParts,
+                () -> collector.submitModelPart(clothingArm, matrices, clothingModel.renderType(clothing), light,
+                        OverlayTexture.NO_OVERLAY, null));
     }
 }
