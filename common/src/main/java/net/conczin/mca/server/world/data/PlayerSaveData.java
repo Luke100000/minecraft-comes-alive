@@ -130,7 +130,7 @@ public class PlayerSaveData extends SavedData implements EntityRelationship {
     }
 
     public static String getRelativeSavePath(UUID uuid) {
-        return relativeSavePath(MCA.locate("mca_player_" + uuid).withSuffix(".dat").resolveAgainst(Path.of("")));
+        return relativeSavePath(Path.of(MCA.MOD_ID, "mca_player_" + uuid + ".dat"));
     }
 
     private static String relativeSavePath(Path storageRelativePath) {
