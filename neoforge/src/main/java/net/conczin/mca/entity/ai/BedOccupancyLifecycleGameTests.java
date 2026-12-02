@@ -49,6 +49,9 @@ public final class BedOccupancyLifecycleGameTests {
         for (Mob actor : ACTORS) {
             if (actor.isSleeping()) actor.stopSleeping();
             if (actor instanceof Villager villager) villager.releasePoi(MemoryModuleType.HOME);
+            if (actor instanceof VillagerEntityMCA resident && level.getEntity(resident.getUUID()) == resident) {
+                resident.getResidency().leaveVillage();
+            }
             actor.discard();
         }
         ACTORS.clear();
@@ -165,6 +168,9 @@ public final class BedOccupancyLifecycleGameTests {
                         (poi, pos) -> pos.equals(head), head, 1).isPresent(),
                 "fixture resident could not claim HOME");
         resident.getBrain().setMemory(MemoryModuleType.HOME, GlobalPos.of(helper.getLevel().dimension(), head));
+        resident.getResidency().onHomeClaimed();
+        helper.assertTrue(resident.getResidency().mayReleaseHomePoiAt(helper.getLevel(), head),
+                "fixture resident does not own its claimed HOME");
         return resident;
     }
 

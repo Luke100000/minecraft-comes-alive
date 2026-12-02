@@ -53,6 +53,9 @@ extendable method net/minecraft/world/entity/ai/navigation/GroundPathNavigation 
 # Keep native STRAFE inputs while admitting safe local steps and drops.
 extendable method net/minecraft/world/entity/ai/control/MoveControl isWalkable (FF)Z
 
+# Reuse the client level's UUID index to resolve speech speakers.
+accessible method net/minecraft/client/multiplayer/ClientLevel getEntities ()Lnet/minecraft/world/level/entity/LevelEntityGetter;
+
 # Reuse the vanilla action-bar extraction above the Blueprint screen background.
 accessible method net/minecraft/client/gui/Gui extractOverlayMessage (Lnet/minecraft/client/gui/GuiGraphicsExtractor;Lnet/minecraft/client/DeltaTracker;)V
 
@@ -102,3 +105,5 @@ accessible field net/minecraft/client/renderer/rendertype/RenderType state Lnet/
 accessible field net/minecraft/client/renderer/rendertype/RenderSetup textures Ljava/util/Map;
 accessible class net/minecraft/client/renderer/rendertype/RenderSetup$TextureBinding
 accessible field com/mojang/blaze3d/vertex/MeshData vertexBuffer Lcom/mojang/blaze3d/vertex/ByteBufferBuilder$Result;
+# Sample the original atlas sprite once for Blueprint foliage colors.
+accessible field net/minecraft/client/renderer/texture/SpriteContents originalImage Lcom/mojang/blaze3d/platform/NativeImage;

@@ -116,9 +116,12 @@ import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Consumer;
 
 /** Converts the 1.21 annotation-based MCA GameTests to the 26.x registry model. */
@@ -237,26 +240,36 @@ public final class McaGameTestRegistration {
     @SubscribeEvent
     public static void register(RegisterGameTestsEvent event) {
         String selector = System.getProperty(SELECTOR_PROPERTY);
-        if (selector == null || selector.isBlank()) {
+        if (selector == null) {
             registerClasses(event, TEST_CLASSES);
             return;
         }
 
-        Selection selection = parseSelection(selector);
-        Class<?> testClass = findClass(selection.className());
-        if (selection.methodName() != null) {
-            findGameTestMethod(testClass, selection.methodName());
+        Map<Class<?>, Set<Method>> selectedMethods = new LinkedHashMap<>();
+        for (String entry : selector.split(",", -1)) {
+            Selection selection = parseSelection(entry);
+            Class<?> testClass = findClass(selection.className());
+            Set<Method> methods = selectedMethods.computeIfAbsent(testClass, ignored -> new HashSet<>());
+            if (selection.methodName() == null) {
+                for (Method method : testClass.getDeclaredMethods()) {
+                    if (method.isAnnotationPresent(GameTest.class)) {
+                        methods.add(method);
+                    }
+                }
+            } else {
+                methods.add(findGameTestMethod(testClass, selection.methodName()));
+            }
         }
         MCA.LOGGER.info("[MCA GameTest] registering focused selection {}", selector);
-        registerClasses(event, List.of(testClass), selection.methodName());
+        registerClasses(event, selectedMethods.keySet(), selectedMethods);
     }
 
     public static void registerClasses(RegisterGameTestsEvent event, Collection<Class<?>> testClasses) {
-        registerClasses(event, testClasses, null);
+        registerClasses(event, testClasses, Map.of());
     }
 
     private static void registerClasses(RegisterGameTestsEvent event, Collection<Class<?>> testClasses,
-                                        String selectedMethodName) {
+                                        Map<Class<?>, Set<Method>> selectedMethods) {
         Map<String, Holder<TestEnvironmentDefinition<?>>> environments = new HashMap<>();
         Map<String, List<Method>> setupMethods = new HashMap<>();
         Map<String, List<Method>> teardownMethods = new HashMap<>();
@@ -284,7 +297,7 @@ public final class McaGameTestRegistration {
             for (Method method : testClass.getDeclaredMethods()) {
                 GameTest metadata = method.getAnnotation(GameTest.class);
                 if (metadata == null) continue;
-                if (selectedMethodName != null && !method.getName().equalsIgnoreCase(selectedMethodName)) continue;
+                if (!selectedMethods.isEmpty() && !selectedMethods.get(testClass).contains(method)) continue;
                 if (!Modifier.isStatic(method.getModifiers())) {
                     throw new IllegalStateException("MCA GameTest must be static: " + method);
                 }
