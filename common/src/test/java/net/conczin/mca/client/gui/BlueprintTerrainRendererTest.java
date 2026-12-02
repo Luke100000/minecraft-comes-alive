@@ -5,6 +5,7 @@ import net.minecraft.SharedConstants;
 import net.minecraft.client.multiplayer.ClientChunkCache;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.Holder;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.server.Bootstrap;
@@ -206,7 +207,10 @@ class BlueprintTerrainRendererTest {
         BuiltInRegistries.BLOCK.getTags().forEach(pair ->
                 previousTags.put(pair.getFirst(), pair.getSecond().stream().toList()));
         Map<TagKey<Block>, List<Holder<Block>>> tags = new HashMap<>(previousTags);
-        tags.put(BlockTags.LOGS, List.of(BuiltInRegistries.BLOCK.wrapAsHolder(Blocks.OAK_LOG)));
+        Holder<Block> oakLog = BuiltInRegistries.BLOCK.wrapAsHolder(Blocks.OAK_LOG);
+        tags.put(BlockTags.OVERWORLD_NATURAL_LOGS, List.of(oakLog));
+        tags.put(BlockTags.LOGS, List.of(oakLog, BuiltInRegistries.BLOCK.wrapAsHolder(Blocks.STRIPPED_OAK_LOG),
+                BuiltInRegistries.BLOCK.wrapAsHolder(Blocks.OAK_WOOD)));
         tags.put(BlockTags.LEAVES, List.of(BuiltInRegistries.BLOCK.wrapAsHolder(Blocks.OAK_LEAVES)));
         BuiltInRegistries.BLOCK.bindTags(tags);
         try {
@@ -219,7 +223,11 @@ class BlueprintTerrainRendererTest {
                     51, List.of(Blocks.AIR.defaultBlockState(), Blocks.AIR.defaultBlockState(),
                             Blocks.OAK_LEAVES.defaultBlockState()),
                     52, List.of(Blocks.OAK_PLANKS.defaultBlockState(), Blocks.OAK_PLANKS.defaultBlockState()),
-                    53, List.of(Blocks.STONE.defaultBlockState(), Blocks.STONE.defaultBlockState()));
+                    53, List.of(Blocks.STONE.defaultBlockState(), Blocks.STONE.defaultBlockState()),
+                    54, List.of(Blocks.OAK_LOG.defaultBlockState().setValue(BlockStateProperties.AXIS, Direction.Axis.X)),
+                    55, List.of(Blocks.AIR.defaultBlockState(),
+                            Blocks.STRIPPED_OAK_LOG.defaultBlockState().setValue(BlockStateProperties.AXIS, Direction.Axis.Z)),
+                    56, List.of(Blocks.AIR.defaultBlockState(), Blocks.OAK_WOOD.defaultBlockState()));
             sampleFrame(fixture, 0L);
             Object tile = cachedTile(0, 0);
             int groundColor = terrainColor(tile, 49, 49);
@@ -230,7 +238,11 @@ class BlueprintTerrainRendererTest {
                     () -> assertNotEquals(groundColor, terrainColor(tile, 50, 49), "canopy color"),
                     () -> assertNotEquals(groundColor, terrainColor(tile, 51, 49), "trunk color"),
                     () -> assertEquals(66, terrainHeight(tile, 53, 49), "wooden construction"),
-                    () -> assertEquals(66, terrainHeight(tile, 54, 49), "natural rise"));
+                    () -> assertEquals(66, terrainHeight(tile, 54, 49), "natural rise"),
+                    () -> assertNotEquals(groundColor, terrainColor(tile, 55, 49), "fallen log remains visible"),
+                    () -> assertEquals(64, terrainHeight(tile, 55, 49), "fallen log does not create terrain relief"),
+                    () -> assertEquals(66, terrainHeight(tile, 56, 49), "sideways stripped-log roof retains its height"),
+                    () -> assertEquals(66, terrainHeight(tile, 57, 49), "bark-block roof retains its height"));
         } finally {
             BuiltInRegistries.BLOCK.resetTags();
             BuiltInRegistries.BLOCK.bindTags(previousTags);

@@ -21,6 +21,7 @@ import net.minecraft.world.level.ColorResolver;
 import net.minecraft.world.level.block.AttachedStemBlock;
 import net.minecraft.world.level.block.BambooStalkBlock;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.BushBlock;
 import net.minecraft.world.level.block.CactusBlock;
 import net.minecraft.world.level.block.CropBlock;
@@ -59,6 +60,7 @@ final class BlueprintTerrainRenderer {
     private static final float SLOPE_BRIGHTNESS_PER_BLOCK = 0.08f;
     private static final float MIN_BRIGHTNESS = 0.58f;
     private static final float MAX_BRIGHTNESS = 1.15f;
+    private static final float LEAF_COLOR_BRIGHTNESS = 0.85f;
     private static final float GROUND_COVER_BLEND = 0.22f;
     private static final float WATER_BLEND = 0.80f;
     private static final int NO_WATER_TINT = -1;
@@ -412,8 +414,9 @@ final class BlueprintTerrainRenderer {
                 && !(block instanceof SweetBerryBushBlock);
     }
 
-    private static boolean isTreeSurface(BlockState state) {
-        return state.is(BlockTags.LOGS) || isLeaves(state);
+    private static boolean isNaturalTrunk(BlockState state) {
+        return state.is(BlockTags.OVERWORLD_NATURAL_LOGS)
+                || state.is(Blocks.CRIMSON_STEM) || state.is(Blocks.WARPED_STEM);
     }
 
     private static boolean isLeaves(BlockState state) {
@@ -422,7 +425,7 @@ final class BlueprintTerrainRenderer {
 
     private static boolean isTopographyVegetation(BlockState state) {
         Block block = state.getBlock();
-        return isTreeSurface(state) || block instanceof BushBlock
+        return isNaturalTrunk(state) || isLeaves(state) || block instanceof BushBlock
                 || block instanceof CactusBlock || block instanceof SugarCaneBlock
                 || block instanceof BambooStalkBlock;
     }
@@ -695,6 +698,7 @@ final class BlueprintTerrainRenderer {
                             .getColor(surfaceState, level, surfacePos, appearance.tintIndex());
                     baseColor = tint == -1 ? appearance.color() : multiplyTint(appearance.color(), tint);
                 }
+                baseColor = shadeColor(baseColor, LEAF_COLOR_BRIGHTNESS);
             } else {
                 baseColor = biomeTintedColor(level, surfacePos, mapColor, baseColor);
             }
@@ -764,7 +768,7 @@ final class BlueprintTerrainRenderer {
             }
 
             // Canopy and trunk relief affects surface lighting; ground height still owns contours.
-            int shadingHeight = !waterColumn && (leaves || surfaceState.is(BlockTags.LOGS)) ? surfaceHeight : terrainHeight;
+            int shadingHeight = !waterColumn && (leaves || isNaturalTrunk(surfaceState)) ? surfaceHeight : terrainHeight;
             setCell(cellX, cellZ, terrainHeight, shadingHeight, terrainColor, waterTint, leaves && !waterColumn);
         }
 
