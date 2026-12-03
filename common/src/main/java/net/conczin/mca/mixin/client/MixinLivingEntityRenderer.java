@@ -5,15 +5,21 @@ import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.mojang.blaze3d.vertex.PoseStack;
 import net.conczin.mca.client.gui.PreviewEntityAnimation;
+import net.conczin.mca.client.render.DeferredPlayerPose;
 import net.conczin.mca.client.render.HumanoidModelPose;
 import net.conczin.mca.client.render.SkinTintBuffers;
 import net.conczin.mca.client.render.VillagerStateHolder;
 import net.minecraft.client.model.EntityModel;
 import net.minecraft.client.model.HumanoidModel;
+import net.minecraft.client.model.Model;
+import net.minecraft.client.model.player.PlayerModel;
 import net.minecraft.client.renderer.SubmitNodeCollector;
 import net.minecraft.client.renderer.entity.LivingEntityRenderer;
+import net.minecraft.client.renderer.entity.state.AvatarRenderState;
 import net.minecraft.client.renderer.entity.state.LivingEntityRenderState;
+import net.minecraft.client.renderer.rendertype.RenderType;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
+import net.minecraft.client.renderer.texture.UvMapping;
 import net.minecraft.world.entity.LivingEntity;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
@@ -27,13 +33,31 @@ public abstract class MixinLivingEntityRenderer {
         VillagerStateHolder holder = VillagerStateHolder.require(state);
         holder.mca$setPreviewEntityAnimationState(PreviewEntityAnimation.getActiveState(entity));
         holder.mca$setHumanoidModelPose(null);
+        holder.mca$setDeferredPlayerPose(null);
+    }
+
+    @WrapOperation(method = "submit(Lnet/minecraft/client/renderer/entity/state/LivingEntityRenderState;Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/SubmitNodeCollector;Lnet/minecraft/client/renderer/state/level/CameraRenderState;)V",
+            at = @At(value = "INVOKE", target = "Lnet/minecraft/client/renderer/SubmitNodeCollector;submitModel(Lnet/minecraft/client/model/Model;Ljava/lang/Object;Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/rendertype/RenderType;IIILnet/minecraft/client/renderer/texture/UvMapping;I)V"))
+    private void mca$linkPrimaryPlayerPose(SubmitNodeCollector collector, Model<?> model, Object state,
+                                           PoseStack poseStack, RenderType renderType, int light, int overlay,
+                                           int color, UvMapping uvMapping, int outline, Operation<Void> original) {
+        if (model instanceof PlayerModel player && state instanceof AvatarRenderState avatar
+                && VillagerStateHolder.require(avatar).mca$isGeneticsRendererActive()) {
+            DeferredPlayerPose.submitPrimary(player, avatar,
+                    () -> original.call(collector, model, state, poseStack, renderType, light, overlay, color, uvMapping, outline));
+        } else {
+            original.call(collector, model, state, poseStack, renderType, light, overlay, color, uvMapping, outline);
+        }
     }
 
     @WrapMethod(method = "submit(Lnet/minecraft/client/renderer/entity/state/LivingEntityRenderState;Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/SubmitNodeCollector;Lnet/minecraft/client/renderer/state/level/CameraRenderState;)V")
     private void mca$tintSkin(LivingEntityRenderState state, PoseStack poseStack, SubmitNodeCollector collector,
                               CameraRenderState camera, Operation<Void> original) {
-        if (state instanceof VillagerStateHolder holder && holder.mca$isVillagerRendererActive()) {
-            collector = SkinTintBuffers.forVisuals(collector, holder.mca$getVisuals());
+        if (state instanceof VillagerStateHolder holder) {
+            holder.mca$setDeferredPlayerPose(null);
+            if (holder.mca$isVillagerRendererActive()) {
+                collector = SkinTintBuffers.forVisuals(collector, holder.mca$getVisuals());
+            }
         }
         original.call(state, poseStack, collector, camera);
     }

@@ -15,7 +15,7 @@ public final class FirstPersonArmRender {
     private FirstPersonArmRender(ModelPart skinArm, Clothing clothing) {
         this.skinArm = skinArm;
         this.clothing = clothing;
-        this.skinPose = capturePose(skinArm);
+        this.skinPose = HumanoidModelPose.capturePart(skinArm);
     }
 
     public record Clothing(ModelPart arm, ModelPart sleeve) {
@@ -70,12 +70,7 @@ public final class FirstPersonArmRender {
         }
         draw.run();
         if (pair != null && part == pair.skinArm) {
-            pair.skinPose = capturePose(part);
+            pair.skinPose = HumanoidModelPose.capturePart(part);
         }
-    }
-
-    private static PartPose capturePose(ModelPart part) {
-        return new PartPose(part.x, part.y, part.z, part.xRot, part.yRot, part.zRot,
-                part.xScale, part.yScale, part.zScale);
     }
 }

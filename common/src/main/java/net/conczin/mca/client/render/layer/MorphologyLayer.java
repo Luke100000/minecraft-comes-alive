@@ -33,7 +33,7 @@ public final class MorphologyLayer extends RenderLayer<AvatarRenderState, Player
         }
         PlayerModel parent = getParentModel();
         VillagerVisuals visuals = VillagerVisuals.require(state);
-        var modelState = morphology.capture(parent, visuals, !holder.mca$isVillagerRendererActive() && parent.jacket.visible);
+        var modelState = morphology.capture(parent, state, visuals, !holder.mca$isVillagerRendererActive() && parent.jacket.visible);
         Identifier texture = renderer.getTextureLocation(state);
 
         boolean translucent = state.isInvisible && !state.isInvisibleToPlayer;
@@ -48,7 +48,8 @@ public final class MorphologyLayer extends RenderLayer<AvatarRenderState, Player
             return;
         }
         int color = translucent ? 0x26FFFFFF : 0xFFFFFFFF;
-        collector.submitModel(morphology, modelState, poseStack, layer, light,
+        var orderedCollector = layer.isOutline() ? collector.order(1) : collector;
+        orderedCollector.submitModel(morphology, modelState, poseStack, layer, light,
                 LivingEntityRenderer.getOverlayCoords(state, 0.0F), color, null, state.outlineColor);
     }
 }

@@ -59,7 +59,7 @@ public abstract class VillagerLayer extends RenderLayer<AvatarRenderState, Playe
         return true;
     }
 
-    protected abstract AvatarRenderState captureModel(VillagerVisuals visuals);
+    protected abstract AvatarRenderState captureModel(AvatarRenderState state, VillagerVisuals visuals);
 
     @Override
     public void submit(PoseStack poseStack, SubmitNodeCollector collector, int light, AvatarRenderState state, float yRot, float xRot) {
@@ -68,7 +68,7 @@ public abstract class VillagerLayer extends RenderLayer<AvatarRenderState, Playe
         }
 
         VillagerVisuals visuals = VillagerVisuals.require(state);
-        AvatarRenderState modelState = captureModel(visuals);
+        AvatarRenderState modelState = captureModel(state, visuals);
         Visibility visibility = Visibility.of(state);
         float tickDelta = state.ageInTicks - (float)Math.floor(state.ageInTicks);
         renderFinal(poseStack, collector, light, state, modelState, visuals, tickDelta, visibility);
@@ -106,7 +106,10 @@ public abstract class VillagerLayer extends RenderLayer<AvatarRenderState, Playe
             return;
         }
         int tint = visibility.translucent() ? ARGB.multiply(color, 0x26FFFFFF) : color;
-        collector.submitModel(model, modelState, poseStack, layer, light, overlay, tint, null, state.outlineColor);
+        // Solid outline buckets have no guaranteed texture order. Draw dependent
+        // outlines after the skin without changing translucent depth sorting.
+        var orderedCollector = layer.isOutline() ? collector.order(1) : collector;
+        orderedCollector.submitModel(model, modelState, poseStack, layer, light, overlay, tint, null, state.outlineColor);
     }
 
     /** Resource packs can add textures or replace variant textures after a reload. */
