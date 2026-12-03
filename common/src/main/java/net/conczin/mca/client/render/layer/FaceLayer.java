@@ -52,7 +52,6 @@ public class FaceLayer<T extends LivingEntity> extends VillagerLayer<T> {
     @Override
     public void renderFinal(PoseStack transform, MultiBufferSource provider, int light, T villager, float tickDelta, Visibility visibility) {
         int overlay = LivingEntityRenderer.getOverlayCoords(villager, 0);
-        ResourceLocation skin = getSkin(villager);
         if (isBlinking(villager)) {
             ResourceLocation blink = getBlinkSkin();
             if (canUse(blink)) {
@@ -61,6 +60,7 @@ public class FaceLayer<T extends LivingEntity> extends VillagerLayer<T> {
             return;
         }
 
+        ResourceLocation skin = getSkin(villager);
         if (canUse(skin)) {
             EyeDefinition definition = ClientAppearanceCatalog.eyeDefinition(skin);
             if (definition == null) {
@@ -74,12 +74,13 @@ public class FaceLayer<T extends LivingEntity> extends VillagerLayer<T> {
     }
 
     private void renderEyes(PoseStack transform, MultiBufferSource provider, int light, T villager, float tickDelta, Visibility visibility, int overlay, EyeDefinition definition, EyeLayerTextures layers) {
-        boolean heterochromia = getVillager(villager).getTraits().hasTrait(Traits.HETEROCHROMIA);
+        VillagerLike<?> villagerLike = getVillager(villager);
+        boolean heterochromia = villagerLike.getTraits().hasTrait(Traits.HETEROCHROMIA);
         if (heterochromia) {
-            renderTones(transform, provider, light, visibility, overlay, layers, tones(villager, tickDelta, true, definition), EyeTextureLayers.Side.LEFT);
-            renderTones(transform, provider, light, visibility, overlay, layers, tones(villager, tickDelta, false, definition), EyeTextureLayers.Side.RIGHT);
+            renderTones(transform, provider, light, visibility, overlay, layers, EyeTextureLayers.resolveTones(definition, villagerLike, true, tickDelta), EyeTextureLayers.Side.LEFT);
+            renderTones(transform, provider, light, visibility, overlay, layers, EyeTextureLayers.resolveTones(definition, villagerLike, false, tickDelta), EyeTextureLayers.Side.RIGHT);
         } else {
-            renderTones(transform, provider, light, visibility, overlay, layers, tones(villager, tickDelta, false, definition), EyeTextureLayers.Side.FULL);
+            renderTones(transform, provider, light, visibility, overlay, layers, EyeTextureLayers.resolveTones(definition, villagerLike, false, tickDelta), EyeTextureLayers.Side.FULL);
         }
         renderEyeModel(transform, provider, light, OPAQUE_WHITE, layers.fixed(), overlay, visibility);
     }
@@ -200,15 +201,6 @@ public class FaceLayer<T extends LivingEntity> extends VillagerLayer<T> {
 
     static ResourceLocation eyeTextureId(ResourceLocation original, String material, EyeTextureLayers.Side side) {
         return ResourceLocation.fromNamespaceAndPath(MCA.MOD_ID, "dynamic/eye/" + side.name().toLowerCase(Locale.ROOT) + "/" + material + "/" + original.getNamespace() + "/" + original.getPath());
-    }
-
-    private EyeDefinition.Tones tones(T villager, float tickDelta, boolean left, EyeDefinition definition) {
-        VillagerLike<?> villagerLike = getVillager(villager);
-        return EyeTextureLayers.resolveTones(
-                definition,
-                EyeTextureLayers.getBaseEyeColor(villagerLike, left, tickDelta),
-                villagerLike.getGenetics().getGene(Genetics.EYE_BRIGHTNESS)
-        );
     }
 
     private boolean isBlinking(T villager) {

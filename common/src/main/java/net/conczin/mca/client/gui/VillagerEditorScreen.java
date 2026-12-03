@@ -89,7 +89,8 @@ public class VillagerEditorScreen extends Screen implements AppearanceCatalogUpd
     private EditBox villagerNameField;
     private boolean hsvColoredSkin;
     private boolean hsvColoredHair;
-    private int eyeColorTarget = 0;
+    private boolean editingLeftEye;
+    // White uses the natural-dye sentinel, so the editor must retain the current color-picker mode.
     private boolean hsvColoredEyes = false;
     private boolean hsvColoredEyesLeft = false;
     private int clothingPage;
@@ -646,9 +647,8 @@ public class VillagerEditorScreen extends Screen implements AppearanceCatalogUpd
                 y = addCharacterSubpageTabs(y, "eyes");
 
                 boolean hasHetero = villager.getTraits().hasTrait(Traits.HETEROCHROMIA);
-                int maxTarget = hasHetero ? 2 : 1;
-                if (eyeColorTarget <= 0 || eyeColorTarget > maxTarget) {
-                    eyeColorTarget = 1;
+                if (!hasHetero) {
+                    editingLeftEye = false;
                 }
 
                 y = addEyeTextureChanger(y);
@@ -660,17 +660,17 @@ public class VillagerEditorScreen extends Screen implements AppearanceCatalogUpd
                         Component.translatable("gui.villager_editor.selectEyes"),
                         b -> setPage("eyes_catalog")
                 ));
-                selectEyesButton.active = !ClientAppearanceCatalog.eyeIdsForGender(villager.getGenetics().getGender()).isEmpty();
+                selectEyesButton.active = !ClientAppearanceCatalog.eyeIdsForEditor(Gender.UNASSIGNED).isEmpty();
                 y += 20 + appearanceLayout.groupGap();
                 addGeneSlider(width / 2, y, appearanceWidth, Genetics.EYE_BRIGHTNESS);
                 y += 20 + appearanceLayout.rowGap();
 
                 if (hasHetero) {
                     addRenderableWidget(new ButtonWidget(width / 2, y, appearanceLayout.leftActionWidth(), 20,
-                            Component.translatable(eyeColorTarget == 1 ? "gui.villager_editor.customize_eyes_left" : "gui.villager_editor.customize_eyes_right"),
+                            Component.translatable(editingLeftEye ? "gui.villager_editor.customize_eyes_right" : "gui.villager_editor.customize_eyes_left"),
                             b -> {
-                                eyeColorTarget = eyeColorTarget == 1 ? 2 : 1;
-                                loadDyeIntoColorSelector(eyeColorTarget == 1 ? getEditableEyeColor(false) : getEditableEyeColor(true));
+                                editingLeftEye = !editingLeftEye;
+                                loadDyeIntoColorSelector(getEditableEyeColor(editingLeftEye));
                                 init();
                             }));
                 } else {
@@ -681,7 +681,7 @@ public class VillagerEditorScreen extends Screen implements AppearanceCatalogUpd
                             })).active = false;
                 }
 
-                boolean activeHsv = eyeColorTarget == 1 ? hsvColoredEyes : hsvColoredEyesLeft;
+                boolean activeHsv = editingLeftEye ? hsvColoredEyesLeft : hsvColoredEyes;
                 addRenderableWidget(new TooltipButtonWidget(
                         width / 2 + appearanceLayout.leftActionWidth() + appearanceLayout.actionGap(),
                         y,
@@ -690,35 +690,25 @@ public class VillagerEditorScreen extends Screen implements AppearanceCatalogUpd
                         Component.translatable(activeHsv ? "gui.villager_editor.eye_hsv" : "gui.villager_editor.eye_genetic"),
                         Component.translatable("gui.villager_editor.eye_mode.tooltip"),
                         b -> {
-                            if (eyeColorTarget == 1) {
-                                hsvColoredEyes = !hsvColoredEyes;
-                                if (hsvColoredEyes) {
-                                    loadDyeIntoColorSelector(getEditableEyeColor(false));
-                                    refreshEyeColor();
-                                } else {
-                                    villager.clearEyeDye();
-                                }
+                            if (editingLeftEye) {
+                                hsvColoredEyesLeft = !activeHsv;
                             } else {
-                                hsvColoredEyesLeft = !hsvColoredEyesLeft;
-                                if (hsvColoredEyesLeft) {
-                                    loadDyeIntoColorSelector(getEditableEyeColor(true));
-                                    refreshEyeLeftColor();
-                                } else {
-                                    villager.clearEyeLeftDye();
-                                }
+                                hsvColoredEyes = !activeHsv;
+                            }
+                            if (!activeHsv) {
+                                loadDyeIntoColorSelector(getEditableEyeColor(editingLeftEye));
+                                refreshEyeColor();
+                            } else if (editingLeftEye) {
+                                villager.clearEyeLeftDye();
+                            } else {
+                                villager.clearEyeDye();
                             }
                             init();
                         }));
                 y += 22;
 
                 if (activeHsv) {
-                    addRgbColorSliders(y, () -> {
-                        if (eyeColorTarget == 1) {
-                            refreshEyeColor();
-                        } else {
-                            refreshEyeLeftColor();
-                        }
-                    });
+                    addRgbColorSliders(y, this::refreshEyeColor);
                 }
             }
             case "personality" -> {
@@ -1057,11 +1047,11 @@ public class VillagerEditorScreen extends Screen implements AppearanceCatalogUpd
     }
 
     private void refreshEyeColor() {
-        villager.setEyeDye(getSelectedDye());
-    }
-
-    private void refreshEyeLeftColor() {
-        villager.setEyeLeftDye(getSelectedDye());
+        if (editingLeftEye) {
+            villager.setEyeLeftDye(getSelectedDye());
+        } else {
+            villager.setEyeDye(getSelectedDye());
+        }
     }
 
     private int getEditableEyeColor(boolean targetLeftEye) {
@@ -1147,7 +1137,7 @@ public class VillagerEditorScreen extends Screen implements AppearanceCatalogUpd
     private int addEyeTextureChanger(int y) {
         int bw = 22;
         int appearanceWidth = getAppearancePanelWidth();
-        List<ResourceLocation> catalog = ClientAppearanceCatalog.eyeIdsForGender(villager.getGenetics().getGender());
+        List<ResourceLocation> catalog = ClientAppearanceCatalog.eyeIdsForEditor(Gender.UNASSIGNED);
         if (catalog.isEmpty()) {
             addRenderableWidget(new ButtonWidget(
                     width / 2,
@@ -1551,17 +1541,10 @@ public class VillagerEditorScreen extends Screen implements AppearanceCatalogUpd
 
     private void filter() {
         if (Objects.equals(page, "eyes_catalog")) {
-            filteredEyes = ClientAppearanceCatalog.eyeIdsForEditor(villager.getGenetics().getGender(), filterGender).stream()
+            filteredEyes = ClientAppearanceCatalog.eyeIdsForEditor(filterGender).stream()
                     .filter(id -> MCA.isBlankString(searchString) || id.toString().contains(searchString))
                     .toList();
-
-            clothingPageCount = Math.max(1, (int)Math.ceil(filteredEyes.size() / (float)getSelectionItemsPerPage()));
-            clothingPage = Math.max(0, Math.min(clothingPage, clothingPageCount - 1));
-            updateClothingPageWidget();
-            return;
-        }
-
-        if (Objects.equals(page, "clothing")) {
+        } else if (Objects.equals(page, "clothing")) {
             filteredClothing = filter(ClientAppearanceCatalog.clothing());
         } else if (Objects.equals(page, "hair")) {
             filteredHairStyles = filter(ClientAppearanceCatalog.hairStyles());
@@ -1572,11 +1555,17 @@ public class VillagerEditorScreen extends Screen implements AppearanceCatalogUpd
             filteredLayeredHair = filter(ClientAppearanceCatalog.layeredHair().entrySet().stream()
                     .filter(entry -> entry.getValue().getCategory() == category)
                     .collect(HashMap::new, (map, entry) -> map.put(entry.getKey(), entry.getValue()), HashMap::putAll));
+        } else {
+            return;
         }
+
+        clothingPageCount = Math.max(1, (int)Math.ceil(getFilteredSelectionSize() / (float)getSelectionItemsPerPage()));
+        clothingPage = Math.max(0, Math.min(clothingPage, clothingPageCount - 1));
+        updateClothingPageWidget();
     }
 
     private <T extends SkinListEntry> List<String> filter(Map<String, T> map) {
-        List<String> filtered = map.entrySet().stream()
+        return map.entrySet().stream()
                 .filter(v -> SkinSelection.matchesEditorGender(v.getValue().getGender(), filterGender))
                 .filter(v -> {
                     if (v.getValue() instanceof Clothing c) {
@@ -1590,13 +1579,6 @@ public class VillagerEditorScreen extends Screen implements AppearanceCatalogUpd
                 .distinct()
                 .sorted(SkinListEntry::compareIdentifiers)
                 .toList();
-
-        clothingPageCount = Math.max(1, (int) Math.ceil(filtered.size() / ((float) getSelectionItemsPerPage())));
-        clothingPage = Math.max(0, Math.min(clothingPage, clothingPageCount - 1));
-
-        updateClothingPageWidget();
-
-        return filtered;
     }
 
     private void addSelectionGenderFilterWidgets(int y) {
@@ -1645,7 +1627,7 @@ public class VillagerEditorScreen extends Screen implements AppearanceCatalogUpd
 
     private boolean hasSelectionGender(Gender gender) {
         if (page.equals("eyes_catalog")) {
-            return !ClientAppearanceCatalog.eyeIdsForEditor(villager.getGenetics().getGender(), gender).isEmpty();
+            return !ClientAppearanceCatalog.eyeIdsForEditor(gender).isEmpty();
         }
         if (page.equals("clothing")) {
             return ClientAppearanceCatalog.clothing().values().stream()
@@ -2222,12 +2204,12 @@ public class VillagerEditorScreen extends Screen implements AppearanceCatalogUpd
                     y1 = slot.bottom();
                     cx = (x0 + x1) / 2;
                 } else {
-                    int spacing = layeredHairSelection ? 56 : eyeSelection ? 42 : 40;
+                    int spacing = layeredHairSelection ? 56 : 40;
                     double stagger = 0.5 * (row % 2);
                     cx = width / 2 + (int) ((column - countInRow / 2.0 + 0.5 - stagger) * spacing);
                     int cy = layeredHairSelection ? height / 2 + 8
                             : height / 2 + (int) ((row - CLOTHES_V / 2.0 + 0.5) * 65) + 10;
-                    int rx = layeredHairSelection ? 25 : eyeSelection ? 21 : 20;
+                    int rx = layeredHairSelection ? 25 : 20;
                     int ry0 = layeredHairSelection ? 60 : 35;
                     int ry1 = layeredHairSelection ? 60 : 45;
                     x0 = cx - rx;
@@ -2266,10 +2248,6 @@ public class VillagerEditorScreen extends Screen implements AppearanceCatalogUpd
                         context.fill(cx - halfWidth, markerY, cx + halfWidth, markerY + 2,
                                 selected ? 0xFFFFD35A : 0xFFBFBFBF);
                     }
-                }
-                if (eyeSelection) {
-                    context.drawCenteredString(font, Integer.toString(index + 1), cx,
-                            spaciousGallery ? Math.min(y1 - 10, markerY + 3) : y1 - 10, 0xFFFFFFFF);
                 }
             }
             if (totalOnPage == 0) {
@@ -2327,16 +2305,14 @@ public class VillagerEditorScreen extends Screen implements AppearanceCatalogUpd
                     villagerVisualization.getVisualVerticalScaleFactor() * 2.0F * entity.getScale());
             float modelWidth = Math.max(entity.getBbWidth(),
                     villagerVisualization.getVisualHorizontalScaleFactor() * 1.35F * entity.getScale());
-            int labelHeight = page.equals("eyes_catalog") ? 12 : 0;
-            centerY -= labelHeight / 2.0F;
-            scale = VillagerEditorGalleryPolicy.fitPreviewScale(x1 - x0, y1 - y0 - labelHeight,
+            scale = VillagerEditorGalleryPolicy.fitPreviewScale(x1 - x0, y1 - y0,
                     modelHeight * 1.15F, modelWidth, previewZoom);
             // Keep the visual midpoint centered even when the mouse tilts the camera.
             // Inventory rendering applies this translation before the preview rotation.
             translate.set(0.0F, modelHeight / 2.0F, 0.0F);
             pose.transform(translate);
             translate.negate();
-            markerY = Math.min(y1 - labelHeight - 3, Mth.ceil(centerY + Math.abs(translate.y()) * scale) + 2);
+            markerY = Math.min(y1 - 3, Mth.ceil(centerY + Math.abs(translate.y()) * scale) + 2);
         }
         context.enableScissor(x0, y0, x1, y1);
         PreviewEntityAnimation.renderEntityInInventory(context, centerX, centerY, scale, translate, pose, cameraOrientation, entity);
@@ -2407,12 +2383,12 @@ public class VillagerEditorScreen extends Screen implements AppearanceCatalogUpd
                 hsvColoredHair = hairDye != 0xFF000000;
                 hsvColoredEyes = eyeDye != 0xFFFFFFFF;
                 hsvColoredEyesLeft = eyeLeftDye != 0xFFFFFFFF;
-                eyeColorTarget = 0;
+                editingLeftEye = false;
             }
 
             int initialDye;
             if (page.equals("eyes")) {
-                initialDye = eyeColorTarget == 2 ? getEditableEyeColor(true) : getEditableEyeColor(false);
+                initialDye = getEditableEyeColor(editingLeftEye);
             } else if (page.equals("body")) {
                 initialDye = skinDye;
             } else {
@@ -2475,7 +2451,6 @@ public class VillagerEditorScreen extends Screen implements AppearanceCatalogUpd
 
     @Override
     public void appearanceCatalogUpdated() {
-        filter();
         rebuildCurrentPageFromData();
     }
 

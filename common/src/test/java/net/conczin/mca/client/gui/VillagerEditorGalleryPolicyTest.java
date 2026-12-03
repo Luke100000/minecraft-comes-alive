@@ -7,15 +7,18 @@ import static org.junit.jupiter.api.Assertions.*;
 class VillagerEditorGalleryPolicyTest {
     @Test
     void galleryCapacityAdaptsToUsableWidthAndHeight() {
-        assertCapacity(400, 230, 6, 2);
-        assertCapacity(320, 230, 6, 2);
-        assertCapacity(240, 230, 4, 2);
-        assertCapacity(400, 190, 6, 1);
+        assertCapacity(400, 230, 8, 2, 17);
+        assertCapacity(360, 230, 7, 2, 15);
+        assertCapacity(320, 230, 6, 2, 13);
+        assertCapacity(240, 230, 4, 2, 9);
+        assertCapacity(400, 190, 8, 1, 8);
+        assertCapacity(400, 340, 8, 2, 17);
+        assertCapacity(400, 500, 8, 2, 17);
     }
 
     @Test
     void galleryRowsStayBetweenFiltersAndPreviewControls() {
-        for (int height : new int[]{190, 230, 280}) {
+        for (int height : new int[]{190, 230, 280, 328, 500}) {
             VillagerEditorGalleryPolicy.GalleryLayout layout = VillagerEditorGalleryPolicy.layout(400, height);
             assertTrue(layout.searchY() + 18 + 4 <= layout.filterY());
             assertTrue(layout.filterY() + 20 + 4 <= layout.galleryTop());
@@ -28,8 +31,8 @@ class VillagerEditorGalleryPolicyTest {
 
     @Test
     void partialRowsAreCentredAndOnlyOccupiedSlotsAreClickable() {
-        VillagerEditorGalleryPolicy.GalleryLayout layout = VillagerEditorGalleryPolicy.layout(400, 230);
-        for (int visible : new int[]{12, 7, 1}) {
+        VillagerEditorGalleryPolicy.GalleryLayout layout = VillagerEditorGalleryPolicy.layout(400, 340);
+        for (int visible : new int[]{17, 16, 9, 1}) {
             for (int index = 0; index < visible; index++) {
                 VillagerEditorGalleryPolicy.SlotBounds bounds =
                         VillagerEditorGalleryPolicy.slotBounds(layout, 400, index, visible);
@@ -48,11 +51,29 @@ class VillagerEditorGalleryPolicyTest {
                 }
             }
         }
-        VillagerEditorGalleryPolicy.SlotBounds seventh =
-                VillagerEditorGalleryPolicy.slotBounds(layout, 400, 6, 7);
-        assertEquals(200, (seventh.left() + seventh.right()) / 2);
+        VillagerEditorGalleryPolicy.SlotBounds ninth =
+                VillagerEditorGalleryPolicy.slotBounds(layout, 400, 8, 9);
+        assertEquals(200, (ninth.left() + ninth.right()) / 2);
+        assertEquals(-1, VillagerEditorGalleryPolicy.hitIndex(layout, 400, 9, 30,
+                (ninth.top() + ninth.bottom()) / 2.0));
         assertNull(VillagerEditorGalleryPolicy.slotBounds(layout, 400, 0, 0));
         assertEquals(-1, VillagerEditorGalleryPolicy.hitIndex(layout, 400, 0, 200, 100));
+    }
+
+    @Test
+    void fullGalleryHasTwoStaggeredRowsWithEightAndNinePortraits() {
+        VillagerEditorGalleryPolicy.GalleryLayout layout = VillagerEditorGalleryPolicy.layout(400, 340);
+        var first = VillagerEditorGalleryPolicy.slotBounds(layout, 400, 0, 17);
+        var eighth = VillagerEditorGalleryPolicy.slotBounds(layout, 400, 7, 17);
+        var ninth = VillagerEditorGalleryPolicy.slotBounds(layout, 400, 8, 17);
+        var seventeenth = VillagerEditorGalleryPolicy.slotBounds(layout, 400, 16, 17);
+        assertEquals(first.top(), eighth.top());
+        assertEquals(ninth.top(), seventeenth.top());
+        assertTrue(ninth.top() > first.bottom());
+        assertEquals(60, (first.left() + first.right()) / 2);
+        assertEquals(40, (ninth.left() + ninth.right()) / 2);
+        assertEquals(360, (seventeenth.left() + seventeenth.right()) / 2);
+        assertNull(VillagerEditorGalleryPolicy.slotBounds(layout, 400, 17, 18));
     }
 
     @Test
@@ -116,10 +137,10 @@ class VillagerEditorGalleryPolicyTest {
         assertTrue(1.35F * maxScale <= layout.slotWidth() - 4);
     }
 
-    private static void assertCapacity(int width, int height, int columns, int rows) {
+    private static void assertCapacity(int width, int height, int columns, int rows, int capacity) {
         VillagerEditorGalleryPolicy.GalleryLayout layout = VillagerEditorGalleryPolicy.layout(width, height);
         assertEquals(columns, layout.columns());
         assertEquals(rows, layout.rows());
-        assertEquals(columns * rows, layout.itemsPerPage());
+        assertEquals(capacity, layout.itemsPerPage());
     }
 }

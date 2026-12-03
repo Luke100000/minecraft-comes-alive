@@ -24,10 +24,10 @@ public final class SkinVisualIds {
         return skin != null && SkinSelection.matchesGender(skin, gender);
     }
 
-    public static boolean isEyeTexture(String identifier, Gender gender) {
+    public static boolean isEyeTexture(String identifier) {
         ResourceLocation id = ResourceLocation.tryParse(identifier);
         EyeCatalog list = EyeCatalog.getInstance();
-        return isEyeTexturePath(id) && list != null && list.contains(id, gender);
+        return isEyeTexturePath(id) && list != null && list.contains(id);
     }
 
     public static boolean isEyeTexturePath(ResourceLocation id) {
@@ -55,19 +55,14 @@ public final class SkinVisualIds {
     }
 
     public static boolean isHairStyle(String identifier) {
-        HairStyleList list = HairStyleList.getInstance();
         return isImmersiveLibraryId(identifier)
-                || list != null && list.get(identifier) != null
-                || CustomClothingManager.getHair().getEntries().containsKey(identifier);
+                || getKnownHairStyle(identifier) != null;
     }
 
     public static boolean isHairStyle(String identifier, Gender gender) {
-        HairStyleList list = HairStyleList.getInstance();
-        HairStyle style = list == null ? null : list.get(identifier);
-        Hair customHair = CustomClothingManager.getHair().getEntries().get(identifier);
+        HairStyle style = getKnownHairStyle(identifier);
         return isImmersiveLibraryId(identifier)
-                || style != null && SkinSelection.matchesGender(style, gender)
-                || customHair != null && SkinSelection.matchesGender(customHair, gender);
+                || style != null && SkinSelection.matchesGender(style, gender);
     }
 
     public static boolean isHairLayer(String identifier, LayeredHair.Category category) {
@@ -103,6 +98,15 @@ public final class SkinVisualIds {
         return list == null
                 ? CustomClothingManager.getClothing().getEntries().get(identifier)
                 : list.getEffective(identifier);
+    }
+
+    private static HairStyle getKnownHairStyle(String identifier) {
+        HairStyleList list = HairStyleList.getInstance();
+        HairStyle explicit = list == null ? null : list.get(identifier);
+        if (explicit != null) {
+            return explicit;
+        }
+        return HairStyleList.resolveEffectiveStyle(CustomClothingManager.getHair().getEntries().get(identifier), null);
     }
 
     private static boolean isKnownLayeredHair(String identifier, LayeredHair.Category category, LayeredHairList list) {

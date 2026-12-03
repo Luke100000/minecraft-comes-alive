@@ -5,6 +5,8 @@ import java.util.Objects;
 import java.util.function.Predicate;
 
 final class VillagerEditorGalleryPolicy {
+    private static final int ROW_GAP = 4;
+
     private VillagerEditorGalleryPolicy() {
     }
 
@@ -20,31 +22,31 @@ final class VillagerEditorGalleryPolicy {
         int filterY = searchY + 22;
         int previewControlsY = height - 58;
         int footerY = height - 34;
-        int columns = width >= 312 ? 6 : width >= 264 ? 5 : 4;
-        int spacing = Math.max(1, Math.min(52, (width - 24) / columns));
-        int slotWidth = Math.max(1, spacing - 4);
+        int columns = width >= 384 ? 8 : width >= 360 ? 7 : width >= 312 ? 6 : width >= 264 ? 5 : 4;
         int galleryTop = filterY + 24;
         int galleryBottom = previewControlsY - 4;
-        int rowGap = 4;
         int availableHeight = Math.max(1, galleryBottom - galleryTop);
-        int rows = availableHeight >= 2 * 44 + rowGap ? 2 : 1;
-        int slotHeight = Math.min(80, (availableHeight - (rows - 1) * rowGap) / rows);
+        int rows = availableHeight >= 2 * 44 + ROW_GAP ? 2 : 1;
+        // Match the dev gallery's eight-plus-nine layout when space permits,
+        // while keeping the second row centered and the hitboxes disjoint.
+        int secondRowColumns = rows == 1 ? 0
+                : width - 24 >= (columns + 1) * 40 ? columns + 1 : columns;
+        int spacing = Math.max(1, Math.min(40, (width - 24) / Math.max(columns, secondRowColumns)));
+        int slotWidth = Math.max(1, spacing - 4);
+        int slotHeight = Math.min(80, (availableHeight - (rows - 1) * ROW_GAP) / rows);
         slotHeight = Math.max(1, slotHeight);
-        int occupiedHeight = rows * slotHeight + (rows - 1) * rowGap;
+        int occupiedHeight = rows * slotHeight + (rows - 1) * ROW_GAP;
         int rowTop = galleryTop + (availableHeight - occupiedHeight) / 2;
-        int row0CenterY = rowTop + slotHeight / 2;
-        int row1CenterY = row0CenterY + slotHeight + rowGap;
 
         return new GalleryLayout(
                 searchY,
                 filterY,
-                row0CenterY,
-                row1CenterY,
+                rowTop,
                 footerY,
                 previewControlsY,
                 columns,
                 rows,
-                columns * rows,
+                columns + secondRowColumns,
                 spacing,
                 slotWidth,
                 slotHeight,
@@ -59,14 +61,13 @@ final class VillagerEditorGalleryPolicy {
             return null;
         }
 
-        int row = indexOnPage / layout.columns();
-        int column = indexOnPage % layout.columns();
-        int countInRow = Math.min(layout.columns(), count - row * layout.columns());
+        int row = indexOnPage < layout.columns() ? 0 : 1;
+        int column = indexOnPage - row * layout.columns();
+        int countInRow = row == 0 ? Math.min(layout.columns(), count) : count - layout.columns();
         int centerX = (int) Math.round(screenWidth / 2.0
                 + (column - (countInRow - 1) / 2.0) * layout.spacing());
-        int centerY = row == 0 ? layout.row0CenterY() : layout.row1CenterY();
         int left = centerX - layout.slotWidth() / 2;
-        int top = centerY - layout.slotHeight() / 2;
+        int top = layout.rowTop() + row * (layout.slotHeight() + ROW_GAP);
         return new SlotBounds(left, top, left + layout.slotWidth(), top + layout.slotHeight());
     }
 
@@ -123,8 +124,7 @@ final class VillagerEditorGalleryPolicy {
     record GalleryLayout(
             int searchY,
             int filterY,
-            int row0CenterY,
-            int row1CenterY,
+            int rowTop,
             int footerY,
             int previewControlsY,
             int columns,

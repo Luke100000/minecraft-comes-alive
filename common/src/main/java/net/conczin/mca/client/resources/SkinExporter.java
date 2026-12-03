@@ -255,8 +255,8 @@ public class SkinExporter {
             EyeTextureLayers.Bounds bounds = EyeTextureLayers.findBounds(face);
             int splitX = bounds.minX() + bounds.width() / 2;
             boolean heterochromia = villager.getTraits().hasTrait(Traits.HETEROCHROMIA);
-            EyeDefinition.Tones rightTones = getEyeTones(villager, false, definition);
-            EyeDefinition.Tones leftTones = heterochromia ? getEyeTones(villager, true, definition) : rightTones;
+            EyeDefinition.Tones rightTones = EyeTextureLayers.resolveTones(definition, villager, false, 0.0F);
+            EyeDefinition.Tones leftTones = heterochromia ? EyeTextureLayers.resolveTones(definition, villager, true, 0.0F) : rightTones;
             int width = Math.min(base.getWidth(), face.getWidth());
             int height = Math.min(base.getHeight(), face.getHeight());
 
@@ -284,14 +284,6 @@ public class SkinExporter {
             case PRIMARY -> tones.primary();
             case HIGHLIGHT -> tones.highlight();
         };
-    }
-
-    private static EyeDefinition.Tones getEyeTones(VillagerLike<?> villager, boolean left, EyeDefinition definition) {
-        return EyeTextureLayers.resolveTones(
-                definition,
-                EyeTextureLayers.getBaseEyeColor(villager, left, 0.0F),
-                villager.getGenetics().getGene(Genetics.EYE_BRIGHTNESS)
-        );
     }
 
     private static int getRainbow(VillagerLike<?> villager, int offset) {

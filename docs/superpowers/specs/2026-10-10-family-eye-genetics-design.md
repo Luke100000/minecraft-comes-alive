@@ -55,7 +55,9 @@ for numerical evidence. The implementation contract is documented below.
 - Inverse inference searches 36 canonical unphased genotypes by squared RGB
   distance to the undyed, normal unaffected-eye colour; UUID-seeded ties follow
   lexicographic order. Partial repair preserves valid slots. Unsupported eye
-  formats survive opaquely and are refused for breeding/editing, not randomized.
+  formats survive opaquely and are refused for editing. Breeding samples a
+  founder contribution for each unsupported parent while retaining compatible
+  parental alleles.
 - `GeneEyeColor` is compatibility output, not a second inherited state owner.
   Explicit server-side scalar writes validate finite [0,1] and intentionally
   infer a replacement genotype, exiting legacy mode while preserving dyes.
@@ -332,8 +334,9 @@ An unsupported future genotype format is not a missing genotype. Do not silently
 reinterpret or replace it with randomized data; surface an unsupported-format
 diagnostic and keep this separate from ordinary legacy migration.
 Retain an unsupported eye payload opaquely through the registered compound field;
-do not initialize, edit or breed from it as if it were missing. Test the actual
-load/save path, not only the decoder. This is not a guarantee that a downgraded
+do not initialize or edit it as if it were missing. During breeding, sample a
+founder contribution for the child without interpreting or rewriting that payload.
+Test the actual load/save path, not only the decoder. This is not a guarantee that a downgraded
 binary can preserve every field in an unknown future MCA-wide schema.
 
 Known manual dyes are not evidence of the natural genotype. A locally affected

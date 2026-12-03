@@ -115,16 +115,12 @@ public final class ClientAppearanceCatalog {
         return hairStyles;
     }
 
-    public static List<ResourceLocation> eyeIdsForGender(Gender gender) {
-        return EyeSelection.idsForGender(eyes, gender);
-    }
-
-    public static List<ResourceLocation> eyeIdsForEditor(Gender targetGender, Gender filterGender) {
-        return EyeSelection.idsForEditor(eyes, targetGender, filterGender);
+    public static List<ResourceLocation> eyeIdsForEditor(Gender filterGender) {
+        return EyeSelection.idsForEditor(eyes, filterGender);
     }
 
     public static ResourceLocation resolveEye(ResourceLocation eye, Gender gender) {
-        return EyeSelection.resolve(eyes, eye, gender);
+        return EyeSelection.resolveManual(eyes, eye, gender);
     }
 
     public static EyeDefinition eyeDefinition(ResourceLocation id) {

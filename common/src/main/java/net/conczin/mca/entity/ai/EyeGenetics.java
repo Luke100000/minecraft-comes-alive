@@ -187,28 +187,49 @@ public final class EyeGenetics {
     }
     /** Pure server normalization. Unknown formats are opaque, never reinterpreted as missing. */
     public static CompoundTag initializeSavedPayload(CompoundTag payload, UUID identity) {
-        if (!payload.isEmpty() && !isSupported(payload)) return payload.copy();
+        return initializeSavedPayload(payload, identity, false, 0);
+    }
+
+    public static CompoundTag initializeSavedPayload(CompoundTag payload, UUID identity, boolean heterochromia, long seed) {
+        CompoundTag result = prepareSavedPayload(payload, identity, heterochromia, seed);
+        return result == payload ? payload.copy() : result;
+    }
+
+    /** Returns the borrowed input if no changes are needed, otherwise a new owned compound. */
+    static CompoundTag prepareSavedPayload(CompoundTag payload, UUID identity, boolean heterochromia, long seed) {
+        if (!payload.isEmpty() && !isSupported(payload)) return payload;
+        boolean repairGenotype = !hasGenotype(payload);
+        boolean invalidLocal = false;
+        if (payload.contains("Local")) {
+            try {
+                decodeLocalExpression(payload);
+            } catch (IllegalArgumentException invalid) {
+                invalidLocal = true;
+            }
+        }
+        boolean addLocal = heterochromia && !payload.contains("LegacyNatural")
+                && (!payload.contains("Local") || invalidLocal);
+        if (!repairGenotype && !invalidLocal && !addLocal) return payload;
+
         CompoundTag result = payload.copy();
-        result.putInt("Format", FORMAT);
-        if (!hasGenotype(result)) {
+        if (repairGenotype) {
+            result.putInt("Format", FORMAT);
             CompoundTag legacy = result.getCompound("LegacyNatural");
             Genotype genotype = !legacy.isEmpty() ? infer(legacy, result, identity)
                     : founder(RandomSource.create(seed(identity, FOUNDER_SALT)));
-            CompoundTag encoded = encode(genotype, null, legacy);
-            for (String key : ALLELES) {
-                if (!validAllele(result, key)) result.put(key, Objects.requireNonNull(encoded.get(key)).copy());
+            int[] alleles = {genotype.pigmentation.first, genotype.pigmentation.second,
+                    genotype.modifier.first, genotype.modifier.second};
+            for (int i = 0; i < ALLELES.length; i++) {
+                if (!validAllele(result, ALLELES[i])) result.putInt(ALLELES[i], alleles[i]);
             }
         }
-        try { decodeLocalExpression(result); } catch (IllegalArgumentException invalid) { result.remove("Local"); }
+        if (invalidLocal) result.remove("Local");
+        if (addLocal) addLocalExpression(result, seed);
         return result;
     }
-    public static CompoundTag finishSavedExpression(CompoundTag payload, boolean heterochromia, long seed) {
-        CompoundTag result = payload.copy();
-        if (isSupported(result) && heterochromia && !result.contains("LegacyNatural") && !result.contains("Local")) {
-            decodeGenotype(result);
-            result.put("Local", encodeLocalExpression(localExpression(RandomSource.create(seed ^ LOCAL_SALT))));
-        }
-        return result;
+
+    private static void addLocalExpression(CompoundTag payload, long seed) {
+        payload.put("Local", encodeLocalExpression(localExpression(RandomSource.create(seed ^ LOCAL_SALT))));
     }
     /** Capture before the old migration removes FACE. Manual dyes are deliberately not captured. */
     public static CompoundTag captureLegacyNatural(CompoundTag raw) {

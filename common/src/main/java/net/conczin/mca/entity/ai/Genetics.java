@@ -60,23 +60,36 @@ public class Genetics implements Iterable<Genetics.Gene> {
 
     public CompoundTag getEyePayload() { return entity.getTrackedValue(EYES).copy(); }
     public void setEyePayload(CompoundTag payload) {
-        entity.setTrackedValue(EYES, payload.copy());
+        if (!payload.equals(entity.getTrackedValue(EYES))) {
+            entity.setTrackedValue(EYES, payload.copy());
+        }
+        syncEyeCompatibilityScalar(payload);
+    }
+
+    private void syncEyeCompatibilityScalar(CompoundTag payload) {
         if (EyeGenetics.hasGenotype(payload)) {
-            entity.setTrackedValue(EYE_COLOR.parameter, EyeGenetics.compatibilityScalar(payload));
+            float scalar = EyeGenetics.compatibilityScalar(payload);
+            if (Float.compare(entity.getTrackedValue(EYE_COLOR.parameter), scalar) != 0) {
+                entity.setTrackedValue(EYE_COLOR.parameter, scalar);
+            }
         }
     }
 
     public void initializeEyesIfMissing() {
-        if (entity.asEntity().level().isClientSide) return;
-        CompoundTag payload = getEyePayload();
-        setEyePayload(EyeGenetics.initializeSavedPayload(payload, entity.asEntity().getUUID()));
+        prepareEyePayload(false, 0);
     }
 
     public void finishEyeExpression(long seed) {
+        prepareEyePayload(true, seed);
+    }
+
+    private void prepareEyePayload(boolean finishExpression, long seed) {
         if (entity.asEntity().level().isClientSide) return;
-        initializeEyesIfMissing();
-        CompoundTag payload = getEyePayload();
-        setEyePayload(EyeGenetics.finishSavedExpression(payload, entity.getTraits().hasTrait(Traits.HETEROCHROMIA), seed));
+        CompoundTag payload = entity.getTrackedValue(EYES);
+        boolean heterochromia = finishExpression && entity.getTraits().hasTrait(Traits.HETEROCHROMIA);
+        CompoundTag prepared = EyeGenetics.prepareSavedPayload(payload, entity.asEntity().getUUID(), heterochromia, seed);
+        if (prepared != payload) entity.setTrackedValue(EYES, prepared);
+        syncEyeCompatibilityScalar(prepared);
     }
 
     public int getNaturalEyeColor(boolean left) {
@@ -233,11 +246,11 @@ public class Genetics implements Iterable<Genetics.Gene> {
 
     private static EyeGenetics.Genotype inheritedEyes(Genetics parent) {
         if (parent == null) return null;
-        CompoundTag payload = parent.getEyePayload();
+        CompoundTag payload = parent.entity.getTrackedValue(EYES);
         // Preserve unknown parental DNA and substitute a random contribution for the child.
         if (!payload.isEmpty() && !EyeGenetics.isSupported(payload)) return null;
         parent.initializeEyesIfMissing();
-        return EyeGenetics.decodeGenotype(parent.getEyePayload());
+        return EyeGenetics.decodeGenotype(parent.entity.getTrackedValue(EYES));
     }
 
     public void combine(Genetics mother, Genetics father, long seed) {

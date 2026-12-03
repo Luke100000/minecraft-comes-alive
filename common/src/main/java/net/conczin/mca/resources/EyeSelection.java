@@ -18,7 +18,7 @@ public final class EyeSelection {
     private EyeSelection() {
     }
 
-    public static boolean contains(Map<ResourceLocation, EyeDefinition> definitions, ResourceLocation eye, Gender gender) {
+    private static boolean contains(Map<ResourceLocation, EyeDefinition> definitions, ResourceLocation eye, Gender gender) {
         EyeDefinition definition = definitions.get(eye);
         return definition != null && SkinSelection.matchesGender(definition.gender(), gender);
     }
@@ -34,15 +34,18 @@ public final class EyeSelection {
                 : candidates.get(Math.floorMod(eye.hashCode(), candidates.size()));
     }
 
+    public static ResourceLocation resolveManual(Map<ResourceLocation, EyeDefinition> definitions, ResourceLocation eye, Gender gender) {
+        return definitions.containsKey(eye) ? eye : resolve(definitions, eye, gender);
+    }
+
     public static List<ResourceLocation> idsForGender(Map<ResourceLocation, EyeDefinition> definitions, Gender gender) {
         return definitionsForGender(definitions, gender).stream()
                 .map(EyeDefinition::id)
                 .toList();
     }
 
-    public static List<ResourceLocation> idsForEditor(Map<ResourceLocation, EyeDefinition> definitions, Gender targetGender, Gender filterGender) {
+    public static List<ResourceLocation> idsForEditor(Map<ResourceLocation, EyeDefinition> definitions, Gender filterGender) {
         return definitions.values().stream()
-                .filter(entry -> SkinSelection.matchesGender(entry.gender(), targetGender))
                 .filter(entry -> SkinSelection.matchesEditorGender(entry.gender(), filterGender))
                 .sorted(BY_ID)
                 .map(EyeDefinition::id)

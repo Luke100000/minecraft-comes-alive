@@ -78,8 +78,8 @@ public class EyeCatalog extends SimplePreparableReloadListener<Map<ResourceLocat
         return pool.pickOne();
     }
 
-    public boolean contains(ResourceLocation eye, Gender gender) {
-        return EyeSelection.contains(definitions, eye, gender);
+    public boolean contains(ResourceLocation eye) {
+        return definitions.containsKey(eye);
     }
 
     private List<EyeDefinition> candidates(Gender gender) {
