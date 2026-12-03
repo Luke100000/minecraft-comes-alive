@@ -20,8 +20,8 @@ import java.util.HashMap;
 import java.util.Map;
 
 /**
- * Full server-authoritative appearance catalog sent after datapack synchronization
- * and whenever server-managed custom appearance content changes.
+ * Full server-authoritative appearance catalog sent on player join and datapack reload.
+ * Custom clothing and hair mutations use per-entry appearance updates.
  */
 public record AppearanceCatalogSync(
         HashMap<String, Clothing> clothing,
@@ -49,10 +49,10 @@ public record AppearanceCatalogSync(
         LayeredHairList layeredHairList = LayeredHairList.getInstance();
         EyeCatalog eyeCatalog = EyeCatalog.getInstance();
 
-        HashMap<String, Clothing> clothing = copy(ClothingList.effectiveClothing(
+        HashMap<String, Clothing> clothing = ClothingList.effectiveClothing(
                 clothingList == null ? Map.of() : clothingList.clothing,
                 CustomClothingManager.getClothing(server).getEntries()
-        ));
+        );
 
         HashMap<String, Hair> hair = copy(CustomClothingManager.getHair(server).getEntries());
         HairStyleList hairStyleList = HairStyleList.getInstance();
@@ -69,11 +69,6 @@ public record AppearanceCatalogSync(
 
     public static void send(ServerPlayer player) {
         Network.sendToPlayer(current(player.serverLevel().getServer()), player);
-    }
-
-    public static void sendToAll(MinecraftServer server) {
-        AppearanceCatalogSync sync = current(server);
-        server.getPlayerList().getPlayers().forEach(player -> Network.sendToPlayer(sync, player));
     }
 
     private static <K, V> HashMap<K, V> copy(Map<K, V> source) {

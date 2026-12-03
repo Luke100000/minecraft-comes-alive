@@ -80,6 +80,11 @@ public final class EyeTextureLayers {
         return DecodedPixel.tint(tone, neutralPixel);
     }
 
+    public static EyeDefinition.Tones resolveTones(EyeDefinition definition, VillagerLike<?> villager, boolean left, float tickDelta) {
+        return resolveTones(definition, getBaseEyeColor(villager, left, tickDelta),
+                villager.getGenetics().getGene(Genetics.EYE_BRIGHTNESS));
+    }
+
     public static EyeDefinition.Tones resolveTones(EyeDefinition definition, int selectedArgb, float brightness) {
         EyeDefinition.Tones tones = definition.tones(selectedArgb);
         return new EyeDefinition.Tones(

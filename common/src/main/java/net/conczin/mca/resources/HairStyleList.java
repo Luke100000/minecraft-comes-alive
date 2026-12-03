@@ -11,6 +11,7 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.packs.resources.ResourceManager;
 import net.minecraft.server.packs.resources.SimpleJsonResourceReloadListener;
 import net.minecraft.util.profiling.ProfilerFiller;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.HashMap;
 import java.util.List;
@@ -41,8 +42,16 @@ public class HairStyleList extends SimpleJsonResourceReloadListener {
 
     public HashMap<String, HairStyle> getAllStyles(Map<String, Hair> extraHair) {
         HashMap<String, HairStyle> allStyles = new HashMap<>(styles);
-        extraHair.values().forEach(hair -> allStyles.putIfAbsent(hair.getIdentifier(), HairStyle.fromHair(hair)));
+        extraHair.values().forEach(hair -> allStyles.compute(hair.getIdentifier(), (identifier, explicit) -> resolveEffectiveStyle(hair, explicit)));
         return allStyles;
+    }
+
+    @Nullable
+    public static HairStyle resolveEffectiveStyle(@Nullable Hair hair, @Nullable HairStyle explicit) {
+        if (explicit != null) {
+            return explicit;
+        }
+        return hair == null ? null : HairStyle.fromHair(hair);
     }
 
     public HairStyle get(String identifier) {

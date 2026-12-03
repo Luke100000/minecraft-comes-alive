@@ -55,16 +55,23 @@ class EyeCatalogValidationTest {
     }
 
     @Test
-    void maleEditorAllFilterOnlyOffersCompatibleEyes() {
+    void editorOffersEyesRegardlessOfTargetGender() {
         var neutral = ResourceLocation.parse("mca:skins/face/normal/0.png");
         var male = ResourceLocation.parse("mca:skins/face/normal/male/1.png");
         var female = ResourceLocation.parse("mca:skins/face/normal/female/2.png");
         var eyes = Map.of(neutral, new EyeDefinition(neutral, Gender.NEUTRAL, 1, Map.of()),
                 male, new EyeDefinition(male, Gender.MALE, 1, Map.of()),
                 female, new EyeDefinition(female, Gender.FEMALE, 1, Map.of()));
-        assertEquals(List.of(neutral, male), EyeSelection.idsForEditor(eyes, Gender.MALE, Gender.UNASSIGNED));
-        assertEquals(List.of(neutral, female), EyeSelection.idsForEditor(eyes, Gender.FEMALE, Gender.UNASSIGNED));
-        assertEquals(List.of(), EyeSelection.idsForEditor(eyes, Gender.MALE, Gender.FEMALE));
-        assertEquals(List.of(neutral), EyeSelection.idsForEditor(eyes, Gender.MALE, Gender.NEUTRAL));
+        assertEquals(List.of(neutral, male, female), EyeSelection.idsForEditor(eyes, Gender.UNASSIGNED));
+        assertEquals(List.of(female), EyeSelection.idsForEditor(eyes, Gender.FEMALE));
+        assertEquals(List.of(male), EyeSelection.idsForEditor(eyes, Gender.MALE));
+        assertEquals(List.of(neutral), EyeSelection.idsForEditor(eyes, Gender.NEUTRAL));
+        assertEquals(List.of(neutral, male), EyeSelection.idsForGender(eyes, Gender.MALE));
+        assertEquals(List.of(neutral, female), EyeSelection.idsForGender(eyes, Gender.FEMALE));
+        assertEquals(female, EyeSelection.resolveManual(eyes, female, Gender.MALE));
+        assertEquals(male, EyeSelection.resolveManual(eyes, male, Gender.FEMALE));
+        assertTrue(List.of(neutral, male).contains(EyeSelection.resolve(eyes, female, Gender.MALE)));
+        var missing = ResourceLocation.parse("mca:skins/face/missing.png");
+        assertEquals(EyeSelection.resolve(eyes, missing, Gender.MALE), EyeSelection.resolveManual(eyes, missing, Gender.MALE));
     }
 }

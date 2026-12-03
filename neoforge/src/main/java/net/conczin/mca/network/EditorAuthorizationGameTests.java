@@ -170,6 +170,7 @@ public final class EditorAuthorizationGameTests {
         ServerPlayer sender = createPlayer(helper, "appearance-editor", new BlockPos(2, 2, 2), 2);
         helper.getLevel().addNewPlayer(sender);
         String skin = "mca:skins/skin/female/0.png";
+        String eye = "mca:skins/face/normal/female/0.png";
         String clothes = "mca:skins/clothing/normal/female/none/0.png";
         String styleId = "mca:gametest/female_style";
         String base = "mca:skins/layered_hair/base/1.png";
@@ -186,11 +187,13 @@ public final class EditorAuthorizationGameTests {
             CompoundTag initial = save.getEntityData();
             initial.putInt("Gender", Gender.MALE.getId());
             initial.putString("Skin", "mca:skins/skin/male/0.png");
+            initial.putString("EyeTexture", "mca:skins/face/normal/male/0.png");
             initial.putString("Clothes", "mca:skins/clothing/normal/male/none/0.png");
             save.setEntityData(initial);
 
             CompoundTag patch = new CompoundTag();
             patch.putString("Skin", skin);
+            patch.putString("EyeTexture", eye);
             patch.putString("Clothes", clothes);
             patch.putString("HairStyle", styleId);
             patch.putString("HairBase", base);
@@ -199,18 +202,21 @@ public final class EditorAuthorizationGameTests {
             CompoundTag edited = save.getEntityData();
             helper.assertTrue(edited.getInt("Gender") == Gender.MALE.getId(), "Manual appearance must not change gender");
             helper.assertTrue(skin.equals(edited.getString("Skin")), "Manual female skin should persist on a male target");
+            helper.assertTrue(eye.equals(edited.getString("EyeTexture")), "Manual female eyes should persist on a male target");
             helper.assertTrue(clothes.equals(edited.getString("Clothes")), "Manual female clothing should persist on a male target");
             helper.assertTrue(styleId.equals(edited.getString("HairStyle")), "Manual female hairstyle should persist on a male target");
             helper.assertTrue(base.equals(edited.getString("HairBase")), "Manual hair base should persist");
 
             CompoundTag invalid = new CompoundTag();
             invalid.putString("Skin", "mca:gametest/unknown_skin");
+            invalid.putString("EyeTexture", "mca:skins/face/normal/gametest_unknown.png");
             invalid.putString("Clothes", "mca:gametest/unknown_clothes");
             invalid.putString("HairStyle", "mca:gametest/unknown_style");
             invalid.putString("HairBase", "mca:skins/layered_hair/bangs/1.png");
             new VillagerEditorSyncRequest("sync", sender.getUUID(), invalid).handleServer(sender);
             CompoundTag afterInvalid = save.getEntityData();
             helper.assertTrue(skin.equals(afterInvalid.getString("Skin")), "Unknown skin must not replace valid selection");
+            helper.assertTrue(eye.equals(afterInvalid.getString("EyeTexture")), "Unknown eyes must not replace valid selection");
             helper.assertTrue(clothes.equals(afterInvalid.getString("Clothes")), "Unknown clothing must not replace valid selection");
             helper.assertTrue(styleId.equals(afterInvalid.getString("HairStyle")), "Unknown hairstyle must not replace valid selection");
             helper.assertTrue(base.equals(afterInvalid.getString("HairBase")), "Hair bangs must not replace a valid base");

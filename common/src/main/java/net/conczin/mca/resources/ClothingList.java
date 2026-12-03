@@ -83,15 +83,19 @@ public class ClothingList extends SimpleJsonResourceReloadListener {
     }
 
     /** The same custom-over-datapack precedence as the authoritative appearance snapshot. */
-    public static Map<String, Clothing> effectiveClothing(Map<String, Clothing> datapack, Map<String, Clothing> custom) {
-        Map<String, Clothing> effective = new HashMap<>(datapack);
-        effective.putAll(custom);
+    public static HashMap<String, Clothing> effectiveClothing(Map<String, Clothing> datapack, Map<String, Clothing> custom) {
+        HashMap<String, Clothing> effective = new HashMap<>(datapack);
+        custom.forEach((identifier, entry) -> effective.put(identifier, resolveEffective(entry, effective.get(identifier))));
         return effective;
     }
 
+    @Nullable
+    public static Clothing resolveEffective(@Nullable Clothing custom, @Nullable Clothing datapack) {
+        return custom == null ? datapack : custom;
+    }
+
     public Clothing getEffective(String identifier) {
-        Clothing custom = CustomClothingManager.getClothing().getEntries().get(identifier);
-        return custom == null ? clothing.get(identifier) : custom;
+        return resolveEffective(CustomClothingManager.getClothing().getEntries().get(identifier), clothing.get(identifier));
     }
 
     private WeightedPool<String> toPool(List<Clothing> options) {

@@ -27,15 +27,12 @@ public record AppearanceHairUpdate(String identifier, Optional<Hair> customHair,
             AppearanceHairUpdate::new
     );
 
-    public static Optional<HairStyle> effectiveStyle(Hair hair, HairStyle explicit) {
-        return Optional.ofNullable(explicit == null ? (hair == null ? null : HairStyle.fromHair(hair)) : explicit);
-    }
-
     public static AppearanceHairUpdate current(MinecraftServer server, String identifier) {
         Hair custom = CustomClothingManager.getHair(server).getEntries().get(identifier);
         HairStyleList list = HairStyleList.getInstance();
         HairStyle explicit = list == null ? null : list.styles.get(identifier);
-        return new AppearanceHairUpdate(identifier, Optional.ofNullable(custom), effectiveStyle(custom, explicit));
+        return new AppearanceHairUpdate(identifier, Optional.ofNullable(custom),
+                Optional.ofNullable(HairStyleList.resolveEffectiveStyle(custom, explicit)));
     }
 
     public static void broadcast(MinecraftServer server, String identifier) {

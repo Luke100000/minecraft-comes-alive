@@ -394,11 +394,10 @@ public record VillagerEditorSyncRequest(String command, UUID uuid, CompoundTag d
 
     private void sanitizeVisualIdentifiers(CompoundTag villagerData, CompoundTag fallback) {
         migrateLegacyHairStyle(villagerData);
-        Gender gender = getGender(villagerData);
         // An existing datapack selection can be temporarily unavailable. Reject new invalid
         // selections, but do not erase the saved ID when an unrelated editor field changes.
         if (!villagerData.getString("EyeTexture").equals(fallback.getString("EyeTexture"))) {
-            clearInvalidIdentifier(villagerData, fallback, "EyeTexture", identifier -> SkinVisualIds.isEyeTexture(identifier, gender));
+            clearInvalidIdentifier(villagerData, fallback, "EyeTexture", SkinVisualIds::isEyeTexture);
         }
         // Gender affects random appearance selection, not explicit editor choices.
         clearInvalidIdentifier(villagerData, fallback, "Skin", SkinVisualIds::isBodySkin);
