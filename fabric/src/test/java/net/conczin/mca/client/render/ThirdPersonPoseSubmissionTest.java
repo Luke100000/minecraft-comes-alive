@@ -1,0 +1,169 @@
+package net.conczin.mca.client.render;
+
+import com.mojang.blaze3d.vertex.BufferBuilder;
+import com.mojang.blaze3d.vertex.ByteBufferBuilder;
+import com.mojang.blaze3d.vertex.DefaultVertexFormat;
+import com.mojang.blaze3d.vertex.MeshData;
+import com.mojang.blaze3d.vertex.PoseStack;
+import com.mojang.blaze3d.vertex.VertexConsumer;
+import com.mojang.blaze3d.vertex.VertexFormat;
+import net.conczin.mca.client.model.MCAModelGeometry;
+import net.conczin.mca.client.model.VillagerOverlayModel;
+import net.conczin.mca.client.render.layer.ClothingLayer;
+import net.conczin.mca.entity.VillagerLike;
+import net.minecraft.SharedConstants;
+import net.minecraft.client.model.geom.ModelPart;
+import net.minecraft.client.model.geom.builders.CubeDeformation;
+import net.minecraft.client.model.geom.builders.LayerDefinition;
+import net.minecraft.client.model.player.PlayerModel;
+import net.minecraft.client.renderer.MultiBufferSource;
+import net.minecraft.client.renderer.OutlineBufferSource;
+import net.minecraft.client.renderer.SubmitNodeStorage;
+import net.minecraft.client.renderer.entity.state.AvatarRenderState;
+import net.minecraft.client.renderer.feature.ModelFeatureRenderer;
+import net.minecraft.client.renderer.rendertype.RenderType;
+import net.minecraft.client.renderer.rendertype.RenderTypes;
+import net.minecraft.resources.Identifier;
+import net.minecraft.core.Direction;
+import net.minecraft.server.Bootstrap;
+import org.junit.jupiter.api.Test;
+
+import java.util.EnumSet;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+class ThirdPersonPoseSubmissionTest {
+    @Test
+    void clothingLegFollowsSkinWhenAnimationChangesDuringDeferredDraw() {
+        assertClothingFollowsSkin(false, Identifier.parse("mca:test_skin"), Identifier.parse("mca:temp"), false);
+    }
+
+    @Test
+    void unrelatedPlayerModelSubmissionDoesNotReplaceTheSkinPose() {
+        assertClothingFollowsSkin(false, Identifier.parse("mca:test_skin"), Identifier.parse("mca:temp"), true);
+    }
+
+    @Test
+    void outlineOnlyClothingFollowsSkinEvenWhenTextureBucketsWouldDrawClothingFirst() {
+        SharedConstants.tryDetectVersion();
+        Bootstrap.bootStrap();
+        Identifier first = Identifier.parse("mca:dynamic/outline_0");
+        // Vanilla batches solid submissions by RenderType in a HashMap. Select
+        // two actual outline types whose buckets would draw the clothing first.
+        for (int i = 1; i < 64; i++) {
+            Identifier second = Identifier.parse("mca:dynamic/outline_" + i);
+            RenderType a = RenderTypes.outline(first);
+            RenderType b = RenderTypes.outline(second);
+            Map<RenderType, Boolean> buckets = new HashMap<>();
+            buckets.put(a, true);
+            buckets.put(b, false);
+            if (buckets.keySet().iterator().next() == b) {
+                assertClothingFollowsSkin(true, first, second, false);
+                return;
+            }
+            buckets.clear();
+            buckets.put(b, true);
+            buckets.put(a, false);
+            if (buckets.keySet().iterator().next() == a) {
+                assertClothingFollowsSkin(true, second, first, false);
+                return;
+            }
+        }
+        throw new AssertionError("Could not find distinct outline texture buckets");
+    }
+
+    private static void assertClothingFollowsSkin(boolean outlineOnly, Identifier skinTexture,
+                                                  Identifier clothingTexture, boolean submitUnrelatedModel) {
+        SharedConstants.tryDetectVersion();
+        Bootstrap.bootStrap();
+        ModelPart baked = LayerDefinition.create(PlayerModel.createMesh(CubeDeformation.NONE, false),
+                64, 64).bakeRoot();
+        ModelPart leg = baked.getChild("right_leg");
+        ModelPart.Cube drawAnimation = new ModelPart.Cube(0, 0, 0, 0, 0, 1, 1, 1,
+                0, 0, 0, false, 64, 64, EnumSet.allOf(Direction.class)) {
+            @Override
+            public void compile(PoseStack.Pose pose, VertexConsumer vertices, int light, int overlay, int color) {
+                // Emulate an animation mod adjusting a limb after setupAnim, before its vertices are emitted.
+                leg.yRot = 0.6F;
+                super.compile(pose, vertices, light, overlay, color);
+            }
+        };
+        Map<String, ModelPart> children = new LinkedHashMap<>();
+        for (String part : List.of("head", "body", "left_arm", "right_arm", "left_leg", "right_leg")) {
+            children.put(part, baked.getChild(part));
+        }
+        PlayerModel skin = new PlayerModel(new ModelPart(List.of(drawAnimation), children), false);
+        VillagerOverlayModel clothing = new VillagerOverlayModel(LayerDefinition.create(
+                MCAModelGeometry.overlayData(new CubeDeformation(0.0625F), false), 64, 64).bakeRoot(), false);
+        ClothingLayer layer = new ClothingLayer(() -> skin, clothing, "normal") {
+            @Override
+            public Identifier getSkin(VillagerVisuals visuals) {
+                return clothingTexture;
+            }
+        };
+        AvatarRenderState state = new AvatarRenderState();
+        VillagerStateHolder.require(state).mca$setVillagerRenderData(new VillagerRenderData(
+                VillagerLike.PlayerModel.VILLAGER, visuals()));
+        state.ageInTicks = 20.25F;
+        if (outlineOnly) {
+            state.isInvisible = true;
+            state.isInvisibleToPlayer = true;
+            state.outlineColor = 0xFFFFFFFF;
+        }
+        var submissions = new SubmitNodeStorage();
+        PoseStack pose = new PoseStack();
+        RenderType skinType = outlineOnly ? RenderTypes.outline(skinTexture) : skin.renderType(skinTexture);
+        DeferredPlayerPose.submitPrimary(skin, state, () -> submissions.submitModel(skin, state, pose, skinType,
+                0, 0, -1, null, state.outlineColor, null));
+        skin.setupAnim(state);
+        leg.yRot = -0.25F;
+        if (submitUnrelatedModel) {
+            PlayerModel unrelated = new PlayerModel(LayerDefinition.create(
+                    PlayerModel.createMesh(CubeDeformation.NONE, false), 64, 64).bakeRoot(), false);
+            submissions.submitModel(unrelated, state, pose, unrelated.renderType(Identifier.parse("mca:unrelated")),
+                    0, 0, -1, null, state.outlineColor, null);
+        }
+        layer.submit(pose, submissions, 0, state, 0, 0);
+
+        try (ByteBufferBuilder storage = new ByteBufferBuilder(32768)) {
+            BufferBuilder vertices = new BufferBuilder(storage, VertexFormat.Mode.QUADS, DefaultVertexFormat.ENTITY);
+            var buffers = new MultiBufferSource.BufferSource(storage, new LinkedHashMap<>()) {
+                @Override
+                public VertexConsumer getBuffer(RenderType renderType) {
+                    return vertices;
+                }
+            };
+            var outlines = new OutlineBufferSource() {
+                @Override
+                public VertexConsumer getBuffer(RenderType renderType) {
+                    return vertices;
+                }
+            };
+            var renderer = new ModelFeatureRenderer();
+            for (var collection : submissions.getSubmitsPerOrder().values()) {
+                renderer.renderSolid(collection, buffers, outlines, null);
+            }
+            for (var collection : submissions.getSubmitsPerOrder().values()) {
+                renderer.renderTranslucent(collection, buffers, outlines, null);
+            }
+            assertEquals(0.6F, skin.rightLeg.yRot, "skin animation executes during the draw");
+            assertEquals(0.6F, clothing.rightLeg.yRot, "clothing must use the visible skin's leg rotation");
+            try (MeshData mesh = vertices.buildOrThrow()) {
+                assertEquals(0, mesh.drawState().vertexCount() % 4);
+            }
+        }
+    }
+
+    private static VillagerVisuals visuals() {
+        return new VillagerVisuals("male", false, false, 0,
+                new VillagerVisuals.Dimensions(1, 1, 1, 1), 1, 1,
+                false, false, false, false, false,
+                0, 0, 0, 0, 0, 0, 0,
+                "", "", "", "", "", "", -1, -1, -1, -1,
+                "", 0, 20, 1, false, false, false, false);
+    }
+}

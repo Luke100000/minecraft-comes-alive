@@ -28,7 +28,7 @@ public record HumanoidModelPose(
         );
     }
 
-    private static PartPose capturePart(ModelPart part) {
+    public static PartPose capturePart(ModelPart part) {
         return new PartPose(part.x, part.y, part.z, part.xRot, part.yRot, part.zRot,
                 part.xScale, part.yScale, part.zScale);
     }
