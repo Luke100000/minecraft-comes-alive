@@ -1,6 +1,7 @@
 package net.conczin.mca.mixin.client;
 
 import net.conczin.mca.client.gui.PreviewEntityAnimation.State;
+import net.conczin.mca.client.render.DeferredPlayerPose;
 import net.conczin.mca.client.render.HumanoidModelPose;
 import net.conczin.mca.client.render.VillagerRenderData;
 import net.conczin.mca.client.render.VillagerStateHolder;
@@ -15,6 +16,8 @@ public class MixinLivingEntityRenderState implements VillagerStateHolder {
     private @Nullable VillagerRenderData mca$villagerRenderData;
     @Unique
     private @Nullable HumanoidModelPose mca$humanoidModelPose;
+    @Unique
+    private @Nullable DeferredPlayerPose mca$deferredPlayerPose;
     @Unique
     private @Nullable State mca$previewEntityAnimationState;
 
@@ -36,6 +39,16 @@ public class MixinLivingEntityRenderState implements VillagerStateHolder {
     @Override
     public void mca$setHumanoidModelPose(@Nullable HumanoidModelPose pose) {
         this.mca$humanoidModelPose = pose;
+    }
+
+    @Override
+    public @Nullable DeferredPlayerPose mca$getDeferredPlayerPose() {
+        return mca$deferredPlayerPose;
+    }
+
+    @Override
+    public void mca$setDeferredPlayerPose(@Nullable DeferredPlayerPose pose) {
+        this.mca$deferredPlayerPose = pose;
     }
 
     @Override

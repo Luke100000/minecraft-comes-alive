@@ -1,12 +1,12 @@
 package net.conczin.mca.client.model;
 
-import net.conczin.mca.client.render.HumanoidModelPose;
+import net.conczin.mca.client.render.DeferredPlayerPose;
 import net.conczin.mca.client.render.VillagerVisuals;
 import net.minecraft.client.model.HumanoidModel;
 import net.minecraft.client.model.geom.ModelPart;
-import net.minecraft.client.model.geom.PartPose;
 import net.minecraft.client.model.player.PlayerModel;
 import net.minecraft.client.renderer.entity.state.AvatarRenderState;
+import org.jspecify.annotations.Nullable;
 
 public final class VillagerOverlayModel extends PlayerModel {
     private final ModelPart breastTransform;
@@ -22,17 +22,18 @@ public final class VillagerOverlayModel extends PlayerModel {
     }
 
     private static final class OverlayState extends AvatarRenderState {
-        private final HumanoidModelPose pose;
-        private final PartPose hatPose;
+        private final DeferredPlayerPose.Snapshot pose;
+        private final @Nullable DeferredPlayerPose deferredPose;
         private final VillagerVisuals visuals;
         private final boolean hairOnly, morphology, faceOnly;
         private final boolean rootVisible, headVisible, hatVisible, bodyVisible;
         private final boolean leftArmVisible, rightArmVisible, leftLegVisible, rightLegVisible;
 
         private OverlayState(PlayerModel parent, VillagerVisuals visuals,
-                             boolean hairOnly, boolean morphology, boolean faceOnly) {
-            this.pose = HumanoidModelPose.capture(parent);
-            this.hatPose = capturePart(parent.hat);
+                             boolean hairOnly, boolean morphology, boolean faceOnly,
+                             @Nullable DeferredPlayerPose deferredPose) {
+            this.pose = deferredPose == null ? DeferredPlayerPose.Snapshot.capture(parent) : deferredPose.fallback();
+            this.deferredPose = deferredPose;
             this.visuals = visuals;
             this.hairOnly = hairOnly;
             this.morphology = morphology;
@@ -53,7 +54,13 @@ public final class VillagerOverlayModel extends PlayerModel {
     }
 
     public AvatarRenderState capture(PlayerModel parent, VillagerVisuals visuals, boolean hairOnly, boolean morphology, boolean faceOnly) {
-        return new OverlayState(parent, visuals, hairOnly, morphology, faceOnly);
+        return new OverlayState(parent, visuals, hairOnly, morphology, faceOnly, null);
+    }
+
+    public AvatarRenderState capture(PlayerModel parent, AvatarRenderState state, VillagerVisuals visuals,
+                                     boolean hairOnly, boolean morphology, boolean faceOnly) {
+        return new OverlayState(parent, visuals, hairOnly, morphology, faceOnly,
+                DeferredPlayerPose.forParent(state, parent));
     }
 
     @Override
@@ -64,7 +71,6 @@ public final class VillagerOverlayModel extends PlayerModel {
         }
         resetPose();
         overlay.pose.applyTo(this);
-        hat.loadPose(overlay.hatPose);
         root().visible = overlay.rootVisible;
         setVisibility(overlay.headVisible, overlay.hatVisible, overlay.bodyVisible,
                 overlay.leftArmVisible, overlay.rightArmVisible, overlay.leftLegVisible, overlay.rightLegVisible);
@@ -81,14 +87,18 @@ public final class VillagerOverlayModel extends PlayerModel {
         }
     }
 
-    private static PartPose capturePart(ModelPart part) {
-        return new PartPose(part.x, part.y, part.z, part.xRot, part.yRot, part.zRot,
-                part.xScale, part.yScale, part.zScale);
+    /** Applied at the actual draw, after any animation mod's setupAnim hooks. */
+    public void applyRenderedPose(AvatarRenderState state) {
+        if (state instanceof OverlayState overlay && overlay.deferredPose != null) {
+            var rendered = overlay.deferredPose.rendered();
+            if (rendered != null) {
+                rendered.applyTo(this);
+            }
+        }
     }
 
     public void copyFrom(PlayerModel parent) {
-        HumanoidModelPose.capture(parent).applyTo(this);
-        hat.loadPose(capturePart(parent.hat));
+        DeferredPlayerPose.Snapshot.capture(parent).applyTo(this);
         root().visible = parent.root().visible;
         syncWearParts();
         copyVisibility(parent);

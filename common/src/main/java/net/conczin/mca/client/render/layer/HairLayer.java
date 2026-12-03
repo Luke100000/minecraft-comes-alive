@@ -21,8 +21,8 @@ public class HairLayer extends VillagerLayer {
     }
 
     @Override
-    protected AvatarRenderState captureModel(VillagerVisuals visuals) {
-        return model.capture(getParentModel(), visuals, true, true);
+    protected AvatarRenderState captureModel(AvatarRenderState state, VillagerVisuals visuals) {
+        return model.capture(getParentModel(), state, visuals, true, true, false);
     }
 
     @Override

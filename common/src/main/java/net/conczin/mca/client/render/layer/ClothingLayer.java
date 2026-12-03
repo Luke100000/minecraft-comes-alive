@@ -29,8 +29,8 @@ public class ClothingLayer extends VillagerLayer {
     }
 
     @Override
-    protected AvatarRenderState captureModel(VillagerVisuals visuals) {
-        return model.capture(getParentModel(), visuals, false, true);
+    protected AvatarRenderState captureModel(AvatarRenderState state, VillagerVisuals visuals) {
+        return model.capture(getParentModel(), state, visuals, false, true, false);
     }
 
     @Override
