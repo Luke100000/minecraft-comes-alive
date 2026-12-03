@@ -4,8 +4,8 @@ import com.google.gson.Gson;
 import com.google.gson.JsonParseException;
 import com.mojang.blaze3d.platform.NativeImage;
 import net.conczin.mca.MCA;
-import net.conczin.mca.util.AtomicFileMove;
 import net.conczin.mca.client.gui.immersive_library.responses.ContentResponse;
+import net.conczin.mca.client.gui.immersive_library.responses.ErrorResponse;
 import net.conczin.mca.client.gui.immersive_library.responses.Response;
 import net.conczin.mca.client.gui.immersive_library.types.Content;
 import net.conczin.mca.client.gui.immersive_library.types.LiteContent;
@@ -13,6 +13,7 @@ import net.conczin.mca.client.render.DynamicSkinCache;
 import net.conczin.mca.client.resources.SkinExporter;
 import net.conczin.mca.client.resources.SkinMeta;
 import net.conczin.mca.client.resources.SkinPorter;
+import net.conczin.mca.util.AtomicFileMove;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.texture.AbstractTexture;
 import net.minecraft.client.renderer.texture.DynamicTexture;
@@ -31,6 +32,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 
@@ -45,6 +47,9 @@ public class SkinCache {
     static final Map<Integer, Integer> cachedVersions = new ConcurrentHashMap<>();
     static final Map<Integer, ResourceLocation> textureIdentifiers = new ConcurrentHashMap<>();
     static final Map<Integer, SkinMeta> metas = new ConcurrentHashMap<>();
+    static final Map<Integer, Long> retryAfter = new ConcurrentHashMap<>();
+    static final long MISSING_RETRY_NANOS = TimeUnit.MINUTES.toNanos(30);
+    static final long FAILURE_RETRY_NANOS = TimeUnit.SECONDS.toNanos(30);
     private static final ResourceLocation DEFAULT_SKIN = MCA.locate("skins/empty.png");
     private static final Gson gson = new Gson();
     private static final Object[] FILE_LOCKS = new Object[64];
@@ -118,6 +123,7 @@ public class SkinCache {
         } catch (IOException e) {
             MCA.LOGGER.warn("Failed to delete corrupted version file for {}", contentid, e);
         } finally {
+            retryAfter.remove(contentid);
             cachedVersions.remove(contentid);
             invalidateLoadedResources(contentid);
         }
@@ -148,12 +154,16 @@ public class SkinCache {
         }
 
         if (currentVersion != version && (currentVersion > version || !textureIdentifiers.containsKey(contentid))
-                && requested.putIfAbsent(contentid, true) == null) {
+            && !isBackingOff(contentid)
+            && requested.putIfAbsent(contentid, true) == null) {
             CompletableFuture.runAsync(() -> {
                 try {
                     Response response = request(Api.HttpMethod.GET, ContentResponse.class, "v3/content/mca/" + contentid, Map.of("version", String.valueOf(version)));
                     if (response instanceof ContentResponse(Content content) && content != null) {
+                        retryAfter.remove(contentid);
                         store(content);
+                    } else {
+                        backOff(contentid, response);
                     }
                 } catch (RuntimeException e) {
                     MCA.LOGGER.warn("Unable to sync immersive library asset {}", contentid, e);
@@ -161,6 +171,26 @@ public class SkinCache {
                     requested.remove(contentid);
                 }
             });
+        }
+    }
+
+    private static boolean isBackingOff(int contentid) {
+        Long until = retryAfter.get(contentid);
+        if (until == null) {
+            return false;
+        }
+        if (System.nanoTime() - until >= 0) {
+            retryAfter.remove(contentid, until);
+            return false;
+        }
+        return true;
+    }
+
+    private static void backOff(int contentid, Response response) {
+        boolean gone = response instanceof ErrorResponse(int code, String ignored) && (code == 404 || code == 410);
+        retryAfter.put(contentid, System.nanoTime() + (gone ? MISSING_RETRY_NANOS : FAILURE_RETRY_NANOS));
+        if (gone) {
+            MCA.LOGGER.warn("Immersive library asset {} no longer exists", contentid);
         }
     }
 
@@ -176,6 +206,7 @@ public class SkinCache {
 
     public static synchronized void store(Content content) {
         int contentid = content.content_id();
+        retryAfter.remove(contentid);
         int cachedVersion = cachedVersions.computeIfAbsent(contentid, SkinCache::readDiskVersion);
         if (content.version() <= cachedVersion) {
             return;

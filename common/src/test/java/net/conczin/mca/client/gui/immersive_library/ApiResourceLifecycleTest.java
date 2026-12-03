@@ -3,9 +3,9 @@ package net.conczin.mca.client.gui.immersive_library;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import net.conczin.mca.Config;
+import net.conczin.mca.FamilyTreeTestSupport;
 import net.conczin.mca.client.gui.immersive_library.responses.ErrorResponse;
 import net.conczin.mca.client.gui.immersive_library.responses.IsAuthResponse;
-import net.minecraft.SharedConstants;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
@@ -14,6 +14,8 @@ import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.zip.GZIPOutputStream;
 
@@ -22,7 +24,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class ApiResourceLifecycleTest {
     @BeforeAll
     static void bootstrapMinecraftVersion() {
-        SharedConstants.tryDetectVersion();
+        FamilyTreeTestSupport.bootstrapMinecraft();
     }
 
     @Test
@@ -58,6 +60,40 @@ class ApiResourceLifecycleTest {
                     Api.request(Api.HttpMethod.GET, IsAuthResponse.class, "error"));
             assertEquals(new ErrorResponse(503, ""),
                     Api.request(Api.HttpMethod.GET, IsAuthResponse.class, "empty"));
+        });
+    }
+
+    @Test
+    void nonJsonErrorBodyKeepsStatusCode() throws Exception {
+        withServer(server -> server.createContext("/html", exchange -> send(exchange, 404, "<html>Not Found</html>")), () ->
+                assertEquals(new ErrorResponse(404, "<html>Not Found</html>"),
+                        Api.request(Api.HttpMethod.GET, IsAuthResponse.class, "html")));
+    }
+
+    @Test
+    void deletedContentIsNotRequestedAgainAfterNotFound() throws Exception {
+        AtomicInteger requests = new AtomicInteger();
+        int id = 987_654_321;
+        withServer(server -> server.createContext("/v3/content/mca/" + id, exchange -> {
+            requests.incrementAndGet();
+            send(exchange, 404, "{\"message\":\"Not found\"}");
+        }), () -> {
+            try {
+                SkinCache.sync(id, -2);
+                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+                while (requests.get() == 0 || SkinCache.requested.containsKey(id)) {
+                    assertTrue(System.nanoTime() < deadline, "sync never finished");
+                    Thread.sleep(10);
+                }
+                for (int i = 0; i < 50; i++) {
+                    SkinCache.sync(id, -2);
+                }
+                Thread.sleep(200);
+                assertEquals(1, requests.get());
+            } finally {
+                SkinCache.retryAfter.remove(id);
+                SkinCache.cachedVersions.remove(id);
+            }
         });
     }
 
