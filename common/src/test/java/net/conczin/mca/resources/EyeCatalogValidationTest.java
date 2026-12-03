@@ -68,6 +68,11 @@ class EyeCatalogValidationTest {
         assertEquals(List.of(neutral), EyeSelection.idsForEditor(eyes, Gender.NEUTRAL));
         assertEquals(List.of(neutral, male), EyeSelection.idsForGender(eyes, Gender.MALE));
         assertEquals(List.of(neutral, female), EyeSelection.idsForGender(eyes, Gender.FEMALE));
+        assertEquals(List.of(neutral, male), EyeSelection.idsForQuickSelector(eyes, Gender.MALE, false));
+        assertEquals(List.of(neutral, female), EyeSelection.idsForQuickSelector(eyes, Gender.FEMALE, false));
+        assertEquals(List.of(neutral, male, female), EyeSelection.idsForQuickSelector(eyes, Gender.FEMALE, true));
+        assertEquals(List.of(male), EyeSelection.idsForQuickSelector(Map.of(male, eyes.get(male)), Gender.FEMALE, false));
+        assertTrue(EyeSelection.idsForQuickSelector(Map.of(), Gender.FEMALE, false).isEmpty());
         assertEquals(female, EyeSelection.resolveManual(eyes, female, Gender.MALE));
         assertEquals(male, EyeSelection.resolveManual(eyes, male, Gender.FEMALE));
         assertTrue(List.of(neutral, male).contains(EyeSelection.resolve(eyes, female, Gender.MALE)));

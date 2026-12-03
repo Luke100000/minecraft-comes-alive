@@ -14,8 +14,8 @@ final class VillagerEditorAppearancePanelPolicy {
     static PanelLayout layout(int width) {
         int tabGap = 2;
         int rowGap = 2;
-        int groupGap = 8;
-        int actionGap = 4;
+        int groupGap = 4;
+        int actionGap = 2;
         int cycleArrowWidth = 22;
 
         int tabWidth = Math.max(1, (width - tabGap * 3) / 4);

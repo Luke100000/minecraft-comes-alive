@@ -7,6 +7,7 @@ import net.conczin.mca.MCA;
 import net.conczin.mca.datafix.McaDataFixers;
 import net.conczin.mca.entity.PlayerDimensions;
 import net.conczin.mca.entity.VillagerEntityMCA;
+import net.conczin.mca.entity.VillagerLike;
 import net.conczin.mca.entity.ai.EyeGenetics;
 import net.conczin.mca.entity.ai.Traits;
 import net.conczin.mca.entity.ai.relationship.EntityRelationship;
@@ -27,6 +28,7 @@ import net.conczin.mca.util.WorldUtils;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.HolderLookup;
+import net.minecraft.core.RegistryAccess;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.NbtOps;
@@ -214,6 +216,7 @@ public class PlayerSaveData extends SavedData implements EntityRelationship {
     private CompoundTag normalizeEntityData(CompoundTag entityData) {
         CompoundTag normalized = McaDataFixers.update(entityData.copy());
         if (normalized.getInt(McaDataFixers.DATA_VERSION_KEY) > McaDataFixers.CURRENT_VERSION) return normalized;
+        VillagerLike.EYE_HEIGHT.save(normalized, VillagerLike.EYE_HEIGHT.load(normalized, RegistryAccess.EMPTY), RegistryAccess.EMPTY);
         normalized.put(EyeGenetics.KEY, EyeGenetics.initializeSavedPayload(normalized.getCompound(EyeGenetics.KEY), uuid,
                 normalized.getCompound("Traits").contains(Traits.HETEROCHROMIA.getId().toString()), EyeGenetics.seed(uuid, 0)));
         return normalized;

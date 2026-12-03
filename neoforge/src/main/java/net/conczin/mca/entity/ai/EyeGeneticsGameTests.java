@@ -43,6 +43,27 @@ public final class EyeGeneticsGameTests {
         helper.assertTrue(eyes.equals(second.getGenetics().getEyePayload()), "load changed founder DNA");
         helper.succeed();
     }
+
+    @GameTest(templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void cosmeticEyeHeightSurvivesReload(GameTestHelper helper) {
+        var original = villager(helper);
+        original.getGenetics().randomize();
+        original.setEyeHeightOffset(1);
+        CompoundTag saved = original.saveWithoutId(new CompoundTag());
+        var reloaded = villager(helper);
+        reloaded.load(saved);
+        helper.assertTrue(reloaded.getEyeHeightOffset() == 1, "saved eye height was lost");
+        saved.remove("EyeHeight");
+        reloaded.load(saved);
+        helper.assertTrue(reloaded.getEyeHeightOffset() == 0, "legacy appearance must use normal eye height");
+        saved.putFloat("EyeHeight", -1.0F);
+        reloaded.load(saved);
+        helper.assertTrue(reloaded.getEyeHeightOffset() == 0, "malformed stored eye height must use normal placement");
+        saved.putInt("EyeHeight", 2);
+        reloaded.load(saved);
+        helper.assertTrue(reloaded.getEyeHeightOffset() == 0, "out-of-range stored eye height must use normal placement");
+        helper.succeed();
+    }
     @GameTest(templateNamespace = "minecraft", template = "bastion/blocks/air")
     public static void legacyLoadPreservesSource(GameTestHelper helper) {
         CompoundTag legacy = new CompoundTag(); legacy.putFloat("GeneFace", 0.6F); legacy.putInt("EyeColor", -1);
@@ -226,6 +247,8 @@ public final class EyeGeneticsGameTests {
         var father = villager(helper);
         mother.getGenetics().setGender(Gender.FEMALE);
         father.getGenetics().setGender(Gender.MALE);
+        mother.setEyeHeightOffset(-1);
+        father.setEyeHeightOffset(1);
         var fixtureCenter = helper.getBounds().getCenter();
         mother.setPos(fixtureCenter.add(-0.2, 0, 0));
         father.setPos(fixtureCenter.add(0.2, 0, 0));
@@ -246,6 +269,7 @@ public final class EyeGeneticsGameTests {
         helper.assertTrue(children.size() == 1, "birth did not spawn exactly one child with fallback DNA");
         helper.assertTrue(!pregnancy.isPregnant(), "successful birth left the pregnancy active");
         helper.assertTrue(EyeGenetics.hasGenotype(children.getFirst().getGenetics().getEyePayload()), "child has no supported genotype");
+        helper.assertTrue(children.getFirst().getEyeHeightOffset() == 0, "child inherited a cosmetic eye height override");
         helper.assertTrue(future.equals(father.getGenetics().getEyePayload()), "birth rewrote unknown parental DNA");
         pregnancy.tick();
         helper.assertTrue(helper.getEntities(childType).stream().filter(villager -> villager != mother && villager != father).count() == 1,
@@ -253,6 +277,7 @@ public final class EyeGeneticsGameTests {
         var offspring = mother.getBreedOffspring(helper.getLevel(), father);
         helper.assertTrue(offspring != null && EyeGenetics.hasGenotype(offspring.getGenetics().getEyePayload()),
                 "offspring hook rejected unknown parental DNA");
+        helper.assertTrue(offspring.getEyeHeightOffset() == 0, "offspring inherited a cosmetic eye height override");
         offspring.discard();
         var baby = BabyItem.createItem(mother, father, 431);
         helper.assertTrue(EyeGenetics.hasGenotype(baby.get(DataComponentsMCA.BABY_NBT).copyTag().getCompound(EyeGenetics.KEY)),

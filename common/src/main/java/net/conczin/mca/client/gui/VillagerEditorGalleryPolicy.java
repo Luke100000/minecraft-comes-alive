@@ -5,7 +5,8 @@ import java.util.Objects;
 import java.util.function.Predicate;
 
 final class VillagerEditorGalleryPolicy {
-    private static final int ROW_GAP = 4;
+    private static final int ROW_GAP = 10;
+    static final float MAX_NORMAL_ZOOM = 1.4F;
 
     private VillagerEditorGalleryPolicy() {
     }
@@ -20,8 +21,8 @@ final class VillagerEditorGalleryPolicy {
     static GalleryLayout layout(int width, int height) {
         int searchY = Math.max(8, (height - 450) / 2 + 8);
         int filterY = searchY + 22;
-        int previewControlsY = height - 58;
-        int footerY = height - 34;
+        int previewControlsY = height - 52;
+        int footerY = height - 30;
         int columns = width >= 384 ? 8 : width >= 360 ? 7 : width >= 312 ? 6 : width >= 264 ? 5 : 4;
         int galleryTop = filterY + 24;
         int galleryBottom = previewControlsY - 4;
@@ -33,8 +34,7 @@ final class VillagerEditorGalleryPolicy {
                 : width - 24 >= (columns + 1) * 40 ? columns + 1 : columns;
         int spacing = Math.max(1, Math.min(40, (width - 24) / Math.max(columns, secondRowColumns)));
         int slotWidth = Math.max(1, spacing - 4);
-        int slotHeight = Math.min(80, (availableHeight - (rows - 1) * ROW_GAP) / rows);
-        slotHeight = Math.max(1, slotHeight);
+        int slotHeight = Math.max(1, Math.min(80, (availableHeight - (rows - 1) * ROW_GAP) / rows));
         int occupiedHeight = rows * slotHeight + (rows - 1) * ROW_GAP;
         int rowTop = galleryTop + (availableHeight - occupiedHeight) / 2;
 
@@ -64,11 +64,28 @@ final class VillagerEditorGalleryPolicy {
         int row = indexOnPage < layout.columns() ? 0 : 1;
         int column = indexOnPage - row * layout.columns();
         int countInRow = row == 0 ? Math.min(layout.columns(), count) : count - layout.columns();
+        int occupiedRows = count <= layout.columns() ? 1 : 2;
+        int widestRow = Math.max(Math.min(layout.columns(), count), count - layout.columns());
+        int availableHeight = layout.galleryBottom() - layout.galleryTop();
+        int slotHeight = Math.max(layout.slotHeight(), (availableHeight - (occupiedRows - 1) * ROW_GAP) / occupiedRows);
+        int spacing = Math.max(layout.spacing(), Math.min((screenWidth - 40) / widestRow, slotHeight * 2 / 3));
+        int slotWidth = Math.max(1, spacing - 4);
         int centerX = (int) Math.round(screenWidth / 2.0
-                + (column - (countInRow - 1) / 2.0) * layout.spacing());
-        int left = centerX - layout.slotWidth() / 2;
-        int top = layout.rowTop() + row * (layout.slotHeight() + ROW_GAP);
-        return new SlotBounds(left, top, left + layout.slotWidth(), top + layout.slotHeight());
+                + (column - (countInRow - 1) / 2.0) * spacing);
+        int left = centerX - slotWidth / 2;
+        int occupiedHeight = occupiedRows * slotHeight + (occupiedRows - 1) * ROW_GAP;
+        int top = layout.galleryTop() + (availableHeight - occupiedHeight) / 2 + row * (slotHeight + ROW_GAP);
+        return new SlotBounds(left, top, left + slotWidth, top + slotHeight);
+    }
+
+    static float maxZoom(GalleryLayout layout, int screenWidth, int visibleCount) {
+        SlotBounds slot = slotBounds(layout, screenWidth, 0, visibleCount);
+        if (slot == null) {
+            return MAX_NORMAL_ZOOM;
+        }
+        float widthRatio = Math.max(1, slot.right() - slot.left() - 4) / (float) Math.max(1, layout.slotWidth() - 4);
+        float heightRatio = Math.max(1, slot.bottom() - slot.top() - 6) / (float) Math.max(1, layout.slotHeight() - 6);
+        return Math.max(MAX_NORMAL_ZOOM, Math.min(widthRatio, heightRatio));
     }
 
     static int hitIndex(GalleryLayout layout, int screenWidth, int visibleCount, double mouseX, double mouseY) {
@@ -106,10 +123,10 @@ final class VillagerEditorGalleryPolicy {
 
     static float fitPreviewScale(int cardWidth, int cardHeight, float modelHeight, float modelWidth, float zoom) {
         // Scale is pixels per world unit, not the model's final height in pixels.
-        // Leave room for the selection underline and clamp zoom to the slot's projected bounds.
+        // Fit the default model to the normal slot size, then scale inside the gallery.
         float fit = Math.min(Math.max(1, cardWidth - 4) / Math.max(0.01F, modelWidth),
                 Math.max(1, cardHeight - 6) / Math.max(0.01F, modelHeight));
-        return fit * Math.min(1.0F, 0.95F * zoom);
+        return fit * 0.95F * zoom;
     }
 
     static <T> List<FilterOption<T>> filterOptions(List<T> filters, Predicate<T> hasItems, T allFilter) {

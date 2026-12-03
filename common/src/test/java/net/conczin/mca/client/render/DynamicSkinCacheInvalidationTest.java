@@ -40,6 +40,22 @@ class DynamicSkinCacheInvalidationTest {
     }
 
     private static Object keyFromVillager(int right, int left) throws ReflectiveOperationException {
+        return keyFromVillager(right, left, 0);
+    }
+
+    @Test
+    void eyeHeightChangesTheFlattenedSkinCacheKey() throws ReflectiveOperationException {
+        int color = 0xFF6699BE;
+        Object normal = keyFromVillager(color, color, 0);
+        Object higher = keyFromVillager(color, color, -1);
+        Object lower = keyFromVillager(color, color, 1);
+        assertNotEquals(normal, higher);
+        assertNotEquals(normal, lower);
+        assertNotEquals(higher, lower);
+        assertEquals(normal, keyFromVillager(color, color, 0));
+    }
+
+    private static Object keyFromVillager(int right, int left, int height) throws ReflectiveOperationException {
         Genetics genetics = new Genetics(null) {
             @Override public Gender getGender() { return Gender.MALE; }
             @Override public float getGene(GeneType type) { return 0.0F; }
@@ -52,6 +68,7 @@ class DynamicSkinCacheInvalidationTest {
                 VillagerLike.class.getClassLoader(), new Class<?>[]{VillagerLike.class}, (proxy, method, args) -> {
                     if (method.getName().equals("getGenetics")) return genetics;
                     if (method.getName().equals("getTraits")) return traits;
+                    if (method.getName().equals("getEyeHeightOffset")) return height;
                     Class<?> type = method.getReturnType();
                     if (type == String.class) return "";
                     if (type == ResourceLocation.class) return ResourceLocation.parse("mca:skins/face/normal/0.png");

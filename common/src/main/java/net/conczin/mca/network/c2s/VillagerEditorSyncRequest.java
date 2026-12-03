@@ -61,6 +61,7 @@ public record VillagerEditorSyncRequest(String command, UUID uuid, CompoundTag d
             "HairFront",
             "HairExtra",
             "EyeTexture",
+            "EyeHeight",
             "SkinColor",
             "HairColor",
             "EyeColor",
@@ -157,6 +158,10 @@ public record VillagerEditorSyncRequest(String command, UUID uuid, CompoundTag d
         CompoundTag merged = serverData.copy();
         for (String key : patch.getAllKeys()) {
             if (isAllowedTopLevelKey(key) || isAllowedMcaKey(key)) {
+                if (key.equals("EyeHeight") && (!patch.contains(key, Tag.TAG_INT)
+                        || VillagerLike.normalizeEyeHeight(patch.getInt(key)) != patch.getInt(key))) {
+                    continue;
+                }
                 merged.put(key, Objects.requireNonNull(patch.get(key)).copy());
             }
         }

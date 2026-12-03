@@ -27,6 +27,7 @@ import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.network.syncher.EntityDataAccessor;
+import net.minecraft.network.syncher.EntityDataSerializers;
 import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
@@ -71,6 +72,11 @@ public interface VillagerLike<E extends Entity & VillagerLike<E>> extends CTrack
     CDataParameter<String> HAIR_FRONT = CParameter.create("HairFront", "");
     CDataParameter<String> HAIR_EXTRA = CParameter.create("HairExtra", "");
     CResourceLocationParameter EYE_TEXTURE = CParameter.create("EyeTexture", EyeStyles.DEFAULT);
+    CDataParameter<Integer> EYE_HEIGHT = new CDataParameter<>(
+            "EyeHeight", EntityDataSerializers.INT, 0,
+            (nbt, key, registries) -> nbt.contains(key, Tag.TAG_INT) ? normalizeEyeHeight(nbt.getInt(key)) : 0,
+            (nbt, key, value, registries) -> nbt.putInt(key, normalizeEyeHeight(value))
+    ) {};
     CDataParameter<Integer> SKIN_COLOR = CParameter.create("SkinColor", 0xFF000000);
     CDataParameter<Integer> HAIR_COLOR = CParameter.create("HairColor", 0xFF000000);
     CDataParameter<Integer> EYE_COLOR = CParameter.create("EyeColor", 0xFFFFFFFF);
@@ -83,7 +89,7 @@ public interface VillagerLike<E extends Entity & VillagerLike<E>> extends CTrack
     static <E extends Entity> CDataManager.Builder<E> createTrackedData(Class<E> type) {
         return new CDataManager.Builder<>(type)
                 .addAll(CLOTHES, CLOTHING_LOCKED, SKIN, HAIR, HAIR_STYLE, HAIR_BASE, HAIR_BANGS, HAIR_BACK, HAIR_FRONT, HAIR_EXTRA,
-                        EYE_TEXTURE, SKIN_COLOR, HAIR_COLOR, EYE_COLOR, EYE_COLOR_LEFT, AGE_STATE, SLIM)
+                        EYE_TEXTURE, SKIN_COLOR, HAIR_COLOR, EYE_COLOR, EYE_COLOR_LEFT, AGE_STATE, SLIM, EYE_HEIGHT)
                 .add(Genetics::createTrackedData)
                 .add(Traits::createTrackedData)
                 .add(VillagerBrain::createTrackedData);
@@ -335,6 +341,18 @@ public interface VillagerLike<E extends Entity & VillagerLike<E>> extends CTrack
 
     default void setEyeTexture(ResourceLocation eyeTexture) {
         setTrackedValue(EYE_TEXTURE, eyeTexture);
+    }
+
+    static int normalizeEyeHeight(int height) {
+        return height >= -1 && height <= 1 ? height : 0;
+    }
+
+    default int getEyeHeightOffset() {
+        return normalizeEyeHeight(getTrackedValue(EYE_HEIGHT));
+    }
+
+    default void setEyeHeightOffset(int height) {
+        setTrackedValue(EYE_HEIGHT, normalizeEyeHeight(height));
     }
 
     default void setHairStyle(HairStyle style) {

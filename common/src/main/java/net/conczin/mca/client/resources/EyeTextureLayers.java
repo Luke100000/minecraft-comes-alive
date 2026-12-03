@@ -1,19 +1,27 @@
 package net.conczin.mca.client.resources;
 
 import com.mojang.blaze3d.platform.NativeImage;
+import net.conczin.mca.MCA;
 import net.conczin.mca.entity.VillagerLike;
 import net.conczin.mca.entity.ai.Genetics;
 import net.conczin.mca.entity.ai.Traits;
+import net.conczin.mca.entity.ai.relationship.Gender;
 import net.conczin.mca.resources.EyeDefinition;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.FastColor;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.animal.Sheep;
 import net.minecraft.world.item.DyeColor;
 
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+
 public final class EyeTextureLayers {
+    public static final ResourceLocation BLINK_TEXTURE = MCA.locate("skins/face/normal/blink.png");
     private static final int NATURAL_DYE = 0xFFFFFFFF;
     private static final int IRIS_MARKER_ALPHA = 254;
+    private static final Map<ResourceLocation, HeightRange> HEIGHT_RANGES = new ConcurrentHashMap<>();
 
     private EyeTextureLayers() {
     }
@@ -148,6 +156,109 @@ public final class EyeTextureLayers {
             throw new IllegalStateException("Face eye texture has no visible pixels");
         }
         return new Bounds(minX, minY, maxX, maxY);
+    }
+
+    public static int defaultHeight(EyeDefinition definition, Gender gender) {
+        return definition != null && definition.gender() == Gender.NEUTRAL && gender == Gender.MALE ? -1 : 0;
+    }
+
+    public static int effectiveHeight(ResourceLocation eye, EyeDefinition definition, VillagerLike<?> villager) {
+        return effectiveHeight(eye, definition, villager.getGenetics().getGender(), villager.getEyeHeightOffset());
+    }
+
+    public static int effectiveHeight(ResourceLocation eye, EyeDefinition definition, Gender gender, int offset) {
+        if (definition == null) {
+            return 0;
+        }
+        int defaultHeight = defaultHeight(definition, gender);
+        int requested = VillagerLike.normalizeEyeHeight(offset);
+        if (defaultHeight + requested == 0) {
+            return 0;
+        }
+        return effectiveHeight(heightRange(eye), heightRange(BLINK_TEXTURE), defaultHeight, requested);
+    }
+
+    public static int effectiveHeight(NativeImage open, NativeImage blink, int defaultHeight, int requested) {
+        return effectiveHeight(heightRange(open), heightRange(blink), defaultHeight, requested);
+    }
+
+    private static int effectiveHeight(HeightRange open, HeightRange blink, int defaultHeight, int requested) {
+        int height = defaultHeight + VillagerLike.normalizeEyeHeight(requested);
+        if (open.contains(height) && blink.contains(height)) {
+            return height;
+        }
+        return open.contains(defaultHeight) && blink.contains(defaultHeight) ? defaultHeight : 0;
+    }
+
+    public static void clearHeightCache() {
+        HEIGHT_RANGES.clear();
+    }
+
+    private static HeightRange heightRange(ResourceLocation id) {
+        return HEIGHT_RANGES.computeIfAbsent(id, key -> {
+            try (NativeImage source = SkinExporter.loadTexture(key)) {
+                return heightRange(source);
+            }
+        });
+    }
+
+    static int skinScale(NativeImage image) {
+        int size = image.getWidth();
+        return size == image.getHeight() && size >= 64 && size % 64 == 0 ? size / 64 : 0;
+    }
+
+    private static HeightRange heightRange(NativeImage source) {
+        int scale = source == null ? 0 : skinScale(source);
+        if (scale == 0) {
+            return new HeightRange(0, 0);
+        }
+        int top = 8 * scale;
+        int bottom = 16 * scale;
+        int minY = bottom;
+        int maxY = top - 1;
+        for (int x = top; x < bottom; x++) {
+            for (int y = top; y < bottom; y++) {
+                if (FastColor.ABGR32.alpha(source.getPixelRGBA(x, y)) != 0) {
+                    minY = Math.min(minY, y);
+                    maxY = Math.max(maxY, y);
+                }
+            }
+        }
+        return maxY < minY ? new HeightRange(0, 0)
+                : new HeightRange(-(minY - top) / scale, (bottom - 1 - maxY) / scale);
+    }
+
+    /** Translate front-head artwork without altering other UV faces or the authored pixel values. */
+    public static NativeImage translate(NativeImage source, int height) {
+        int scale = skinScale(source);
+        int offset = height * scale;
+        int start = 8 * scale;
+        int end = 16 * scale;
+        NativeImage translated = new NativeImage(source.getWidth(), source.getHeight(), true);
+        boolean completed = false;
+        try {
+            for (int x = 0; x < source.getWidth(); x++) {
+                for (int y = 0; y < source.getHeight(); y++) {
+                    boolean onFrontFace = x >= start && x < end && y >= start && y < end;
+                    int sourceY = onFrontFace ? y - offset : y;
+                    if (!onFrontFace || (sourceY >= start && sourceY < end)) {
+                        translated.setPixelRGBA(x, y, source.getPixelRGBA(x, sourceY));
+                    }
+                }
+            }
+            completed = true;
+            return translated;
+        } finally {
+            if (!completed) {
+                translated.close();
+            }
+        }
+    }
+
+    private record HeightRange(int min, int max) {
+        boolean contains(int height) {
+            return height >= min && height <= max;
+        }
     }
 
     public enum Side {

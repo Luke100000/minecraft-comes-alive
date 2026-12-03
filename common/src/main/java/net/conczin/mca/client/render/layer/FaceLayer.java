@@ -32,7 +32,8 @@ import java.util.stream.Stream;
 
 public class FaceLayer<T extends LivingEntity> extends VillagerLayer<T> {
     private static final int OPAQUE_WHITE = 0xFFFFFFFF;
-    private static final Map<ResourceLocation, EyeLayerTextures> EYE_TEXTURE_CACHE = new ConcurrentHashMap<>();
+    private static final Map<EyeLayerKey, EyeLayerTextures> EYE_TEXTURE_CACHE = new ConcurrentHashMap<>();
+    private static final Map<Integer, ResourceLocation> BLINK_TEXTURE_CACHE = new ConcurrentHashMap<>();
 
     public FaceLayer(RenderLayerParent<T, PlayerModel<T>> renderer, VillagerOverlayModel<T> model) {
         super(renderer, model);
@@ -52,21 +53,22 @@ public class FaceLayer<T extends LivingEntity> extends VillagerLayer<T> {
     @Override
     public void renderFinal(PoseStack transform, MultiBufferSource provider, int light, T villager, float tickDelta, Visibility visibility) {
         int overlay = LivingEntityRenderer.getOverlayCoords(villager, 0);
+        ResourceLocation skin = getSkin(villager);
+        EyeDefinition definition = ClientAppearanceCatalog.eyeDefinition(skin);
+        int height = EyeTextureLayers.effectiveHeight(skin, definition, getVillager(villager));
         if (isBlinking(villager)) {
-            ResourceLocation blink = getBlinkSkin();
+            ResourceLocation blink = getBlinkSkin(height);
             if (canUse(blink)) {
                 renderModel(transform, provider, light, OPAQUE_WHITE, blink, overlay, visibility);
             }
             return;
         }
 
-        ResourceLocation skin = getSkin(villager);
         if (canUse(skin)) {
-            EyeDefinition definition = ClientAppearanceCatalog.eyeDefinition(skin);
             if (definition == null) {
                 renderModel(transform, provider, light, OPAQUE_WHITE, skin, overlay, visibility);
             } else {
-                EyeLayerTextures layers = getOrGenerateEyeLayers(skin);
+                EyeLayerTextures layers = getOrGenerateEyeLayers(skin, height);
                 renderEyes(transform, provider, light, villager, tickDelta, visibility, overlay, definition, layers);
             }
         }
@@ -103,8 +105,31 @@ public class FaceLayer<T extends LivingEntity> extends VillagerLayer<T> {
         return ClientAppearanceCatalog.resolveEye(villagerLike.getEyeTexture(), villagerLike.getGenetics().getGender());
     }
 
-    private ResourceLocation getBlinkSkin() {
-        return cached("skins/face/normal/blink.png", MCA::locate);
+    private ResourceLocation getBlinkSkin(int height) {
+        ResourceLocation blink = EyeTextureLayers.BLINK_TEXTURE;
+        if (height == 0 || !canUse(blink)) {
+            return blink;
+        }
+        return BLINK_TEXTURE_CACHE.computeIfAbsent(height, offset -> generateBlink(blink, offset));
+    }
+
+    private static ResourceLocation generateBlink(ResourceLocation id, int height) {
+        List<NativeImage> images = new ArrayList<>();
+        List<ResourceLocation> registered = new ArrayList<>();
+        try {
+            var resource = Minecraft.getInstance().getResourceManager().getResource(id).orElseThrow();
+            try (InputStream stream = resource.open(); NativeImage source = NativeImage.read(stream)) {
+                NativeImage shifted = EyeTextureLayers.translate(source, height);
+                images.add(shifted);
+                return register(new EyeLayerKey(id, height), "blink", EyeTextureLayers.Side.FULL, shifted, images, registered);
+            }
+        } catch (Exception exception) {
+            registered.forEach(Minecraft.getInstance().getTextureManager()::release);
+            MCA.LOGGER.warn("Failed to generate blink texture for {} at height {}", id, height, exception);
+            return id;
+        } finally {
+            images.forEach(NativeImage::close);
+        }
     }
 
     public static void clearGeneratedEyeTextureCache() {
@@ -115,30 +140,39 @@ public class FaceLayer<T extends LivingEntity> extends VillagerLayer<T> {
             }
         });
         EYE_TEXTURE_CACHE.clear();
+        BLINK_TEXTURE_CACHE.values().stream().filter(id -> id.getPath().startsWith("dynamic/eye/")).distinct().forEach(textures::release);
+        BLINK_TEXTURE_CACHE.clear();
+        EyeTextureLayers.clearHeightCache();
     }
 
-    private EyeLayerTextures getOrGenerateEyeLayers(ResourceLocation id) {
-        return EYE_TEXTURE_CACHE.computeIfAbsent(id, this::generateEyeLayers);
+    private EyeLayerTextures getOrGenerateEyeLayers(ResourceLocation id, int height) {
+        return EYE_TEXTURE_CACHE.computeIfAbsent(new EyeLayerKey(id, height), this::generateEyeLayers);
     }
 
-    private EyeLayerTextures generateEyeLayers(ResourceLocation id) {
+    private EyeLayerTextures generateEyeLayers(EyeLayerKey key) {
         try {
-            return generateSingle(id);
+            return generateSingle(key);
         } catch (Exception exception) {
-            MCA.LOGGER.warn("Failed to generate eye texture layers for {}", id, exception);
+            MCA.LOGGER.warn("Failed to generate eye texture layers for {}", key, exception);
             return EyeLayerTextures.invalid();
         }
     }
 
-    private EyeLayerTextures generateSingle(ResourceLocation id) throws Exception {
+    private EyeLayerTextures generateSingle(EyeLayerKey key) throws Exception {
+        ResourceLocation id = key.id();
         var resource = Minecraft.getInstance().getResourceManager().getResource(id).orElseThrow(() -> new IllegalStateException("Missing eye texture " + id));
         try (InputStream stream = resource.open(); NativeImage image = NativeImage.read(stream)) {
             EyeTextureLayers.Bounds bounds = EyeTextureLayers.findBounds(image);
-            return generateLayers(id, image, bounds);
+            if (key.height() == 0) {
+                return generateLayers(key, image, bounds);
+            }
+            try (NativeImage shifted = EyeTextureLayers.translate(image, key.height())) {
+                return generateLayers(key, shifted, bounds);
+            }
         }
     }
 
-    private EyeLayerTextures generateLayers(ResourceLocation id, NativeImage source, EyeTextureLayers.Bounds bounds) {
+    private EyeLayerTextures generateLayers(EyeLayerKey key, NativeImage source, EyeTextureLayers.Bounds bounds) {
         List<NativeImage> images = new ArrayList<>();
         List<ResourceLocation> registered = new ArrayList<>();
         try {
@@ -160,12 +194,12 @@ public class FaceLayer<T extends LivingEntity> extends VillagerLayer<T> {
                 full[tone].setPixelRGBA(x, y, decoded.pixel());
                 (x >= splitX ? left[tone] : right[tone]).setPixelRGBA(x, y, decoded.pixel());
             }
-            ResourceLocation fixedId = registerIfVisible(id, "fixed", EyeTextureLayers.Side.FULL, fixed, images, registered);
+            ResourceLocation fixedId = registerIfVisible(key, "fixed", EyeTextureLayers.Side.FULL, fixed, images, registered);
             return new EyeLayerTextures(
                     fixedId,
-                    registerIfVisible(id, "shadow", EyeTextureLayers.Side.FULL, full[0], images, registered), registerIfVisible(id, "primary", EyeTextureLayers.Side.FULL, full[1], images, registered), registerIfVisible(id, "highlight", EyeTextureLayers.Side.FULL, full[2], images, registered),
-                    registerIfVisible(id, "shadow", EyeTextureLayers.Side.LEFT, left[0], images, registered), registerIfVisible(id, "primary", EyeTextureLayers.Side.LEFT, left[1], images, registered), registerIfVisible(id, "highlight", EyeTextureLayers.Side.LEFT, left[2], images, registered),
-                    registerIfVisible(id, "shadow", EyeTextureLayers.Side.RIGHT, right[0], images, registered), registerIfVisible(id, "primary", EyeTextureLayers.Side.RIGHT, right[1], images, registered), registerIfVisible(id, "highlight", EyeTextureLayers.Side.RIGHT, right[2], images, registered));
+                    registerIfVisible(key, "shadow", EyeTextureLayers.Side.FULL, full[0], images, registered), registerIfVisible(key, "primary", EyeTextureLayers.Side.FULL, full[1], images, registered), registerIfVisible(key, "highlight", EyeTextureLayers.Side.FULL, full[2], images, registered),
+                    registerIfVisible(key, "shadow", EyeTextureLayers.Side.LEFT, left[0], images, registered), registerIfVisible(key, "primary", EyeTextureLayers.Side.LEFT, left[1], images, registered), registerIfVisible(key, "highlight", EyeTextureLayers.Side.LEFT, left[2], images, registered),
+                    registerIfVisible(key, "shadow", EyeTextureLayers.Side.RIGHT, right[0], images, registered), registerIfVisible(key, "primary", EyeTextureLayers.Side.RIGHT, right[1], images, registered), registerIfVisible(key, "highlight", EyeTextureLayers.Side.RIGHT, right[2], images, registered));
         } catch (RuntimeException exception) {
             registered.forEach(Minecraft.getInstance().getTextureManager()::release);
             throw exception;
@@ -180,27 +214,28 @@ public class FaceLayer<T extends LivingEntity> extends VillagerLayer<T> {
         return image;
     }
 
-    private static ResourceLocation registerIfVisible(ResourceLocation original, String material, EyeTextureLayers.Side side, NativeImage image, List<NativeImage> pending, List<ResourceLocation> registered) {
+    private static ResourceLocation registerIfVisible(EyeLayerKey key, String material, EyeTextureLayers.Side side, NativeImage image, List<NativeImage> pending, List<ResourceLocation> registered) {
         for (int x = 0; x < image.getWidth(); x++) {
             for (int y = 0; y < image.getHeight(); y++) {
                 if (FastColor.ABGR32.alpha(image.getPixelRGBA(x, y)) != 0) {
-                    return register(original, material, side, image, pending, registered);
+                    return register(key, material, side, image, pending, registered);
                 }
             }
         }
         return null;
     }
 
-    private static ResourceLocation register(ResourceLocation original, String material, EyeTextureLayers.Side side, NativeImage image, List<NativeImage> pending, List<ResourceLocation> registered) {
-        ResourceLocation id = eyeTextureId(original, material, side);
+    private static ResourceLocation register(EyeLayerKey key, String material, EyeTextureLayers.Side side, NativeImage image, List<NativeImage> pending, List<ResourceLocation> registered) {
+        ResourceLocation id = eyeTextureId(key.id(), material, side, key.height());
         Minecraft.getInstance().getTextureManager().register(id, new DynamicTexture(image));
         pending.remove(image);
         registered.add(id);
         return id;
     }
 
-    static ResourceLocation eyeTextureId(ResourceLocation original, String material, EyeTextureLayers.Side side) {
-        return ResourceLocation.fromNamespaceAndPath(MCA.MOD_ID, "dynamic/eye/" + side.name().toLowerCase(Locale.ROOT) + "/" + material + "/" + original.getNamespace() + "/" + original.getPath());
+    static ResourceLocation eyeTextureId(ResourceLocation original, String material, EyeTextureLayers.Side side, int height) {
+        String variant = height == 0 ? "" : "height/" + height + "/";
+        return ResourceLocation.fromNamespaceAndPath(MCA.MOD_ID, "dynamic/eye/" + variant + side.name().toLowerCase(Locale.ROOT) + "/" + material + "/" + original.getNamespace() + "/" + original.getPath());
     }
 
     private boolean isBlinking(T villager) {
@@ -210,6 +245,9 @@ public class FaceLayer<T extends LivingEntity> extends VillagerLayer<T> {
 
     private VillagerLike<?> getVillager(T villager) {
         return MCAClient.resolveVillager(villager);
+    }
+
+    private record EyeLayerKey(ResourceLocation id, int height) {
     }
 
     private record EyeLayerTextures(ResourceLocation fixed, ResourceLocation shadowFull, ResourceLocation primaryFull, ResourceLocation highlightFull, ResourceLocation shadowLeft, ResourceLocation primaryLeft, ResourceLocation highlightLeft, ResourceLocation shadowRight, ResourceLocation primaryRight, ResourceLocation highlightRight) {

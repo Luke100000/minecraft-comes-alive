@@ -252,29 +252,49 @@ public class SkinExporter {
         }
 
         try {
-            EyeTextureLayers.Bounds bounds = EyeTextureLayers.findBounds(face);
-            int splitX = bounds.minX() + bounds.width() / 2;
-            boolean heterochromia = villager.getTraits().hasTrait(Traits.HETEROCHROMIA);
-            EyeDefinition.Tones rightTones = EyeTextureLayers.resolveTones(definition, villager, false, 0.0F);
-            EyeDefinition.Tones leftTones = heterochromia ? EyeTextureLayers.resolveTones(definition, villager, true, 0.0F) : rightTones;
-            int width = Math.min(base.getWidth(), face.getWidth());
-            int height = Math.min(base.getHeight(), face.getHeight());
-
-            for (int x = 0; x < width; x++) {
-                EyeDefinition.Tones tones = heterochromia && x >= splitX ? leftTones : rightTones;
-                for (int y = 0; y < height; y++) {
-                    EyeTextureLayers.DecodedPixel decoded = EyeTextureLayers.decodePixel(face.getPixelRGBA(x, y));
-                    if (decoded == null) {
-                        continue;
-                    }
-                    int tint = decoded.kind() == EyeTextureLayers.PixelKind.FIXED
-                            ? 0xFFFFFFFF
-                            : toneColor(tones, decoded.tone());
-                    compositePixel(base, x, y, decoded.pixel(), tint);
-                }
-            }
+            int height = EyeTextureLayers.effectiveHeight(faceId, definition, villager);
+            compositeFace(base, face, definition, villager, height);
         } finally {
             face.close();
+        }
+    }
+
+    static void compositeFace(NativeImage base, NativeImage face, EyeDefinition definition, VillagerLike<?> villager, int height) {
+        if (height == 0) {
+            compositeFacePixels(base, face, definition, villager);
+        } else {
+            try (NativeImage shifted = EyeTextureLayers.translate(face, height)) {
+                compositeFacePixels(base, shifted, definition, villager);
+            }
+        }
+    }
+
+    private static void compositeFacePixels(NativeImage base, NativeImage face, EyeDefinition definition, VillagerLike<?> villager) {
+        EyeTextureLayers.Bounds bounds = EyeTextureLayers.findBounds(face);
+        int splitX = bounds.minX() + bounds.width() / 2;
+        boolean heterochromia = villager.getTraits().hasTrait(Traits.HETEROCHROMIA);
+        EyeDefinition.Tones rightTones = EyeTextureLayers.resolveTones(definition, villager, false, 0.0F);
+        EyeDefinition.Tones leftTones = heterochromia ? EyeTextureLayers.resolveTones(definition, villager, true, 0.0F) : rightTones;
+        int faceScale = EyeTextureLayers.skinScale(face);
+        int baseScale = EyeTextureLayers.skinScale(base);
+        boolean scaled = faceScale > 0 && baseScale > 0 && faceScale != baseScale;
+        int width = scaled ? base.getWidth() : Math.min(base.getWidth(), face.getWidth());
+        int height = scaled ? base.getHeight() : Math.min(base.getHeight(), face.getHeight());
+
+        for (int x = 0; x < width; x++) {
+            int sourceX = scaled ? x * faceScale / baseScale : x;
+            EyeDefinition.Tones tones = heterochromia && sourceX >= splitX ? leftTones : rightTones;
+            for (int y = 0; y < height; y++) {
+                int sourceY = scaled ? y * faceScale / baseScale : y;
+                EyeTextureLayers.DecodedPixel decoded = EyeTextureLayers.decodePixel(face.getPixelRGBA(sourceX, sourceY));
+                if (decoded == null) {
+                    continue;
+                }
+                int tint = decoded.kind() == EyeTextureLayers.PixelKind.FIXED
+                        ? 0xFFFFFFFF
+                        : toneColor(tones, decoded.tone());
+                compositePixel(base, x, y, decoded.pixel(), tint);
+            }
         }
     }
 

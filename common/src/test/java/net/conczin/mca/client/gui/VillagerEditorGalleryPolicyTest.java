@@ -127,14 +127,46 @@ class VillagerEditorGalleryPolicyTest {
     }
 
     @Test
-    void standardGalleryFitsAReadablePortraitWithoutClippingAtMaximumZoom() {
+    void standardGalleryFitsAReadablePortraitAtNormalZoom() {
         VillagerEditorGalleryPolicy.GalleryLayout layout = VillagerEditorGalleryPolicy.layout(400, 230);
         float scale = VillagerEditorGalleryPolicy.fitPreviewScale(layout.slotWidth(), layout.slotHeight(), 2.3F, 1.35F, 1.0F);
-        assertTrue(2.0F * scale >= 40.0F, "Adult portraits should occupy at least 40 logical pixels at normal zoom");
-        float maxScale = VillagerEditorGalleryPolicy.fitPreviewScale(layout.slotWidth(), layout.slotHeight(), 2.3F, 1.35F, 10.0F);
-        assertTrue(maxScale >= scale);
-        assertTrue(2.3F * maxScale <= layout.slotHeight() - 4);
-        assertTrue(1.35F * maxScale <= layout.slotWidth() - 4);
+        assertTrue(2.0F * scale >= 40.0F, "Adult portraits should remain readable at normal zoom");
+        assertTrue(2.3F * scale <= layout.slotHeight() - 4);
+        assertTrue(1.35F * scale <= layout.slotWidth() - 4);
+    }
+
+    @Test
+    void everyZoomStepScalesThePortraitProportionallyWithinItsFixedSlot() {
+        var layout = VillagerEditorGalleryPolicy.layout(400, 230);
+        float normalScale = VillagerEditorGalleryPolicy.fitPreviewScale(layout.slotWidth(), layout.slotHeight(), 2.3F, 1.35F, 1.0F);
+        for (float zoom : new float[]{0.7F, 0.8F, 0.9F, 1.1F, 1.2F, 1.3F, 1.4F}) {
+            float scale = VillagerEditorGalleryPolicy.fitPreviewScale(layout.slotWidth(), layout.slotHeight(), 2.3F, 1.35F, zoom);
+            assertEquals(normalScale * zoom, scale, 0.001F);
+        }
+    }
+
+    @Test
+    void sparseResultsAreVerticallyCentred() {
+        var layout = VillagerEditorGalleryPolicy.layout(400, 230);
+        var slot = VillagerEditorGalleryPolicy.slotBounds(layout, 400, 0, 2);
+        assertEquals((layout.galleryTop() + layout.galleryBottom()) / 2,
+                (slot.top() + slot.bottom() + 1) / 2);
+        assertEquals(0, VillagerEditorGalleryPolicy.hitIndex(layout, 400, 2,
+                (slot.left() + slot.right()) / 2.0, (slot.top() + slot.bottom()) / 2.0));
+    }
+
+    @Test
+    void twoResultsHaveRoomToZoomWithoutColliding() {
+        var layout = VillagerEditorGalleryPolicy.layout(400, 230);
+        var first = VillagerEditorGalleryPolicy.slotBounds(layout, 400, 0, 2);
+        var second = VillagerEditorGalleryPolicy.slotBounds(layout, 400, 1, 2);
+        assertTrue(first.right() - first.left() >= 72, "Two results have room for previews twice the normal slot width");
+        assertTrue(first.bottom() - first.top() >= 100, "A single row can use the spare gallery height");
+        assertTrue(first.right() <= second.left());
+        assertTrue(VillagerEditorGalleryPolicy.maxZoom(layout, 400, 2) >= 2.0F);
+        assertEquals(1.4F, VillagerEditorGalleryPolicy.maxZoom(layout, 400, 17), 0.001F);
+        assertTrue(VillagerEditorGalleryPolicy.maxZoom(VillagerEditorGalleryPolicy.layout(600, 340), 600, 2)
+                > VillagerEditorGalleryPolicy.maxZoom(layout, 400, 2));
     }
 
     private static void assertCapacity(int width, int height, int columns, int rows, int capacity) {

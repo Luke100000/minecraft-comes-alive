@@ -1,15 +1,20 @@
 package net.conczin.mca.client.resources;
 
+import com.mojang.blaze3d.platform.NativeImage;
 import net.conczin.mca.entity.VillagerLike;
 import net.conczin.mca.entity.ai.EyeGenetics;
 import net.conczin.mca.entity.ai.Genetics;
 import net.conczin.mca.entity.ai.Traits;
+import net.conczin.mca.entity.ai.relationship.Gender;
+import net.conczin.mca.resources.EyeDefinition;
 import net.conczin.mca.util.network.datasync.CParameter;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.core.RegistryAccess;
+import net.minecraft.resources.ResourceLocation;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import java.lang.reflect.Proxy;
+import java.util.Map;
 import static org.junit.jupiter.api.Assertions.*;
 
 class EyeTextureLayersTest {
@@ -24,6 +29,7 @@ class EyeTextureLayersTest {
                 case "getTraits" -> new Traits((VillagerLike<?>) proxy);
                 case "getEyeDye" -> data.contains("EyeColor") ? data.getInt("EyeColor") : -1;
                 case "getEyeLeftDye" -> data.contains("EyeColorLeft") ? data.getInt("EyeColorLeft") : -1;
+                case "getEyeHeightOffset" -> VillagerLike.normalizeEyeHeight(data.getInt("EyeHeight"));
                 default -> throw new AssertionError("read-only appearance tried " + method.getName());
             };
         });
@@ -50,5 +56,145 @@ class EyeTextureLayersTest {
         assertEquals(0xFF445566, EyeTextureLayers.getStaticEyeColor(villager, false));
         snapshot.putInt("EyeColor", -1);
         assertEquals(0xFFE8A0A0, EyeTextureLayers.getStaticEyeColor(villager, false));
+    }
+
+    @Test void exportedNeutralEyesAreOnePixelHigherForMaleVillagers() {
+        assertEyePlacement(Gender.MALE, Gender.NEUTRAL, 1, 12, 11);
+        assertEyePlacement(Gender.FEMALE, Gender.NEUTRAL, 1, 12, 12);
+        assertEyePlacement(Gender.NEUTRAL, Gender.NEUTRAL, 1, 12, 12);
+        assertEyePlacement(Gender.UNASSIGNED, Gender.NEUTRAL, 1, 12, 12);
+        assertEyePlacement(Gender.MALE, Gender.MALE, 1, 11, 11);
+        assertEyePlacement(Gender.MALE, Gender.FEMALE, 1, 12, 12);
+        assertEyePlacement(Gender.MALE, Gender.NEUTRAL, 2, 24, 22);
+        assertEyePlacement(Gender.MALE, Gender.NEUTRAL, 1, 8, 8);
+    }
+
+    @Test void manualEyeHeightMovesFixedAndTintedPixelsRelativeToGenderDefault() {
+        assertEyePlacement(Gender.MALE, Gender.NEUTRAL, 1, 12, 10, -1);
+        assertEyePlacement(Gender.MALE, Gender.NEUTRAL, 1, 12, 12, 1);
+        assertEyePlacement(Gender.FEMALE, Gender.NEUTRAL, 1, 12, 11, -1);
+        assertEyePlacement(Gender.FEMALE, Gender.FEMALE, 1, 12, 13, 1);
+    }
+
+    @Test void highResolutionEyeArtworkFitsTheActual64PixelExport() {
+        CompoundTag data = new CompoundTag();
+        data.putInt("Gender", Gender.MALE.getId());
+        data.putInt("EyeColor", 0xFF336699);
+        EyeDefinition definition = new EyeDefinition(ResourceLocation.parse("mca:eye_test"), Gender.NEUTRAL, 1, Map.of());
+        try (NativeImage face = new NativeImage(128, 128, true);
+             NativeImage base = new NativeImage(64, 64, true);
+             NativeImage blink = new NativeImage(64, 64, true)) {
+            face.fillRect(18, 24, 2, 2, 0xFF443322);
+            face.fillRect(20, 24, 2, 2, 0xFE00FF00);
+            blink.setPixelRGBA(9, 14, 0xFF443322);
+            compositeFace(base, face, blink, definition, preview(data));
+            assertEquals(0xFF443322, base.getPixelRGBA(9, 11));
+            assertNotEquals(0, base.getPixelRGBA(10, 11));
+            assertEquals(0, base.getPixelRGBA(18, 22));
+        }
+    }
+
+    @Test void unsafeManualHeightFallsBackForTheWholeEyeAndBlinkPair() {
+        try (NativeImage open = new NativeImage(64, 64, true);
+             NativeImage blink = new NativeImage(128, 128, true)) {
+            open.setPixelRGBA(9, 12, 0xFF443322);
+            blink.setPixelRGBA(18, 18, 0xFF443322);
+            assertEquals(-1, EyeTextureLayers.effectiveHeight(open, blink, -1, -1));
+            assertEquals(0, EyeTextureLayers.effectiveHeight(open, blink, 0, -2));
+            blink.setPixelRGBA(18, 16, 0xFF443322);
+            assertEquals(0, EyeTextureLayers.effectiveHeight(open, blink, -1, -1));
+            assertEquals(0, EyeTextureLayers.effectiveHeight(open, null, -1, 0));
+            open.setPixelRGBA(9, 15, 0xFF443322);
+            assertEquals(0, EyeTextureLayers.effectiveHeight(open, blink, 0, 1));
+        }
+        try (NativeImage open = new NativeImage(64, 64, true);
+             NativeImage unsupportedBlink = new NativeImage(64, 32, true)) {
+            open.setPixelRGBA(9, 12, 0xFF443322);
+            unsupportedBlink.setPixelRGBA(9, 12, 0xFF443322);
+            assertEquals(0, EyeTextureLayers.effectiveHeight(open, unsupportedBlink, -1, 0));
+        }
+    }
+
+    @Test void translationRetainsAllOutsideFacePixelsAndUnmodifiedMarkerValues() {
+        try (NativeImage source = new NativeImage(128, 128, true)) {
+            source.setPixelRGBA(18, 24, 0xFE00FF00);
+            source.setPixelRGBA(22, 24, 0xFEFF0000);
+            source.setPixelRGBA(20, 26, 0xFF443322);
+            source.setPixelRGBA(33, 24, 0xFF112233);
+            for (int height : new int[]{-1, 0, 1}) {
+                try (NativeImage translated = EyeTextureLayers.translate(source, height)) {
+                    assertEquals(0xFE00FF00, translated.getPixelRGBA(18, 24 + height * 2));
+                    assertEquals(0xFEFF0000, translated.getPixelRGBA(22, 24 + height * 2));
+                    assertEquals(0xFF443322, translated.getPixelRGBA(20, 26 + height * 2));
+                    assertEquals(0xFF112233, translated.getPixelRGBA(33, 24));
+                    if (height != 0) {
+                        assertEquals(0, translated.getPixelRGBA(18, 24));
+                    }
+                }
+            }
+            assertEquals(0xFE00FF00, source.getPixelRGBA(18, 24));
+            assertEquals(0xFF112233, source.getPixelRGBA(33, 24));
+        }
+    }
+
+    @Test void exportedHeightRetainsDifferentIrisColorsAndFixedArtwork() {
+        CompoundTag data = new CompoundTag();
+        data.putInt("Gender", Gender.FEMALE.getId());
+        data.putInt("EyeHeight", -1);
+        data.putFloat("GeneEyeBrightness", 0.5F);
+        data.putInt("EyeColor", 0xFF336699);
+        data.putInt("EyeColorLeft", 0xFF112233);
+        CompoundTag traits = new CompoundTag();
+        traits.putBoolean(Traits.HETEROCHROMIA.getId().toString(), true);
+        data.put("Traits", traits);
+        EyeDefinition definition = new EyeDefinition(ResourceLocation.parse("mca:eye_test"), Gender.NEUTRAL, 1, Map.of());
+        try (NativeImage face = new NativeImage(64, 64, true);
+             NativeImage blink = new NativeImage(64, 64, true);
+             NativeImage base = new NativeImage(64, 64, true)) {
+            face.setPixelRGBA(9, 12, 0xFE00FF00);
+            face.setPixelRGBA(14, 12, 0xFE00FF00);
+            face.setPixelRGBA(10, 13, 0xFF443322);
+            blink.setPixelRGBA(9, 14, 0xFF443322);
+            compositeFace(base, face, blink, definition, preview(data));
+            assertEquals(0xFF996633, base.getPixelRGBA(9, 11));
+            assertEquals(0xFF332211, base.getPixelRGBA(14, 11));
+            assertEquals(0xFF443322, base.getPixelRGBA(10, 12));
+            assertEquals(0, base.getPixelRGBA(9, 12));
+            assertEquals(0, base.getPixelRGBA(14, 12));
+            assertEquals(0, base.getPixelRGBA(10, 13));
+        }
+    }
+
+    private static void assertEyePlacement(Gender villagerGender, Gender eyeGender, int scale, int sourceY, int expectedY) {
+        assertEyePlacement(villagerGender, eyeGender, scale, sourceY, expectedY, 0);
+    }
+
+    private static void assertEyePlacement(Gender villagerGender, Gender eyeGender, int scale, int sourceY, int expectedY, int manualHeight) {
+        CompoundTag data = new CompoundTag();
+        data.putInt("Gender", villagerGender.getId());
+        data.putInt("EyeColor", 0xFF336699);
+        data.putInt("EyeHeight", manualHeight);
+        EyeDefinition definition = new EyeDefinition(ResourceLocation.parse("mca:eye_test"), eyeGender, 1, Map.of());
+        int x = 9 * scale;
+        try (NativeImage face = new NativeImage(64 * scale, 64 * scale, true);
+             NativeImage base = new NativeImage(64 * scale, 64 * scale, true);
+             NativeImage blink = new NativeImage(64, 64, true)) {
+            face.setPixelRGBA(x, sourceY, 0xFF443322);
+            face.setPixelRGBA(x + 1, sourceY, 0xFE00FF00);
+            blink.setPixelRGBA(9, 14, 0xFF443322);
+            compositeFace(base, face, blink, definition, preview(data));
+            assertEquals(0xFF443322, base.getPixelRGBA(x, expectedY));
+            assertNotEquals(0, base.getPixelRGBA(x + 1, expectedY));
+            if (sourceY != expectedY) {
+                assertEquals(0, base.getPixelRGBA(x, sourceY));
+                assertEquals(0, base.getPixelRGBA(x + 1, sourceY));
+            }
+        }
+    }
+
+    private static void compositeFace(NativeImage base, NativeImage face, NativeImage blink, EyeDefinition definition, VillagerLike<?> villager) {
+        int height = EyeTextureLayers.effectiveHeight(face, blink,
+                EyeTextureLayers.defaultHeight(definition, villager.getGenetics().getGender()), villager.getEyeHeightOffset());
+        SkinExporter.compositeFace(base, face, definition, villager, height);
     }
 }

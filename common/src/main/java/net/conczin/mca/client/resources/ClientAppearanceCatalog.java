@@ -119,6 +119,10 @@ public final class ClientAppearanceCatalog {
         return EyeSelection.idsForEditor(eyes, filterGender);
     }
 
+    public static List<ResourceLocation> eyeIdsForQuickSelector(Gender gender, boolean showAll) {
+        return EyeSelection.idsForQuickSelector(eyes, gender, showAll);
+    }
+
     public static ResourceLocation resolveEye(ResourceLocation eye, Gender gender) {
         return EyeSelection.resolveManual(eyes, eye, gender);
     }
