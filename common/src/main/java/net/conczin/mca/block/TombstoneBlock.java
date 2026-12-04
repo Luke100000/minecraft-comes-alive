@@ -25,6 +25,7 @@ import net.minecraft.core.GlobalPos;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
@@ -50,6 +51,8 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.CustomData;
 import net.minecraft.world.item.component.ItemLore;
 import net.minecraft.world.item.context.BlockPlaceContext;
+import net.minecraft.world.item.enchantment.EnchantmentHelper;
+import net.minecraft.world.item.enchantment.Enchantments;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.LevelAccessor;
@@ -212,6 +215,20 @@ public class TombstoneBlock extends BaseEntityBlock implements SimpleWaterlogged
         }
     }
 
+    @Override
+    public BlockState playerWillDestroy(Level level, BlockPos pos, BlockState state, Player player) {
+        // With Silk Touch the villager stays in the dropped tombstone, the bone must not carry them a second time.
+        if (!level.isClientSide && !player.isCreative() && player.hasCorrectToolForDrops(state) && hasSilkTouch(level, player.getMainHandItem())) {
+            Data.of(level.getBlockEntity(pos)).ifPresent(data -> data.keepRemains = true);
+        }
+        return super.playerWillDestroy(level, pos, state, player);
+    }
+
+    private static boolean hasSilkTouch(Level level, ItemStack tool) {
+        return EnchantmentHelper.getItemEnchantmentLevel(
+                level.registryAccess().lookupOrThrow(Registries.ENCHANTMENT).getOrThrow(Enchantments.SILK_TOUCH), tool) > 0;
+    }
+
     @Deprecated
     @Override
     public void onRemove(BlockState state, Level world, BlockPos pos, BlockState newState, boolean moved) {
@@ -219,7 +236,7 @@ public class TombstoneBlock extends BaseEntityBlock implements SimpleWaterlogged
         Optional<UUID> deceasedId = data.flatMap(Data::getEntityUuid);
         super.onRemove(state, world, pos, newState, moved);
         if (!world.isClientSide && !state.is(newState.getBlock())) {
-            data.filter(Data::hasEntity).ifPresent(d -> {
+            data.filter(d -> d.hasEntity() && !d.keepRemains).ifPresent(d -> {
                 ItemStack remains = new ItemStack(Items.BONE);
                 d.prepareRemains(remains);
                 popResource(world, pos, remains);
@@ -387,6 +404,8 @@ public class TombstoneBlock extends BaseEntityBlock implements SimpleWaterlogged
         private int resurrectionProgress;
         private boolean cure;
         private String text = "";
+        // Set while the block is broken in a way that drops the tombstone itself, so the bone stays away.
+        private boolean keepRemains;
 
         public Data(BlockPos pos, BlockState state) {
             super(BlockEntityTypesMCA.TOMBSTONE, pos, state);
