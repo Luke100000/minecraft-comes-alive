@@ -1,3 +1,8 @@
+# TBA
+
+* Tombstones now always drop a bone with ones soul
+  * Right click that bone on a tombstone to place it
+
 # 7.8.0-beta.2
 
 ## Highlights

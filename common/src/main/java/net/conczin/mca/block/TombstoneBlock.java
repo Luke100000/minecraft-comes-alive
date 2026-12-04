@@ -14,6 +14,7 @@ import net.conczin.mca.registry.BlocksMCA;
 import net.conczin.mca.server.world.data.GraveyardManager;
 import net.conczin.mca.util.VoxelShapeUtil;
 import net.conczin.mca.util.localization.FlowingText;
+import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.Direction.Axis;
@@ -30,14 +31,18 @@ import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.Mth;
 import net.minecraft.util.RandomSource;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.ItemInteractionResult;
 import net.minecraft.world.entity.*;
 import net.minecraft.world.entity.ai.memory.MemoryModuleType;
 import net.minecraft.world.entity.monster.ZombieVillager;
 import net.minecraft.world.entity.npc.Villager;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.CustomData;
+import net.minecraft.world.item.component.ItemLore;
 import net.minecraft.world.item.context.BlockPlaceContext;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.Level;
@@ -55,6 +60,7 @@ import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.level.material.Fluids;
 import net.minecraft.world.level.storage.loot.LootParams;
 import net.minecraft.world.level.storage.loot.parameters.LootContextParams;
+import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.CollisionContext;
 import net.minecraft.world.phys.shapes.Shapes;
@@ -110,7 +116,7 @@ public class TombstoneBlock extends BaseEntityBlock implements SimpleWaterlogged
     }
 
     static boolean isRemains(ItemStack stack) {
-        return stack.getItem() == Items.BONE || stack.getItem() == Items.SKELETON_SKULL;
+        return stack.is(Items.BONE);
     }
 
     public int getLineWidth() {
@@ -176,9 +182,16 @@ public class TombstoneBlock extends BaseEntityBlock implements SimpleWaterlogged
     @Deprecated
     @Override
     public void onRemove(BlockState state, Level world, BlockPos pos, BlockState newState, boolean moved) {
-        Optional<UUID> deceasedId = Data.of(world.getBlockEntity(pos)).flatMap(Data::getEntityUuid);
+        Optional<Data> data = Data.of(world.getBlockEntity(pos));
+        Optional<UUID> deceasedId = data.flatMap(Data::getEntityUuid);
         super.onRemove(state, world, pos, newState, moved);
         if (!world.isClientSide && !state.is(newState.getBlock())) {
+            data.filter(Data::hasEntity).ifPresent(d -> {
+                ItemStack remains = new ItemStack(Items.BONE);
+                d.prepareRemains(remains);
+                popResource(world, pos, remains);
+            });
+
             updateNeighbors(state, world, pos);
             GraveyardManager graveyardManager = GraveyardManager.get((ServerLevel) world);
             graveyardManager.removeTombstoneState(pos);
@@ -293,23 +306,30 @@ public class TombstoneBlock extends BaseEntityBlock implements SimpleWaterlogged
         });
     }
 
+    @Override
+    protected ItemInteractionResult useItemOn(ItemStack stack, BlockState state, Level level, BlockPos pos, Player player, InteractionHand hand, BlockHitResult hit) {
+        Optional<Data> grave = Data.of(level.getBlockEntity(pos)).filter(data -> !data.hasEntity());
+        Optional<Data.EntityData> remains = isRemains(stack) ? Data.readEntityData(stack) : Optional.empty();
+        if (grave.isEmpty() || remains.isEmpty()) {
+            return super.useItemOn(stack, state, level, pos, player, hand, hit);
+        }
+
+        if (!level.isClientSide) {
+            grave.get().setEntityData(remains.get());
+            if (!player.getAbilities().instabuild) {
+                stack.shrink(1);
+            }
+        }
+        return ItemInteractionResult.sidedSuccess(level.isClientSide);
+    }
+
     @Deprecated
     @Override
     public List<ItemStack> getDrops(BlockState state, LootParams.Builder builder) {
         List<ItemStack> stacks = super.getDrops(state, builder);
 
-        Optional<Data> data = Data.of(builder.getOptionalParameter(LootContextParams.BLOCK_ENTITY)).filter(Data::hasEntity);
-
-        data.flatMap(Data::getEntityName)
-                .ifPresent(name -> {
-                    stacks.stream().filter(TombstoneBlock::isRemains).forEach(stack -> {
-                        stack.set(DataComponents.CUSTOM_NAME, Component.translatable("block.mca.tombstone.remains", stack.getHoverName(), name));
-                    });
-
-                });
-        data.ifPresent(be -> {
-            stacks.stream().filter(s -> s.getItem() == asItem()).findFirst().ifPresent(be::writeToStack);
-        });
+        Data.of(builder.getOptionalParameter(LootContextParams.BLOCK_ENTITY)).filter(Data::hasEntity).ifPresent(data ->
+                stacks.stream().filter(s -> s.getItem() == asItem()).forEach(data::writeToStack));
 
         return stacks;
     }
@@ -435,7 +455,7 @@ public class TombstoneBlock extends BaseEntityBlock implements SimpleWaterlogged
         private Villager cureResurrectedZombie(ZombieVillager zombie) {
             Villager villager = zombie.convertTo(EntityType.VILLAGER, true);
             if (villager == null || !(level instanceof ServerLevel serverLevel)
-                    || serverLevel.getEntity(villager.getUUID()) != villager) {
+                || serverLevel.getEntity(villager.getUUID()) != villager) {
                 return null;
             }
 
@@ -467,12 +487,16 @@ public class TombstoneBlock extends BaseEntityBlock implements SimpleWaterlogged
         }
 
         public void setEntity(@Nullable Entity entity) {
-            Optional<UUID> previousUuid = getEntityUuid();
-            entityData = Optional.ofNullable(entity).map(e -> new EntityData(
+            setEntityData(Optional.ofNullable(entity).map(e -> new EntityData(
                     writeEntityToNbt(e),
                     e.getName().getString(),
                     EntityRelationship.of(e).map(EntityRelationship::getGender).orElse(Gender.MALE)
-            ));
+            )).orElse(null));
+        }
+
+        void setEntityData(@Nullable EntityData data) {
+            Optional<UUID> previousUuid = getEntityUuid();
+            entityData = Optional.ofNullable(data);
             computedName = null;
             setChanged();
 
@@ -578,15 +602,30 @@ public class TombstoneBlock extends BaseEntityBlock implements SimpleWaterlogged
             return ClientboundBlockEntityDataPacket.create(this, BlockEntity::getUpdateTag);
         }
 
-        public void readFromStack(ItemStack stack) {
-            entityData = Optional.ofNullable(stack)
+        static Optional<EntityData> readEntityData(ItemStack stack) {
+            return Optional.ofNullable(stack)
                     .filter(s -> s.has(DataComponents.BLOCK_ENTITY_DATA))
                     .map(s -> s.getOrDefault(DataComponents.BLOCK_ENTITY_DATA, CustomData.EMPTY).copyTag())
+                    .filter(tag -> tag.contains("EntityData", Tag.TAG_COMPOUND))
                     .map(EntityData::new);
+        }
+
+        public void readFromStack(ItemStack stack) {
+            entityData = readEntityData(stack);
             if (hasLevel() && !level.isClientSide) {
                 GlobalPos grave = GlobalPos.of(level.dimension(), worldPosition);
                 getEntityUuid().ifPresent(uuid -> GraveyardManager.getGlobal((ServerLevel) level).setOccupiedGrave(uuid, grave));
             }
+        }
+
+        public void prepareRemains(ItemStack stack) {
+            getEntityName().ifPresent(name -> {
+                stack.set(DataComponents.CUSTOM_NAME, Component.translatable("block.mca.tombstone.remains", stack.getHoverName(), name));
+                stack.set(DataComponents.LORE, new ItemLore(List.of(
+                        Component.translatable("block.mca.tombstone.remains.tooltip").withStyle(ChatFormatting.GRAY)
+                )));
+            });
+            writeToStack(stack);
         }
 
         public void writeToStack(ItemStack stack) {
