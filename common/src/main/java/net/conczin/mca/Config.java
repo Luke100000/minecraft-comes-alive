@@ -12,16 +12,15 @@ import java.io.File;
 import java.io.FileReader;
 import java.io.FileWriter;
 import java.io.IOException;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.UUID;
+import java.nio.file.Files;
+import java.util.*;
 
 public final class Config extends CommonConfig {
     private static final int VERSION = 2;
+    private static final int DEFAULTS_VERSION = 1;
     private static final Config INSTANCE = loadOrCreate();
 
-    private static CommonConfig serverConfig;
+    private static volatile CommonConfig serverConfig;
 
     @SuppressWarnings("unused")
     public String README = "https://github.com/Luke100000/minecraft-comes-alive/wiki";
@@ -129,6 +128,16 @@ public final class Config extends CommonConfig {
     public boolean giveAdvancementBooks = true;
 
     /**
+     * Chance (0–1) that a villager plays Immersive Melodies during a socializing attempt. Set to 0 to disable it.
+     */
+    public float immersiveMelodiesChance = 0.05f;
+
+    /**
+     * Namespace of Immersive Melodies songs villagers may play. Use "*" to allow all server-known melodies.
+     */
+    public String immersiveMelodiesNamespace = "*";
+
+    /**
      * The number of hearts required for a villager to consider the player a friend.
      */
     public int heartsToBeConsideredAsFriend = 40;
@@ -200,12 +209,13 @@ public final class Config extends CommonConfig {
     public double villagerMinTeleportationDistance = 128;
 
     /**
-     * Maximum pathfinding distance used when villagers walk to long-range memories such as beds.
+     * Maximum geometric path horizon used for long-range villager destinations such as beds.
+     * This is separate from the vanilla FOLLOW_RANGE attribute and does not increase sensing range.
      */
-    public int villagerPathfindingDistance = 80;
+    public int villagerPathfindingDistance = 160;
 
     /**
-     * Maximum follow-range attribute for villagers. Affects how far they pursue entities and how large the pathfinding search budget is.
+     * Vanilla follow-range attribute for villagers. Affects how far they pursue entities and the baseline pathfinder search budget.
      * Smaller values improve performance at the cost of reduced detection range.
      */
     public int villagerFollowRange = 48;
@@ -352,6 +362,11 @@ public final class Config extends CommonConfig {
     public float coloredHairChance = 0.02f;
 
     /**
+     * Chance (0–1) that a newly spawned or bred MCA villager has the slim body type.
+     */
+    public float slimVillagerSpawnChance = 0.0f;
+
+    /**
      * Minimum hearts required for a villager to automatically appear
      * on a tombstone when they die.
      * Family members always appear regardless of this threshold.
@@ -365,6 +380,9 @@ public final class Config extends CommonConfig {
      * "golden_upright_headstone", "golden_slanted_headstone", "deepslate_upright_headstone", "deepslate_slanted_headstone"
      */
     public String defaultHeadstoneType = "cross_headstone";
+
+    /** Enables personal and ambient villager mourning at occupied graves. */
+    public boolean enableMourning = true;
 
     /**
      * Enables smarter villager door AI,
@@ -626,6 +644,15 @@ public final class Config extends CommonConfig {
     public List<String> villagerDimensionBlacklist = List.of();
 
     /**
+     * Villagers carrying any of these scoreboard tags are never converted into MCA villagers.
+     * Used to leave tagged villagers of other mods untouched, e.g. From the Fog's door ghosts.
+     */
+    public List<String> villagerTagBlacklist = List.of(
+            "doorGhost",
+            "herobrineEntity"
+    );
+
+    /**
      * List of allowed spawn reasons for villager conversion.
      */
     public List<String> allowedSpawnReasons = List.of(
@@ -726,8 +753,7 @@ public final class Config extends CommonConfig {
      * List of valid blocks that can serve as the base of trees.
      */
     public List<String> validTreeSources = List.of(
-            "minecraft:grass_block",
-            "minecraft:dirt"
+            "#minecraft:dirt"
     );
 
     //////////////////////////
@@ -828,21 +854,6 @@ public final class Config extends CommonConfig {
     );
 
     /**
-     * Blocks or tags that should trigger exact villager body clearance checks during pathfinding.
-     * Use this for small decorative blocks with awkward collision shapes, such as lanterns.
-     */
-    public List<String> villagerPathfindingCollisionCheckBlocks = List.of(
-            "#mca:villager_pathfinding_collision_checks"
-    );
-
-    /**
-     * If enabled, villagers run exact body clearance checks for every accepted path node.
-     * This can help with unusual modded collision issues, but it is more expensive in busy villages.
-     * For example, modded lanterns, it'd probably save a bit of performance keeping this off.
-     */
-    public boolean villagerPathfindingCheckAllNodeCollisions = false;
-
-    /**
      * Structures that can be mentioned in Rumors conversation options.
      */
     public List<String> structuresInRumors = List.of(
@@ -872,7 +883,13 @@ public final class Config extends CommonConfig {
      * Maps modded professions to MCA professions for clothing conversion.
      * Only adult clothing is used; toddlers and children remain unchanged.
      */
-    public Map<String, String> professionConversionsMap = Map.of();
+    public Map<String, String> professionConversionsMap = Map.of(
+            "villagersplus:alchemist", "minecraft:cleric",
+            "villagersplus:horticulturist", "minecraft:farmer",
+            "villagersplus:miner", "mca:miner",
+            "villagersplus:oceanographer", "minecraft:fisherman",
+            "villagersplus:occultist", "mca:cultist"
+    );
 
     /**
      * Maps traits to shader locations, applied to players when camera entity has the trait.
@@ -891,7 +908,12 @@ public final class Config extends CommonConfig {
             "morph", "arms",
             "firstpersonmod", "arms",
             "firstperson", "arms",
-            "epicfight", "all"
+            "epicfight", "all",
+            "mowziesmobs", "all",
+            "cpm", "all",
+            "walkers", "arms",
+            "remorphed", "arms",
+            "mobends", "all"
     );
 
     /**
@@ -915,16 +937,41 @@ public final class Config extends CommonConfig {
         return new File("./config/mca.json");
     }
 
+    /**
+     * Which set of default map entries this config has already been migrated to; 0 means it
+     * predates the migration. Persisted so a default a user removes is not restored on reload.
+     */
+    public int configDefaultsVersion;
+
+    /**
+     * Adds default map entries a config file predates without dropping any it already has.
+     */
+    private static <K, V> Map<K, V> mergeDefaults(Map<K, V> current, Map<K, V> defaults) {
+        Map<K, V> merged = new LinkedHashMap<>(defaults);
+        if (current != null) {
+            merged.putAll(current);
+        }
+        return merged;
+    }
+
     public static Config loadOrCreate() {
-        File file = getConfigFile();
+        return loadOrCreate(getConfigFile());
+    }
+
+    static Config loadOrCreate(File file) {
         if (file.exists()) {
             try (FileReader reader = new FileReader(file)) {
                 Gson gson = new GsonBuilder().setPrettyPrinting().create();
                 Config config = gson.fromJson(reader, Config.class);
                 if (config == null || config.version != VERSION) {
                     config = new Config();
+                } else if (config.configDefaultsVersion < DEFAULTS_VERSION) {
+                    Config defaults = new Config();
+                    config.professionConversionsMap = mergeDefaults(config.professionConversionsMap, defaults.professionConversionsMap);
+                    config.playerRendererBlacklist = mergeDefaults(config.playerRendererBlacklist, defaults.playerRendererBlacklist);
+                    config.configDefaultsVersion = DEFAULTS_VERSION;
                 }
-                config.save();
+                config.save(file);
                 return config;
             } catch (JsonSyntaxException e) {
                 MCA.LOGGER.error("");
@@ -939,7 +986,7 @@ public final class Config extends CommonConfig {
         }
 
         Config config = new Config();
-        config.save();
+        config.save(file);
         return config;
     }
 
@@ -982,12 +1029,20 @@ public final class Config extends CommonConfig {
     }
 
     public void save() {
+        save(getConfigFile());
+    }
+
+    private void save(File file) {
         autocomplete();
 
-        try (FileWriter writer = new FileWriter(getConfigFile())) {
-            version = VERSION;
-            Gson gson = new GsonBuilder().setPrettyPrinting().create();
-            gson.toJson(this, writer);
+        try {
+            Files.createDirectories(file.toPath().toAbsolutePath().getParent());
+            try (FileWriter writer = new FileWriter(file)) {
+                version = VERSION;
+                configDefaultsVersion = DEFAULTS_VERSION;
+                Gson gson = new GsonBuilder().setPrettyPrinting().create();
+                gson.toJson(this, writer);
+            }
         } catch (IOException e) {
             MCA.LOGGER.error(e);
         }

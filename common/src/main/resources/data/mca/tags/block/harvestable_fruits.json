@@ -1,0 +1,11 @@
+{
+  "replace": false,
+  "values": [
+    "minecraft:pumpkin",
+    "minecraft:melon",
+    {
+      "id": "#c:pumpkins/normal",
+      "required": false
+    }
+  ]
+}

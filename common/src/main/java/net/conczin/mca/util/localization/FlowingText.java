@@ -7,11 +7,19 @@ import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.network.chat.Style;
 import net.minecraft.util.FormattedCharSequence;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.stream.Collectors;
 
-public record FlowingText(List<FormattedCharSequence> lines, float scale) {
+public record FlowingText(List<FormattedCharSequence> lines, List<Float> offsets, float height, float scale) {
+    public static final int LINE_HEIGHT = 10;
+    public static final int PARAGRAPH_GAP = 5;
+
+    public boolean fits(float maxHeight) {
+        return height * scale <= maxHeight;
+    }
+
     public static List<Component> wrap(Component text, int maxWidth) {
         return Minecraft.getInstance().font.getSplitter().splitLines(text, maxWidth, Style.EMPTY).stream().map(line -> {
             MutableComponent compiled = Component.literal("");
@@ -25,27 +33,33 @@ public record FlowingText(List<FormattedCharSequence> lines, float scale) {
 
     public interface Factory {
         /**
-         * Scales the given text to fit a desired width and height.
+         * Wraps the text to a desired width and shrinks it until it fits the desired height.
+         * Every line break in the text starts a new paragraph.
          */
-        static FlowingText wrapLines(Font renderer, Component text, int maxBlockWidth, int maxBlockHeight) {
+        static FlowingText wrapParagraphs(Font renderer, String text, int maxBlockWidth, int maxBlockHeight) {
             float scale = 1;
-
-            List<FormattedCharSequence> output;
-
-            do {
-                output = renderer.split(text, (int) Math.ceil(maxBlockWidth / scale));
-
-                if (output.size() * 10 * scale <= maxBlockHeight) {
-                    break;
-                }
-
+            FlowingText layout = layout(renderer, text, maxBlockWidth, scale);
+            while (!layout.fits(maxBlockHeight) && scale > 0.08F) {
                 scale -= 0.01F;
-            } while (scale > 0.08F);
+                layout = layout(renderer, text, maxBlockWidth, scale);
+            }
+            return layout;
+        }
 
-            // We trim excess lines in the event fitting isn't perfect
-            int maxLines = (int) Math.ceil(maxBlockHeight / (10 * scale));
-
-            return new FlowingText(output.stream().limit(maxLines).collect(Collectors.toList()), scale);
+        private static FlowingText layout(Font renderer, String text, int maxBlockWidth, float scale) {
+            List<FormattedCharSequence> lines = new ArrayList<>();
+            List<Float> offsets = new ArrayList<>();
+            float y = 0;
+            for (String paragraph : text.split("\n", -1)) {
+                List<FormattedCharSequence> wrapped = renderer.split(Component.literal(paragraph), (int) Math.ceil(maxBlockWidth / scale));
+                for (int i = 0; i < Math.max(1, wrapped.size()); i++) {
+                    lines.add(wrapped.isEmpty() ? FormattedCharSequence.EMPTY : wrapped.get(i));
+                    offsets.add(y);
+                    y += LINE_HEIGHT;
+                }
+                y += PARAGRAPH_GAP;
+            }
+            return new FlowingText(lines, offsets, y - PARAGRAPH_GAP, scale);
         }
     }
 }
