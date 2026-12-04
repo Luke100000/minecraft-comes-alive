@@ -64,22 +64,24 @@ public class Pregnancy {
             return;
         }
 
-        setBabyAge(getBabyAge() + 60);
+        int birthAge = Config.getInstance().babyItemGrowUpTime;
+        if (getBabyAge() < birthAge) {
+            setBabyAge((int) Math.min((long) getBabyAge() + 60, birthAge));
+        }
 
-        if (getBabyAge() < Config.getInstance().babyItemGrowUpTime) {
+        if (getBabyAge() < birthAge) {
             return;
         }
 
-        setBabyAge(0);
-        getFather().ifPresent(father -> {
-            setPregnant(false);
-
+        getFather().ifPresentOrElse(father -> {
             VillagerEntityMCA child = createChild(getGender(), father);
+            setBabyAge(0);
+            setPregnant(false);
 
             child.setPos(mother.getX(), mother.getY(), mother.getZ());
             WorldUtils.spawnEntity(mother.level(), child, MobSpawnType.BREEDING);
             child.moveToSafePositionIfSuffocating();
-        });
+        }, () -> setBabyAge(0));
     }
 
     public boolean tryStartGestation() {
@@ -114,6 +116,7 @@ public class Pregnancy {
         child.getGenetics().combine(partner.getGenetics(), mother.getGenetics());
         child.getTraits().inherit(partner.getTraits());
         child.getTraits().inherit(mother.getTraits());
+        child.getGenetics().finishEyeExpression(EyeGenetics.seed(child.getUUID(), 0));
         child.setAge(getNaturalChildStartingAge());
         child.getRelationships().getFamilyEntry().replaceParents(mother.getRelationships(), partner.getRelationships());
 
