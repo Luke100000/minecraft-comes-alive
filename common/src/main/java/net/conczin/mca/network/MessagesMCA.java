@@ -12,6 +12,7 @@ public interface MessagesMCA {
         c.register(CallToPlayerMessage.TYPE, CallToPlayerMessage.STREAM_CODEC, true);
         c.register(CivilRegistryPageRequest.TYPE, CivilRegistryPageRequest.STREAM_CODEC, true);
         c.register(ConfigRequest.TYPE, ConfigRequest.STREAM_CODEC, true);
+        c.register(EditTombstoneMessage.TYPE, EditTombstoneMessage.STREAM_CODEC, true);
         c.register(DamageItemMessage.TYPE, DamageItemMessage.STREAM_CODEC, true);
         c.register(DestinyMessage.TYPE, DestinyMessage.STREAM_CODEC, true);
         c.register(FamilyTreeUUIDLookup.TYPE, FamilyTreeUUIDLookup.STREAM_CODEC, true);
@@ -52,6 +53,7 @@ public interface MessagesMCA {
         c.register(InteractionDialogueResponse.TYPE, InteractionDialogueResponse.STREAM_CODEC, false);
         c.register(OpenDestinyGuiRequest.TYPE, OpenDestinyGuiRequest.STREAM_CODEC, false);
         c.register(OpenGuiRequest.TYPE, OpenGuiRequest.STREAM_CODEC, false);
+        c.register(OpenTombstoneEditorMessage.TYPE, OpenTombstoneEditorMessage.STREAM_CODEC, false);
         c.register(PlayerDataMessage.TYPE, PlayerDataMessage.STREAM_CODEC, false);
         c.register(ShowToastRequest.TYPE, ShowToastRequest.STREAM_CODEC, false);
         c.register(CustomSkinListResponse.TYPE, CustomSkinListResponse.STREAM_CODEC, false);

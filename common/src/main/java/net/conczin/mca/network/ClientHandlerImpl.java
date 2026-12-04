@@ -2,6 +2,7 @@ package net.conczin.mca.network;
 
 import net.conczin.mca.Config;
 import net.conczin.mca.MCAClient;
+import net.conczin.mca.block.TombstoneBlock;
 import net.conczin.mca.client.book.Book;
 import net.conczin.mca.client.book.CivilRegistryBook;
 import net.conczin.mca.client.gui.*;
@@ -101,6 +102,14 @@ public class ClientHandlerImpl implements ClientHandler {
                 client.setScreen(new VillagerTrackerSearchScreen());
                 break;
             default:
+        }
+    }
+
+    @Override
+    public void handleTombstoneEditor(OpenTombstoneEditorMessage message) {
+        if (client.level != null && client.level.getBlockEntity(message.pos()) instanceof TombstoneBlock.Data data
+                && data.getBlockState().getBlock() instanceof TombstoneBlock block) {
+            client.setScreen(new TombstoneEditScreen(message.pos(), block, data));
         }
     }
 
