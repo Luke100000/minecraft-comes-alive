@@ -245,11 +245,22 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
     /** Probe with the persistent movement budget without changing the active journey. */
     @Nullable
     public Path createPathForPersistentIntent(Set<BlockPos> targets, int reachRange) {
+        return probePersistentIntent(targets, reachRange, Map.of());
+    }
+
+    /** Tests persistent-intent destinations with proposed block states, without changing the world or active path. */
+    @Nullable
+    public Path probePathWithBlockStates(Set<BlockPos> targets, Map<BlockPos, BlockState> proposedStates) {
+        return probePersistentIntent(targets, 0, proposedStates);
+    }
+
+    @Nullable
+    private Path probePersistentIntent(Set<BlockPos> targets, int reachRange, Map<BlockPos, BlockState> proposedStates) {
         float pathLength = Math.max(
                 (float)Config.getInstance().getVillagerPathfindingDistance(),
                 getOrdinaryPathLength(this.mob)
         );
-        return probe(targets, 8, false, reachRange, pathLength);
+        return probe(targets, 8, false, reachRange, pathLength, proposedStates);
     }
 
     /** Reachability query for MCA navigation, with the navigator's normal search as the fallback. */
@@ -285,6 +296,12 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
 
     @Nullable
     private Path probe(Set<BlockPos> targets, int radiusOffset, boolean above, int reachRange, float pathLength) {
+        return probe(targets, radiusOffset, above, reachRange, pathLength, Map.of());
+    }
+
+    @Nullable
+    private Path probe(Set<BlockPos> targets, int radiusOffset, boolean above, int reachRange, float pathLength,
+                       Map<BlockPos, BlockState> proposedStates) {
         PathRequestDiagnostics.recordNavigationRequest(this.mob);
         if (targets.isEmpty() || this.mob.getY() < this.level.getMinBuildHeight() || !canUpdatePath()) {
             return null;
@@ -294,8 +311,11 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
         var profiler = this.level.getProfiler();
         profiler.push("pathfind");
         try {
-            var region = new PathNavigationRegion(this.level,
-                    origin.offset(-radius, -radius, -radius), origin.offset(radius, radius, radius));
+            BlockPos min = origin.offset(-radius, -radius, -radius);
+            BlockPos max = origin.offset(radius, radius, radius);
+            // Use the same native search budget as the live probe so both queries have the same bounds.
+            PathNavigationRegion region = proposedStates.isEmpty() ? new PathNavigationRegion(this.level, min, max)
+                    : new ProjectedPathNavigationRegion(this.level, min, max, proposedStates);
             Path result = this.pathFinder.findPath(region, this.mob, targets, pathLength, reachRange,
                     this.maxVisitedNodesMultiplier);
             return result == null ? null : new ProbePath(result, reachRange);
@@ -340,15 +360,14 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
                                         (float) MAX_EXTENDED_VISITED_NODES / ordinaryBudget));
                     }
                 }
-                if (!PathRequestDiagnostics.enabled()) {
-                    Path result = super.findPath(region, mob, targets, maxPathLength, reachRange, effectiveMultiplier);
-                    return trimUnsupportedPartialClimb(result, region, mob, evaluator);
-                }
-                long startedNanos = System.nanoTime();
+                boolean diagnosticsEnabled = PathRequestDiagnostics.enabled();
+                long startedNanos = diagnosticsEnabled ? System.nanoTime() : 0L;
                 Path result = super.findPath(region, mob, targets, maxPathLength, reachRange,
                         effectiveMultiplier);
-                PathRequestDiagnostics.recordSearch(mob, System.nanoTime() - startedNanos,
-                        maxPathLength > getOrdinaryPathLength(mob), evaluator.expandedNodes());
+                if (diagnosticsEnabled) {
+                    PathRequestDiagnostics.recordSearch(mob, System.nanoTime() - startedNanos,
+                            maxPathLength > getOrdinaryPathLength(mob), evaluator.expandedNodes());
+                }
                 return trimUnsupportedPartialClimb(result, region, mob, evaluator);
             }
         };

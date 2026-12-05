@@ -25,7 +25,6 @@ import net.minecraft.core.GlobalPos;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.particles.ParticleTypes;
-import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
@@ -51,8 +50,6 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.CustomData;
 import net.minecraft.world.item.component.ItemLore;
 import net.minecraft.world.item.context.BlockPlaceContext;
-import net.minecraft.world.item.enchantment.EnchantmentHelper;
-import net.minecraft.world.item.enchantment.Enchantments;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.LevelAccessor;
@@ -217,16 +214,21 @@ public class TombstoneBlock extends BaseEntityBlock implements SimpleWaterlogged
 
     @Override
     public BlockState playerWillDestroy(Level level, BlockPos pos, BlockState state, Player player) {
-        // With Silk Touch the villager stays in the dropped tombstone, the bone must not carry them a second time.
-        if (!level.isClientSide && !player.isCreative() && player.hasCorrectToolForDrops(state) && hasSilkTouch(level, player.getMainHandItem())) {
-            Data.of(level.getBlockEntity(pos)).ifPresent(data -> data.keepRemains = true);
+        if (!level.isClientSide) {
+            Data.of(level.getBlockEntity(pos)).ifPresent(data ->
+                    data.deferRemains = !player.isCreative() && player.hasCorrectToolForDrops(state));
         }
         return super.playerWillDestroy(level, pos, state, player);
     }
 
-    private static boolean hasSilkTouch(Level level, ItemStack tool) {
-        return EnchantmentHelper.getItemEnchantmentLevel(
-                level.registryAccess().lookupOrThrow(Registries.ENCHANTMENT).getOrThrow(Enchantments.SILK_TOUCH), tool) > 0;
+    // NeoForge supplies the actual harvest decision, including HarvestCheck event results.
+    // This hook is absent from the common vanilla API used to compile Fabric.
+    public boolean onDestroyedByPlayer(BlockState state, Level level, BlockPos pos, Player player, boolean willHarvest, FluidState fluid) {
+        if (level.isClientSide) {
+            return level.setBlock(pos, fluid.createLegacyBlock(), 11);
+        }
+        Data.of(level.getBlockEntity(pos)).ifPresent(data -> data.deferRemains = willHarvest);
+        return level.removeBlock(pos, false);
     }
 
     @Deprecated
@@ -236,7 +238,7 @@ public class TombstoneBlock extends BaseEntityBlock implements SimpleWaterlogged
         Optional<UUID> deceasedId = data.flatMap(Data::getEntityUuid);
         super.onRemove(state, world, pos, newState, moved);
         if (!world.isClientSide && !state.is(newState.getBlock())) {
-            data.filter(d -> d.hasEntity() && !d.keepRemains).ifPresent(d -> {
+            data.filter(d -> d.hasEntity() && !d.deferRemains).ifPresent(d -> {
                 ItemStack remains = new ItemStack(Items.BONE);
                 d.prepareRemains(remains);
                 popResource(world, pos, remains);
@@ -379,6 +381,9 @@ public class TombstoneBlock extends BaseEntityBlock implements SimpleWaterlogged
     @Override
     protected InteractionResult useWithoutItem(BlockState state, Level level, BlockPos pos, Player player, BlockHitResult hit) {
         if (!level.isClientSide && player instanceof ServerPlayer serverPlayer) {
+            if (Data.of(level.getBlockEntity(pos)).filter(data -> data.beginEditing(serverPlayer)).isEmpty()) {
+                return InteractionResult.PASS;
+            }
             Network.sendToPlayer(new OpenTombstoneEditorMessage(pos), serverPlayer);
         }
         return InteractionResult.sidedSuccess(level.isClientSide);
@@ -388,11 +393,35 @@ public class TombstoneBlock extends BaseEntityBlock implements SimpleWaterlogged
     @Override
     public List<ItemStack> getDrops(BlockState state, LootParams.Builder builder) {
         List<ItemStack> stacks = super.getDrops(state, builder);
+        Optional<Data> grave = Data.of(builder.getOptionalParameter(LootContextParams.BLOCK_ENTITY)).filter(Data::hasContent);
+        if (grave.isEmpty()) {
+            return stacks;
+        }
 
-        Data.of(builder.getOptionalParameter(LootContextParams.BLOCK_ENTITY)).filter(Data::hasContent).ifPresent(data ->
-                stacks.stream().filter(s -> s.getItem() == asItem()).forEach(data::writeToStack));
+        Data data = grave.get();
+        boolean transferSoul = data.hasEntity() && data.deferRemains && data.isRemoved();
+        List<ItemStack> drops = new ArrayList<>(stacks);
+        for (ItemStack stack : stacks) {
+            if (!stack.isEmpty() && stack.getItem() == asItem()) {
+                data.writeToStack(stack, false);
+                if (transferSoul) {
+                    ItemStack carrier = stack;
+                    if (stack.getCount() > 1) {
+                        carrier = stack.split(1);
+                        drops.add(carrier);
+                    }
+                    data.writeToStack(carrier);
+                    transferSoul = false;
+                }
+            }
+        }
 
-        return stacks;
+        if (transferSoul) {
+            ItemStack remains = new ItemStack(Items.BONE);
+            data.prepareRemains(remains);
+            drops.add(remains);
+        }
+        return drops;
     }
 
     public static class Data extends BlockEntity {
@@ -404,8 +433,10 @@ public class TombstoneBlock extends BaseEntityBlock implements SimpleWaterlogged
         private int resurrectionProgress;
         private boolean cure;
         private String text = "";
-        // Set while the block is broken in a way that drops the tombstone itself, so the bone stays away.
-        private boolean keepRemains;
+        @Nullable
+        private UUID allowedEditor;
+        // Harvest loot receives the soul after removal, when the actual loot table result is known.
+        private boolean deferRemains;
 
         public Data(BlockPos pos, BlockState state) {
             super(BlockEntityTypesMCA.TOMBSTONE, pos, state);
@@ -440,6 +471,10 @@ public class TombstoneBlock extends BaseEntityBlock implements SimpleWaterlogged
         }
 
         public void tick() {
+            if (allowedEditor != null && (!(level.getPlayerByUUID(allowedEditor) instanceof ServerPlayer player)
+                    || !canEdit(player, 4.0))) {
+                allowedEditor = null;
+            }
             if (hasEntity() && resurrectionProgress > 0) {
                 resurrectionProgress++;
                 if (resurrectionProgress <= 500) {
@@ -610,6 +645,31 @@ public class TombstoneBlock extends BaseEntityBlock implements SimpleWaterlogged
             return text;
         }
 
+        boolean beginEditing(ServerPlayer player) {
+            if (!canEdit(player, 1.0) || (allowedEditor != null && !allowedEditor.equals(player.getUUID()))) {
+                return false;
+            }
+            allowedEditor = player.getUUID();
+            return true;
+        }
+
+        public void finishEditing(ServerPlayer player, Optional<String> replacement) {
+            if (!player.getUUID().equals(allowedEditor) || !canEdit(player, 4.0)) {
+                return;
+            }
+            allowedEditor = null;
+            replacement.ifPresent(this::setText);
+        }
+
+        private boolean canEdit(ServerPlayer player, double additionalRange) {
+            return level instanceof ServerLevel serverLevel
+                    && player.serverLevel() == serverLevel
+                    && !player.isSpectator()
+                    && player.mayBuild()
+                    && serverLevel.mayInteract(player, worldPosition)
+                    && player.canInteractWithBlock(worldPosition, additionalRange);
+        }
+
         public void setText(String text) {
             this.text = text;
             computedText = null;
@@ -731,9 +791,15 @@ public class TombstoneBlock extends BaseEntityBlock implements SimpleWaterlogged
         }
 
         public void writeToStack(ItemStack stack) {
-            if (hasContent()) {
+            writeToStack(stack, true);
+        }
+
+        private void writeToStack(ItemStack stack, boolean includeEntity) {
+            if (includeEntity && hasEntity() || !text.isEmpty()) {
                 CompoundTag entityTag = new CompoundTag();
-                entityData.ifPresent(data -> data.writeNbt(entityTag));
+                if (includeEntity) {
+                    entityData.ifPresent(data -> data.writeNbt(entityTag));
+                }
                 entityTag.putString("Text", text);
                 BlockItem.setBlockEntityData(stack, BlockEntityTypesMCA.TOMBSTONE, entityTag);
             }

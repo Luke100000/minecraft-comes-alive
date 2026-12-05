@@ -3,6 +3,7 @@ package net.conczin.mca.network.c2s;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import net.conczin.mca.MCA;
+import net.conczin.mca.entity.ai.relationship.Gender;
 import net.conczin.mca.network.HandleablePayload;
 import net.conczin.mca.resources.data.skin.Clothing;
 import net.conczin.mca.resources.data.skin.Hair;
@@ -14,6 +15,7 @@ import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.util.GsonHelper;
 
 public record AddCustomClothingMessage(String identifier, boolean isHair, String json) implements HandleablePayload {
     public static final CustomPacketPayload.Type<AddCustomClothingMessage> TYPE = new CustomPacketPayload.Type<>(MCA.locate("add_custom_clothing"));
@@ -44,15 +46,39 @@ public record AddCustomClothingMessage(String identifier, boolean isHair, String
         }
 
         try {
-            JsonObject obj = JsonParser.parseString(json).getAsJsonObject();
-            if (isHair) {
-                CustomClothingManager.getHair().addEntry(identifier, new Hair(identifier, obj));
-            } else {
-                CustomClothingManager.getClothing().addEntry(identifier, new Clothing(identifier, obj));
+            SkinListEntry entry = parseEntry(identifier, isHair, json);
+            if (entry instanceof Hair hair) {
+                CustomClothingManager.getHair().addEntry(identifier, hair);
+            } else if (entry instanceof Clothing clothing) {
+                CustomClothingManager.getClothing().addEntry(identifier, clothing);
             }
         } catch (RuntimeException invalidPayload) {
-            MCA.LOGGER.warn("Ignoring invalid global skin data for {}", identifier);
+            MCA.LOGGER.debug("Ignoring invalid global skin data for {}", identifier);
         }
+    }
+
+    static SkinListEntry parseEntry(String identifier, boolean hair, String json) {
+        JsonObject obj = JsonParser.parseString(json).getAsJsonObject();
+        float chance = GsonHelper.getAsFloat(obj, "chance", 1.0f);
+        int gender = readIntegralMetadata(obj, "gender");
+        if (!Float.isFinite(chance) || chance < 0 || gender < 0 || gender >= Gender.values().length) {
+            throw new IllegalArgumentException("Invalid skin selection metadata");
+        }
+        if (hair) {
+            return new Hair(identifier, obj);
+        }
+        int temperature = readIntegralMetadata(obj, "temperature");
+        Clothing clothing = new Clothing(identifier, obj);
+        if (temperature < -2 || temperature > 2
+                || clothing.profession != null && (clothing.profession.length() > 128
+                || clothing.profession.isEmpty() || ResourceLocation.tryParse(clothing.profession) == null)) {
+            throw new IllegalArgumentException("Invalid clothing metadata");
+        }
+        return clothing;
+    }
+
+    private static int readIntegralMetadata(JsonObject obj, String key) {
+        return obj.has(key) ? obj.getAsJsonPrimitive(key).getAsBigDecimal().intValueExact() : 0;
     }
 
     static boolean isValidLibraryId(String identifier) {

@@ -103,8 +103,6 @@ neoForge {
             ideName = "NeoForge A/B GameTest Server (${project.path})"
             systemProperty('neoforge.enabledGameTestNamespaces', 'mca_ab')
             systemProperty('mca.pathABBenchmark', 'true')
-            // Exclude development-only StackWalker diagnostics from comparative CPU samples.
-            systemProperty('mca.pathDebug.benchmarkWithoutDiagnostics', 'true')
         }
         benchmarkOpenGameTestServer {
             type.set('gameTestServer')
@@ -113,8 +111,6 @@ neoForge {
             systemProperty('neoforge.enabledGameTestNamespaces', 'mca_ab')
             systemProperty('mca.pathABBenchmark', 'true')
             systemProperty('mca.pathABOpenOnly', 'true')
-            // Isolate released navigation costs; regular development runs still retain all path debug logs.
-            systemProperty('mca.pathDebug.benchmarkWithoutDiagnostics', 'true')
         }
         searchBudgetGameTestServer {
             type.set('gameTestServer')

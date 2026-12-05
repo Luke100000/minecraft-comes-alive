@@ -36,8 +36,7 @@ public class CustomClothingManager {
     }
 
     public static boolean canAdd(ServerPlayer player, boolean alreadyExists) {
-        return canManage(player)
-                || (!alreadyExists && Config.getInstance().allowEveryoneToAddContentGlobally);
+        return canManage(player) || !alreadyExists && Config.getInstance().allowEveryoneToAddContentGlobally;
     }
 
     public static Storage<Clothing> getClothing() {
@@ -112,13 +111,17 @@ public class CustomClothingManager {
         }
 
         public void addEntry(String id, T entry) {
-            entries.put(id, entry);
-            setDirty();
+            T previous = entries.get(id);
+            if (previous == null || !previous.toJson().equals(entry.toJson())) {
+                entries.put(id, entry);
+                setDirty();
+            }
         }
 
         public void removeEntry(String id) {
-            entries.remove(id);
-            setDirty();
+            if (entries.remove(id) != null) {
+                setDirty();
+            }
         }
 
         @Override

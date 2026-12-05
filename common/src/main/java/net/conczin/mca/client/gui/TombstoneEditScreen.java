@@ -19,6 +19,8 @@ import org.lwjgl.glfw.GLFW;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
+import java.util.function.BooleanSupplier;
 
 /**
  * Edits the text on a tombstone.
@@ -29,30 +31,41 @@ public class TombstoneEditScreen extends Screen {
     private static final float MAX_AREA_WIDTH = 150;
 
     private final BlockPos pos;
+    private final TombstoneBlock.Data tombstone;
     private final int lineWidth;
     private final int maxHeight;
     private final String original;
     private final TombstoneBlock.Front front;
 
     private TextField field;
-    private float fieldScale = 1;
-    private String lastValid;
+    private float fieldScale;
+    private float zoom;
+    private List<Line> lines;
+    private boolean selectingText;
 
     public TombstoneEditScreen(BlockPos pos, TombstoneBlock block, TombstoneBlock.Data data) {
         super(Component.translatable("gui.tombstone.title"));
         this.pos = pos;
+        this.tombstone = data;
         this.lineWidth = block.getLineWidth();
         this.maxHeight = block.getMaxTextHeight();
         this.original = data.getDisplayText(I18n::get);
         this.front = block.getFront();
-        this.lastValid = original;
     }
 
     @Override
     protected void init() {
-        addRenderableWidget(new ButtonWidget(width / 2 - 40, (int) (height / 2 + frontHeight() / 2) + 4, 80, 20,
+        float frameWidth = Math.max(lineWidth, front.width() * TEXT_UNITS_PER_TEXEL);
+        float frameHeight = Math.max(maxHeight, front.height() * TEXT_UNITS_PER_TEXEL);
+        zoom = Math.min(MAX_AREA_WIDTH / lineWidth,
+                Math.min(Math.max(1, width - 8) / frameWidth, Math.max(1, height - 56) / frameHeight));
+        addRenderableWidget(new ButtonWidget(width / 2 - 40, (int) (height / 2 + frameHeight * zoom / 2) + 4, 80, 20,
                 Component.translatable("gui.button.done"), b -> onClose()));
-        rebuildField(lastValid, lastValid.length());
+        selectingText = false;
+        if (field == null) {
+            rebuildField(original, original.length(), original.length(), layout(original).scale());
+            lines = field.lines(font);
+        }
     }
 
     @Override
@@ -61,53 +74,69 @@ public class TombstoneEditScreen extends Screen {
     }
 
     @Override
-    public void onClose() {
-        String text = field.value().strip();
-        if (!text.equals(original.strip())) {
-            Network.sendToServer(new EditTombstoneMessage(pos, text));
+    public void tick() {
+        if (minecraft != null && (minecraft.player == null
+                || tombstone.isRemoved()
+                || minecraft.level != tombstone.getLevel()
+                || !minecraft.player.canInteractWithBlock(pos, 4.0))) {
+            onClose();
         }
-        super.onClose();
+    }
+
+    @Override
+    public void removed() {
+        if (field != null && minecraft != null && minecraft.getConnection() != null) {
+            String text = field.value().strip();
+            Optional<String> replacement = text.equals(original.strip()) ? Optional.empty() : Optional.of(text);
+            Network.sendToServer(new EditTombstoneMessage(pos, replacement));
+        }
+        super.removed();
     }
 
     private FlowingText layout(String text) {
         return FlowingText.Factory.wrapParagraphs(font, text, lineWidth, maxHeight);
     }
 
-    private void rebuildField(String text, int cursor) {
-        fieldScale = layout(text).scale();
+    private void rebuildField(String text, int cursor, int anchor, float scale) {
+        fieldScale = scale;
         field = new TextField(font, (int) Math.ceil(lineWidth / fieldScale));
         field.setCharacterLimit(EditTombstoneMessage.MAX_TEXT_LENGTH);
         field.setValue(text);
-        field.seekCursor(Whence.ABSOLUTE, cursor);
+        field.restoreSelection(cursor, anchor);
     }
 
-    private void validate() {
+    private boolean edit(BooleanSupplier action) {
+        String previous = field.value();
+        int cursor = field.cursor();
+        int anchor = field.selectionAnchor();
+        if (!action.getAsBoolean()) return false;
+
         String text = field.value();
+        if (text.equals(previous)) return true;
         FlowingText layout = layout(text);
         if (!layout.fits(maxHeight)) {
-            rebuildField(lastValid, lastValid.length());
-            return;
+            field.setValue(previous);
+            field.restoreSelection(cursor, anchor);
+        } else {
+            if (layout.scale() != fieldScale) {
+                rebuildField(text, field.cursor(), field.selectionAnchor(), layout.scale());
+            }
+            lines = field.lines(font);
         }
-        lastValid = text;
-        if (layout.scale() != fieldScale) {
-            rebuildField(text, field.cursor());
-        }
-    }
-
-    private float zoom() {
-        return MAX_AREA_WIDTH / lineWidth;
+        return true;
     }
 
     private float textScale() {
-        return zoom() * fieldScale;
+        return zoom * fieldScale;
     }
 
     @Override
     public boolean charTyped(char c, int modifiers) {
         if (StringUtil.isAllowedChatCharacter(c)) {
-            field.insertText(Character.toString(c));
-            validate();
-            return true;
+            return edit(() -> {
+                field.insertText(Character.toString(c));
+                return true;
+            });
         }
         return false;
     }
@@ -117,12 +146,7 @@ public class TombstoneEditScreen extends Screen {
         if (keyCode == GLFW.GLFW_KEY_ESCAPE) {
             return super.keyPressed(keyCode, scanCode, modifiers);
         }
-        field.setSelecting(hasShiftDown());
-        if (field.keyPressed(keyCode)) {
-            validate();
-            return true;
-        }
-        return super.keyPressed(keyCode, scanCode, modifiers);
+        return edit(() -> field.keyPressed(keyCode)) || super.keyPressed(keyCode, scanCode, modifiers);
     }
 
     @Override
@@ -130,36 +154,61 @@ public class TombstoneEditScreen extends Screen {
         if (super.mouseClicked(mouseX, mouseY, button)) {
             return true;
         }
+        if (button != 0 || Math.abs(mouseX - width / 2) > lineWidth * zoom / 2
+                || Math.abs(mouseY - height / 2) > areaHeight() / 2) {
+            return false;
+        }
+        setFocused(null);
+        selectingText = true;
         moveCursorTo(mouseX, mouseY, hasShiftDown());
         return true;
     }
 
     @Override
     public boolean mouseDragged(double mouseX, double mouseY, int button, double dragX, double dragY) {
-        moveCursorTo(mouseX, mouseY, true);
-        return true;
+        if (button == 0 && selectingText) {
+            moveCursorTo(mouseX, mouseY, true);
+            return true;
+        }
+        return super.mouseDragged(mouseX, mouseY, button, dragX, dragY);
+    }
+
+    @Override
+    public boolean mouseReleased(double mouseX, double mouseY, int button) {
+        if (button == 0 && selectingText) {
+            moveCursorTo(mouseX, mouseY, true);
+            selectingText = false;
+            field.setSelecting(hasShiftDown());
+            return true;
+        }
+        return super.mouseReleased(mouseX, mouseY, button);
     }
 
     private void moveCursorTo(double mouseX, double mouseY, boolean selecting) {
         float scale = textScale();
-        double x = (mouseX - width / 2.0) / scale + lineWidth / fieldScale / 2.0;
-        double y = (mouseY - (height / 2.0 - areaHeight() / 2.0)) / scale - topShift(offsets());
-        // The field counts its own lines, ours may have gaps in between.
-        List<Float> offsets = offsets();
+        double x = (mouseX - width / 2) / scale;
+        double y = (mouseY - textOriginY()) / scale;
         int line = 0;
-        while (line + 1 < offsets.size() && y >= offsets.get(line + 1) - FlowingText.PARAGRAPH_GAP / 2.0) {
+        while (line + 1 < lines.size()
+                && y >= (lines.get(line).y() + FlowingText.LINE_HEIGHT + lines.get(line + 1).y()) / 2.0) {
             line++;
         }
         field.setSelecting(selecting);
-        field.seekCursorToPoint(x, line * font.lineHeight);
+        // Vanilla's field uses a left-aligned, nine-pixel line grid.
+        field.seekCursorToPoint(Math.max(0, x - lines.get(line).x()), line * font.lineHeight);
     }
 
     private float frontHeight() {
-        return front.height() * zoom() * TEXT_UNITS_PER_TEXEL;
+        return front.height() * zoom * TEXT_UNITS_PER_TEXEL;
     }
 
     private float areaHeight() {
-        return maxHeight * zoom();
+        return maxHeight * zoom;
+    }
+
+    private float textOriginY() {
+        float textHeight = (lines.getLast().y() + FlowingText.LINE_HEIGHT) * textScale();
+        return height / 2 - areaHeight() / 2 + Math.max(0, (areaHeight() - textHeight) / 2);
     }
 
     @Override
@@ -170,7 +219,7 @@ public class TombstoneEditScreen extends Screen {
         int centerX = width / 2;
         int centerY = height / 2;
         // The front of the actual tombstone, at the same scale as its text.
-        float texel = zoom() * TEXT_UNITS_PER_TEXEL;
+        float texel = zoom * TEXT_UNITS_PER_TEXEL;
         graphics.pose().pushPose();
         graphics.pose().translate(centerX - front.width() * texel / 2, centerY - frontHeight() / 2, 0);
         graphics.pose().scale(texel, texel, 1);
@@ -179,92 +228,79 @@ public class TombstoneEditScreen extends Screen {
         graphics.drawCenteredString(font, title, centerX, (int) (centerY - frontHeight() / 2) - 14, 0xFFFFFF);
 
         // The writable area, as large as it is on the block.
-        float areaWidth = lineWidth * zoom();
+        float areaWidth = lineWidth * zoom;
         float areaHeight = areaHeight();
         graphics.renderOutline((int) (centerX - areaWidth / 2) - 2, (int) (centerY - areaHeight / 2) - 2,
                 (int) areaWidth + 4, (int) areaHeight + 4, 0x66FFFFFF);
 
         graphics.pose().pushPose();
-        graphics.pose().translate(centerX, centerY - areaHeight / 2, 0);
+        graphics.pose().translate(centerX, textOriginY(), 0);
         graphics.pose().scale(textScale(), textScale(), 1);
         renderText(graphics);
         graphics.pose().popPose();
     }
 
-    private List<Float> offsets() {
-        String text = field.value();
-        List<Float> offsets = new ArrayList<>();
-        float y = 0;
-        for (int[] view : field.lineRanges()) {
-            offsets.add(y);
-            y += FlowingText.LINE_HEIGHT;
-            if (view[1] < text.length() && text.charAt(view[1]) == '\n') {
-                y += FlowingText.PARAGRAPH_GAP;
-            }
-        }
-        return offsets;
-    }
-
-    private float topShift(List<Float> offsets) {
-        float used = offsets.isEmpty() ? FlowingText.LINE_HEIGHT : offsets.getLast() + FlowingText.LINE_HEIGHT;
-        return Math.max(0, (maxHeight / fieldScale - used) / 2);
-    }
-
     private void renderText(GuiGraphics graphics) {
         String text = field.value();
-        int[] selected = field.selection();
         int cursor = field.cursor();
-        List<Float> offsets = offsets();
-        int shift = (int) topShift(offsets);
-        int lines = 0;
-        for (int[] view : field.lineRanges()) {
-            int begin = view[0];
-            int end = view[1];
-            String line = text.substring(begin, end);
-            float x = -font.width(line) / 2F;
-            int y = shift + offsets.get(lines++).intValue();
-
-            int from = Math.max(begin, selected[0]);
-            int to = Math.min(end, selected[1]);
+        int anchor = field.selectionAnchor();
+        int cursorLine = field.getLineAtCursor();
+        boolean showCursor = Util.getMillis() / 500 % 2 == 0;
+        for (int index = 0; index < lines.size(); index++) {
+            Line line = lines.get(index);
+            int x = line.x();
+            int y = line.y();
+            int from = Math.max(line.begin(), Math.min(cursor, anchor));
+            int to = Math.min(line.end(), Math.max(cursor, anchor));
             if (from < to) {
-                int left = (int) x + font.width(text.substring(begin, from));
-                int right = (int) x + font.width(text.substring(begin, to));
+                int left = x + font.width(text.substring(line.begin(), from));
+                int right = x + font.width(text.substring(line.begin(), to));
                 graphics.fill(left, y - 1, right, y + FlowingText.LINE_HEIGHT - 1, 0x990000FF);
             }
 
-            graphics.drawString(font, line, (int) x, y, 0xFFFFFFFF, true);
+            graphics.drawString(font, text.substring(line.begin(), line.end()), x, y, 0xFFFFFFFF, true);
 
-            if (cursor >= begin && cursor <= end && Util.getMillis() / 500 % 2 == 0) {
-                int cursorX = (int) x + font.width(text.substring(begin, cursor));
+            if (index == cursorLine && showCursor) {
+                int cursorX = x + font.width(text.substring(line.begin(), cursor));
                 graphics.fill(cursorX, y - 1, cursorX + 1, y + FlowingText.LINE_HEIGHT - 1, 0xFFFFFFFF);
             }
         }
-
-        if (text.isEmpty() && Util.getMillis() / 500 % 2 == 0) {
-            int y = shift;
-            graphics.fill(0, y - 1, 1, y + FlowingText.LINE_HEIGHT - 1, 0xFFFFFFFF);
-        }
     }
+
+    private record Line(int begin, int end, int x, int y) {}
 
     private static class TextField extends MultilineTextField {
         TextField(Font font, int width) {
             super(font, width);
         }
 
-        List<int[]> lineRanges() {
-            List<int[]> ranges = new ArrayList<>();
+        List<Line> lines(Font font) {
+            List<Line> lines = new ArrayList<>();
+            String text = value();
+            int y = 0;
             for (StringView view : iterateLines()) {
-                ranges.add(new int[]{view.beginIndex(), view.endIndex()});
+                int begin = view.beginIndex();
+                int end = view.endIndex();
+                lines.add(new Line(begin, end, -font.width(text.substring(begin, end)) / 2, y));
+                y += FlowingText.LINE_HEIGHT;
+                if (end < text.length() && text.charAt(end) == '\n') {
+                    y += FlowingText.PARAGRAPH_GAP;
+                }
             }
-            return ranges;
+            return lines;
         }
 
-        int[] selection() {
-            if (!hasSelection()) {
-                return new int[]{0, 0};
-            }
+        int selectionAnchor() {
             StringView selected = getSelected();
-            return new int[]{selected.beginIndex(), selected.endIndex()};
+            return selected.beginIndex() == cursor() ? selected.endIndex() : selected.beginIndex();
+        }
+
+        void restoreSelection(int cursor, int anchor) {
+            setSelecting(false);
+            seekCursor(Whence.ABSOLUTE, anchor);
+            setSelecting(true);
+            seekCursor(Whence.ABSOLUTE, cursor);
+            setSelecting(false);
         }
     }
 }

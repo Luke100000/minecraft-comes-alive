@@ -10,22 +10,24 @@ import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.server.level.ServerPlayer;
 
-public record EditTombstoneMessage(BlockPos pos, String text) implements HandleablePayload {
+import java.util.Optional;
+
+public record EditTombstoneMessage(BlockPos pos, Optional<String> text) implements HandleablePayload {
     public static final CustomPacketPayload.Type<EditTombstoneMessage> TYPE = new CustomPacketPayload.Type<>(MCA.locate("edit_tombstone"));
     public static final int MAX_TEXT_LENGTH = 120;
-    private static final double MAX_DISTANCE_SQR = 8 * 8;
     public static final StreamCodec<FriendlyByteBuf, EditTombstoneMessage> STREAM_CODEC = StreamCodec.composite(
             BlockPos.STREAM_CODEC, EditTombstoneMessage::pos,
-            ByteBufCodecs.stringUtf8(MAX_TEXT_LENGTH), EditTombstoneMessage::text,
+            ByteBufCodecs.optional(ByteBufCodecs.stringUtf8(MAX_TEXT_LENGTH)), EditTombstoneMessage::text,
             EditTombstoneMessage::new
     );
 
     @Override
     public void handleServer(ServerPlayer player) {
-        if (!player.level().isLoaded(pos) || player.distanceToSqr(pos.getCenter()) > MAX_DISTANCE_SQR) {
+        if (!player.serverLevel().hasChunkAt(pos)) {
             return;
         }
-        TombstoneBlock.Data.of(player.level().getBlockEntity(pos)).ifPresent(data -> data.setText(sanitize(text)));
+        TombstoneBlock.Data.of(player.serverLevel().getBlockEntity(pos)).ifPresent(data ->
+                data.finishEditing(player, text.filter(value -> value.length() <= MAX_TEXT_LENGTH).map(EditTombstoneMessage::sanitize)));
     }
 
     static String sanitize(String text) {

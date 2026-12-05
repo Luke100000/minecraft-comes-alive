@@ -46,8 +46,6 @@ public final class OpenPathABGameTests {
             cpu.setThreadCpuTimeEnabled(true);
         }
         previousPathDistance = Config.getInstance().villagerPathfindingDistance;
-        MCA.LOGGER.info("[MCA AB OPEN] debugInstrumentationOptOut={}",
-                Boolean.getBoolean("mca.pathDebug.benchmarkWithoutDiagnostics"));
         Config.getInstance().villagerPathfindingDistance = 160;
         BlockPos center = helper.absolutePos(new BlockPos(60, 1, 60));
         prepareFlatArea(helper, center, 24);

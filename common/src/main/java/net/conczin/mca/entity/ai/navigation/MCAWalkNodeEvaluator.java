@@ -71,6 +71,17 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
         this.expandedNodes = 0;
         this.countExpandedNodes = PathRequestDiagnostics.enabled();
         super.prepare(region, mob);
+        if (region instanceof ProjectedPathNavigationRegion) {
+            this.currentContext = new PathfindingContext(region, mob) {
+                private final BlockPos.MutableBlockPos position = new BlockPos.MutableBlockPos();
+
+                @Override
+                public PathType getPathTypeFromState(int x, int y, int z) {
+                    // The shared ServerLevel cache represents live blocks at these coordinates.
+                    return MCAWalkNodeEvaluator.getPathTypeFromState(region, this.position.set(x, y, z));
+                }
+            };
+        }
     }
 
     /** Neighbor expansions, not heap pops: reached goals and range-cutoff nodes are excluded. */
