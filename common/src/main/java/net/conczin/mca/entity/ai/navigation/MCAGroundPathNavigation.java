@@ -8,6 +8,7 @@ import net.conczin.mca.entity.ai.brain.tasks.ExtendedWalkTowardsTask;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.tags.BlockTags;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Mob;
@@ -33,7 +34,9 @@ import net.minecraft.world.phys.shapes.Shapes;
 import net.minecraft.world.phys.shapes.VoxelShape;
 import org.jetbrains.annotations.Nullable;
 
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.WeakHashMap;
@@ -338,17 +341,46 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
                     }
                 }
                 if (!PathRequestDiagnostics.enabled()) {
-                    return super.findPath(region, mob, targets, maxPathLength, reachRange,
-                            effectiveMultiplier);
+                    Path result = super.findPath(region, mob, targets, maxPathLength, reachRange, effectiveMultiplier);
+                    return trimUnsupportedPartialClimb(result, region, mob, evaluator);
                 }
                 long startedNanos = System.nanoTime();
                 Path result = super.findPath(region, mob, targets, maxPathLength, reachRange,
                         effectiveMultiplier);
                 PathRequestDiagnostics.recordSearch(mob, System.nanoTime() - startedNanos,
                         maxPathLength > getOrdinaryPathLength(mob), evaluator.expandedNodes());
-                return result;
+                return trimUnsupportedPartialClimb(result, region, mob, evaluator);
             }
         };
+    }
+
+    @Nullable
+    private static Path trimUnsupportedPartialClimb(@Nullable Path path, PathNavigationRegion region,
+                                                     Mob mob, MCAWalkNodeEvaluator evaluator) {
+        boolean terminal = evaluator.consumeTerminalClimb(path == null ? null : path.getEndNode());
+        if (!terminal || path == null || path.canReach() || path.getNodeCount() < 2) return path;
+        int end = path.getNodeCount() - 1;
+        BlockPos endpoint = path.getNodePos(end);
+        if (PathNodeGeometry.hasStandingSupport(region, mob,
+                PathNodeGeometry.bodyAt(mob, PathNodeGeometry.climbingPosition(endpoint)))) {
+            return path;
+        }
+
+        // A partial route may favor height gained on a vine or ladder even when
+        // there is no reachable exit. Keep its walking or descending prefix.
+        int lowest = end;
+        for (int i = end; i > 0 && region.getBlockState(path.getNodePos(i)).is(BlockTags.CLIMBABLE); i--) {
+            if (path.getNode(i - 1).y < path.getNode(lowest).y) {
+                lowest = i - 1;
+            }
+        }
+        if (lowest == end) return path;
+
+        // Path caches distance to its endpoint at construction, so rebuild the
+        // prefix rather than truncating its nodes in place.
+        List<Node> nodes = new ArrayList<>(lowest + 1);
+        for (int i = 0; i <= lowest; i++) nodes.add(path.getNode(i));
+        return new Path(nodes, path.getTarget(), false);
     }
 
     @Override

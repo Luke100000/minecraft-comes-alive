@@ -29,6 +29,7 @@
 
 * Villagers are better at jumping diagonally, walking down ledges and getting around doors and gates.
 * Villagers can more reliably climb up and down scaffolding and walk across scaffolding platforms.
+* Fixed villagers climbing glow berry vines towards unreachable platforms and falling.
 * Improved how villagers approach their beds and fixed villagers trying to sleep from unsafe or unreachable spots.
 * Improved fishing casts from elevated banks, especially for shorter villagers.
 * Archers take their movement speed into account when retreating to help them stay within firing range.

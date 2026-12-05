@@ -4,6 +4,8 @@ import it.unimi.dsi.fastutil.longs.Long2BooleanMap;
 import it.unimi.dsi.fastutil.longs.Long2BooleanOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ByteMap;
 import it.unimi.dsi.fastutil.longs.Long2ByteOpenHashMap;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+import it.unimi.dsi.fastutil.longs.LongSet;
 import net.conczin.mca.entity.ai.PathingBlockInteraction;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -54,6 +56,7 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
     private final Long2ByteMap descendingProbeCache = new Long2ByteOpenHashMap();
     private final Long2ByteMap openTrapdoorCache = new Long2ByteOpenHashMap();
     private final Long2ByteMap scaffoldingSupportCache = new Long2ByteOpenHashMap();
+    private final LongSet terminalClimbNodes = new LongOpenHashSet();
     private final BlockPos.MutableBlockPos climbablePos = new BlockPos.MutableBlockPos();
     private final BlockPos.MutableBlockPos collisionPos = new BlockPos.MutableBlockPos();
     private final BlockPos.MutableBlockPos descendingPos = new BlockPos.MutableBlockPos();
@@ -64,6 +67,7 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
 
     @Override
     public void prepare(PathNavigationRegion region, Mob mob) {
+        this.terminalClimbNodes.clear();
         this.expandedNodes = 0;
         this.countExpandedNodes = PathRequestDiagnostics.enabled();
         super.prepare(region, mob);
@@ -72,6 +76,13 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
     /** Neighbor expansions, not heap pops: reached goals and range-cutoff nodes are excluded. */
     int expandedNodes() {
         return this.expandedNodes;
+    }
+
+    /** Evidence from expanded nodes survives done() until the pathfinder returns its result. */
+    boolean consumeTerminalClimb(@Nullable Node endpoint) {
+        boolean terminal = endpoint != null && this.terminalClimbNodes.contains(BlockPos.asLong(endpoint.x, endpoint.y, endpoint.z));
+        this.terminalClimbNodes.clear();
+        return terminal;
     }
 
     @Override
@@ -212,6 +223,18 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
             nodeCount = addUpperFloorExits(nodes, nodeCount, originPos);
         }
 
+        // An unexpanded endpoint may be the frontier of a bounded search. Only
+        // record an evaluated climb that has no upward or lateral continuation.
+        boolean terminal = true;
+        for (int i = 0; i < nodeCount; i++) {
+            Node next = nodes[i];
+            if (next.y >= origin.y || next.x != origin.x || next.z != origin.z) {
+                terminal = false;
+                break;
+            }
+        }
+        if (terminal) this.terminalClimbNodes.add(originPos.asLong());
+
         BlockPos below = originPos.below();
         if (isClimbable(below)) {
             nodeCount = addClimbableNode(nodes, nodeCount, below);
@@ -227,9 +250,7 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
             AABB body = this.mob.getBoundingBox();
             if (feet.equals(origin.asBlockPos())
                     && body.minY > this.getFloorLevel(feet) + RAISED_START_EPSILON) {
-                AABB footSlice = new AABB(body.minX, body.minY - FLOOR_EPSILON, body.minZ,
-                        body.maxX, body.minY, body.maxZ);
-                if (this.currentContext.level().findSupportingBlock(this.mob, footSlice).isPresent()) {
+                if (PathNodeGeometry.hasStandingSupport(this.currentContext.level(), this.mob, body)) {
                     // Actual footing is higher than the floor modeled beneath the body's center.
                     // Correct vanilla's departure height for this expansion before checking the live sweep.
                     this.liveOverhangDepartureFloor = body.minY;
