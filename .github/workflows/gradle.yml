@@ -10,10 +10,21 @@ on:
         description: Existing release tag whose uploads need to be retried
         required: true
         type: string
-      fabric_modrinth_only:
-        description: Skip Fabric uploads to CurseForge and GitHub if they already succeeded
-        default: false
-        type: boolean
+      loader:
+        description: Build to upload again
+        required: true
+        type: choice
+        options:
+          - fabric
+          - neoforge
+      destination:
+        description: Site to upload to again
+        required: true
+        type: choice
+        options:
+          - curseforge
+          - modrinth
+          - github
 
 jobs:
   validate-tag:
@@ -100,13 +111,14 @@ jobs:
         if: github.event_name == 'push'
         run: ./gradlew publish --console=plain --non-interactive
       - name: "Upload Fabric"
+        if: github.event_name == 'push' || inputs.loader == 'fabric'
         uses: Kir-Antipov/mc-publish@v3.3.1
         with:
           modrinth-id: ${{ env.MODRINTH_ID }}
-          modrinth-token: ${{ env.MODRINTH_TOKEN }}
+          modrinth-token: ${{ (github.event_name == 'push' || inputs.destination == 'modrinth') && env.MODRINTH_TOKEN || '' }}
           curseforge-id: ${{ env.CURSEFORGE_ID }}
-          curseforge-token: ${{ !inputs.fabric_modrinth_only && env.CURSEFORGE_TOKEN || '' }}
-          github-token: ${{ !inputs.fabric_modrinth_only && secrets.GITHUB_TOKEN || '' }}
+          curseforge-token: ${{ (github.event_name == 'push' || inputs.destination == 'curseforge') && env.CURSEFORGE_TOKEN || '' }}
+          github-token: ${{ (github.event_name == 'push' || inputs.destination == 'github') && secrets.GITHUB_TOKEN || '' }}
           github-tag: ${{ needs.validate-tag.outputs.tag }}
           environment: client | server
           name: "[Fabric ${{needs.validate-tag.outputs.minecraft_version}}] MCAR - ${{needs.validate-tag.outputs.version}}"
@@ -122,13 +134,14 @@ jobs:
 
           fail-mode: skip
       - name: "Upload NeoForge"
+        if: github.event_name == 'push' || inputs.loader == 'neoforge'
         uses: Kir-Antipov/mc-publish@v3.3.1
         with:
           modrinth-id: ${{ env.MODRINTH_ID }}
-          modrinth-token: ${{ env.MODRINTH_TOKEN }}
+          modrinth-token: ${{ (github.event_name == 'push' || inputs.destination == 'modrinth') && env.MODRINTH_TOKEN || '' }}
           curseforge-id: ${{ env.CURSEFORGE_ID }}
-          curseforge-token: ${{ env.CURSEFORGE_TOKEN }}
-          github-token: ${{ secrets.GITHUB_TOKEN }}
+          curseforge-token: ${{ (github.event_name == 'push' || inputs.destination == 'curseforge') && env.CURSEFORGE_TOKEN || '' }}
+          github-token: ${{ (github.event_name == 'push' || inputs.destination == 'github') && secrets.GITHUB_TOKEN || '' }}
           github-tag: ${{ needs.validate-tag.outputs.tag }}
           environment: client | server
 
