@@ -23,8 +23,11 @@ public abstract class MixinEntityRenderDispatcher {
             target = "Lnet/minecraft/client/resources/PlayerSkin;model()Lnet/minecraft/client/resources/PlayerSkin$Model;"
     ))
     private PlayerSkin.Model mca$selectArmModel(PlayerSkin.Model original, Entity entity) {
-        if (entity instanceof AbstractClientPlayer player && MCAClient.useVillagerRenderer(player.getUUID())) {
-            return DynamicSkinCache.getPlayerModel(original, MCAClient.resolveVillager(player));
+        if (entity instanceof AbstractClientPlayer player) {
+            var villager = MCAClient.getRenderedVillagerPlayerData(player.getUUID()).orElse(null);
+            if (villager != null) {
+                return DynamicSkinCache.getPlayerModel(original, villager);
+            }
         }
         return original;
     }

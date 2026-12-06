@@ -35,8 +35,8 @@ public final class SkinTintBuffers implements MultiBufferSource {
             buffers = tinted.delegate;
         }
         VillagerLike<?> villager = entity instanceof VillagerLike<?> data ? data
-                : entity instanceof AbstractClientPlayer player && MCAClient.useVillagerRenderer(player.getUUID())
-                ? MCAClient.resolveVillager(player) : null;
+                : entity instanceof AbstractClientPlayer player
+                ? MCAClient.getRenderedVillagerPlayerData(player.getUUID()).orElse(null) : null;
         if (villager == null) {
             return buffers;
         }

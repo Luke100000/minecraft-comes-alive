@@ -75,14 +75,17 @@ public abstract class MixinHumanoidArmorLayer<T extends LivingEntity, A extends 
             float headYaw,
             float headPitch
     ) {
-        boolean geneticsPlayer = entity instanceof Player && MCAClient.useGeneticsRenderer(entity.getUUID());
-        A model = geneticsPlayer
+        VillagerLike<?> playerData = entity instanceof Player
+                ? MCAClient.getRenderedGeneticsPlayerData(entity.getUUID()).orElse(null)
+                : null;
+        A model = playerData != null
                 ? mca$getModel(usesInnerModel(slot))
                 : original.call(layer, slot);
 
         if (model instanceof MCAArmorModel<?> morphology) {
-            if (slot == EquipmentSlot.CHEST && (entity instanceof VillagerLike<?> || geneticsPlayer)) {
-                morphology.applyMorphology(MCAClient.resolveVillager(entity));
+            VillagerLike<?> appearance = entity instanceof VillagerLike<?> villager ? villager : playerData;
+            if (slot == EquipmentSlot.CHEST && appearance != null) {
+                morphology.applyMorphology(appearance);
             } else {
                 morphology.hideMorphology();
             }

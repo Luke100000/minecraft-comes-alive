@@ -144,10 +144,10 @@ public abstract class MixinPlayerRenderer extends LivingEntityRenderer<AbstractC
             at = @At("RETURN")
     )
     private ResourceLocation mca$useVillagerSkin(ResourceLocation original, AbstractClientPlayer player) {
-        if (!MCAClient.useVillagerRenderer(player.getUUID())) {
+        var villager = MCAClient.getRenderedVillagerPlayerData(player.getUUID()).orElse(null);
+        if (villager == null) {
             return original;
         }
-        var villager = MCAClient.resolveVillager(player);
         ResourceLocation prepared = DynamicSkinCache.getSkinTexture(villager, mca$slim);
         if (prepared != null) {
             return prepared;
@@ -174,8 +174,8 @@ public abstract class MixinPlayerRenderer extends LivingEntityRenderer<AbstractC
 
     @Inject(method = "scale(Lnet/minecraft/client/player/AbstractClientPlayer;Lcom/mojang/blaze3d/vertex/PoseStack;F)V", at = @At("TAIL"))
     private void mca$injectScale(AbstractClientPlayer player, PoseStack matrices, float tickDelta, CallbackInfo ci) {
-        if (MCAClient.useGeneticsRenderer(player.getUUID())) {
-            var villager = MCAClient.resolveVillager(player);
+        var villager = MCAClient.getRenderedGeneticsPlayerData(player.getUUID()).orElse(null);
+        if (villager != null) {
             float width = villager.getVisualHorizontalScaleFactor();
             matrices.scale(width, villager.getVisualVerticalScaleFactor(), width);
             if (villager.getAgeState() == AgeState.BABY && !player.isPassenger()) {

@@ -93,7 +93,7 @@ public class MCAClient {
         return getRenderedGeneticsPlayerData(uuid).isPresent();
     }
 
-    static Optional<VillagerLike<?>> getRenderedGeneticsPlayerData(UUID uuid) {
+    public static Optional<VillagerLike<?>> getRenderedGeneticsPlayerData(UUID uuid) {
         if (!isPlayerRendererAllowed()) {
             return Optional.empty();
         }
@@ -101,9 +101,14 @@ public class MCAClient {
     }
 
     public static boolean useVillagerRenderer(UUID uuid) {
-        return isPlayerRendererAllowed() && getOrRequestPlayerData(uuid)
-                .filter(data -> data.getPlayerModel() == VillagerLike.PlayerModel.VILLAGER)
-                .isPresent();
+        return getRenderedVillagerPlayerData(uuid).isPresent();
+    }
+
+    public static Optional<VillagerLike<?>> getRenderedVillagerPlayerData(UUID uuid) {
+        if (!isPlayerRendererAllowed()) {
+            return Optional.empty();
+        }
+        return getOrRequestPlayerData(uuid).filter(data -> data.getPlayerModel() == VillagerLike.PlayerModel.VILLAGER);
     }
 
     public static boolean renderArms(UUID uuid, String key) {
