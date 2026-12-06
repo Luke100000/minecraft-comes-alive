@@ -5,6 +5,7 @@ import net.conczin.mca.MCA;
 import net.conczin.mca.network.HandleablePayload;
 import net.conczin.mca.network.Network;
 import net.conczin.mca.resources.ClothingList;
+import net.conczin.mca.resources.ServerAppearanceCatalog;
 import net.conczin.mca.resources.data.skin.Clothing;
 import net.conczin.mca.server.world.data.CustomClothingManager;
 import net.minecraft.network.FriendlyByteBuf;
@@ -27,8 +28,7 @@ public record AppearanceClothingUpdate(String identifier, Optional<Clothing> eff
 
     public static AppearanceClothingUpdate current(MinecraftServer server, String identifier) {
         Clothing custom = CustomClothingManager.getClothing(server).getEntries().get(identifier);
-        ClothingList list = ClothingList.getInstance();
-        Clothing datapack = list == null ? null : list.clothing.get(identifier);
+        Clothing datapack = ServerAppearanceCatalog.current(server).clothing().clothing.get(identifier);
         return new AppearanceClothingUpdate(identifier, Optional.ofNullable(ClothingList.resolveEffective(custom, datapack)));
     }
 

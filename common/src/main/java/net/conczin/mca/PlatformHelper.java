@@ -1,5 +1,8 @@
 package net.conczin.mca;
 
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.packs.resources.PreparableReloadListener;
+
 import java.nio.file.Path;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -30,5 +33,9 @@ public class PlatformHelper {
 
     public Path getConfigDirectory() {
         return Path.of("config");
+    }
+
+    public PreparableReloadListener identifyReloadListener(ResourceLocation id, PreparableReloadListener listener) {
+        return listener;
     }
 }

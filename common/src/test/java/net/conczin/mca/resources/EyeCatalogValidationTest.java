@@ -15,6 +15,8 @@ import net.minecraft.server.packs.PackType;
 import net.minecraft.server.packs.PathPackResources;
 import net.minecraft.server.packs.repository.PackSource;
 import net.minecraft.server.packs.resources.MultiPackResourceManager;
+import net.minecraft.server.packs.resources.PreparableReloadListener;
+import net.minecraft.server.packs.resources.ResourceManagerReloadListener;
 import net.minecraft.server.packs.resources.SimpleReloadInstance;
 import net.minecraft.util.Unit;
 import net.neoforged.neoforge.common.ModConfigSpec;
@@ -27,10 +29,12 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -42,16 +46,22 @@ class EyeCatalogValidationTest {
     }
 
     @Test
-    void newlyOpenedWorldCanUseEyesWithAReplacementResourceManager(@TempDir Path packs) throws Exception {
-        var eye = ResourceLocation.parse("pack:skins/face/custom.png");
-        var root = packs.resolve("eyes");
-        try (var creation = eyePack(root, eye);
-             var running = eyePack(root, eye)) {
-            SimpleReloadInstance.create(creation, List.of(EyeCatalog.reloadListener()), Runnable::run, Runnable::run,
-                    CompletableFuture.completedFuture(Unit.INSTANCE), false).done().join();
+    void failedCandidateReloadKeepsTheAcceptedCatalogs(@TempDir Path packs) throws Exception {
+        var running = new ServerAppearanceCatalog();
+        var candidate = new ServerAppearanceCatalog();
+        var failure = new IllegalStateException("Reject candidate after all appearance listeners applied");
+        try (var acceptedResources = appearancePack(packs.resolve("accepted"), "accepted");
+             var rejectedResources = appearancePack(packs.resolve("rejected"), "rejected")) {
+            reload(acceptedResources, running.listeners()).join();
+            var candidateListeners = new ArrayList<>(candidate.listeners());
+            candidateListeners.add((ResourceManagerReloadListener) manager -> {
+                assertAppearance(candidate, "rejected");
+                throw failure;
+            });
 
-            assertEquals(List.of(eye), EyeSelection.idsForEditor(
-                    EyeCatalog.forResources(running).effectiveDefinitions(), Gender.UNASSIGNED));
+            assertSame(failure, assertThrows(CompletionException.class,
+                    () -> reload(rejectedResources, candidateListeners).join()).getCause());
+            assertAppearance(running, "accepted");
         }
     }
 
@@ -66,38 +76,43 @@ class EyeCatalogValidationTest {
                 pack(packs, "[\"" + disabled + "\",\"" + enabled + "\"]")))) {
             Config.SERVER.disabledEyeTextures.set(List.of());
             nativeValue.clearCache();
-            SimpleReloadInstance.create(manager, List.of(EyeCatalog.reloadListener()), Runnable::run, Runnable::run,
-                    CompletableFuture.completedFuture(Unit.INSTANCE), false).done().join();
+            var eyes = new ServerAppearanceCatalog().eyes();
+            reload(manager, List.of(eyes)).join();
 
             Config.SERVER.disabledEyeTextures.set(List.of(disabled.toString()));
             nativeValue.clearCache();
-            assertFalse(EyeCatalog.forResources(manager).contains(disabled));
-            assertTrue(EyeCatalog.forResources(manager).contains(enabled));
+            assertFalse(eyes.contains(disabled));
+            assertTrue(eyes.contains(enabled));
         } finally {
             Config.SERVER.disabledEyeTextures.set(previous);
             nativeValue.clearCache();
         }
     }
 
-    @Test
-    void anUnacceptedReloadDoesNotReplaceTheRunningManagersEyes(@TempDir Path packs) throws Exception {
-        var original = ResourceLocation.parse("pack:skins/face/original.png");
-        var replacement = ResourceLocation.parse("pack:skins/face/replacement.png");
-        try (var running = eyePack(packs.resolve("running"), original);
-             var candidate = eyePack(packs.resolve("candidate"), replacement)) {
-            var listener = EyeCatalog.reloadListener();
-            SimpleReloadInstance.create(running, List.of(listener), Runnable::run, Runnable::run,
-                    CompletableFuture.completedFuture(Unit.INSTANCE), false).done().join();
-            SimpleReloadInstance.create(candidate, List.of(listener), Runnable::run, Runnable::run,
-                    CompletableFuture.completedFuture(Unit.INSTANCE), false).done().join();
-
-            assertEquals(List.of(original), List.copyOf(EyeCatalog.forResources(running).effectiveDefinitions().keySet()));
-            assertEquals(List.of(replacement), List.copyOf(EyeCatalog.forResources(candidate).effectiveDefinitions().keySet()));
-        }
+    private static CompletableFuture<?> reload(MultiPackResourceManager resources, List<PreparableReloadListener> listeners) {
+        return SimpleReloadInstance.create(resources, listeners, Runnable::run, Runnable::run,
+                CompletableFuture.completedFuture(Unit.INSTANCE), false).done();
     }
 
-    private static MultiPackResourceManager eyePack(Path root, ResourceLocation eye) throws Exception {
-        return new MultiPackResourceManager(PackType.SERVER_DATA, List.of(pack(root, "[\"" + eye + "\"]")));
+    private static MultiPackResourceManager appearancePack(Path root, String suffix) throws Exception {
+        var eye = "pack:skins/face/" + suffix + ".png";
+        var resources = pack(root, "[\"" + eye + "\"]");
+        var data = root.resolve("data/pack");
+        write(data.resolve("skins/body/female.json"), "[\"pack:skins/body/" + suffix + ".png\"]");
+        write(data.resolve("skins/clothing/female.json"), "[\"pack:skins/clothing/" + suffix + ".png\"]");
+        write(data.resolve("hair_layers/base/styles.json"), "[\"pack:skins/layered_hair/" + suffix + ".png\"]");
+        write(data.resolve("skins/hair_styles/female.json"), "{\"pack:" + suffix + "\":{}}");
+        return new MultiPackResourceManager(PackType.SERVER_DATA, List.of(resources));
+    }
+
+    private static void assertAppearance(ServerAppearanceCatalog catalog, String suffix) {
+        assertEquals(List.of("pack:skins/body/" + suffix + ".png"), List.copyOf(catalog.bodySkins().skins.keySet()));
+        assertEquals(List.of("pack:skins/clothing/" + suffix + ".png"), List.copyOf(catalog.clothing().clothing.keySet()));
+        assertEquals(List.of("pack:" + suffix), List.copyOf(catalog.hairStyles().styles.keySet()));
+        assertEquals(List.of("pack:skins/layered_hair/" + suffix + ".png"),
+                catalog.layeredHair().hair.values().stream().map(SkinListEntry::getIdentifier).toList());
+        assertEquals(List.of(ResourceLocation.parse("pack:skins/face/" + suffix + ".png")),
+                List.copyOf(catalog.eyes().effectiveDefinitions().keySet()));
     }
 
     @ParameterizedTest
@@ -112,10 +127,11 @@ class EyeCatalogValidationTest {
         try (var manager = new MultiPackResourceManager(PackType.SERVER_DATA, List.of(
                 pack(packs.resolve("base"), "[\"pack:skins/face/base.png\"]"),
                 pack(packs.resolve("override"), replacement)))) {
-            SimpleReloadInstance.create(manager, List.of(EyeCatalog.reloadListener()), Runnable::run, Runnable::run,
+            var catalog = new EyeCatalog();
+            SimpleReloadInstance.create(manager, List.of(catalog), Runnable::run, Runnable::run,
                     CompletableFuture.completedFuture(Unit.INSTANCE), false).done().join();
             assertEquals(List.of(ResourceLocation.parse("pack:skins/face/base.png")),
-                    List.copyOf(EyeCatalog.forResources(manager).effectiveDefinitions().keySet()));
+                    List.copyOf(catalog.effectiveDefinitions().keySet()));
         }
     }
 
@@ -129,20 +145,25 @@ class EyeCatalogValidationTest {
         try (var manager = new MultiPackResourceManager(PackType.SERVER_DATA, List.of(
                 pack(packs.resolve("base"), "[\"pack:skins/face/base.png\"]"),
                 pack(packs.resolve("override"), "{\"replace\":true,\"textures\":" + textures + "}")))) {
-            SimpleReloadInstance.create(manager, List.of(EyeCatalog.reloadListener()), Runnable::run, Runnable::run,
+            var catalog = new EyeCatalog();
+            SimpleReloadInstance.create(manager, List.of(catalog), Runnable::run, Runnable::run,
                     CompletableFuture.completedFuture(Unit.INSTANCE), false).done().join();
             assertEquals(List.of(ResourceLocation.parse(expected)),
-                    List.copyOf(EyeCatalog.forResources(manager).effectiveDefinitions().keySet()));
+                    List.copyOf(catalog.effectiveDefinitions().keySet()));
         }
     }
 
     private static PathPackResources pack(Path root, String json) throws Exception {
         Path collection = root.resolve("data/pack/skins/eyes/neutral.json");
-        Files.createDirectories(collection.getParent());
-        Files.writeString(collection, json);
+        write(collection, json);
         var info = new PackLocationInfo(root.getFileName().toString(), Component.literal("Eye pack"),
                 PackSource.DEFAULT, Optional.empty());
         return new PathPackResources(info, root);
+    }
+
+    private static void write(Path path, String content) throws Exception {
+        Files.createDirectories(path.getParent());
+        Files.writeString(path, content);
     }
 
     @Test

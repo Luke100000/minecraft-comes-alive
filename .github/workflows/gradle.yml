@@ -77,7 +77,7 @@ jobs:
           ref: refs/tags/${{ needs.validate-tag.outputs.tag }}
           fetch-depth: 0
           fetch-tags: true
-      - name: Extract current release notes
+      - name: Extract latest release notes
         env:
           RELEASE_VERSION: ${{ needs.validate-tag.outputs.version }}
         run: |
@@ -87,13 +87,13 @@ jobs:
           from pathlib import Path
 
           changelog = Path("changelog.md").read_text(encoding="utf-8-sig")
-          sections = re.split(r"(?m)^# ", changelog)
-          heading, _, body = sections[1].partition("\n") if len(sections) > 1 else ("", "", "")
-          if heading.strip() != os.environ["RELEASE_VERSION"] or not body.strip():
+          sections = re.split(r"(?m)(?=^# )", changelog)[1:11]
+          heading, _, body = sections[0].partition("\n") if sections else ("", "", "")
+          if heading.removeprefix("# ").strip() != os.environ["RELEASE_VERSION"] or not body.strip():
               raise SystemExit("The first changelog section must match the release version and contain notes.")
           output = Path("build/release-changelog.md")
           output.parent.mkdir(parents=True, exist_ok=True)
-          output.write_text(body.strip() + "\n", encoding="utf-8")
+          output.write_text("".join(sections).rstrip() + "\n", encoding="utf-8")
           PY
       - name: Set up JDK 25
         uses: actions/setup-java@v5

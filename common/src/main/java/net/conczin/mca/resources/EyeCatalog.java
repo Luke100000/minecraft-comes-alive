@@ -6,86 +6,44 @@ import net.conczin.mca.entity.ai.relationship.Gender;
 import net.conczin.mca.resources.data.skin.SkinListEntry;
 import net.minecraft.ResourceLocationException;
 import net.minecraft.resources.ResourceLocation;
-import net.minecraft.server.packs.resources.PreparableReloadListener;
 import net.minecraft.server.packs.resources.ResourceManager;
 import net.minecraft.server.packs.resources.SimplePreparableReloadListener;
 import net.minecraft.util.profiling.ProfilerFiller;
 
 import java.util.*;
 
-public final class EyeCatalog {
+public final class EyeCatalog extends SimplePreparableReloadListener<Map<ResourceLocation, List<EyeDefinition>>> {
     public static final ResourceLocation ID = MCA.locate("skins/eyes");
-    private static final Map<ResourceManager, LoadedCatalog> CATALOGS = Collections.synchronizedMap(new WeakHashMap<>());
-    private static final EyeCatalog EMPTY = new EyeCatalog(Map.of());
-    private final Map<ResourceLocation, EyeDefinition> definitions;
-
-    private EyeCatalog(Map<ResourceLocation, EyeDefinition> definitions) {
-        this.definitions = definitions;
-    }
+    private static final EyeCatalog EMPTY = new EyeCatalog();
+    private Map<ResourceLocation, EyeDefinition> loadedDefinitions = Map.of();
+    private Map<ResourceLocation, EyeDefinition> definitions = Map.of();
 
     public static EyeCatalog getInstance() {
-        return MCA.getServer().map(server -> forResources(server.getResourceManager())).orElse(EMPTY);
+        return MCA.getServer().map(ServerAppearanceCatalog::current).map(ServerAppearanceCatalog::eyes).orElse(EMPTY);
     }
 
-    public static EyeCatalog forResources(ResourceManager manager) {
-        // A newly created world can open with a different manager than the one used for its datapack reload.
-        return CATALOGS.computeIfAbsent(manager, resources -> fromCollections(readCollections(resources))).effective();
-    }
-
-    public static PreparableReloadListener reloadListener() {
-        return new SimplePreparableReloadListener<Map<ResourceLocation, List<EyeDefinition>>>() {
-            @Override
-            protected Map<ResourceLocation, List<EyeDefinition>> prepare(ResourceManager manager, ProfilerFiller profiler) {
-                return readCollections(manager);
-            }
-
-            @Override
-            protected void apply(Map<ResourceLocation, List<EyeDefinition>> data, ResourceManager manager, ProfilerFiller profiler) {
-                // An uncommitted reload must never replace the running manager's catalog.
-                CATALOGS.put(manager, fromCollections(data));
-            }
-        };
-    }
-
-    private static Map<ResourceLocation, List<EyeDefinition>> readCollections(ResourceManager manager) {
+    @Override
+    protected Map<ResourceLocation, List<EyeDefinition>> prepare(ResourceManager manager, ProfilerFiller profiler) {
         return SkinListJson.textureCollections(manager, ID.getPath(), AppearanceCatalogLoader::parseEyes);
     }
 
-    private static LoadedCatalog fromCollections(Map<ResourceLocation, List<EyeDefinition>> collections) {
+    @Override
+    protected synchronized void apply(Map<ResourceLocation, List<EyeDefinition>> collections, ResourceManager manager, ProfilerFiller profiler) {
         Map<ResourceLocation, EyeDefinition> loaded = new HashMap<>();
         for (List<EyeDefinition> entries : collections.values()) {
             entries.forEach(definition -> loaded.put(definition.id(), definition));
         }
-        return new LoadedCatalog(Map.copyOf(loaded));
-    }
-
-    private static final class LoadedCatalog {
-        private final Map<ResourceLocation, EyeDefinition> definitions;
-        private EyeCatalog effective;
-
-        private LoadedCatalog(Map<ResourceLocation, EyeDefinition> definitions) {
-            this.definitions = definitions;
-        }
-
-        private synchronized EyeCatalog effective() {
-            // Initial datapack loading can precede the world's SERVER config.
-            if (effective == null) {
-                effective = new EyeCatalog(selectEnabledDefinitions(definitions));
-            }
-            return effective;
-        }
+        loadedDefinitions = Map.copyOf(loaded);
+        definitions = null;
     }
 
     private static Map<ResourceLocation, EyeDefinition> selectEnabledDefinitions(Map<ResourceLocation, EyeDefinition> loaded) {
         Set<ResourceLocation> disabled = new HashSet<>();
-        List<? extends String> configured = Config.SERVER.disabledEyeTextures.get();
-        if (configured != null) {
-            for (String identifier : configured) {
-                try {
-                    disabled.add(ResourceLocation.parse(identifier));
-                } catch (ResourceLocationException exception) {
-                    MCA.LOGGER.warn("Invalid disabled eye texture identifier {}", identifier, exception);
-                }
+        for (String identifier : Config.SERVER.disabledEyeTextures.get()) {
+            try {
+                disabled.add(ResourceLocation.parse(identifier));
+            } catch (ResourceLocationException exception) {
+                MCA.LOGGER.warn("Invalid disabled eye texture identifier {}", identifier, exception);
             }
         }
 
@@ -103,7 +61,7 @@ public final class EyeCatalog {
     }
 
     public ResourceLocation resolve(ResourceLocation eye, Gender gender) {
-        return EyeSelection.resolve(definitions, eye, gender);
+        return EyeSelection.resolve(effectiveDefinitions(), eye, gender);
     }
 
     public ResourceLocation pick(Gender gender) {
@@ -118,11 +76,11 @@ public final class EyeCatalog {
     }
 
     public boolean contains(ResourceLocation eye) {
-        return definitions.containsKey(eye);
+        return effectiveDefinitions().containsKey(eye);
     }
 
     private List<EyeDefinition> candidates(Gender gender) {
-        return EyeSelection.definitionsForGender(definitions, gender);
+        return EyeSelection.definitionsForGender(effectiveDefinitions(), gender);
     }
 
     private static void ensureGenderFallback(List<EyeDefinition> selected, List<EyeDefinition> all, Gender gender) {
@@ -143,7 +101,11 @@ public final class EyeCatalog {
         return new EyeDefinition(EyeStyles.DEFAULT, Gender.NEUTRAL, 1.0F, Map.of());
     }
 
-    public Map<ResourceLocation, EyeDefinition> effectiveDefinitions() {
+    public synchronized Map<ResourceLocation, EyeDefinition> effectiveDefinitions() {
+        // Initial resource loading can precede the world's SERVER config.
+        if (definitions == null) {
+            definitions = selectEnabledDefinitions(loadedDefinitions);
+        }
         return definitions;
     }
 

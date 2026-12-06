@@ -15,10 +15,6 @@ import net.conczin.mca.network.MessagesMCA;
 import net.conczin.mca.network.Network;
 import net.conczin.mca.network.s2c.AppearanceCatalogSync;
 import net.conczin.mca.registry.*;
-import net.conczin.mca.resources.BodySkinList;
-import net.conczin.mca.resources.EyeCatalog;
-import net.conczin.mca.resources.HairStyleList;
-import net.conczin.mca.resources.LayeredHairList;
 import net.conczin.mca.server.ServerInteractionManager;
 import net.conczin.mca.server.DestinyLocationResolver;
 import net.conczin.mca.server.command.AdminCommand;
@@ -47,9 +43,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.ResourceKey;
-import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.packs.PackType;
-import net.minecraft.server.packs.resources.PreparableReloadListener;
 import net.minecraft.world.item.CreativeModeTab;
 import net.minecraft.world.entity.npc.Villager;
 import net.minecraft.world.item.Item;
@@ -83,10 +77,6 @@ public final class MCAFabric implements ModInitializer {
 
     private static <T> void registerHelper(Registry<T> register, Consumer<MCA.RegisterHelper<T>> consumer) {
         consumer.accept((name, value) -> Registry.register(register, name, value));
-    }
-
-    private static void registerReloadListener(ResourceManagerHelper managerHelper, ResourceLocation id, PreparableReloadListener listener) {
-        managerHelper.registerReloadListener(new FabricReloadListener<>(id, listener));
     }
 
     @Override
@@ -128,11 +118,6 @@ public final class MCAFabric implements ModInitializer {
         // Register resource reload listeners
         ResourceManagerHelper managerHelper = ResourceManagerHelper.get(PackType.SERVER_DATA);
         managerHelper.registerReloadListener(new ApiIdentifiableReloadListener());
-        registerReloadListener(managerHelper, BodySkinList.ID, new BodySkinList());
-        managerHelper.registerReloadListener(new FabricClothingList());
-        registerReloadListener(managerHelper, HairStyleList.ID, new HairStyleList());
-        registerReloadListener(managerHelper, LayeredHairList.ID, new LayeredHairList());
-        registerReloadListener(managerHelper, EyeCatalog.ID, EyeCatalog.reloadListener());
         managerHelper.registerReloadListener(new FabricGiftLoader());
         managerHelper.registerReloadListener(new FabricDialogues());
         managerHelper.registerReloadListener(new FabricTasks());

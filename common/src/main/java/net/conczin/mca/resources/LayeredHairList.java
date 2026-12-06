@@ -15,15 +15,10 @@ import java.util.Map;
 
 public class LayeredHairList extends SimplePreparableReloadListener<Map<ResourceLocation, List<String>>> {
     public static final ResourceLocation ID = MCA.locate("hair_layers");
-    private static LayeredHairList INSTANCE;
     public final HashMap<String, LayeredHair> hair = new HashMap<>();
 
-    public LayeredHairList() {
-        INSTANCE = this;
-    }
-
     public static LayeredHairList getInstance() {
-        return INSTANCE;
+        return MCA.getServer().map(ServerAppearanceCatalog::current).map(ServerAppearanceCatalog::layeredHair).orElse(null);
     }
 
     @Override

@@ -50,7 +50,7 @@ import net.neoforged.neoforge.event.entity.EntityAttributeCreationEvent;
 import net.neoforged.neoforge.event.entity.EntityJoinLevelEvent;
 import net.neoforged.neoforge.event.entity.EntityLeaveLevelEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
-import net.neoforged.neoforge.event.server.ServerStartingEvent;
+import net.neoforged.neoforge.event.server.ServerAboutToStartEvent;
 import net.neoforged.neoforge.event.server.ServerStartedEvent;
 import net.neoforged.neoforge.event.server.ServerStoppingEvent;
 import net.neoforged.neoforge.event.server.ServerStoppedEvent;
@@ -137,11 +137,6 @@ public final class CommonNeoForge {
     @SubscribeEvent
     public static void onAddReloadListener(AddReloadListenerEvent event) {
         event.addListener(new ApiReloadListener());
-        event.addListener(new BodySkinList());
-        event.addListener(new ClothingList());
-        event.addListener(new HairStyleList());
-        event.addListener(new LayeredHairList());
-        event.addListener(EyeCatalog.reloadListener());
         event.addListener(new GiftLoader());
         event.addListener(new Dialogues());
         event.addListener(new Tasks());
@@ -183,7 +178,7 @@ public final class CommonNeoForge {
     }
 
     @SubscribeEvent
-    public static void onServerStarting(ServerStartingEvent event) {
+    public static void onServerAboutToStart(ServerAboutToStartEvent event) {
         MCA.startServer(event.getServer());
     }
 
