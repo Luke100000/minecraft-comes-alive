@@ -4,6 +4,7 @@ import com.google.common.collect.Maps;
 import com.mojang.blaze3d.vertex.PoseStack;
 import net.conczin.mca.MCA;
 import net.conczin.mca.client.model.VillagerOverlayModel;
+import net.conczin.mca.client.render.GeneratedTextures;
 import net.conczin.mca.client.render.VillagerStateHolder;
 import net.conczin.mca.client.render.VillagerVisuals;
 import net.minecraft.IdentifierException;
@@ -123,10 +124,12 @@ public abstract class VillagerLayer extends RenderLayer<AvatarRenderState, Playe
         if (texture == null || MCA.isBlankString(texture.getPath())) {
             return false;
         }
-        return TEXTURE_EXIST_CACHE.computeIfAbsent(texture, id ->
-                id.getNamespace().equals("immersive_library")
-                || (id.getNamespace().equals(MCA.MOD_ID) && id.getPath().startsWith("dynamic/"))
-                || Minecraft.getInstance().getResourceManager().getResource(id).isPresent());
+        Minecraft client = Minecraft.getInstance();
+        if (texture.getNamespace().equals("immersive_library")
+                || (texture.getNamespace().equals(MCA.MOD_ID) && texture.getPath().startsWith("dynamic/"))) {
+            return GeneratedTextures.registered(client.getTextureManager(), texture) != null;
+        }
+        return TEXTURE_EXIST_CACHE.computeIfAbsent(texture, id -> client.getResourceManager().getResource(id).isPresent());
     }
 
     @Nullable

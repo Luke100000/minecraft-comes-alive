@@ -2018,7 +2018,11 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
         if (super.getAge() < -AgeState.getMaxAge()) {
             super.setAge(-AgeState.getMaxAge());
         }
-        setAgeLocked(vanillaAgeLocked || nbt.getBooleanOr(McaDataFixers.AGE_LOCKED_MIGRATION_KEY, false));
+        // The migration flag is for saves without native AgeLocked data.
+        boolean migratedAgeLock = input.getInt(McaDataFixers.AGE_LOCKED_MIGRATION_KEY).isEmpty()
+                && nbt.getBooleanOr(McaDataFixers.AGE_LOCKED_MIGRATION_KEY, false);
+        setAgeLocked(vanillaAgeLocked || migratedAgeLock);
+        getGenetics().finishEyeExpression(EyeGenetics.seed(getUUID(), 0));
         relations.readFromNbt(nbt);
         longTermMemory.readFromNbt(nbt);
         readNicknames(nbt);
@@ -2040,7 +2044,7 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
         }
 
         restoreMissingAppearance(nbt);
-        validateClothes();
+        validateAppearance();
 
         if (getVillagerBrain().getPersonality() == Personality.UNASSIGNED) {
             getVillagerBrain().randomize();

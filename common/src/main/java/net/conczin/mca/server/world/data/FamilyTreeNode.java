@@ -526,6 +526,13 @@ public final class FamilyTreeNode {
         return removeFather() | removeMother();
     }
 
+    public void clearParentsAndDiscardPlaceholders() {
+        getParents()
+                .filter(parent -> parent.isUnpairedGeneratedParentOf(id))
+                .forEach(parent -> rootNode.remove(parent.id()));
+        clearParents();
+    }
+
     public boolean setFather(FamilyTreeNode parent) {
         father = parent.id();
         parent.children().add(id);

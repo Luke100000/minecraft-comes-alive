@@ -31,6 +31,7 @@ import net.minecraft.world.entity.ai.memory.MemoryModuleType;
 import net.minecraft.world.entity.ai.memory.WalkTarget;
 import net.minecraft.world.entity.npc.villager.Villager;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.PathNavigationRegion;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.BedBlock;
@@ -52,12 +53,13 @@ import net.conczin.mca.neoforge.gametest.PrefixGameTestTemplate;
 
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 
 import static net.conczin.mca.gametest.GameTestTerrain.prepareFlatArea;
 import static net.conczin.mca.gametest.GameTestTerrain.prepareFlatPath;
-import static net.conczin.mca.gametest.GameTestTerrain.whenSkyLightBlocked;
 
 @GameTestHolder("minecraft")
 @PrefixGameTestTemplate(false)
@@ -784,9 +786,9 @@ public final class MCAGroundPathNavigationGameTests {
     public static void offRouteBlockUpdateStillInvalidatesPartialPath(GameTestHelper helper) {
         BlockPos start = helper.absolutePos(new BlockPos(4, 1, 4));
         BlockPos destination = start.east(100);
-        prepareFlatPath(helper, start, destination);
         BlockPos offRoute = start.east(4).south(4);
-        helper.getLevel().setBlock(offRoute, Blocks.AIR.defaultBlockState(), 3);
+        prepareFlatPath(helper, start, destination);
+        prepareFlatArea(helper, offRoute, 0);
         VillagerEntityMCA villager = VillagerFactory.newVillager(helper.getLevel())
                 .withAge(0).withPosition(Vec3.atBottomCenterOf(start)).spawn(EntitySpawnReason.STRUCTURE);
         villager.refreshBrain(helper.getLevel());
@@ -803,11 +805,14 @@ public final class MCAGroundPathNavigationGameTests {
 
         helper.runAfterDelay(21, () -> {
             try {
+                helper.assertTrue(helper.getLevel().getBlockState(offRoute).isAir(),
+                        "fixture requires an empty off-route block before adding an obstruction");
                 helper.assertTrue(villager.getNavigation().shouldRecomputePath(offRoute),
                         "partial route lost vanilla's broader block-update invalidation");
                 PathRequestDiagnostics.RecomputeSnapshot before =
                         PathRequestDiagnostics.recomputeSnapshot(villager);
-                helper.getLevel().setBlock(offRoute, Blocks.STONE.defaultBlockState(), 3);
+                helper.assertTrue(helper.getLevel().setBlock(offRoute, Blocks.STONE.defaultBlockState(), 3),
+                        "fixture failed to add off-route obstruction");
                 PathRequestDiagnostics.RecomputeSnapshot after =
                         PathRequestDiagnostics.recomputeSnapshot(villager);
                 helper.assertTrue(after.blockUpdates() > before.blockUpdates(),
@@ -817,6 +822,59 @@ public final class MCAGroundPathNavigationGameTests {
             }
             helper.succeed();
         });
+    }
+
+    @GameTest(batch = "mca_navigation_projected_probe", templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena")
+    public static void projectedOpeningAndObstructionDoNotMutateLiveNavigation(GameTestHelper helper) {
+        BlockPos start = helper.absolutePos(new BlockPos(5, 1, 5));
+        BlockPos target = start.east(4);
+        BlockPos entrance = target.west();
+        BlockState stone = Blocks.STONE.defaultBlockState();
+        BlockState air = Blocks.AIR.defaultBlockState();
+        var level = helper.getLevel();
+        prepareFlatArea(helper, start, 5, 3);
+        for (Direction direction : Direction.Plane.HORIZONTAL) {
+            BlockPos wall = target.relative(direction);
+            level.setBlock(wall, stone, 3);
+            level.setBlock(wall.above(), stone, 3);
+        }
+        level.setBlock(target.above(2), stone, 3);
+
+        VillagerEntityMCA villager = VillagerFactory.newVillager(level)
+                .withAge(0).withPosition(Vec3.atBottomCenterOf(start)).spawn(EntitySpawnReason.STRUCTURE);
+        villager.setNoAi(true);
+        villager.setOnGround(true);
+        try {
+            MCAGroundPathNavigation navigation = (MCAGroundPathNavigation) villager.getNavigation();
+            BlockPos liveDestination = start.west(3);
+            WalkTarget walkTarget = new WalkTarget(new PersistentPathTarget(liveDestination), 0.5F, 0);
+            villager.getBrain().setMemory(MemoryModuleType.WALK_TARGET, walkTarget);
+            Path active = navigation.createPath(liveDestination, 0);
+            helper.assertTrue(active != null && active.canReach() && navigation.moveTo(active, 0.5D),
+                    "fixture failed to start the live route");
+            PathType entranceType = MCAGroundPathNavigation.getLivePathType(villager, entrance);
+            Path opening = navigation.probePathWithBlockStates(Set.of(target),
+                    Map.of(entrance, air, entrance.above(), air));
+            helper.assertTrue(opening != null && opening.canReach(),
+                    "opening the projected entrance did not make the room reachable");
+            Path obstruction = navigation.probePathWithBlockStates(Set.of(target),
+                    Map.of(entrance, air, entrance.above(), air, target, stone));
+            helper.assertTrue(obstruction == null || !obstruction.canReach(),
+                    "projected obstruction left the destination reachable");
+            Path live = navigation.probePath(Set.of(target), 0);
+            helper.assertTrue(live == null || !live.canReach(), "the live room became reachable");
+            helper.assertTrue(level.getBlockState(entrance).equals(stone)
+                            && level.getBlockState(target).isAir()
+                            && MCAGroundPathNavigation.getLivePathType(villager, entrance) == entranceType,
+                    "projected probe changed live blocks or their cached path type");
+            helper.assertTrue(navigation.getPath() == active
+                            && villager.getBrain().getMemory(MemoryModuleType.WALK_TARGET).orElse(null) == walkTarget,
+                    "projected probe replaced the live navigation or intent");
+        } finally {
+            villager.discard();
+        }
+        helper.succeed();
     }
 
     @GameTest(batch = "mca_navigation_passable_gate_update", templateNamespace = "minecraft",
@@ -1654,12 +1712,18 @@ public final class MCAGroundPathNavigationGameTests {
         int originalPathfindingDistance = config.villagerPathfindingDistance;
         try {
             config.villagerPathfindingDistance = 160;
+            BlockPos gap = target.east();
+            BlockState air = Blocks.AIR.defaultBlockState();
+            MCAGroundPathNavigation navigation = (MCAGroundPathNavigation) villager.getNavigation();
+            Path projected = navigation.probePathWithBlockStates(Set.of(target),
+                    Map.of(gap, air, gap.above(), air, gap.above(2), air));
+            helper.assertTrue(projected != null && projected.canReach(),
+                    "projected approach did not get the nearby detour budget: " + summarizePath(projected));
             Path blocked = villager.getNavigation().createPath(target, 0);
             helper.assertTrue(blocked != null && !blocked.canReach(),
                     "fixture found a route into the sealed target enclosure");
             WalkTargetFailureMemory.record(villager, target, helper.getLevel().getGameTime());
 
-            BlockPos gap = target.east();
             for (int y = 0; y < 3; y++) {
                 helper.getLevel().setBlock(gap.above(y), Blocks.AIR.defaultBlockState(), 3);
             }
@@ -1781,13 +1845,11 @@ public final class MCAGroundPathNavigationGameTests {
         villager.setNoAi(true);
         villager.setOnGround(true);
 
-        BlockPos feet = villager.blockPosition();
-        prepareStrollRoom(helper, feet);
-        villager.getBrain().eraseMemory(MemoryModuleType.WALK_TARGET);
-        helper.succeedWhen(() -> {
-            helper.assertTrue(!helper.getLevel().canSeeSky(villager.blockPosition()),
-                    "indoor Brownian fixture has open sky at " + feet
-                            + "; roof=" + helper.getLevel().getBlockState(feet.above(2)));
+        try {
+            BlockPos feet = villager.blockPosition();
+            prepareStrollRoom(helper, feet);
+            villager.getBrain().eraseMemory(MemoryModuleType.WALK_TARGET);
+            awaitStrollSkyLight(helper, feet, false);
             helper.assertTrue(LocalInsideBrownianWalk.create(0.5F)
                             .tryStart(helper.getLevel(), villager, helper.getLevel().getGameTime()),
                     "indoor Brownian walk did not start inside its bed room");
@@ -1797,8 +1859,10 @@ public final class MCAGroundPathNavigationGameTests {
                     "indoor Brownian walk incorrectly published persistent navigation intent");
             helper.assertTrue(published.getTarget().currentBlockPosition().distManhattan(start) <= 3,
                     "indoor Brownian walk selected a nonlocal destination");
+        } finally {
             villager.discard();
-        });
+        }
+        helper.succeed();
     }
 
     @GameTest(batch = "mca_navigation_local_brownian_retry", templateNamespace = "mca",
@@ -1819,25 +1883,27 @@ public final class MCAGroundPathNavigationGameTests {
 
         var stroll = LocalInsideBrownianWalk.create(0.5F);
         villager.getBrain().eraseMemory(MemoryModuleType.WALK_TARGET);
-        helper.runAfterDelay(5, () -> whenSkyLightBlocked(helper, feet, 55, () -> {
-            helper.assertTrue(!helper.getLevel().canSeeSky(villager.blockPosition()),
-                    "indoor stroll fixture has open sky");
-            helper.assertTrue(stroll.tryStart(helper.getLevel(), villager, helper.getLevel().getGameTime()),
-                    "indoor stroll did not start");
-            helper.assertTrue(villager.getBrain().getMemoryInternal(MemoryModuleType.WALK_TARGET).isPresent(),
-                    "indoor stroll did not publish a destination");
-            villager.getBrain().eraseMemory(MemoryModuleType.WALK_TARGET);
-            helper.assertTrue(!stroll.tryStart(helper.getLevel(), villager, helper.getLevel().getGameTime()),
-                    "stalled villager immediately issued another random stroll");
+        helper.runAfterDelay(5, () -> {
+            try {
+                awaitStrollSkyLight(helper, villager.blockPosition(), false);
+                helper.assertTrue(stroll.tryStart(helper.getLevel(), villager, helper.getLevel().getGameTime()),
+                        "indoor stroll did not start");
+                helper.assertTrue(villager.getBrain().getMemoryInternal(MemoryModuleType.WALK_TARGET).isPresent(),
+                        "indoor stroll did not publish a destination");
+                villager.getBrain().eraseMemory(MemoryModuleType.WALK_TARGET);
+                helper.assertTrue(!stroll.tryStart(helper.getLevel(), villager, helper.getLevel().getGameTime()),
+                        "stalled villager immediately issued another random stroll");
 
-            villager.setPos(Vec3.atBottomCenterOf(start.east()));
-            helper.assertTrue(stroll.tryStart(helper.getLevel(), villager, helper.getLevel().getGameTime()),
-                    "moving to a different block did not permit a fresh indoor stroll");
-            helper.assertTrue(villager.getBrain().getMemoryInternal(MemoryModuleType.WALK_TARGET).isPresent(),
-                    "moving villager did not receive a new indoor destination");
-            villager.discard();
-            helper.succeed();
-        }));
+                villager.setPos(Vec3.atBottomCenterOf(start.east()));
+                helper.assertTrue(stroll.tryStart(helper.getLevel(), villager, helper.getLevel().getGameTime()),
+                        "moving to a different block did not permit a fresh indoor stroll");
+                helper.assertTrue(villager.getBrain().getMemoryInternal(MemoryModuleType.WALK_TARGET).isPresent(),
+                        "moving villager did not receive a new indoor destination");
+                helper.succeed();
+            } finally {
+                villager.discard();
+            }
+        });
     }
 
     @GameTest(batch = "mca_navigation_local_brownian_rejected", templateNamespace = "minecraft",
@@ -1854,11 +1920,10 @@ public final class MCAGroundPathNavigationGameTests {
         prepareStrollRoom(helper, start);
 
         var stroll = LocalInsideBrownianWalk.create(0.5F);
-        helper.runAfterDelay(5, () -> whenSkyLightBlocked(helper, start, 55, () -> {
+        helper.runAfterDelay(5, () -> {
             try {
+                awaitStrollSkyLight(helper, villager.blockPosition(), false);
                 long gameTime = helper.getLevel().getGameTime();
-                helper.assertTrue(!helper.getLevel().canSeeSky(villager.blockPosition()),
-                        "rejected-target fixture is not indoors");
                 WalkTarget otherTarget = new WalkTarget(start.east(2), 0.5F, 0);
                 villager.getBrain().setMemory(MemoryModuleType.WALK_TARGET, otherTarget);
                 helper.assertTrue(!stroll.tryStart(helper.getLevel(), villager, gameTime),
@@ -1885,7 +1950,7 @@ public final class MCAGroundPathNavigationGameTests {
             } finally {
                 villager.discard();
             }
-        }));
+        });
     }
 
     @GameTest(batch = "mca_navigation_local_brownian_rejected", templateNamespace = "minecraft",
@@ -1904,44 +1969,34 @@ public final class MCAGroundPathNavigationGameTests {
         var stroll = LocalInsideBrownianWalk.create(0.5F);
         helper.runAfterDelay(5, () -> {
             try {
+                awaitStrollSkyLight(helper, villager.blockPosition(), true);
                 long gameTime = helper.getLevel().getGameTime();
-                helper.assertTrue(helper.getLevel().canSeeSky(villager.blockPosition()),
-                        "outdoor rejection fixture already has a roof");
                 helper.assertTrue(!stroll.tryStart(helper.getLevel(), villager, gameTime),
                         "indoor stroll started under open sky");
                 helper.assertTrue(villager.getBrain().getMemoryInternal(MemoryModuleType.WALK_TARGET).isEmpty(),
                         "outdoor rejection published a walk target");
 
                 prepareStrollRoom(helper, start);
-                // canSeeSky reads propagated sky light, not just the newly placed roof blocks.
-                helper.startSequence().thenWaitUntil(() -> {
-                    helper.assertTrue(!helper.getLevel().canSeeSky(villager.blockPosition()),
-                            "new roof has not updated sky lighting yet");
-                }).thenExecute(() -> {
-                    try {
-                        // Keep the behavior clock inside the retry window independently of
-                        // asynchronous vanilla light propagation on a busy test server.
-                        long indoorTime = gameTime + 1L;
-                        helper.assertTrue(InsideBrownianWalk.create(0.5F)
-                                        .tryStart(helper.getLevel(), villager, indoorTime)
-                                        && villager.getBrain().getMemoryInternal(MemoryModuleType.WALK_TARGET).isPresent(),
-                                "vanilla cannot publish an indoor destination under the new roof");
-                        villager.getBrain().eraseMemory(MemoryModuleType.WALK_TARGET);
-                        helper.assertTrue(villager.blockPosition().equals(start),
-                                "villager moved and would hide the rejected-start cooldown");
-                        helper.assertTrue(stroll.tryStart(helper.getLevel(), villager, indoorTime),
-                                "outdoor rejection consumed the indoor-stroll cooldown");
-                        helper.assertTrue(villager.getBrain().getMemoryInternal(MemoryModuleType.WALK_TARGET)
-                                        .filter(target -> !(target.getTarget() instanceof PersistentPathTarget))
-                                        .isPresent(),
-                                "newly indoor stroll published persistent navigation intent");
-                    } finally {
-                        villager.discard();
-                    }
-                }).thenSucceed();
-            } catch (RuntimeException | Error failure) {
+                awaitStrollSkyLight(helper, villager.blockPosition(), false);
+
+                // Keep the retry check one behavior tick after the outdoor rejection.
+                long indoorTime = gameTime + 1L;
+                helper.assertTrue(InsideBrownianWalk.create(0.5F)
+                                .tryStart(helper.getLevel(), villager, indoorTime)
+                                && villager.getBrain().getMemoryInternal(MemoryModuleType.WALK_TARGET).isPresent(),
+                        "vanilla cannot publish an indoor destination under the new roof");
+                villager.getBrain().eraseMemory(MemoryModuleType.WALK_TARGET);
+                helper.assertTrue(villager.blockPosition().equals(start),
+                        "villager moved and would hide the rejected-start cooldown");
+                helper.assertTrue(stroll.tryStart(helper.getLevel(), villager, indoorTime),
+                        "outdoor rejection consumed the indoor-stroll cooldown");
+                helper.assertTrue(villager.getBrain().getMemoryInternal(MemoryModuleType.WALK_TARGET)
+                                .filter(target -> !(target.getTarget() instanceof PersistentPathTarget))
+                                .isPresent(),
+                        "newly indoor stroll published persistent navigation intent");
+                helper.succeed();
+            } finally {
                 villager.discard();
-                throw failure;
             }
         });
     }
@@ -2259,6 +2314,21 @@ public final class MCAGroundPathNavigationGameTests {
     public static void releaseProgressiveNavigationChunks(ServerLevel level) {
         PROGRESSIVE_FORCED_CHUNKS.forEach(chunk -> level.setChunkForced(chunk.x(), chunk.z(), false));
         PROGRESSIVE_FORCED_CHUNKS.clear();
+    }
+
+    private static void awaitStrollSkyLight(GameTestHelper helper, BlockPos feet, boolean openSky) {
+        ServerLevel level = helper.getLevel();
+        var lightEngine = level.getChunkSource().getLightEngine();
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        // A GameTest can spend hundreds of ticks before the light worker gets enough wall time.
+        level.getServer().managedBlock(() -> {
+            lightEngine.tryScheduleUpdate();
+            return level.canSeeSky(feet) == openSky || System.nanoTime() >= deadline;
+        });
+        helper.assertTrue(level.canSeeSky(feet) == openSky,
+                "stroll fixture sky lighting did not settle at " + feet + "; expected open sky=" + openSky
+                        + "; sky light=" + level.getBrightness(LightLayer.SKY, feet)
+                        + "; roof=" + level.getBlockState(feet.above(2)));
     }
 
     private static void prepareStrollRoom(GameTestHelper helper, BlockPos center) {

@@ -76,10 +76,14 @@ public final class HomeArrivalGameTests {
         configureNight(helper.getLevel());
         VillagerEntityMCA villager = spawnResident(helper, head.east(2), head);
         villager.getGenetics().setGene(Genetics.WIDTH, 0.0F);
+        // Keep the narrow gap clear regardless of the resident's randomized traits.
+        villager.getTraits().removeTrait(Traits.TOUGH);
+        villager.refreshDimensions();
         villager.snapTo(head.getX() + 2.27D, head.getY(), head.getZ() + 0.5D);
-        helper.assertTrue(helper.getLevel().noCollision(villager)
-                        && head.closerToCenterThan(villager.position(), 2.0D),
-                "rear-wall fixture must be collision-free and within vanilla sleep range");
+        helper.assertTrue(helper.getLevel().noCollision(villager),
+                "rear-wall fixture starts in collision: " + villager.getBoundingBox());
+        helper.assertTrue(head.closerToCenterThan(villager.position(), 2.0D),
+                "rear-wall fixture starts outside vanilla sleep range: " + villager.position());
         boolean[] crossedEntrance = {false};
         helper.onEachTick(() -> {
             crossedEntrance[0] |= villager.getBlockX() == door.getX()

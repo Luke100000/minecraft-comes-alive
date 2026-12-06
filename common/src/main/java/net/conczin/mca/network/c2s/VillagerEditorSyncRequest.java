@@ -2,8 +2,10 @@ package net.conczin.mca.network.c2s;
 
 import net.conczin.mca.Config;
 import net.conczin.mca.MCA;
+import net.conczin.mca.datafix.McaDataFixers;
 import net.conczin.mca.entity.VillagerEntityMCA;
 import net.conczin.mca.entity.VillagerLike;
+import net.conczin.mca.entity.ai.EyeGenetics;
 import net.conczin.mca.entity.ai.Traits;
 import net.conczin.mca.entity.ai.relationship.Gender;
 import net.conczin.mca.entity.ai.relationship.Personality;
@@ -23,6 +25,7 @@ import net.minecraft.ChatFormatting;
 import net.minecraft.core.UUIDUtil;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.IntTag;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.codec.ByteBufCodecs;
@@ -61,6 +64,8 @@ public record VillagerEditorSyncRequest(String command, UUID uuid, CompoundTag d
             "HairBack",
             "HairFront",
             "HairExtra",
+            "EyeTexture",
+            "EyeHeight",
             "SkinColor",
             "HairColor",
             "EyeColor",
@@ -109,6 +114,12 @@ public record VillagerEditorSyncRequest(String command, UUID uuid, CompoundTag d
             "Mood"
     );
 
+    private static final Set<String> SERVER_MCA_KEYS = Set.of(
+            EyeGenetics.KEY, "GeneEyeColor", "GrowthAmount", "MoveState", "ActiveChore", "ChoreAssigningPlayer",
+            "IsPanicking", "WearArmor", "HomeVillage", "IsProcreating", "LastProcreation", "GiftSaturationQueue",
+            "longTermMemory", "nicknames", "ChatAIPrompt", "DespawnDelay", "InteractedWith", "EquipmentInventorySeparated"
+    );
+
     public static final CustomPacketPayload.Type<VillagerEditorSyncRequest> TYPE = new CustomPacketPayload.Type<>(MCA.locate("villager_editor_sync_request"));
     public static final StreamCodec<FriendlyByteBuf, VillagerEditorSyncRequest> STREAM_CODEC = StreamCodec.composite(
             ByteBufCodecs.STRING_UTF8, VillagerEditorSyncRequest::command,
@@ -132,6 +143,7 @@ public record VillagerEditorSyncRequest(String command, UUID uuid, CompoundTag d
     }
 
     public static boolean isAllowedMcaKey(String key) {
+        if (key.equals("EyeGenetics") || key.equals("GeneEyeColor")) return false;
         if (key.startsWith("Gene")) {
             return true;
         }
@@ -173,6 +185,9 @@ public record VillagerEditorSyncRequest(String command, UUID uuid, CompoundTag d
 
     public static CompoundTag mergeAllowedEditorPatch(CompoundTag serverData, CompoundTag patch) {
         CompoundTag merged = serverData.copy();
+        if (hasFutureAppearance(serverData)) {
+            return merged;
+        }
         for (String key : patch.keySet()) {
             if (isAllowedTopLevelKey(key)) {
                 merged.put(key, Objects.requireNonNull(patch.get(key)).copy());
@@ -180,8 +195,12 @@ public record VillagerEditorSyncRequest(String command, UUID uuid, CompoundTag d
         }
 
         patch.getCompound("MCAData").ifPresent(patchMca -> {
-            CompoundTag mergedMca = NbtHelper.getOrCreateCompound(merged, "MCAData");
+            CompoundTag mergedMca = getOrCreateMcaData(merged);
             for (String key : patchMca.keySet()) {
+                if (key.equals("EyeHeight") && (!(patchMca.get(key) instanceof IntTag height)
+                        || VillagerLike.normalizeEyeHeight(height.value()) != height.value())) {
+                    continue;
+                }
                 if (isAllowedMcaKey(key)) {
                     mergedMca.put(key, Objects.requireNonNull(patchMca.get(key)).copy());
                 }
@@ -223,7 +242,7 @@ public record VillagerEditorSyncRequest(String command, UUID uuid, CompoundTag d
 
         PlayerSaveData playerData = target instanceof ServerPlayer targetPlayer ? PlayerSaveData.get(targetPlayer) : null;
         CompoundTag serverData = playerData == null ? GetVillagerRequest.getVillagerData(target) : playerData.getEntityData();
-        if (serverData == null) {
+        if (serverData == null || hasFutureAppearance(serverData)) {
             return;
         }
 
@@ -246,10 +265,11 @@ public record VillagerEditorSyncRequest(String command, UUID uuid, CompoundTag d
         if (target instanceof ServerPlayer targetPlayer) {
             playerData.setEntityData(merged);
             playerData.setEntityDataSet(true);
-            syncFamilyTree(sender, targetPlayer, merged, approved.fullEditor());
+            CompoundTag saved = playerData.getEntityData();
+            syncFamilyTree(sender, targetPlayer, saved, approved.fullEditor());
             targetPlayer.level().players().forEach(player ->
-                    Network.sendToPlayer(new PlayerDataMessage(targetPlayer.getUUID(), merged), player));
-            Network.sendToPlayer(new GetVillagerResponse(merged), sender);
+                    Network.sendToPlayer(new PlayerDataMessage(targetPlayer.getUUID(), saved), player));
+            Network.sendToPlayer(new GetVillagerResponse(saved), sender);
         } else if (target instanceof VillagerLike<?> villager) {
             villager.syncFromEditor(merged);
             target.refreshDimensions();
@@ -467,6 +487,7 @@ public record VillagerEditorSyncRequest(String command, UUID uuid, CompoundTag d
         CompoundTag mcaData = normalizeVisualData(villagerData);
         migrateLegacyHairStyle(mcaData);
         CompoundTag fallbackMcaData = getMcaData(fallback);
+        sanitizeEyeSelection(mcaData, fallbackMcaData, SkinVisualIds::isEyeTexture);
         // Gender affects random appearance selection, not explicit editor choices.
         clearInvalidIdentifier(mcaData, fallbackMcaData, "Skin", SkinVisualIds::isBodySkin);
         clearInvalidIdentifier(mcaData, fallbackMcaData, "Clothes", SkinVisualIds::isClothing);
@@ -499,6 +520,18 @@ public record VillagerEditorSyncRequest(String command, UUID uuid, CompoundTag d
         return mcaData;
     }
 
+    static void sanitizeEyeSelection(CompoundTag appearance, CompoundTag saved, Predicate<String> validEye) {
+        if (Objects.equals(appearance.get("EyeTexture"), saved.get("EyeTexture"))) {
+            return;
+        }
+        if (appearance.getString("EyeTexture").filter(validEye).isPresent()) {
+            return;
+        }
+        saved.getString("EyeTexture").ifPresentOrElse(
+                value -> appearance.putString("EyeTexture", value),
+                () -> appearance.remove("EyeTexture"));
+    }
+
     private void clearInvalidIdentifier(CompoundTag mcaData, CompoundTag fallbackMcaData, String key, Predicate<String> validator) {
         String identifier = mcaData.getString(key).orElse("");
         if (!MCA.isBlankString(identifier) && !validator.test(identifier)) {
@@ -523,17 +556,30 @@ public record VillagerEditorSyncRequest(String command, UUID uuid, CompoundTag d
         return NbtHelper.getCompoundOrSelf(villagerData, VillagerEntityMCA.MCA_DATA_KEY);
     }
 
-    private CompoundTag getOrCreateMcaData(CompoundTag villagerData) {
-        boolean hadMcaData = villagerData.getCompound(VillagerEntityMCA.MCA_DATA_KEY).isPresent();
+    private static CompoundTag getOrCreateMcaData(CompoundTag villagerData) {
+        CompoundTag existing = villagerData.getCompound(VillagerEntityMCA.MCA_DATA_KEY).orElse(null);
+        if (existing != null) {
+            return existing;
+        }
         CompoundTag mcaData = NbtHelper.getOrCreateCompound(villagerData, VillagerEntityMCA.MCA_DATA_KEY);
-        if (!hadMcaData) {
-            for (String key : MCA_VISUAL_KEYS) {
-                if (villagerData.contains(key)) {
-                    mcaData.put(key, Objects.requireNonNull(villagerData.get(key)).copy());
-                }
+        for (String key : List.copyOf(villagerData.keySet())) {
+            if (isAllowedMcaKey(key) || SERVER_MCA_KEYS.contains(key)) {
+                mcaData.put(key, Objects.requireNonNull(villagerData.get(key)));
+                villagerData.remove(key);
             }
         }
+        var version = villagerData.get(McaDataFixers.DATA_VERSION_KEY);
+        if (version != null) {
+            mcaData.put(McaDataFixers.DATA_VERSION_KEY, version.copy());
+        }
         return mcaData;
+    }
+
+    private static boolean hasFutureAppearance(CompoundTag data) {
+        return data.getIntOr(McaDataFixers.DATA_VERSION_KEY, 0) > McaDataFixers.CURRENT_VERSION
+                || data.getCompound(VillagerEntityMCA.MCA_DATA_KEY)
+                        .map(appearance -> appearance.getIntOr(McaDataFixers.DATA_VERSION_KEY, 0) > McaDataFixers.CURRENT_VERSION)
+                        .orElse(false);
     }
 
     private Optional<FamilyTreeNode> getFamilyNode(ServerPlayer player, FamilyTree tree, String name, Gender gender) {

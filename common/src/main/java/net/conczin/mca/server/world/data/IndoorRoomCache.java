@@ -15,7 +15,7 @@ import java.util.*;
 /** Village-first O(1) room lookup with a small bounded TTL cache for unregistered shelter beds. */
 public final class IndoorRoomCache {
     static final long TTL_TICKS = 100L;
-    private static final long VALIDATION_TICKS = 300L;
+    private static final long VALIDATION_TICKS = 40L;
     private static final int MAX_UNREGISTERED_ENTRIES = 64;
     private static final int MAX_SCAN_CELLS = 512;
     private static final int MAX_SCAN_RADIUS = 16;

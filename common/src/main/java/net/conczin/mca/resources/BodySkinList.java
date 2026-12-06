@@ -17,22 +17,20 @@ import java.util.Map;
 
 public class BodySkinList extends SimpleJsonResourceReloadListener<JsonElement> {
     public static final Identifier ID = MCA.locate("skins/body");
-    private static BodySkinList INSTANCE;
     public final HashMap<String, BodySkin> skins = new HashMap<>();
 
     public BodySkinList() {
         super(ExtraCodecs.JSON, FileToIdConverter.json("skins/body"));
-        INSTANCE = this;
     }
 
     public static BodySkinList getInstance() {
-        return INSTANCE;
+        return MCA.getServer().map(ServerAppearanceCatalog::current).map(ServerAppearanceCatalog::bodySkins).orElse(null);
     }
 
     @Override
     protected void apply(Map<Identifier, JsonElement> data, ResourceManager manager, ProfilerFiller profiler) {
         skins.clear();
-        data.forEach((id, file) -> SkinCatalogLoader.addBodySkins(skins, id, file));
+        data.forEach((id, file) -> AppearanceCatalogLoader.addBodySkins(skins, id, file));
     }
 
     public BodySkin get(String identifier) {
@@ -41,7 +39,7 @@ public class BodySkinList extends SimpleJsonResourceReloadListener<JsonElement> 
 
     public WeightedPool<String> getPool(Gender gender) {
         return skins.values().stream()
-                .filter(s -> s.getGender() == Gender.NEUTRAL || gender == Gender.NEUTRAL || s.getGender() == gender)
+                .filter(s -> SkinSelection.matchesGender(s, gender))
                 .sorted((a, b) -> SkinListEntry.compareIdentifiers(a.getIdentifier(), b.getIdentifier()))
                 .collect(() -> new WeightedPool.Mutable<>(""),
                         (list, entry) -> list.add(entry.getIdentifier(), entry.getChance()),

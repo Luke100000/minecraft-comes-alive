@@ -6,6 +6,7 @@ import net.conczin.mca.entity.VillagerFactory;
 import net.conczin.mca.entity.ai.Genetics;
 import net.conczin.mca.entity.ai.PathingBlockInteraction;
 import net.conczin.mca.entity.ai.Traits;
+import net.conczin.mca.entity.ai.brain.tasks.ExtendedWalkTowardsTask;
 import net.conczin.mca.entity.ai.brain.tasks.WanderOrTeleportToTargetTask;
 import net.conczin.mca.entity.ai.relationship.Gender;
 import net.conczin.mca.gametest.GameTestTerrain;
@@ -15,6 +16,7 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
 import net.conczin.mca.neoforge.gametest.GameTest;
 import net.conczin.mca.neoforge.gametest.GameTestHolder;
+import net.minecraft.core.GlobalPos;
 import net.minecraft.core.registries.Registries;
 import net.conczin.mca.neoforge.gametest.AfterBatch;
 import net.minecraft.resources.ResourceKey;
@@ -25,6 +27,7 @@ import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.npc.villager.Villager;
 import net.minecraft.world.entity.ai.behavior.Behavior;
+import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.ai.memory.MemoryModuleType;
 import net.minecraft.world.entity.ai.memory.WalkTarget;
 import net.minecraft.world.level.BlockGetter;
@@ -288,6 +291,144 @@ public final class NavigationPhysicalSafetyGameTests {
         helper.succeedWhen(() -> helper.assertTrue(villager.getY() < initialY - 0.5D,
                 "completed partial climb kept its suspended endpoint forever: pos=" + villager.position()
                         + "; path=" + villager.getNavigation().getPath()));
+    }
+
+    @GameTest(batch = CLIMB_SAFETY_BATCH, templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 100)
+    public static void unreachableGlowBerryPlatformDoesNotDrawVillagerUpVine(GameTestHelper helper) {
+        BlockPos base = prepareClimbSafetyFixture(helper);
+        ServerLevel level = helper.getLevel();
+        BlockPos target = prepareUnreachableGlowBerryPlatform(level, base);
+
+        VillagerEntityMCA villager = spawnClimbSafetyVillager(level, base.north());
+        villager.setOnGround(true);
+        Path route = villager.getNavigation().createPath(Set.of(target), 0);
+        List<BlockPos> routeNodes = new ArrayList<>();
+        if (route != null) {
+            for (int i = 0; i < route.getNodeCount(); i++) {
+                routeNodes.add(route.getNodePos(i).subtract(base));
+            }
+            helper.assertTrue(!route.canReach(), "fixture unexpectedly reached diagonal platform: " + routeNodes);
+            villager.getNavigation().moveTo(route, 0.5D);
+        }
+        float initialHealth = villager.getHealth();
+        float initialMaxHealth = villager.getMaxHealth();
+        helper.onEachTick(() -> {
+            helper.assertTrue(villager.getY() <= base.getY() + 1.0D,
+                    "unreachable platform drew villager up the unsupported glow berry climb: pos="
+                            + villager.position() + "; path=" + routeNodes);
+            helper.assertTrue(villager.isAlive() && villager.getHealth() == villager.getMaxHealth(),
+                    "villager took damage attempting the unreachable platform: health=" + villager.getHealth()
+                            + "/" + villager.getMaxHealth() + "; initial=" + initialHealth + "/" + initialMaxHealth
+                            + "; level=" + villager.getVillagerData().level() + "; source=" + villager.getLastDamageSource()
+                            + "; pos=" + villager.position() + "; path=" + routeNodes);
+        });
+        helper.startSequence().thenIdle(80).thenSucceed();
+    }
+
+    @GameTest(batch = CLIMB_SAFETY_BATCH, templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 400)
+    public static void repeatedUnreachableGlowBerryRequestsRemainGrounded(GameTestHelper helper) {
+        BlockPos base = prepareClimbSafetyFixture(helper);
+        ServerLevel level = helper.getLevel();
+        BlockPos target = prepareUnreachableGlowBerryPlatform(level, base);
+        VillagerEntityMCA villager = spawnClimbSafetyVillager(level, base.north());
+        villager.setOnGround(true);
+        villager.getBrain().setMemory(MemoryModuleType.HOME, GlobalPos.of(level.dimension(), target));
+        var producer = ExtendedWalkTowardsTask.createWithoutPoiRelease(
+                MemoryModuleType.HOME, 0.5F, 0, 300, ignored -> false, ignored -> {});
+        var sink = new WanderOrTeleportToTargetTask();
+        Set<WalkTarget> commands = new HashSet<>();
+        float initialHealth = villager.getHealth();
+        float initialMaxHealth = villager.getMaxHealth();
+        helper.onEachTick(() -> {
+            long now = level.getGameTime();
+            producer.tryStart(level, villager, now);
+            villager.getBrain().getMemory(MemoryModuleType.WALK_TARGET).ifPresent(commands::add);
+            if (sink.getStatus() == Behavior.Status.RUNNING) {
+                sink.tickOrStop(level, villager, now);
+            } else {
+                sink.tryStart(level, villager, now);
+            }
+            helper.assertTrue(villager.getY() <= base.getY() + 1.0D,
+                    "repeated unreachable home requests drew villager up the vine: " + villager.position());
+            helper.assertTrue(villager.isAlive() && villager.getHealth() == villager.getMaxHealth(),
+                    "villager took damage during repeated unreachable home requests: health=" + villager.getHealth()
+                            + "/" + villager.getMaxHealth() + "; initial=" + initialHealth + "/" + initialMaxHealth
+                            + "; level=" + villager.getVillagerData().level() + "; source=" + villager.getLastDamageSource()
+                            + "; pos=" + villager.position() + "; tick=" + villager.tickCount);
+        });
+        helper.startSequence().thenIdle(350)
+                .thenExecute(() -> helper.assertTrue(commands.size() >= 2,
+                        "fixture did not exercise repeated walk target requests"))
+                .thenSucceed();
+    }
+
+    @GameTest(batch = CLIMB_SAFETY_BATCH, templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 100)
+    public static void reachableGlowBerryClimbStillReachesItsTarget(GameTestHelper helper) {
+        BlockPos base = prepareClimbSafetyFixture(helper);
+        ServerLevel level = helper.getLevel();
+        hangGlowBerryClimb(level, base);
+        BlockPos target = base.above(2);
+        VillagerEntityMCA villager = spawnClimbSafetyVillager(level, base.north());
+        villager.setOnGround(true);
+        Path route = villager.getNavigation().createPath(Set.of(target), 0);
+        helper.assertTrue(route != null && route.canReach(), "reachable vine target lost its route");
+        helper.assertTrue(villager.getNavigation().moveTo(route, 0.5D), "vine route did not start");
+        helper.succeedWhen(() -> helper.assertTrue(villager.blockPosition().equals(target)
+                        && villager.getNavigation().isDone(),
+                "villager did not reach its climb target: " + villager.position()));
+    }
+
+    @GameTest(batch = CLIMB_SAFETY_BATCH, templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 600)
+    public static void boundedClimbPathContinuesToUpperFloor(GameTestHelper helper) {
+        BlockPos base = prepareClimbSafetyFixture(helper);
+        ServerLevel level = helper.getLevel();
+        for (int y = 0; y <= 60; y++) {
+            BlockPos rung = base.above(y);
+            CLIMB_SAFETY_BLOCKS.putIfAbsent(rung, level.getBlockState(rung));
+            CLIMB_SAFETY_BLOCKS.putIfAbsent(rung.south(), level.getBlockState(rung.south()));
+            level.setBlock(rung.south(), Blocks.STONE.defaultBlockState(), 3);
+            level.setBlock(rung, Blocks.LADDER.defaultBlockState().setValue(LadderBlock.FACING, Direction.NORTH), 3);
+        }
+        BlockPos target = base.north().above(61);
+        CLIMB_SAFETY_BLOCKS.putIfAbsent(target.below(), level.getBlockState(target.below()));
+        level.setBlock(target.below(), Blocks.STONE.defaultBlockState(), 3);
+
+        VillagerEntityMCA villager = spawnClimbSafetyVillager(level, base.north());
+        villager.getAttribute(Attributes.FOLLOW_RANGE).setBaseValue(8.0D);
+        villager.setOnGround(true);
+        villager.getBrain().setMemory(MemoryModuleType.WALK_TARGET,
+                new WalkTarget(new PersistentPathTarget(target), 0.5F, 0));
+        Path first = villager.getNavigation().createPath(Set.of(target), 0);
+        helper.assertTrue(first != null && !first.canReach(), "fixture did not produce a bounded climb segment");
+        helper.assertTrue(first.getEndNode().y >= base.getY() + 20,
+                "bounded search discarded the usable climb segment: " + first.getEndNode());
+        helper.assertTrue(villager.getNavigation().moveTo(first, 0.5D), "bounded climb did not start");
+        helper.succeedWhen(() -> helper.assertTrue(villager.blockPosition().equals(target) && villager.onGround(),
+                "villager did not continue the climb to its supported destination: " + villager.position()));
+    }
+
+    private static BlockPos prepareUnreachableGlowBerryPlatform(ServerLevel level, BlockPos base) {
+        BlockPos target = base.east().north().above(5);
+        CLIMB_SAFETY_BLOCKS.put(target.below(), level.getBlockState(target.below()));
+        level.setBlock(target.below(), Blocks.STONE.defaultBlockState(), 3);
+        hangGlowBerryClimb(level, base);
+        return target;
+    }
+
+    private static void hangGlowBerryClimb(ServerLevel level, BlockPos base) {
+        BlockPos roof = base.above(5);
+        CLIMB_SAFETY_BLOCKS.put(roof, level.getBlockState(roof));
+        level.setBlock(roof, Blocks.STONE.defaultBlockState(), 3);
+        for (int y = 4; y > 0; y--) {
+            level.setBlock(base.above(y), Blocks.CAVE_VINES_PLANT.defaultBlockState(), 3);
+        }
+        level.setBlock(base, Blocks.CAVE_VINES.defaultBlockState()
+                .setValue(BlockStateProperties.AGE_25, 25)
+                .setValue(BlockStateProperties.BERRIES, true), 3);
     }
 
     @GameTest(batch = CLIMB_SAFETY_BATCH, templateNamespace = "mca",

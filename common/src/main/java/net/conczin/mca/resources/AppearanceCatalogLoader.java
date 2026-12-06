@@ -14,14 +14,15 @@ import net.minecraft.IdentifierException;
 import net.minecraft.resources.Identifier;
 import net.minecraft.util.GsonHelper;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
 /** Shared JSON-to-catalog conversion for bundled and datapack skin resources. */
-final class SkinCatalogLoader {
+final class AppearanceCatalogLoader {
     private static final Codec<Map<String, HairStyle.Definition>> HAIR_STYLE_FILE_CODEC = Codec.unboundedMap(Codec.STRING, HairStyle.DEFINITION_CODEC);
 
-    private SkinCatalogLoader() {
+    private AppearanceCatalogLoader() {
     }
 
     static void addClothing(Map<String, Clothing> clothing, Identifier id, JsonElement file) {
@@ -63,6 +64,45 @@ final class SkinCatalogLoader {
 
     static void addLayeredHair(Map<String, LayeredHair> layeredHair, Identifier id, JsonElement file) {
         addLayeredHair(layeredHair, id, SkinListJson.textureCollection(id, file));
+    }
+
+    static List<EyeDefinition> parseEyes(Identifier id, JsonElement file) {
+        Gender fileGender = eyeGender(id);
+        List<EyeDefinition> eyes = new ArrayList<>();
+        for (SkinListJson.Entry entry : SkinListJson.entries(id, file)) {
+            Identifier texture;
+            try {
+                texture = Identifier.parse(entry.identifier());
+            } catch (IdentifierException exception) {
+                MCA.LOGGER.warn("Invalid eye texture identifier {}", entry.identifier(), exception);
+                continue;
+            }
+            if (!SkinVisualIds.isEyeTexturePath(texture)) {
+                MCA.LOGGER.warn("Invalid eye texture path {}", entry.identifier());
+                continue;
+            }
+
+            try {
+                Gender gender = entry.metadata().has("gender")
+                        ? SkinListJson.resolveGender(null, entry)
+                        : fileGender;
+                if (gender == Gender.UNASSIGNED) {
+                    gender = Gender.NEUTRAL;
+                }
+                EyeDefinition definition = EyeDefinition.parse(texture, gender, entry.metadata());
+                eyes.add(definition);
+            } catch (com.google.gson.JsonParseException | IllegalArgumentException | UnsupportedOperationException exception) {
+                MCA.LOGGER.warn("Invalid eye definition {}", texture, exception);
+            }
+        }
+        return eyes;
+    }
+
+    private static Gender eyeGender(Identifier id) {
+        String path = id.getPath();
+        int separator = path.lastIndexOf('/');
+        Gender gender = Gender.byName(separator >= 0 ? path.substring(separator + 1) : path);
+        return gender == Gender.UNASSIGNED ? Gender.NEUTRAL : gender;
     }
 
     static void addLayeredHair(Map<String, LayeredHair> layeredHair, Identifier id, List<String> textures) {

@@ -17,6 +17,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.BiFunction;
 
 final class SkinListJson {
     private SkinListJson() {
@@ -46,7 +47,13 @@ final class SkinListJson {
             }
 
             JsonObject metadata = object.deepCopy();
-            String identifier = GsonHelper.getAsString(metadata, "id");
+            String identifier;
+            try {
+                identifier = GsonHelper.getAsString(metadata, "id");
+            } catch (JsonParseException exception) {
+                MCA.LOGGER.warn("Invalid skin list entry in {}, expected a string id", fileId);
+                return;
+            }
             metadata.remove("id");
             entries.add(new Entry(identifier, metadata));
         });
@@ -96,16 +103,24 @@ final class SkinListJson {
         return Gender.UNASSIGNED;
     }
 
-    static Map<Identifier, List<String>> textureCollections(ResourceManager manager, String directory) {
+    public static Map<Identifier, List<String>> textureCollections(ResourceManager manager, String directory) {
+        return textureCollections(manager, directory, SkinListJson::stringEntries);
+    }
+
+    static <T> Map<Identifier, List<T>> textureCollections(
+            ResourceManager manager,
+            String directory,
+            BiFunction<Identifier, JsonElement, List<T>> entryReader
+    ) {
         FileToIdConverter converter = FileToIdConverter.json(directory);
-        Map<Identifier, List<String>> collections = new LinkedHashMap<>();
+        Map<Identifier, List<T>> collections = new LinkedHashMap<>();
 
         converter.listMatchingResourceStacks(manager).forEach((file, resources) -> {
             Identifier id = converter.fileToId(file);
-            List<String> textures = collections.computeIfAbsent(id, ignored -> new ArrayList<>());
+            List<T> textures = collections.computeIfAbsent(id, ignored -> new ArrayList<>());
             for (Resource resource : resources) {
                 try (var reader = resource.openAsReader()) {
-                    appendTextureCollection(id, StrictJsonParser.parse(reader), textures);
+                    appendTextureCollection(id, StrictJsonParser.parse(reader), textures, entryReader);
                 } catch (Exception exception) {
                     MCA.LOGGER.warn("Failed to read skin texture collection {} from {}", id, resource.sourcePackId(), exception);
                 }
@@ -118,16 +133,21 @@ final class SkinListJson {
     static List<String> textureCollection(Identifier id, JsonElement file) {
         List<String> textures = new ArrayList<>();
         try {
-            appendTextureCollection(id, file, textures);
+            appendTextureCollection(id, file, textures, SkinListJson::stringEntries);
         } catch (Exception exception) {
             MCA.LOGGER.warn("Failed to parse built-in skin list {}", id, exception);
         }
         return textures;
     }
 
-    private static void appendTextureCollection(Identifier id, JsonElement file, List<String> textures) {
+    private static <T> void appendTextureCollection(
+            Identifier id,
+            JsonElement file,
+            List<T> textures,
+            BiFunction<Identifier, JsonElement, List<T>> entryReader
+    ) {
         if (file.isJsonArray()) {
-            appendTextureArray(id, file, textures);
+            textures.addAll(entryReader.apply(id, file));
             return;
         }
         if (!file.isJsonObject()) {
@@ -135,21 +155,32 @@ final class SkinListJson {
         }
 
         JsonObject object = file.getAsJsonObject();
-        if (GsonHelper.getAsBoolean(object, "replace", false)) {
-            textures.clear();
-        }
+        boolean replace = GsonHelper.getAsBoolean(object, "replace", false);
         JsonElement textureArray = object.get("textures");
         if (textureArray == null) {
             MCA.LOGGER.warn("Invalid skin texture collection {}, missing textures", id);
             return;
         }
-        appendTextureArray(id, textureArray, textures);
-    }
-
-    private static void appendTextureArray(Identifier id, JsonElement textureArray, List<String> textures) {
         if (!textureArray.isJsonArray()) {
             throw new JsonParseException("Expected textures array");
         }
+
+        List<T> entries = entryReader.apply(id, textureArray);
+        if (replace) {
+            if (entries.isEmpty() && !textureArray.getAsJsonArray().isEmpty()) {
+                MCA.LOGGER.warn("Ignoring skin texture replacement {} with no valid entries", id);
+                return;
+            }
+            textures.clear();
+        }
+        textures.addAll(entries);
+    }
+
+    private static List<String> stringEntries(Identifier id, JsonElement textureArray) {
+        if (!textureArray.isJsonArray()) {
+            throw new JsonParseException("Expected textures array");
+        }
+        List<String> textures = new ArrayList<>();
         textureArray.getAsJsonArray().forEach(element -> {
             if (!element.isJsonPrimitive()) {
                 MCA.LOGGER.warn("Invalid skin texture collection entry in {}, expected a string", id);
@@ -157,6 +188,7 @@ final class SkinListJson {
             }
             textures.add(element.getAsString());
         });
+        return textures;
     }
 
     record Entry(String identifier, JsonObject metadata) {

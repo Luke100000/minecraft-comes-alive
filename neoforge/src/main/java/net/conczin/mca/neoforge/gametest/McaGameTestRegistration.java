@@ -19,6 +19,7 @@ import net.conczin.mca.entity.ai.BedOccupancyLifecycleGameTests;
 import net.conczin.mca.entity.ai.BedPoiCompatibilityGameTests;
 import net.conczin.mca.entity.ai.ProcreationInventoryGameTests;
 import net.conczin.mca.entity.ai.ChoreToolMatchingGameTests;
+import net.conczin.mca.entity.ai.EyeGeneticsGameTests;
 import net.conczin.mca.entity.ai.ResidencyGoHomeGameTests;
 import net.conczin.mca.entity.ai.ResidencySetHomeGameTests;
 import net.conczin.mca.entity.ai.brain.ForcedHomeOccupiedBedGameTests;
@@ -148,6 +149,7 @@ public final class McaGameTestRegistration {
             FloorBatchRefreshGameTests.class,
             DestinyLocationResolverGameTests.class,
             TombstoneBlockGameTests.class,
+            EyeGeneticsGameTests.class,
             VillagerBedAlignmentGameTests.class,
             VillagerCarryPositionGameTests.class,
             VillagerChildSuffocationGameTests.class,

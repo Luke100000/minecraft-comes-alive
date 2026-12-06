@@ -4,20 +4,24 @@ import com.google.gson.Gson;
 import com.google.gson.JsonParseException;
 import com.mojang.blaze3d.platform.NativeImage;
 import net.conczin.mca.MCA;
-import net.conczin.mca.util.AtomicFileMove;
 import net.conczin.mca.client.gui.immersive_library.responses.ContentResponse;
+import net.conczin.mca.client.gui.immersive_library.responses.ErrorResponse;
 import net.conczin.mca.client.gui.immersive_library.responses.Response;
 import net.conczin.mca.client.gui.immersive_library.types.Content;
 import net.conczin.mca.client.gui.immersive_library.types.LiteContent;
 import net.conczin.mca.client.render.DynamicSkinCache;
+import net.conczin.mca.client.render.GeneratedTextures;
 import net.conczin.mca.client.resources.SkinExporter;
 import net.conczin.mca.client.resources.SkinMeta;
 import net.conczin.mca.client.resources.SkinPorter;
+import net.conczin.mca.util.AtomicFileMove;
+import net.conczin.mca.util.MaxSizeHashMap;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.texture.AbstractTexture;
 import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.client.renderer.texture.TextureManager;
 import net.minecraft.resources.Identifier;
+import net.minecraft.util.PngInfo;
 import org.jetbrains.annotations.Nullable;
 
 import java.io.ByteArrayInputStream;
@@ -27,10 +31,13 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Base64;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 
@@ -42,9 +49,14 @@ public class SkinCache {
     static final Path CACHE_DIR = Path.of("immersive_library");
     static final Map<Integer, Boolean> requested = new ConcurrentHashMap<>();
     static final Map<Integer, Object> loading = new ConcurrentHashMap<>();
-    static final Map<Integer, Integer> cachedVersions = new ConcurrentHashMap<>();
-    static final Map<Integer, Identifier> textureIdentifiers = new ConcurrentHashMap<>();
+    static final Map<Integer, Integer> cachedVersions = Collections.synchronizedMap(new MaxSizeHashMap<>(4096));
+    private static final int MAX_LOADED_TEXTURES = 512;
+    static final Map<Integer, Identifier> textureIdentifiers = Collections.synchronizedMap(new LinkedHashMap<>(16, 0.75F, true));
     static final Map<Integer, SkinMeta> metas = new ConcurrentHashMap<>();
+    static final Map<Integer, Integer> loadedVersions = new ConcurrentHashMap<>();
+    static final Map<Integer, Long> retryAfter = Collections.synchronizedMap(new MaxSizeHashMap<>(1024));
+    static final long MISSING_RETRY_NANOS = TimeUnit.MINUTES.toNanos(30);
+    static final long FAILURE_RETRY_NANOS = TimeUnit.SECONDS.toNanos(30);
     private static final Identifier DEFAULT_SKIN = MCA.locate("skins/empty.png");
     private static final Gson gson = new Gson();
     private static final Object[] FILE_LOCKS = new Object[64];
@@ -113,20 +125,20 @@ public class SkinCache {
      *                  Enforces re downloading the assets, mostly when local files appear to be corrupted
      */
     public static synchronized void enforceSync(int contentid) {
+        retryAfter.remove(contentid);
+        loadedVersions.remove(contentid);
+        invalidateDiskVersion(contentid);
+    }
+
+    private static void invalidateDiskVersion(int contentid) {
         try {
             Files.deleteIfExists(getPath(contentid + ".version"));
         } catch (IOException e) {
             MCA.LOGGER.warn("Failed to delete corrupted version file for {}", contentid, e);
         } finally {
-            cachedVersions.remove(contentid);
-            invalidateLoadedResources(contentid);
+            cachedVersions.put(contentid, -1);
+            loading.remove(contentid);
         }
-    }
-
-    private static void invalidateLoadedResources(int contentid) {
-        loading.remove(contentid);
-        textureIdentifiers.remove(contentid);
-        metas.remove(contentid);
     }
 
     public static void sync(LiteContent content) {
@@ -143,24 +155,61 @@ public class SkinCache {
         int version = cachedVersions.computeIfAbsent(contentid, SkinCache::readDiskVersion);
 
         // A committed cached version can render while its replacement downloads.
-        if (version >= 0 && !textureIdentifiers.containsKey(contentid)) {
+        Identifier loaded = textureIdentifiers.get(contentid);
+        if (version >= 0 && (loaded == null || loadedVersions.getOrDefault(contentid, -1) != version)) {
             loadResources(contentid, version);
         }
 
-        if (currentVersion != version && (currentVersion > version || !textureIdentifiers.containsKey(contentid))
-                && requested.putIfAbsent(contentid, true) == null) {
+        if (currentVersion != version && (version < 0 || currentVersion > version || loaded == null)
+            && !isBackingOff(contentid)
+            && requested.putIfAbsent(contentid, true) == null) {
+            // A previous download can have completed between the cooldown check and reservation.
+            if (isBackingOff(contentid)) {
+                requested.remove(contentid);
+                return;
+            }
             CompletableFuture.runAsync(() -> {
                 try {
                     Response response = request(Api.HttpMethod.GET, ContentResponse.class, "v3/content/mca/" + contentid, Map.of("version", String.valueOf(version)));
-                    if (response instanceof ContentResponse(Content content) && content != null) {
+                    if (response instanceof ContentResponse(Content content) && content != null && content.content_id() == contentid) {
                         store(content);
+                    } else {
+                        backOff(contentid, response);
                     }
                 } catch (RuntimeException e) {
+                    backOff(contentid, FAILURE_RETRY_NANOS);
                     MCA.LOGGER.warn("Unable to sync immersive library asset {}", contentid, e);
                 } finally {
                     requested.remove(contentid);
                 }
             });
+        }
+    }
+
+    private static boolean isBackingOff(int contentid) {
+        synchronized (retryAfter) {
+            Long until = retryAfter.get(contentid);
+            if (until != null && System.nanoTime() - until >= 0) {
+                retryAfter.remove(contentid);
+                return false;
+            }
+            return until != null;
+        }
+    }
+
+    private static void backOff(int contentid, Response response) {
+        boolean gone = response instanceof ErrorResponse(int code, String ignored) && (code == 404 || code == 410);
+        backOff(contentid, gone ? MISSING_RETRY_NANOS : FAILURE_RETRY_NANOS);
+        if (gone) {
+            MCA.LOGGER.warn("Immersive library asset {} no longer exists", contentid);
+        }
+    }
+
+    private static void backOff(int contentid, long delay) {
+        long now = System.nanoTime();
+        synchronized (retryAfter) {
+            retryAfter.values().removeIf(until -> now - until >= 0);
+            retryAfter.put(contentid, now + delay);
         }
     }
 
@@ -178,6 +227,7 @@ public class SkinCache {
         int contentid = content.content_id();
         int cachedVersion = cachedVersions.computeIfAbsent(contentid, SkinCache::readDiskVersion);
         if (content.version() <= cachedVersion) {
+            retryAfter.remove(contentid);
             return;
         }
         byte[] png = Base64.getDecoder().decode(content.data());
@@ -187,12 +237,14 @@ public class SkinCache {
             // An interrupted replacement can leave assets from different versions.
             Files.deleteIfExists(marker);
             cachedVersions.put(contentid, -1);
-            invalidateLoadedResources(contentid);
+            loading.remove(contentid);
             writeAtomic(getPath(contentid + ".png"), png);
             writeAtomic(getPath(contentid + ".json"), json);
             writeAtomic(marker, Integer.toString(content.version()).getBytes(StandardCharsets.UTF_8));
             cachedVersions.put(contentid, content.version());
+            retryAfter.remove(contentid);
         } catch (IOException e) {
+            backOff(contentid, FAILURE_RETRY_NANOS);
             MCA.LOGGER.warn("Failed to store immersive library asset {}", contentid, e);
         }
     }
@@ -211,7 +263,7 @@ public class SkinCache {
         boolean librarySource = LIBRARY_NAMESPACE.equals(source.getNamespace());
         // Copy the registered pixels on their owning thread. The disk cache may
         // already contain a newer version, and registration can close the old image.
-        NativeImage snapshot = librarySource ? copyRegisteredImage(client, source) : null;
+        NativeImage snapshot = librarySource ? copyRegisteredImage(source) : null;
         try {
             CompletableFuture.runAsync(() -> convertSlimTexture(client, source, snapshot, onLoaded));
         } catch (RuntimeException e) {
@@ -252,9 +304,10 @@ public class SkinCache {
     }
 
     @Nullable
-    private static NativeImage copyRegisteredImage(Minecraft client, Identifier source) {
-        if (!client.isSameThread()) {
-            throw new IllegalStateException("Library texture snapshots must be taken on the client thread");
+    public static NativeImage copyRegisteredImage(Identifier source) {
+        Minecraft client = Minecraft.getInstance();
+        if (client == null || !client.isSameThread()) {
+            return null;
         }
         NativeImage pixels = getRegisteredImage(client, source);
         if (pixels == null) {
@@ -288,20 +341,23 @@ public class SkinCache {
 
             NativeImage image;
             byte[] pngBytes = readBytes(getPath(contentid + ".png"));
+            // The vanilla ByteBuffer header check assumes the PNG header fits.
+            PngInfo.fromBytes(pngBytes);
             try (InputStream stream = new ByteArrayInputStream(pngBytes)) {
                 image = NativeImage.read(stream);
             }
             unscheduledImage = image;
             Minecraft client = Minecraft.getInstance();
             if (client != null) {
-                client.execute(() -> registerTexture(client, contentid, expectedVersion, load, meta, image));
+                client.execute(() -> registerTexture(contentid, expectedVersion, load, meta, image));
                 scheduled = true;
             }
         } catch (JsonParseException | IOException e) {
             MCA.LOGGER.warn("Failed to load immersive library asset {}", contentid, e);
             synchronized (SkinCache.class) {
                 if (isCurrentLoad(contentid, expectedVersion, load)) {
-                    enforceSync(contentid);
+                    backOff(contentid, FAILURE_RETRY_NANOS);
+                    invalidateDiskVersion(contentid);
                 }
             }
         } finally {
@@ -314,34 +370,46 @@ public class SkinCache {
         }
     }
 
-    private static synchronized void registerTexture(Minecraft client, int contentid, int expectedVersion,
+    private static synchronized void registerTexture(int contentid, int expectedVersion,
                                                      Object load, SkinMeta meta, NativeImage image) {
-        DynamicTexture texture = null;
-        boolean registered = false;
+        boolean handedOff = false;
         try {
             if (!isCurrentLoad(contentid, expectedVersion, load)) {
                 return;
             }
-            TextureManager textureManager = client.getTextureManager();
-            if (textureManager == null) {
-                return;
-            }
-            Identifier identifier = Identifier.fromNamespaceAndPath(LIBRARY_NAMESPACE, String.valueOf(contentid));
-            texture = new DynamicTexture(() -> "immersive_library/" + contentid, image);
-            DynamicSkinCache.invalidateSourceTexture(identifier);
-            textureManager.register(identifier, texture);
-            registered = true;
+            Identifier appearance = Identifier.fromNamespaceAndPath(LIBRARY_NAMESPACE, String.valueOf(contentid));
+            handedOff = true;
+            Identifier identifier = GeneratedTextures.register(appearance, image);
+            Identifier previous = textureIdentifiers.put(contentid, identifier);
             metas.put(contentid, meta);
-            textureIdentifiers.put(contentid, identifier);
+            loadedVersions.put(contentid, expectedVersion);
+            DynamicSkinCache.invalidateSourceTexture(previous == null ? appearance : previous, appearance);
+            if (previous != null) {
+                GeneratedTextures.retire(previous);
+            }
+            evictUnusedTextures();
         } finally {
-            if (!registered) {
-                if (texture == null) {
-                    image.close();
-                } else {
-                    texture.close();
-                }
+            if (!handedOff) {
+                image.close();
             }
             loading.remove(contentid, load);
+        }
+    }
+
+    private static void evictUnusedTextures() {
+        synchronized (textureIdentifiers) {
+            while (textureIdentifiers.size() > MAX_LOADED_TEXTURES) {
+                var iterator = textureIdentifiers.entrySet().iterator();
+                var eldest = iterator.next();
+                int contentid = eldest.getKey();
+                Identifier identifier = eldest.getValue();
+                iterator.remove();
+                metas.remove(contentid);
+                loadedVersions.remove(contentid);
+                Identifier appearance = Identifier.fromNamespaceAndPath(LIBRARY_NAMESPACE, String.valueOf(contentid));
+                DynamicSkinCache.invalidateSourceTexture(identifier, appearance);
+                GeneratedTextures.retire(identifier);
+            }
         }
     }
 
@@ -369,7 +437,7 @@ public class SkinCache {
         if (textureManager == null) {
             return null;
         }
-        AbstractTexture texture = textureManager.getTexture(identifier);
+        AbstractTexture texture = GeneratedTextures.registered(textureManager, identifier);
         if (texture instanceof DynamicTexture dynamicTexture) {
             return dynamicTexture.getPixels();
         }
@@ -424,6 +492,10 @@ public class SkinCache {
             return Identifier.tryParse(identifier);
         }
         Integer contentId = getContentId(identifier);
-        return contentId == null ? null : getTextureIdentifier(contentId);
+        if (contentId != null) {
+            return getTextureIdentifier(contentId);
+        }
+        Identifier generation = Identifier.tryParse(identifier);
+        return generation != null && GeneratedTextures.isGenerated(generation) ? generation : null;
     }
 }
