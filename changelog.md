@@ -24,9 +24,9 @@
 
 ## Tombstones
 
-* Right-click a tombstone with an empty hand to write on it. This works on empty graves too.
-* Breaking an occupied tombstone without Silk Touch drops a bone containing the villager's soul. Right-click an empty tombstone with the bone to bury the villager again.
-* With Silk Touch, the dropped tombstone still contains the villager's remains.
+* Right-click a tombstone with an empty hand to write on it. This works on empty graves too and respects building permissions.
+* Breaking an occupied tombstone normally drops a bone containing the villager's soul. Right-click an empty tombstone with the bone to bury the villager again. Its inscription is carried over if the new grave has no custom text.
+* If the tombstone itself drops, such as with Silk Touch, it retains its inscription and the villager's remains. Empty graves no longer drop bones.
 
 ## Gameplay and fixes
 
