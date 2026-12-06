@@ -2,6 +2,8 @@ package net.conczin.mca.entity.ai.navigation;
 
 import net.conczin.mca.entity.VillagerEntityMCA;
 import net.conczin.mca.entity.VillagerFactory;
+import net.conczin.mca.entity.ai.Genetics;
+import net.conczin.mca.entity.ai.Traits;
 import net.conczin.mca.gametest.GameTestTerrain;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -9,6 +11,7 @@ import net.minecraft.gametest.framework.AfterBatch;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.util.Mth;
 import net.minecraft.world.entity.MobSpawnType;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Blocks;
@@ -30,6 +33,7 @@ import java.util.Set;
 @PrefixGameTestTemplate(false)
 public final class PathUpdateGameTests {
     private static final String BATCH = "mca_toggle_path_updates";
+    private static final int OVERHEAD_TRAPDOOR_HEIGHT = 3;
     private static final List<VillagerEntityMCA> ACTORS = new ArrayList<>();
     private static final Set<ChunkPos> FORCED_CHUNKS = new HashSet<>();
     private static final Map<BlockPos, BlockState> ORIGINAL_FLOORS = new HashMap<>();
@@ -75,7 +79,7 @@ public final class PathUpdateGameTests {
     @GameTest(batch = BATCH, templateNamespace = "mca", template = "gametest/isolated_ai_arena", timeoutTicks = 80)
     public static void clearOverheadTrapdoorToggleKeepsPath(GameTestHelper helper) {
         BlockState trapdoor = Blocks.OAK_TRAPDOOR.defaultBlockState();
-        checkUpdate(helper, trapdoor, trapdoor.setValue(BlockStateProperties.OPEN, true), 3, false);
+        checkUpdate(helper, trapdoor, trapdoor.setValue(BlockStateProperties.OPEN, true), OVERHEAD_TRAPDOOR_HEIGHT, false);
     }
 
     @GameTest(batch = BATCH, templateNamespace = "mca", template = "gametest/isolated_ai_arena", timeoutTicks = 80)
@@ -136,6 +140,12 @@ public final class PathUpdateGameTests {
         VillagerEntityMCA villager = VillagerFactory.newVillager(helper.getLevel()).withAge(0)
                 .withPosition(Vec3.atBottomCenterOf(start)).spawn(MobSpawnType.STRUCTURE);
         ACTORS.add(villager);
+        boolean overheadTrapdoor = height == OVERHEAD_TRAPDOOR_HEIGHT && before.is(Blocks.OAK_TRAPDOOR);
+        if (overheadTrapdoor) {
+            villager.getGenetics().setGene(Genetics.SIZE, 0.0F);
+            villager.getTraits().removeTrait(Traits.DWARFISM);
+            villager.refreshDimensions();
+        }
         villager.setNoAi(true);
         villager.setOnGround(true);
         Path path = villager.getNavigation().createPath(target, 0);
@@ -159,16 +169,28 @@ public final class PathUpdateGameTests {
                                 && villager.getNavigation().getPath() == activePath
                                 && activePath.canReach() != partial,
                         "fixture lost its intended reachable or partial route");
-                var initial = PathRequestDiagnostics.recomputeSnapshot(villager);
-                helper.getLevel().setBlock(changed, after, 3);
-                var updated = PathRequestDiagnostics.recomputeSnapshot(villager);
                 List<BlockPos> routeNodes = new ArrayList<>();
                 for (int i = 0; i < activePath.getNodeCount(); i++) {
                     routeNodes.add(activePath.getNode(i).asBlockPos().subtract(changed));
                 }
+                if (overheadTrapdoor) {
+                    float bodyHeight = villager.getBbHeight();
+                    float stepHeight = villager.maxUpStep();
+                    helper.assertTrue(routeNodes.contains(new BlockPos(0, -height, 0))
+                                    && routeNodes.stream().allMatch(node -> node.getY() == -height)
+                                    && villager.getBoundingBox().maxY + stepHeight + 0.5D < changed.getY()
+                                    && bodyHeight + stepHeight + 0.5D < height
+                                    && height <= Mth.ceil(bodyHeight) + 1,
+                            "overhead trapdoor must be above the flat route's step clearance but inside its update band"
+                                    + "; height=" + bodyHeight + ", step=" + stepHeight + ", offset=" + height);
+                }
+                var initial = PathRequestDiagnostics.recomputeSnapshot(villager);
+                helper.getLevel().setBlock(changed, after, 3);
+                var updated = PathRequestDiagnostics.recomputeSnapshot(villager);
                 helper.assertTrue((updated.blockUpdates() > initial.blockUpdates()) == invalidates,
                         "unexpected toggle invalidation: " + before + " -> " + after + "; " + updated
-                                + ", route relative to changed=" + routeNodes + ", width=" + villager.getBbWidth());
+                                + ", route relative to changed=" + routeNodes + ", width=" + villager.getBbWidth()
+                                + ", height=" + villager.getBbHeight() + ", step=" + villager.maxUpStep());
                 if (!invalidates) {
                     helper.getLevel().setBlock(changed, before, 3);
                     helper.assertTrue(PathRequestDiagnostics.recomputeSnapshot(villager).blockUpdates()
