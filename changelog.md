@@ -40,6 +40,7 @@
 * Woodcutters recognise more types of dirt under trees by default. If you have an existing config, you can add `#minecraft:dirt` to `validTreeSources`.
 * Scythes can now receive Mending and other durability enchantments in survival.
 * Improved how the No Aging trait works.
+* If a baby's spawn is blocked, the villager stays pregnant and tries again. The family tree records the child after a successful birth.
 * Villagers' text-to-speech voices are more consistent when using the realtime voice service.
 * If you use Immersive Melodies, update it to version 0.8.5 or newer.
 * Fixed MCA failing to save its configuration when the config folder was missing.

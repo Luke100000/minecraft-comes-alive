@@ -267,14 +267,7 @@ public class BabyItem extends Item {
 
         FamilyTree tree = FamilyTree.get(world);
         if (!WorldUtils.trySpawnEntity(world, child, MobSpawnType.BREEDING)) {
-            // Spawn initialization creates a family entry and can generate placeholder parents.
-            tree.getOrEmpty(child.getUUID()).ifPresent(entry -> {
-                entry.getParents()
-                        .filter(parent -> parent.isUnpairedGeneratedParentOf(entry.id()))
-                        .forEach(parent -> tree.remove(parent.id()));
-                entry.clearParents();
-                tree.remove(entry.id());
-            });
+            tree.removeUnspawnedChild(child.getUUID());
             return Optional.empty();
         }
 
