@@ -479,7 +479,9 @@ class SkinCacheVersionTest {
             assertEquals(2, SkinCache.getMeta(replacement.lite()).orElseThrow().getTemperature());
         } finally {
             drain(clientTasks);
-            Files.deleteIfExists(sentinel);
+            if (Files.isDirectory(blocked)) {
+                Files.deleteIfExists(sentinel);
+            }
             field(Minecraft.class, "instance").set(null, formerMinecraft);
             textureManager.close();
             SkinCache.retryAfter.remove(id);
