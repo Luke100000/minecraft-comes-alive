@@ -5,6 +5,8 @@ import com.google.gson.JsonParser;
 import net.conczin.mca.MCA;
 import net.conczin.mca.entity.ai.relationship.Gender;
 import net.conczin.mca.network.HandleablePayload;
+import net.conczin.mca.network.s2c.AppearanceClothingUpdate;
+import net.conczin.mca.network.s2c.AppearanceHairUpdate;
 import net.conczin.mca.resources.data.skin.Clothing;
 import net.conczin.mca.resources.data.skin.Hair;
 import net.conczin.mca.resources.data.skin.SkinListEntry;
@@ -14,6 +16,7 @@ import net.minecraft.network.codec.ByteBufCodecs;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.GsonHelper;
 
@@ -38,22 +41,28 @@ public record AddCustomClothingMessage(String identifier, boolean isHair, String
             return;
         }
 
+        MinecraftServer server = player.serverLevel().getServer();
         boolean alreadyExists = isHair
-                ? CustomClothingManager.getHair().getEntries().containsKey(identifier)
-                : CustomClothingManager.getClothing().getEntries().containsKey(identifier);
+                ? CustomClothingManager.getHair(server).getEntries().containsKey(identifier)
+                : CustomClothingManager.getClothing(server).getEntries().containsKey(identifier);
         if (!CustomClothingManager.canAdd(player, alreadyExists)) {
             return;
         }
-
+        SkinListEntry entry;
         try {
-            SkinListEntry entry = parseEntry(identifier, isHair, json);
-            if (entry instanceof Hair hair) {
-                CustomClothingManager.getHair().addEntry(identifier, hair);
-            } else if (entry instanceof Clothing clothing) {
-                CustomClothingManager.getClothing().addEntry(identifier, clothing);
-            }
+            entry = parseEntry(identifier, isHair, json);
         } catch (RuntimeException invalidPayload) {
             MCA.LOGGER.debug("Ignoring invalid global skin data for {}", identifier);
+            return;
+        }
+        if (entry instanceof Hair hair) {
+            if (CustomClothingManager.getHair(server).addEntry(identifier, hair)) {
+                AppearanceHairUpdate.broadcast(server, identifier);
+            }
+        } else if (entry instanceof Clothing clothing) {
+            if (CustomClothingManager.getClothing(server).addEntry(identifier, clothing)) {
+                AppearanceClothingUpdate.broadcast(server, identifier);
+            }
         }
     }
 
