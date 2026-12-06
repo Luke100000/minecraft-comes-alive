@@ -1,3 +1,7 @@
+# 7.8.0-beta.4
+
+* Fixed a crash when villagers opened or closed certain modded fence gates.
+
 # 7.8.0-beta.3
 
 * Fixed eyes not being selectable in new worlds
