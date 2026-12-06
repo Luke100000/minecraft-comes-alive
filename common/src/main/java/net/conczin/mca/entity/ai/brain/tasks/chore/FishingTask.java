@@ -143,7 +143,15 @@ public class FishingTask extends AbstractChoreTask {
             nextSiteCheck = time;
         }
 
-        if (time >= nextSiteCheck || bobber == null) {
+        BlockPos standingPos = currentSite.standingPos();
+        Vec3 delta = villager.position().subtract(Vec3.atBottomCenterOf(standingPos));
+        // The arrival radius alone can include an adjacent block whose dry
+        // footprint was never checked, especially for a two-block cast.
+        boolean approaching = delta.horizontalDistanceSqr() > 0.64 || Math.abs(delta.y) > 0.5
+                || villager.getBlockX() != standingPos.getX() || villager.getBlockZ() != standingPos.getZ();
+
+        // Recheck periodically during approach, but never cast at an unchecked site.
+        if (time >= nextSiteCheck || (!approaching && bobber == null)) {
             if (!FishingSiteSearch.isUsable(world, villager, currentSite)) {
                 rejectSite(villager);
                 return;
@@ -151,12 +159,7 @@ public class FishingTask extends AbstractChoreTask {
             nextSiteCheck = time + 10;
         }
 
-        BlockPos standingPos = currentSite.standingPos();
-        Vec3 delta = villager.position().subtract(Vec3.atBottomCenterOf(standingPos));
-        // The arrival radius alone can include an adjacent block whose dry
-        // footprint was never checked, especially for a two-block cast.
-        if (delta.horizontalDistanceSqr() > 0.64 || Math.abs(delta.y) > 0.5
-                || villager.getBlockX() != standingPos.getX() || villager.getBlockZ() != standingPos.getZ()) {
+        if (approaching) {
             if (bobber != null) discardBobber(villager);
             // A valid path can lead away from the destination around an obstacle.
             // Only an actual lack of motion should trip the approach watchdog.

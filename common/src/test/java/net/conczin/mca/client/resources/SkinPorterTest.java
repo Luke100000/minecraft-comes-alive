@@ -2,12 +2,45 @@ package net.conczin.mca.client.resources;
 
 import com.mojang.blaze3d.platform.NativeImage;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 class SkinPorterTest {
     private static final int[] ARM_X = {40, 40, 32, 48};
     private static final int[] ARM_Y = {20, 36, 52, 52};
+
+    @ParameterizedTest
+    @ValueSource(ints = {2, 4})
+    void preservesHighResolutionArmDetails(int scale) {
+        try (NativeImage image = new NativeImage(64 * scale, 64 * scale, true)) {
+            for (int y = 0; y < image.getHeight(); y++) {
+                for (int x = 0; x < image.getWidth(); x++) {
+                    image.setPixelRGBA(x, y, 0xFF000000 | x << 8 | y);
+                }
+            }
+            SkinPorter.convertDefaultToSlim(image);
+            for (int arm = 0; arm < ARM_X.length; arm++) {
+                int x = ARM_X[arm] * scale;
+                int y = ARM_Y[arm] * scale;
+                for (int dy = 0; dy < 12 * scale; dy++) {
+                    for (int dx = 0; dx < scale; dx++) {
+                        assertEquals(0xFF000000 | (x + 7 * scale + dx) << 8 | (y + dy),
+                                image.getPixelRGBA(x + 6 * scale + dx, y + dy));
+                        assertEquals(0, image.getPixelRGBA(x + 15 * scale + dx, y + dy));
+                    }
+                }
+                for (int dy = -4 * scale; dy < 0; dy++) {
+                    for (int dx = 0; dx < scale; dx++) {
+                        assertEquals(0xFF000000 | (x + 11 * scale + dx) << 8 | (y + dy),
+                                image.getPixelRGBA(x + 9 * scale + dx, y + dy));
+                        assertEquals(0, image.getPixelRGBA(x + 11 * scale + dx, y + dy));
+                    }
+                }
+            }
+        }
+    }
 
     @Test
     void convertsDefaultArmUvsToTheLayoutExpectedBySlimPlayerGeometry() {

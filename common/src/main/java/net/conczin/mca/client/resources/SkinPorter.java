@@ -79,10 +79,15 @@ public class SkinPorter {
      * pixels wide lose one center column.
      */
     public static void convertDefaultToSlim(NativeImage image) {
-        squeeze(image, 40, 20);
-        squeeze(image, 40, 36);
-        squeeze(image, 32, 52);
-        squeeze(image, 48, 52);
+        int width = image.getWidth();
+        if (width < 64 || width % 64 != 0 || width != image.getHeight()) {
+            throw new IllegalArgumentException("Slim conversion requires a square multiple of 64 pixels");
+        }
+        int scale = width / 64;
+        squeeze(image, 40, 20, scale);
+        squeeze(image, 40, 36, scale);
+        squeeze(image, 32, 52, scale);
+        squeeze(image, 48, 52, scale);
     }
 
     private static void stretch(NativeImage image, int offsetX, int offsetY) {
@@ -112,29 +117,30 @@ public class SkinPorter {
         }
     }
 
-    private static void squeeze(NativeImage image, int offsetX, int offsetY) {
+    private static void squeeze(NativeImage image, int offsetX, int offsetY, int scale) {
         // Side strip: default uses 4 + 4 + 4 columns after the west face,
         // while slim uses 3 + 4 + 3. Preserve the 4-wide east face intact.
-        int[] sideSource = {4, 5, 7, 8, 9, 10, 11, 12, 13, 15};
-        for (int y = 0; y < 12; y++) {
-            for (int p = 0; p < sideSource.length; p++) {
-                image.setPixelRGBA(offsetX + 4 + p, offsetY + y,
-                        image.getPixelRGBA(offsetX + sideSource[p], offsetY + y));
-            }
-            image.setPixelRGBA(offsetX + 14, offsetY + y, 0);
-            image.setPixelRGBA(offsetX + 15, offsetY + y, 0);
-        }
+        squeezeStrip(image, offsetX, offsetY, 12, scale, new int[]{4, 5, 7, 8, 9, 10, 11, 12, 13, 15});
 
         // Top and bottom faces shrink from 4+4 columns to 3+3 columns.
-        int topY = offsetY - 4;
-        int[] topSource = {4, 5, 7, 8, 9, 11};
-        for (int y = 0; y < 4; y++) {
-            for (int p = 0; p < topSource.length; p++) {
-                image.setPixelRGBA(offsetX + 4 + p, topY + y,
-                        image.getPixelRGBA(offsetX + topSource[p], topY + y));
+        squeezeStrip(image, offsetX, offsetY - 4, 4, scale, new int[]{4, 5, 7, 8, 9, 11});
+    }
+
+    private static void squeezeStrip(NativeImage image, int offsetX, int offsetY, int height, int scale, int[] sourceColumns) {
+        int x = offsetX * scale;
+        int y = offsetY * scale;
+        for (int dy = 0; dy < height * scale; dy++) {
+            // Copy complete logical columns left to right, preserving HD subpixels.
+            for (int p = 0; p < sourceColumns.length; p++) {
+                for (int dx = 0; dx < scale; dx++) {
+                    image.setPixelRGBA(x + (4 + p) * scale + dx, y + dy,
+                            image.getPixelRGBA(x + sourceColumns[p] * scale + dx, y + dy));
+                }
             }
-            image.setPixelRGBA(offsetX + 10, topY + y, 0);
-            image.setPixelRGBA(offsetX + 11, topY + y, 0);
+            int end = (4 + sourceColumns.length) * scale;
+            for (int dx = end; dx < end + 2 * scale; dx++) {
+                image.setPixelRGBA(x + dx, y + dy, 0);
+            }
         }
     }
 

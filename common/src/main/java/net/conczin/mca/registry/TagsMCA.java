@@ -14,6 +14,7 @@ public interface TagsMCA {
 
     interface Blocks {
         TagKey<Block> TOMBSTONES = register("tombstones");
+        TagKey<Block> HARVESTABLE_FRUITS = register("harvestable_fruits");
 
         static void bootstrap() {
         }

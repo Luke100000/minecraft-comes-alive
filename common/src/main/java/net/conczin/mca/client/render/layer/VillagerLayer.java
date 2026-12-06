@@ -29,8 +29,7 @@ public abstract class VillagerLayer<T extends LivingEntity> extends RenderLayer<
     private static final Map<ResourceLocation, Boolean> TEXTURE_EXIST_CACHE = Maps.newHashMap();
 
     static {
-        // the temp image is used for temporary canvases and definitely exists
-        TEXTURE_EXIST_CACHE.put(MCA.locate("temp"), true);
+        resetTextureExistenceCache();
     }
 
     public final VillagerOverlayModel<T> model;
@@ -129,8 +128,18 @@ public abstract class VillagerLayer<T extends LivingEntity> extends RenderLayer<
         });
     }
 
+    public static void clearTextureExistenceCache() {
+        resetTextureExistenceCache();
+    }
+
+    private static void resetTextureExistenceCache() {
+        TEXTURE_EXIST_CACHE.clear();
+        // The temp image is used for temporary canvases and definitely exists.
+        TEXTURE_EXIST_CACHE.put(MCA.locate("temp"), true);
+    }
+
     @Nullable
-    protected final ResourceLocation cached(String name, Function<String, ResourceLocation> supplier) {
+    public static ResourceLocation cached(String name, Function<String, ResourceLocation> supplier) {
         return TEXTURE_CACHE.computeIfAbsent(name, s -> {
             try {
                 return supplier.apply(s);

@@ -29,6 +29,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 @PrefixGameTestTemplate(false)
 public final class ReportedStairHouseGameTests {
     private ReportedStairHouseGameTests() {
@@ -191,6 +192,170 @@ public final class ReportedStairHouseGameTests {
                                 + " reversed=" + reversed);
             }
         }
+    }
+
+    @GameTest(batch = "mca_reported_saved_tower_intermediate", templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 160)
+    public static void savedTowerIntermediateRoomsCanBeAdded(GameTestHelper helper)
+            throws IOException, CommandSyntaxException {
+        var level = helper.getLevel();
+        BlockPos origin = helper.absolutePos(new BlockPos(40, 8, 40));
+        CompoundTag snapshot;
+        try (var input = level.getServer().getResourceManager()
+                .getResourceOrThrow(MCA.locate("gametest/reported_slab_tower_live_snapshot.nbt")).open()) {
+            snapshot = NbtIo.readCompressed(input, NbtAccounter.create(32 * 1024 * 1024));
+        }
+        StructureTemplate template = new StructureTemplate();
+        try (var input = level.getServer().getResourceManager()
+                .getResourceOrThrow(MCA.locate("gametest/reported_slab_tower_probe.snbt")).open()) {
+            template.load(BuiltInRegistries.BLOCK.asLookup(),
+                    TagParser.parseTag(new String(input.readAllBytes(), StandardCharsets.UTF_8)));
+        }
+        template.placeInWorld(level, origin, origin, new StructurePlaceSettings(), level.getRandom(), 2);
+        StructureTemplate changes = new StructureTemplate();
+        changes.load(BuiltInRegistries.BLOCK.asLookup(), snapshot);
+        changes.placeInWorld(level, origin, origin, new StructurePlaceSettings(), level.getRandom(), 2);
+        helper.runAfterDelay(5, () -> {
+            var config = net.conczin.mca.Config.SERVER;
+            int previousSize = config.maxBuildingSize.get(), previousRadius = config.maxBuildingRadius.get();
+            try {
+                config.maxBuildingSize.set(8192);
+                config.maxBuildingRadius.set(320);
+                BlockPos delta = origin.offset(0, -72, 0);
+                CompoundTag savedManager = (CompoundTag) translateTowerState(snapshot.getCompound("manager"), delta);
+                VillageManager manager = new VillageManager(level, savedManager);
+                Village village = manager.getOrEmpty(4).orElseThrow();
+                helper.assertTrue(village.getStructures().keySet().equals(Set.of(14))
+                                && village.getStructureCount() == 1
+                                && village.getStructure(14).orElseThrow().getFloors().size() == 3,
+                        "snapshot must consolidate into one logical building with three registered Floors");
+                var ordinary = SelectedFloorScanner.scan(level, origin.offset(17, 2, 9), 8192, 320);
+                helper.assertTrue(ordinary.result() == Building.validationResult.SUCCESS,
+                        "ordinary downstairs surface must scan");
+                for (BlockPos reported : List.of(new BlockPos(3, 76, 15), new BlockPos(4, 76, 15))) {
+                    var selected = SelectedFloorScanner.scan(level, reported.offset(delta), 8192, 320);
+                    helper.assertTrue(selected.result() == Building.validationResult.SUCCESS
+                                    && selected.anchorY() == delta.getY() + 73
+                                    && ordinary.floor().sameExactGeometry(selected.floor()),
+                            "the saved two-block stair turn invented another Floor at " + reported);
+                }
+
+                RoomWorkflow workflow = new RoomWorkflow(manager, level);
+                BlockPos downstairs = new BlockPos(7, 74, 14).offset(delta);
+                CompoundTag beforeRefresh = village.save();
+                var update = workflow.scanRoom(downstairs, 21, null);
+                helper.assertTrue(update.result() == Building.validationResult.OVERLAP
+                                && beforeRefresh.equals(village.save()),
+                        "single Room refresh must preserve sibling ownership: " + update);
+                Building.validationResult refresh = manager.fullScan(village);
+                helper.assertTrue(refresh == Building.validationResult.SUCCESS,
+                        "whole-village refresh must reconcile the saved downstairs Rooms: " + refresh);
+                var turnPlan = RoomWorkflow.analyze(village, level, new BlockPos(3, 76, 15).offset(delta)).plan();
+                helper.assertTrue(turnPlan.mode() == Village.RoomScanMode.UPDATE_ROOM
+                                && turnPlan.currentRoom().orElseThrow().getId() == 21,
+                        "refreshed stair turn lost its existing downstairs Room");
+
+                Structure before = village.getStructure(14).orElseThrow().copy();
+                var roomsBefore = village.getRooms().map(Building::copy).toList();
+                CompoundTag beforePreview = village.save();
+                BlockPos missingFloor = new BlockPos(5, 79, 9).offset(delta);
+                var analysis = RoomWorkflow.analyze(village, level, missingFloor);
+                helper.assertTrue(analysis.result() == Building.validationResult.SUCCESS
+                                && analysis.plan().mode() == Village.RoomScanMode.ADD_ATTACHMENT
+                                && analysis.plan().targetBuildingId() == 14
+                                && analysis.plan().prospectiveFloorNumber() == 1,
+                        "same-building intermediate Floor must be insertable: " + analysis.result()
+                                + "; plan=" + analysis.plan()
+                                + "; observation=" + (analysis.observation() == null
+                                ? "none" : analysis.observation().scan().result()
+                                + "/" + analysis.observation().scan().anchorY()));
+                RoomWorkflow.Addition addition = workflow.analyzeAttachedRoom(village, analysis, 14);
+                helper.assertTrue(addition.result() == Building.validationResult.SUCCESS,
+                        "intermediate Floor could not materialize: " + addition.result());
+                helper.assertTrue(beforePreview.equals(village.save()),
+                        "preview must not mutate registered Floors or Rooms");
+                helper.assertTrue(manager.commitRoomAddition(addition,
+                                addition.isAmbiguous() ? addition.matchingTypes().getFirst() : null)
+                                == Building.validationResult.SUCCESS,
+                        "intermediate Floor did not commit");
+                Structure currentStructure = village.getStructure(14).orElseThrow();
+                helper.assertTrue(village.getStructures().keySet().equals(Set.of(14))
+                                && village.getStructureCount() == 1 && currentStructure.getFloors().size() == 4,
+                        "insertion must add one Floor to the existing logical Building");
+                for (StructureFloor original : before.getFloors()) {
+                    StructureFloor committed = currentStructure.getFloor(original.id()).orElseThrow();
+                    helper.assertTrue(committed.floorNumber() == (original.floorNumber() == 0
+                                    ? 0 : original.floorNumber() + 1)
+                                    && committed.anchorY() == original.anchorY()
+                                    && committed.geometry().sameExactGeometry(original.geometry()),
+                            "insertion must shift labels only, not saved Floor identity or geometry");
+                }
+                for (Building previous : roomsBefore) {
+                    Building current = village.getBuilding(previous.getId()).orElseThrow();
+                    helper.assertTrue(current.getStructureId() == previous.getStructureId()
+                                    && current.getFloorId() == previous.getFloorId()
+                                    && current.getFloorCells().equals(previous.getFloorCells()),
+                            "insertion changed registered Room ownership");
+                }
+                CompoundTag committed = village.save();
+                helper.assertTrue(manager.commitRoomAddition(addition,
+                                addition.isAmbiguous() ? addition.matchingTypes().getFirst() : null)
+                                == Building.validationResult.IDENTICAL && committed.equals(village.save()),
+                        "repeating an addition must not shift labels again");
+                Village reloaded = new Village(committed, level);
+                Structure reloadedStructure = reloaded.getStructure(14).orElseThrow();
+                helper.assertTrue(reloaded.getStructures().keySet().equals(Set.of(14))
+                                && reloadedStructure.getFloors().size() == 4
+                                && reloaded.getLogicalBuilding(14).orElseThrow().mainRoomId() == 15,
+                        "save/reload changed inserted Floor labels or the main Room");
+                for (StructureFloor floor : currentStructure.getFloors()) {
+                    StructureFloor reloadedFloor = reloadedStructure.getFloor(floor.id()).orElseThrow();
+                    helper.assertTrue(reloadedFloor.floorNumber() == floor.floorNumber()
+                                    && reloadedFloor.anchorY() == floor.anchorY()
+                                    && reloadedFloor.geometry().sameExactGeometry(floor.geometry()),
+                            "save/reload changed Floor identity, label or geometry");
+                }
+            } finally {
+                config.maxBuildingSize.set(previousSize);
+                config.maxBuildingRadius.set(previousRadius);
+                for (BlockPos pos : BlockPos.betweenClosed(origin, origin.offset(23, 31, 20))) {
+                    level.setBlock(pos, Blocks.AIR.defaultBlockState(), 2);
+                }
+            }
+            helper.succeed();
+        });
+    }
+
+    /** Translate captured block coordinates only; saved room IDs and storey labels stay unchanged. */
+    private static Tag translateTowerState(Tag value, BlockPos delta) {
+        if (value instanceof IntArrayTag array && array.getAsIntArray().length == 3) {
+            int[] position = array.getAsIntArray();
+            return new IntArrayTag(new int[]{position[0] + delta.getX(), position[1] + delta.getY(),
+                    position[2] + delta.getZ()});
+        }
+        if (value instanceof ListTag list) {
+            ListTag translated = new ListTag();
+            list.forEach(element -> translated.add(translateTowerState(element, delta)));
+            return translated;
+        }
+        if (value instanceof CompoundTag compound) {
+            CompoundTag translated = compound.copy();
+            for (String key : compound.getAllKeys()) {
+                int offset = switch (key) {
+                    case "anchorY", "ceilingY", "posY", "pos0Y", "pos1Y" -> delta.getY();
+                    case "posX", "pos0X", "pos1X" -> delta.getX();
+                    case "posZ", "pos0Z", "pos1Z" -> delta.getZ();
+                    default -> 0;
+                };
+                if (offset != 0 && compound.contains(key, Tag.TAG_ANY_NUMERIC)) {
+                    translated.putInt(key, compound.getInt(key) + offset);
+                } else {
+                    translated.put(key, translateTowerState(compound.get(key), delta));
+                }
+            }
+            return translated;
+        }
+        return value.copy();
     }
 
     @GameTest(batch = "mca_reported_slab_tower_refresh", templateNamespace = "mca",

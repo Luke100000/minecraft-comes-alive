@@ -61,6 +61,8 @@ public record VillagerEditorSyncRequest(String command, UUID uuid, CompoundTag d
             "HairBack",
             "HairFront",
             "HairExtra",
+            "EyeTexture",
+            "EyeHeight",
             "SkinColor",
             "HairColor",
             "EyeColor",
@@ -90,7 +92,8 @@ public record VillagerEditorSyncRequest(String command, UUID uuid, CompoundTag d
     private static final Set<String> LIMITED_PLAYER_KEYS = Set.of(
             "CustomName",
             "CustomNameVisible",
-            "PlayerModel"
+            "PlayerModel",
+            "Slim"
     );
 
     private static final Set<String> DYE_KEYS = Set.of(
@@ -131,6 +134,7 @@ public record VillagerEditorSyncRequest(String command, UUID uuid, CompoundTag d
     }
 
     public static boolean isAllowedMcaKey(String key) {
+        if (key.equals("EyeGenetics") || key.equals("GeneEyeColor")) return false;
         if (key.startsWith("Gene")) {
             return true;
         }
@@ -155,6 +159,10 @@ public record VillagerEditorSyncRequest(String command, UUID uuid, CompoundTag d
         CompoundTag merged = serverData.copy();
         for (String key : patch.getAllKeys()) {
             if (isAllowedTopLevelKey(key) || isAllowedMcaKey(key)) {
+                if (key.equals("EyeHeight") && (!patch.contains(key, Tag.TAG_INT)
+                        || VillagerLike.normalizeEyeHeight(patch.getInt(key)) != patch.getInt(key))) {
+                    continue;
+                }
                 merged.put(key, Objects.requireNonNull(patch.get(key)).copy());
             }
         }
@@ -205,10 +213,11 @@ public record VillagerEditorSyncRequest(String command, UUID uuid, CompoundTag d
         if (target instanceof ServerPlayer targetPlayer) {
             playerData.setEntityData(merged);
             playerData.setEntityDataSet(true);
+            CompoundTag saved = playerData.getEntityData();
             syncFamilyTree(sender, targetPlayer, merged, approved.fullEditor());
             targetPlayer.serverLevel().players().forEach(player ->
-                    Network.sendToPlayer(new PlayerDataMessage(targetPlayer.getUUID(), merged), player));
-            Network.sendToPlayer(new GetVillagerResponse(merged), sender);
+                    Network.sendToPlayer(new PlayerDataMessage(targetPlayer.getUUID(), saved), player));
+            Network.sendToPlayer(new GetVillagerResponse(saved), sender);
         } else if (target instanceof VillagerLike<?> villager) {
             villager.syncFromEditor(merged);
             target.refreshDimensions();
@@ -391,6 +400,7 @@ public record VillagerEditorSyncRequest(String command, UUID uuid, CompoundTag d
 
     private void sanitizeVisualIdentifiers(CompoundTag villagerData, CompoundTag fallback) {
         migrateLegacyHairStyle(villagerData);
+        sanitizeEyeSelection(villagerData, fallback, SkinVisualIds::isEyeTexture);
         // Gender affects random appearance selection, not explicit editor choices.
         clearInvalidIdentifier(villagerData, fallback, "Skin", SkinVisualIds::isBodySkin);
         clearInvalidIdentifier(villagerData, fallback, "Clothes", SkinVisualIds::isClothing);
@@ -409,6 +419,20 @@ public record VillagerEditorSyncRequest(String command, UUID uuid, CompoundTag d
             }
             mcaData.putString("HairStyle", "");
             mcaData.putString("Hair", "");
+        }
+    }
+
+    static void sanitizeEyeSelection(CompoundTag appearance, CompoundTag saved, Predicate<String> validEye) {
+        if (Objects.equals(appearance.get("EyeTexture"), saved.get("EyeTexture"))) {
+            return;
+        }
+        if (appearance.contains("EyeTexture", Tag.TAG_STRING) && validEye.test(appearance.getString("EyeTexture"))) {
+            return;
+        }
+        if (saved.contains("EyeTexture", Tag.TAG_STRING)) {
+            appearance.putString("EyeTexture", saved.getString("EyeTexture"));
+        } else {
+            appearance.remove("EyeTexture");
         }
     }
 

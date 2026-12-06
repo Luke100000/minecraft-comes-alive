@@ -12,6 +12,7 @@ import net.minecraft.core.Direction;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.PathfinderMob;
+import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.ai.memory.MemoryModuleType;
 import net.minecraft.world.entity.monster.RangedAttackMob;
 import net.minecraft.world.level.ClipContext;
@@ -172,9 +173,11 @@ final class RangedCombatPositioning {
         double currentMinimumDistanceSquared = minimumDistanceSquared(origin, escapeThreats);
         double desiredDistanceSquared = desiredDistance * desiredDistance;
         // Navigation can still carry the mob forward after the last reachable
-        // waypoint. Leave room to coast without crossing the weapon's range.
+        // waypoint. Scale the margin with movement speed so faster archers
+        // have enough room to coast before crossing the weapon's range.
         double firingWaypointRange = firingTarget == null ? Double.POSITIVE_INFINITY
-                : Math.max(0.0D, Math.sqrt(attackRangeSquared) - 1.0D);
+                : Math.max(0.0D, Math.sqrt(attackRangeSquared)
+                        - Math.max(1.0D, entity.getAttributeValue(Attributes.MOVEMENT_SPEED) * 2.0D));
         double firingWaypointRangeSquared = firingWaypointRange * firingWaypointRange;
         List<EscapeCandidate> safeCandidates = new ArrayList<>();
         List<EscapeCandidate> nonClosingCandidates = new ArrayList<>();

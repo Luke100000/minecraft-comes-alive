@@ -1,36 +1,121 @@
 package net.conczin.mca.block;
 
+import com.mojang.authlib.GameProfile;
 import net.conczin.mca.entity.VillagerEntityMCA;
 import net.conczin.mca.entity.VillagerFactory;
+import net.conczin.mca.entity.ZombieVillagerEntityMCA;
+import net.conczin.mca.network.c2s.EditTombstoneMessage;
 import net.conczin.mca.registry.BlocksMCA;
+import net.conczin.mca.registry.EntitiesMCA;
 import net.conczin.mca.registry.ItemsMCA;
 import net.conczin.mca.server.world.data.FamilyTree;
 import net.conczin.mca.server.world.data.FamilyTreeViewBuilder;
 import net.conczin.mca.server.world.data.GraveyardManager;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.GlobalPos;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.MobSpawnType;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.component.CustomData;
+import net.minecraft.world.item.context.UseOnContext;
 import net.minecraft.world.item.enchantment.Enchantments;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.BlockBehaviour;
+import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.GameRules;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
+import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.common.util.FakePlayer;
+import net.neoforged.neoforge.event.entity.EntityJoinLevelEvent;
+import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 
 import java.util.List;
+import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
+import java.util.function.Consumer;
 @PrefixGameTestTemplate(false)
 public final class TombstoneBlockGameTests {
     private TombstoneBlockGameTests() {
+    }
+
+    @GameTest(batch = "mca_tombstone_edit", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void unsolicitedTombstoneEditCannotChangeText(GameTestHelper helper) {
+        BlockPos grave = helper.absolutePos(new BlockPos(1, 1, 1));
+        helper.getLevel().setBlock(grave, BlocksMCA.CROSS_HEADSTONE.defaultBlockState(), 3);
+        TombstoneBlock.Data data = TombstoneBlock.Data.of(helper.getLevel().getBlockEntity(grave)).orElseThrow();
+        data.setText("Original epitaph");
+        ServerPlayer player = new FakePlayer(helper.getLevel(), new GameProfile(UUID.randomUUID(), "grave-editor"));
+        player.setPos(Vec3.atBottomCenterOf(grave.east()));
+
+        new EditTombstoneMessage(grave, Optional.of("Unsolicited edit")).handleServer(player);
+
+        helper.assertTrue(data.getText().equals("Original epitaph"), "an unopened editor must not change a tombstone");
+        helper.succeed();
+    }
+
+    @GameTest(batch = "mca_tombstone_edit", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void tombstoneEditSessionIsExclusiveAndConsumedOnClose(GameTestHelper helper) {
+        BlockPos grave = helper.absolutePos(new BlockPos(1, 1, 1));
+        helper.getLevel().setBlock(grave, BlocksMCA.CROSS_HEADSTONE.defaultBlockState(), 3);
+        TombstoneBlock.Data data = TombstoneBlock.Data.of(helper.getLevel().getBlockEntity(grave)).orElseThrow();
+        ServerPlayer editor = new FakePlayer(helper.getLevel(), new GameProfile(UUID.randomUUID(), "grave-editor"));
+        editor.setPos(Vec3.atBottomCenterOf(grave.east()));
+        ServerPlayer other = new FakePlayer(helper.getLevel(), new GameProfile(UUID.randomUUID(), "other-editor"));
+        other.setPos(Vec3.atBottomCenterOf(grave.west()));
+
+        helper.assertTrue(data.beginEditing(editor), "nearby builder must be allowed to edit");
+        helper.assertTrue(!data.beginEditing(other), "a second player must not take over an active editor");
+        new EditTombstoneMessage(grave, Optional.of("Unauthorized edit")).handleServer(other);
+        helper.assertTrue(data.getText().isEmpty(), "another player must not change the text");
+        new EditTombstoneMessage(grave, Optional.empty()).handleServer(editor);
+        helper.assertTrue(data.getText().isEmpty(), "closing without changes must preserve default text");
+        helper.assertTrue(data.beginEditing(other), "closing must release the editor");
+        new EditTombstoneMessage(grave, Optional.of("New epitaph")).handleServer(other);
+        new EditTombstoneMessage(grave, Optional.of("Replayed edit")).handleServer(other);
+        helper.assertTrue(data.getText().equals("New epitaph"), "an accepted edit must consume the session");
+        helper.succeed();
+    }
+
+    @GameTest(batch = "mca_tombstone_edit", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void tombstoneEditRechecksPermissionAndRange(GameTestHelper helper) {
+        BlockPos grave = helper.absolutePos(new BlockPos(1, 1, 1));
+        helper.getLevel().setBlock(grave, BlocksMCA.CROSS_HEADSTONE.defaultBlockState(), 3);
+        TombstoneBlock.Data data = TombstoneBlock.Data.of(helper.getLevel().getBlockEntity(grave)).orElseThrow();
+        ServerPlayer player = new FakePlayer(helper.getLevel(), new GameProfile(UUID.randomUUID(), "grave-editor"));
+        player.setPos(Vec3.atBottomCenterOf(grave.east()));
+
+        player.getAbilities().mayBuild = false;
+        helper.assertTrue(!data.beginEditing(player), "players without build permission must not open the editor");
+        player.getAbilities().mayBuild = true;
+        helper.assertTrue(data.beginEditing(player), "nearby builder must be allowed to edit");
+        player.getAbilities().mayBuild = false;
+        new EditTombstoneMessage(grave, Optional.of("No build permission")).handleServer(player);
+        helper.assertTrue(data.getText().isEmpty(), "an open session must not bypass revoked build permission");
+
+        player.getAbilities().mayBuild = true;
+        player.setPos(Vec3.atBottomCenterOf(grave.offset(30, 0, 0)));
+        new EditTombstoneMessage(grave, Optional.of("Too far away")).handleServer(player);
+        helper.assertTrue(data.getText().isEmpty(), "an open session must not bypass the interaction range");
+        helper.succeed();
     }
 
     @GameTest(batch = "mca_tombstone_drops", templateNamespace = "minecraft", template = "bastion/blocks/air")
@@ -54,6 +139,199 @@ public final class TombstoneBlockGameTests {
         helper.assertTrue(silkTouchDrops.stream().anyMatch(stack -> stack.is(ItemsMCA.CROSS_HEADSTONE)),
                 "mining a cross headstone with Silk Touch must drop the cross headstone item");
         helper.succeed();
+    }
+
+    @GameTest(batch = "mca_tombstone_drops", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void minedRemainsCanBeReburiedAndResurrectedOnce(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        BlockPos grave = helper.absolutePos(new BlockPos(1, 1, 1));
+        BlockPos reburied = helper.absolutePos(new BlockPos(3, 1, 1));
+        BlockPos relocated = grave;
+        UUID deceasedId = placeOccupiedMiningGrave(helper, grave);
+        ServerPlayer player = miningPlayer(level);
+        List<ItemStack> normalDrops = mineTombstone(helper, grave, player, new ItemStack(Items.IRON_PICKAXE));
+        helper.assertTrue(normalDrops.stream().anyMatch(stack -> stack.is(Items.COBBLESTONE)),
+                "normal mining must retain its material drops");
+        ItemStack remains = soleSoulCarrier(helper, normalDrops, deceasedId);
+        helper.assertTrue(remains.is(Items.BONE), "normal mining must preserve the villager in a bone");
+        helper.assertTrue(GraveyardManager.getGlobal(level).getOccupiedGrave(deceasedId).isEmpty(),
+                "mining must clear the old grave location");
+
+        level.setBlock(reburied.below(), Blocks.STONE.defaultBlockState(), 3);
+        level.setBlock(reburied, BlocksMCA.CROSS_HEADSTONE.defaultBlockState(), 3);
+        player.setPos(Vec3.atBottomCenterOf(reburied.east()));
+        player.setItemInHand(InteractionHand.MAIN_HAND, remains);
+        level.getBlockState(reburied).useItemOn(remains, level, player, InteractionHand.MAIN_HAND,
+                new BlockHitResult(Vec3.atCenterOf(reburied), Direction.UP, reburied, false));
+        helper.assertTrue(remains.isEmpty(), "reburying the remains must consume the bone");
+        helper.assertTrue(TombstoneBlock.Data.of(level.getBlockEntity(reburied)).orElseThrow()
+                        .getEntityUuid().filter(deceasedId::equals).isPresent(),
+                "reburying must restore the deceased to the tombstone");
+
+        List<ItemStack> silkDrops = mineTombstone(helper, reburied, player, silkTouchPickaxe(level));
+        ItemStack tombstone = soleSoulCarrier(helper, silkDrops, deceasedId);
+        helper.assertTrue(tombstone.is(ItemsMCA.CROSS_HEADSTONE), "Silk Touch must preserve the villager in the tombstone");
+        helper.assertTrue(silkDrops.stream().noneMatch(stack -> stack.is(Items.BONE)),
+                "Silk Touch must not drop a second copy of the remains");
+
+        level.setBlock(relocated.below(), Blocks.STONE.defaultBlockState(), 3);
+        player.setPos(Vec3.atBottomCenterOf(relocated.east()));
+        player.setItemInHand(InteractionHand.MAIN_HAND, tombstone);
+        tombstone.getItem().useOn(new UseOnContext(player, InteractionHand.MAIN_HAND,
+                new BlockHitResult(Vec3.atCenterOf(relocated.below()).add(0, 0.5, 0), Direction.UP, relocated.below(), false)));
+        helper.assertTrue(tombstone.isEmpty(), "placing the carried tombstone must consume it");
+        TombstoneBlock.Data restored = TombstoneBlock.Data.of(level.getBlockEntity(relocated)).orElseThrow();
+        helper.assertTrue(restored.getEntityUuid().filter(deceasedId::equals).isPresent(),
+                "placing the carried tombstone must restore the same deceased villager");
+        helper.assertTrue(GraveyardManager.getGlobal(level).getOccupiedGrave(deceasedId)
+                        .filter(GlobalPos.of(level.dimension(), relocated)::equals).isPresent(),
+                "relocated tombstone must register the new grave");
+
+        restored.startResurrecting(true);
+        // Timing and persistence of resurrection progress have their own regressions.
+        CompoundTag nearCompletion = restored.saveWithFullMetadata(level.registryAccess());
+        nearCompletion.putInt("ResurrectionProgress", 500);
+        restored.loadAdditional(nearCompletion, level.registryAccess());
+        try {
+            restored.tick();
+            var resurrected = level.getEntity(deceasedId);
+            helper.assertTrue(resurrected instanceof VillagerEntityMCA,
+                    "the relocated villager must resurrect");
+            helper.assertTrue(!restored.hasEntity() && !restored.isResurrecting(),
+                    "successful resurrection must consume the only remaining soul");
+            helper.assertTrue(GraveyardManager.getGlobal(level).getOccupiedGrave(deceasedId).isEmpty(),
+                    "successful resurrection must clear the relocated grave index");
+            restored.tick();
+            helper.assertTrue(level.getEntity(deceasedId) == resurrected,
+                    "an emptied tombstone must not resurrect the villager again");
+        } finally {
+            if (level.getEntity(deceasedId) instanceof VillagerEntityMCA resurrected) {
+                resurrected.discard();
+            }
+            if (restored.hasEntity()) {
+                restored.setEntity(null);
+            }
+        }
+        helper.succeed();
+    }
+
+    @GameTest(batch = "mca_tombstone_drops", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void silkTouchWithReplacementLootTableFallsBackToRemains(GameTestHelper helper) throws ReflectiveOperationException {
+        ServerLevel level = helper.getLevel();
+        BlockPos grave = helper.absolutePos(new BlockPos(1, 1, 1));
+        Block block = BlocksMCA.CROSS_HEADSTONE;
+        UUID deceasedId = placeOccupiedMiningGrave(helper, grave);
+        ServerPlayer player = miningPlayer(level);
+
+        // Substitute the loot table for this synchronous break only; restore it before any other test ticks.
+        var lootTable = BlockBehaviour.class.getDeclaredField("drops");
+        lootTable.setAccessible(true);
+        var originalTable = block.getLootTable();
+        try {
+            lootTable.set(block, Blocks.STONE.getLootTable());
+            List<ItemStack> drops = mineTombstone(helper, grave, player, silkTouchPickaxe(level));
+            helper.assertTrue(drops.stream().anyMatch(stack -> stack.is(Items.STONE)),
+                    "Silk Touch must still honor the replacement loot table");
+            helper.assertTrue(soleSoulCarrier(helper, drops, deceasedId).is(Items.BONE),
+                    "if the loot table does not drop a tombstone, the soul must fall back to a bone");
+        } finally {
+            lootTable.set(block, originalTable);
+        }
+        helper.succeed();
+    }
+
+    @GameTest(batch = "mca_tombstone_drops", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void deniedHarvestPreservesRemains(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        BlockPos grave = helper.absolutePos(new BlockPos(1, 1, 1));
+        UUID deceasedId = placeOccupiedMiningGrave(helper, grave);
+        ServerPlayer player = miningPlayer(level);
+        Consumer<PlayerEvent.HarvestCheck> deny = event -> {
+            if (event.getEntity() == player && event.getPos().equals(grave)) {
+                event.setCanHarvest(false);
+            }
+        };
+        NeoForge.EVENT_BUS.addListener(PlayerEvent.HarvestCheck.class, deny);
+        try {
+            List<ItemStack> drops = mineTombstone(helper, grave, player, silkTouchPickaxe(level));
+            helper.assertTrue(drops.size() == 1 && soleSoulCarrier(helper, drops, deceasedId).is(Items.BONE),
+                    "denying normal harvest must preserve the remains without normal loot");
+        } finally {
+            NeoForge.EVENT_BUS.unregister(deny);
+        }
+        helper.succeed();
+    }
+
+    @GameTest(batch = "mca_tombstone_drops", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void occupiedTombstoneHonorsDisabledBlockDrops(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        BlockPos grave = helper.absolutePos(new BlockPos(1, 1, 1));
+        UUID deceasedId = placeOccupiedMiningGrave(helper, grave);
+        ServerPlayer player = miningPlayer(level);
+        var dropsRule = level.getGameRules().getRule(GameRules.RULE_DOBLOCKDROPS);
+        boolean previous = dropsRule.get();
+        try {
+            dropsRule.set(false, level.getServer());
+            helper.assertTrue(mineTombstone(helper, grave, player, new ItemStack(Items.IRON_PICKAXE)).isEmpty(),
+                    "disabled block drops must suppress the ordinary loot and the remains");
+            helper.assertTrue(GraveyardManager.getGlobal(level).getOccupiedGrave(deceasedId).isEmpty(),
+                    "disabled block drops must still clear the removed grave");
+        } finally {
+            dropsRule.set(previous, level.getServer());
+        }
+        helper.succeed();
+    }
+
+    private static UUID placeOccupiedMiningGrave(GameTestHelper helper, BlockPos grave) {
+        ServerLevel level = helper.getLevel();
+        VillagerEntityMCA deceased = spawnVillager(helper, helper.relativePos(grave), "Deceased");
+        level.setBlock(grave.below(), Blocks.STONE.defaultBlockState(), 3);
+        level.setBlock(grave, BlocksMCA.CROSS_HEADSTONE.defaultBlockState(), 3);
+        TombstoneBlock.Data.of(level.getBlockEntity(grave)).orElseThrow().setEntity(deceased);
+        deceased.discard();
+        return deceased.getUUID();
+    }
+
+    private static ServerPlayer miningPlayer(ServerLevel level) {
+        ServerPlayer player = new FakePlayer(level, new GameProfile(UUID.randomUUID(), "grave-miner"));
+        player.setGameMode(GameType.SURVIVAL);
+        return player;
+    }
+
+    private static ItemStack silkTouchPickaxe(ServerLevel level) {
+        ItemStack pickaxe = new ItemStack(Items.IRON_PICKAXE);
+        pickaxe.enchant(level.registryAccess().lookupOrThrow(Registries.ENCHANTMENT).getOrThrow(Enchantments.SILK_TOUCH), 1);
+        return pickaxe;
+    }
+
+    private static List<ItemStack> mineTombstone(GameTestHelper helper, BlockPos grave, ServerPlayer player, ItemStack tool) {
+        ServerLevel level = helper.getLevel();
+        AABB bounds = new AABB(grave).inflate(1);
+        Set<ItemEntity> existingDrops = Set.copyOf(level.getEntitiesOfClass(ItemEntity.class, bounds));
+        player.setPos(Vec3.atBottomCenterOf(grave.east()));
+        player.setItemInHand(InteractionHand.MAIN_HAND, tool);
+        helper.assertTrue(player.gameMode.destroyBlock(grave), "the player must mine the tombstone successfully");
+        helper.assertTrue(level.getBlockState(grave).isAir(), "mining must remove the tombstone");
+        return level.getEntitiesOfClass(ItemEntity.class, bounds, item -> !existingDrops.contains(item)).stream()
+                .map(item -> {
+                    ItemStack stack = item.getItem().copy();
+                    item.discard();
+                    return stack;
+                }).toList();
+    }
+
+    private static ItemStack soleSoulCarrier(GameTestHelper helper, List<ItemStack> drops, UUID deceasedId) {
+        List<ItemStack> carriers = drops.stream()
+                .filter(stack -> TombstoneBlock.Data.readEntityData(stack).isPresent())
+                .toList();
+        helper.assertTrue(carriers.stream().mapToInt(ItemStack::getCount).sum() == 1,
+                "there must be exactly one soul-bearing item");
+        ItemStack carrier = carriers.getFirst();
+        CompoundTag tag = carrier.getOrDefault(DataComponents.BLOCK_ENTITY_DATA,
+                CustomData.EMPTY).copyTag().getCompound("EntityData");
+        helper.assertTrue(tag.hasUUID("UUID") && tag.getUUID("UUID").equals(deceasedId),
+                "the dropped item must preserve the deceased's UUID");
+        return carrier;
     }
 
     @GameTest(batch = "mca_tombstone_grave_index", templateNamespace = "minecraft", template = "bastion/blocks/air")
@@ -199,6 +477,163 @@ public final class TombstoneBlockGameTests {
                     "resurrection must clear the exact grave mapping");
             helper.succeed();
         });
+    }
+
+    @GameTest(batch = "mca_tombstone_grave_index", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void resurrectionProgressDoesNotPublishEveryTick(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        BlockPos grave = helper.absolutePos(new BlockPos(1, 1, 1));
+        BlockState state = BlocksMCA.CROSS_HEADSTONE.defaultBlockState();
+        level.setBlock(grave, state, 3);
+        CountingTombstone data = new CountingTombstone(grave, state);
+        level.setBlockEntity(data);
+        VillagerEntityMCA deceased = spawnVillager(helper, new BlockPos(6, 1, 1), "Progress Deceased");
+        try {
+            data.setEntity(deceased);
+            data.publications = 0;
+            data.startResurrecting(false);
+            helper.assertTrue(data.publications == 1, "resurrection start must publish the active state");
+            var chunk = level.getChunkAt(grave);
+            chunk.setUnsaved(false);
+            try {
+                data.tick();
+                helper.assertTrue(chunk.isUnsaved(), "progress increment must dirty the chunk for persistence");
+                helper.assertTrue(data.getUpdateTag(level.registryAccess()).getInt("ResurrectionProgress") == 2,
+                        "late tracking must receive the current resurrection progress");
+                helper.assertTrue(data.publications == 1, "progress-only tick must not publish another block update");
+            } finally {
+                chunk.setUnsaved(true);
+            }
+        } finally {
+            data.setEntity(null);
+            deceased.discard();
+        }
+        helper.succeed();
+    }
+
+    @GameTest(batch = "mca_tombstone_grave_index", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void resurrectionReloadRetainsExactCompletionBoundary(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        BlockPos grave = helper.absolutePos(new BlockPos(1, 1, 1));
+        BlockState state = BlocksMCA.CROSS_HEADSTONE.defaultBlockState();
+        level.setBlock(grave, state, 3);
+        TombstoneBlock.Data data = TombstoneBlock.Data.of(level.getBlockEntity(grave)).orElseThrow();
+        VillagerEntityMCA deceased = spawnVillager(helper, new BlockPos(6, 1, 1), "Reload Deceased");
+        UUID deceasedId = deceased.getUUID();
+        data.setEntity(deceased);
+        deceased.discard();
+        CompoundTag nearCompletion = data.saveWithFullMetadata(level.registryAccess());
+        nearCompletion.putInt("ResurrectionProgress", 498);
+        TombstoneBlock.Data loaded = (TombstoneBlock.Data) BlockEntity.loadStatic(grave, state, nearCompletion, level.registryAccess());
+        level.setBlockEntity(loaded);
+        loaded.tick();
+        CompoundTag saved = loaded.saveWithFullMetadata(level.registryAccess());
+        helper.assertTrue(saved.getInt("ResurrectionProgress") == 499, "loaded tick must persist its progress increment");
+        TombstoneBlock.Data reloaded = (TombstoneBlock.Data) BlockEntity.loadStatic(grave, state, saved, level.registryAccess());
+        level.setBlockEntity(reloaded);
+        try {
+            reloaded.tick();
+            helper.assertTrue(reloaded.hasEntity() && reloaded.isResurrecting(), "progress 500 must remain active and occupied");
+            helper.assertTrue(level.getEntity(deceasedId) == null, "resurrection completed before progress exceeded 500");
+            reloaded.tick();
+            helper.assertTrue(!reloaded.hasEntity() && !reloaded.isResurrecting(), "progress 501 must finish and clear the grave");
+            helper.assertTrue(level.getEntity(deceasedId) instanceof VillagerEntityMCA, "completion must recreate the stored villager");
+            helper.assertTrue(GraveyardManager.getGlobal(level).getOccupiedGrave(deceasedId).isEmpty(),
+                    "successful resurrection must clear its exact grave index");
+        } finally {
+            if (level.getEntity(deceasedId) instanceof VillagerEntityMCA resurrected) {
+                resurrected.discard();
+            }
+            if (reloaded.hasEntity()) {
+                reloaded.setEntity(null);
+            }
+        }
+        helper.succeed();
+    }
+
+    @GameTest(batch = "mca_tombstone_grave_index", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void rejectedResurrectionStopsAndPreservesOccupiedGrave(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        BlockPos grave = helper.absolutePos(new BlockPos(1, 1, 1));
+        level.setBlock(grave, BlocksMCA.CROSS_HEADSTONE.defaultBlockState(), 3);
+        TombstoneBlock.Data data = TombstoneBlock.Data.of(level.getBlockEntity(grave)).orElseThrow();
+        VillagerEntityMCA deceased = spawnVillager(helper, new BlockPos(6, 1, 1), "Rejected Deceased");
+        UUID deceasedId = deceased.getUUID();
+        data.setEntity(deceased);
+        deceased.discard();
+        CompoundTag nearCompletion = data.saveWithFullMetadata(level.registryAccess());
+        nearCompletion.putInt("ResurrectionProgress", 500);
+        data.loadAdditional(nearCompletion, level.registryAccess());
+        int[] rejected = {0};
+        Consumer<EntityJoinLevelEvent> cancellation = event -> {
+            if (event.getLevel() == level && event.getEntity().getUUID().equals(deceasedId)) {
+                rejected[0]++;
+                event.setCanceled(true);
+            }
+        };
+        NeoForge.EVENT_BUS.addListener(EntityJoinLevelEvent.class, cancellation);
+        try {
+            data.tick();
+            helper.assertTrue(rejected[0] == 1, "fixture must reject the resurrection spawn");
+            helper.assertTrue(!data.isResurrecting() && data.hasEntity(), "rejected spawn must stop without emptying the grave");
+            helper.assertTrue(data.getUpdateTag(level.registryAccess()).getInt("ResurrectionProgress") == 0,
+                    "late tracking must see the stopped resurrection");
+            helper.assertTrue(GraveyardManager.getGlobal(level).getOccupiedGrave(deceasedId)
+                            .filter(GlobalPos.of(level.dimension(), grave)::equals).isPresent(),
+                    "rejected spawn must preserve the deceased's exact grave index");
+        } finally {
+            NeoForge.EVENT_BUS.unregister(cancellation);
+            data.setEntity(null);
+        }
+        helper.succeed();
+    }
+
+    @GameTest(batch = "mca_tombstone_grave_index", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void curedResurrectionClearsGraveAndRestoresLivingVillager(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        BlockPos grave = helper.absolutePos(new BlockPos(1, 1, 1));
+        level.setBlock(grave, BlocksMCA.CROSS_HEADSTONE.defaultBlockState(), 3);
+        TombstoneBlock.Data data = TombstoneBlock.Data.of(level.getBlockEntity(grave)).orElseThrow();
+        ZombieVillagerEntityMCA deceased = EntitiesMCA.MALE_ZOMBIE_VILLAGER.create(level);
+        deceased.setCustomName(Component.literal("Cured Deceased"));
+        UUID deceasedId = deceased.getUUID();
+        data.setEntity(deceased);
+        deceased.discard();
+        CompoundTag nearCompletion = data.saveWithFullMetadata(level.registryAccess());
+        nearCompletion.putInt("ResurrectionProgress", 500);
+        nearCompletion.putBoolean("Cure", true);
+        data.loadAdditional(nearCompletion, level.registryAccess());
+        try {
+            data.tick();
+            helper.assertTrue(level.getEntity(deceasedId) instanceof VillagerEntityMCA villager
+                            && villager.getInfectionProgress() == 0.0F,
+                    "cured resurrection must restore a living, uninfected villager with the deceased UUID");
+            helper.assertTrue(!data.hasEntity() && !data.isResurrecting(), "cured resurrection must empty and stop the grave");
+            helper.assertTrue(GraveyardManager.getGlobal(level).getOccupiedGrave(deceasedId).isEmpty(),
+                    "cured resurrection must clear its exact grave index");
+        } finally {
+            if (level.getEntity(deceasedId) instanceof VillagerEntityMCA resurrected) {
+                resurrected.discard();
+            }
+            if (data.hasEntity()) {
+                data.setEntity(null);
+            }
+        }
+        helper.succeed();
+    }
+
+    private static final class CountingTombstone extends TombstoneBlock.Data {
+        private int publications;
+
+        private CountingTombstone(BlockPos pos, BlockState state) {
+            super(pos, state);
+        }
+
+        @Override
+        protected void sync() {
+            publications++;
+            super.sync();
+        }
     }
 
     @GameTest(batch = "mca_tombstone_grave_index", templateNamespace = "minecraft", template = "bastion/blocks/air")

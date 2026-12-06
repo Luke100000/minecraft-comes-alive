@@ -149,7 +149,6 @@ public final class ClientConfig {
             "cpm", "all",
             "walkers", "arms",
             "remorphed", "arms",
-            "parcool", "all",
             "mobends", "all"
     )), () -> "", value -> Config.isMapEntry(value, String.class, String.class));
         defaultMapsVersion = builder

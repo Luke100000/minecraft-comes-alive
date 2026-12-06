@@ -23,6 +23,14 @@ class ConfigListValidationTest {
     }
 
     @Test
+    void nativeConfigAcceptsEyeTextureIdsAndDestinyBlacklistPatterns() {
+        assertTrue(Config.SERVER.disabledEyeTextures.accepts(List.of("pack:skins/face/eyes.png")));
+        assertFalse(Config.SERVER.disabledEyeTextures.accepts(List.of("pack:invalid eye")));
+        assertTrue(Config.SERVER.destinySpawnLocationBlacklist.accepts(List.of("ctov:*", "othermod:*large*")));
+        assertTrue(Config.SERVER.destinyDimensionBlacklist.accepts(List.of("minecraft:the_nether", "some_mod:*")));
+    }
+
+    @Test
     void registrySelectorListsRejectMalformedIdsAndTags() {
         assertTrue(Config.SERVER.validTreeSources.accepts(List.of("minecraft:dirt", "#minecraft:logs")));
         assertFalse(Config.SERVER.validTreeSources.accepts(List.of("#minecraft:bad tag")));

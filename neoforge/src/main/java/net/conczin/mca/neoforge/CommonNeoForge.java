@@ -13,6 +13,7 @@ import net.conczin.mca.entity.interaction.gifts.GiftLoader;
 import net.conczin.mca.network.HandleablePayload;
 import net.conczin.mca.network.MessagesMCA;
 import net.conczin.mca.network.Network;
+import net.conczin.mca.network.s2c.AppearanceCatalogSync;
 import net.conczin.mca.registry.*;
 import net.conczin.mca.resources.*;
 import net.conczin.mca.server.ServerInteractionManager;
@@ -54,7 +55,6 @@ import net.neoforged.neoforge.event.server.ServerStartedEvent;
 import net.neoforged.neoforge.event.server.ServerStoppingEvent;
 import net.neoforged.neoforge.event.server.ServerStoppedEvent;
 import net.neoforged.neoforge.event.tick.LevelTickEvent;
-import net.neoforged.neoforge.event.tick.ServerTickEvent;
 import net.neoforged.neoforge.event.village.VillagerTradesEvent;
 import net.neoforged.neoforge.network.PacketDistributor;
 import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
@@ -141,6 +141,7 @@ public final class CommonNeoForge {
         event.addListener(new ClothingList());
         event.addListener(new HairStyleList());
         event.addListener(new LayeredHairList());
+        event.addListener(EyeCatalog.reloadListener());
         event.addListener(new GiftLoader());
         event.addListener(new Dialogues());
         event.addListener(new Tasks());
@@ -174,8 +175,11 @@ public final class CommonNeoForge {
     }
 
     @SubscribeEvent
-    public static void onServerTick(ServerTickEvent.Post event) {
-        ServerInteractionManager.getInstance().tick();
+    public static void onDatapackSync(OnDatapackSyncEvent event) {
+        if (event.getPlayer() == null) {
+            DestinyLocationResolver.refreshCachedDestinations(event.getPlayerList().getServer(), Config.SERVER);
+        }
+        event.getRelevantPlayers().forEach(AppearanceCatalogSync::send);
     }
 
     @SubscribeEvent
@@ -201,14 +205,6 @@ public final class CommonNeoForge {
     @SubscribeEvent
     public static void onServerStarted(ServerStartedEvent event) {
         DestinyLocationResolver.refreshCachedDestinations(event.getServer(), Config.SERVER);
-    }
-
-    @SubscribeEvent
-    public static void onDatapackSync(OnDatapackSyncEvent event) {
-        if (event.getPlayer() == null) {
-            var server = event.getPlayerList().getServer();
-            DestinyLocationResolver.refreshCachedDestinations(server, Config.SERVER);
-        }
     }
 
     @SubscribeEvent

@@ -156,11 +156,8 @@ public class SpeechManager {
 
     private VillagerEntityMCA getSpeaker(Minecraft client, UUID sender) {
         if (client.level != null) {
-            for (Entity entity : client.level.entitiesForRendering()) {
-                if (entity instanceof VillagerEntityMCA v && entity.getUUID().equals(sender)) {
-                    return v;
-                }
-            }
+            Entity entity = client.level.getEntities().get(sender);
+            return entity instanceof VillagerEntityMCA villager ? villager : null;
         }
         return null;
     }

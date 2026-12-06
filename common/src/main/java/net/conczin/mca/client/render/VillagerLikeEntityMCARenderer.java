@@ -2,11 +2,11 @@ package net.conczin.mca.client.render;
 
 import com.mojang.blaze3d.vertex.PoseStack;
 import net.conczin.mca.Config;
+import net.conczin.mca.MCA;
 import net.conczin.mca.client.gui.VillagerEditorScreen;
 import net.conczin.mca.client.model.MCAArmorModel;
 import net.conczin.mca.client.model.MCAModelLayers;
 import net.conczin.mca.client.model.VillagerOverlayModel;
-import net.conczin.mca.client.resources.SkinExporter;
 import net.conczin.mca.entity.Infectable;
 import net.conczin.mca.entity.VillagerLike;
 import net.conczin.mca.entity.ai.relationship.AgeState;
@@ -46,7 +46,7 @@ public abstract class VillagerLikeEntityMCARenderer<T extends Mob & VillagerLike
     @Override
     public void render(T villager, float yaw, float tickDelta, PoseStack matrices, MultiBufferSource buffers, int light) {
         PlayerModel<T> previousModel = model;
-        PlayerModel<T> selectedModel = villager.isSlim() ? slimModel : wideModel;
+        PlayerModel<T> selectedModel = DynamicSkinCache.isSlimVillagerReady(villager) ? slimModel : wideModel;
         model = selectedModel;
         ModelPartScale headScale = ModelPartScale.capture(selectedModel.head);
         ModelPartScale hatScale = ModelPartScale.capture(selectedModel.hat);
@@ -57,6 +57,10 @@ public abstract class VillagerLikeEntityMCARenderer<T extends Mob & VillagerLike
             hatScale.restore(selectedModel.hat);
             model = previousModel;
         }
+    }
+
+    public boolean isUsingSlimModel() {
+        return model == slimModel;
     }
 
     private record ModelPartScale(float x, float y, float z) {
@@ -138,8 +142,8 @@ public abstract class VillagerLikeEntityMCARenderer<T extends Mob & VillagerLike
 
     @Override
     public ResourceLocation getTextureLocation(T mobEntity) {
-        ResourceLocation skin = SkinExporter.getSkin(mobEntity);
-        return mobEntity.isSlim() ? DynamicSkinCache.getOrCreateSlimTexture(skin) : skin;
+        ResourceLocation skin = DynamicSkinCache.getSkinTexture(mobEntity, isUsingSlimModel());
+        return skin != null ? skin : MCA.locate("skins/empty.png");
     }
 
     @Override

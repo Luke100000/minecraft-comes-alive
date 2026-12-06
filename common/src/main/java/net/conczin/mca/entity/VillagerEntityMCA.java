@@ -81,7 +81,6 @@ import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.projectile.AbstractArrow;
 import net.minecraft.world.entity.projectile.ProjectileUtil;
-import net.minecraft.world.entity.schedule.Activity;
 import net.minecraft.world.food.FoodProperties;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.ChestMenu;
@@ -344,6 +343,11 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
         SpawnGroupData data = super.finalizeSpawn(level, difficulty, spawnType, groupData);
 
         initialize(spawnType);
+
+        if (spawnType != MobSpawnType.CONVERSION) {
+            float chance = Config.SERVER.slimVillagerSpawnChance.get().floatValue();
+            setSlim(chance > 0.0f && random.nextFloat() < chance);
+        }
 
         setAgeState(AgeState.byCurrentAge(getAge()));
 
@@ -782,16 +786,13 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
 
     @Override
     public void aiStep() {
-        int oldAge = getAge();
         updateSwingTime();
 
         super.aiStep();
 
-        if (getTraits().hasTrait(Traits.NO_AGING)) {
-            setAge(oldAge);
+        if (burned > 0) {
+            burned--;
         }
-
-        burned--;
         if (isOnFire()) {
             burned = Config.SERVER.burnedClothingTickLength.get();
         }
@@ -1046,11 +1047,13 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
 
             // one scream per villager per panic wave, at most one per level per PANIC_SCREAM_INTERVAL
             boolean panicking = mcaBrain.isPanicking();
-            long now = level().getGameTime();
-            Long lastScream = LAST_PANIC_SCREAM.get(level());
-            if (panicking && !wasPanicking && (lastScream == null || now - lastScream > PANIC_SCREAM_INTERVAL)) {
-                LAST_PANIC_SCREAM.put(level(), now);
-                sendChatToAllAround("villager.scream");
+            if (panicking && !wasPanicking) {
+                long now = level().getGameTime();
+                Long lastScream = LAST_PANIC_SCREAM.get(level());
+                if (lastScream == null || now - lastScream > PANIC_SCREAM_INTERVAL) {
+                    LAST_PANIC_SCREAM.put(level(), now);
+                    sendChatToAllAround("villager.scream");
+                }
             }
             wasPanicking = panicking;
 
@@ -1874,6 +1877,7 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
         getTypeDataManager().load(this, data);
         restoreGenderAfterLoad();
         restoreAgeAfterLoad(data);
+        getGenetics().finishEyeExpression(EyeGenetics.seed(getUUID(), 0));
         relations.clearProcreation();
         relations.readFromNbt(data);
         longTermMemory.readFromNbt(data);
@@ -1896,7 +1900,7 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
         }
 
         restoreMissingAppearance(data);
-        validateClothes();
+        validateAppearance();
 
         if (getVillagerBrain().getPersonality() == Personality.UNASSIGNED) {
             getVillagerBrain().randomize();

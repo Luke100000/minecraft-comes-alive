@@ -1,6 +1,7 @@
 package net.conczin.mca;
 
 import net.conczin.mca.server.AsyncStructureLocator;
+import net.conczin.mca.server.ServerInteractionManager;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.entity.EntityType;
@@ -47,6 +48,7 @@ public final class MCA {
 
     public static void stopServer(MinecraftServer server) {
         if (MCA.server == server) {
+            ServerInteractionManager.getInstance().clearProcreationRequests();
             structureLocator.close();
             MCA.server = null;
         }

@@ -27,6 +27,7 @@ import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.HexFormat;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -288,6 +289,36 @@ class AudioCacheConcurrencyTest {
         assertEquals(List.of(), manager.getVoicesAsync("", "male").get(5, TimeUnit.SECONDS));
         assertEquals(List.of(), manager.getVoicesAsync(null, "male").get(5, TimeUnit.SECONDS));
         assertEquals(List.of("en_male"), manager.getVoicesAsync("en_gb", "male").get(5, TimeUnit.SECONDS));
+    }
+
+    @Test
+    void realtimeVoicesHaveStableOrderIndependentOfInputMapOrder() throws Exception {
+        RealtimeSpeechManager.VoiceInfo alpha = new RealtimeSpeechManager.VoiceInfo("a_voice", "en_GB", "male");
+        RealtimeSpeechManager.VoiceInfo middle = new RealtimeSpeechManager.VoiceInfo("m_voice", "en_US", "male");
+        RealtimeSpeechManager.VoiceInfo last = new RealtimeSpeechManager.VoiceInfo("z_voice", "en_AU", "male");
+        RealtimeSpeechManager.VoiceInfo otherGender = new RealtimeSpeechManager.VoiceInfo("b_voice", "en_GB", "female");
+        RealtimeSpeechManager.VoiceInfo otherLanguage = new RealtimeSpeechManager.VoiceInfo("c_voice", "fr_FR", "male");
+
+        Map<String, RealtimeSpeechManager.VoiceInfo> firstOrder = new LinkedHashMap<>();
+        firstOrder.put(last.id, last);
+        firstOrder.put(middle.id, middle);
+        firstOrder.put(otherGender.id, otherGender);
+        firstOrder.put(alpha.id, alpha);
+        firstOrder.put(otherLanguage.id, otherLanguage);
+
+        Map<String, RealtimeSpeechManager.VoiceInfo> secondOrder = new LinkedHashMap<>();
+        secondOrder.put(alpha.id, alpha);
+        secondOrder.put(otherLanguage.id, otherLanguage);
+        secondOrder.put(middle.id, middle);
+        secondOrder.put(last.id, last);
+        secondOrder.put(otherGender.id, otherGender);
+
+        RealtimeSpeechManager manager = new RealtimeSpeechManager("http://127.0.0.1:1/");
+        List<String> expected = List.of("a_voice", "m_voice", "z_voice");
+        manager.voiceInfoMap = firstOrder;
+        assertEquals(expected, manager.getVoicesAsync("en_gb", "male").get(5, TimeUnit.SECONDS));
+        manager.voiceInfoMap = secondOrder;
+        assertEquals(expected, manager.getVoicesAsync("en_gb", "male").get(5, TimeUnit.SECONDS));
     }
 
     @Test

@@ -6,6 +6,7 @@
   "compatibilityLevel": "JAVA_21",
   "mixins": [
     "MixinAbstractArrow",
+    "MixinAgeableMob",
     "MixinAbstractFurnaceBlockEntity",
     "MixinAdvancementRewards",
     "MixinCrossbowAttack",
@@ -44,6 +45,7 @@
     "client.MixinHumanoidArmorLayer",
     "client.MixinItemInHandLayer",
     "client.MixinLivingEntityRenderer",
+    "client.MixinModelPart",
     "client.MixinPlayerRenderer",
     "client.MixinSoundBufferLibrary"
   ],

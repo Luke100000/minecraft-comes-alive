@@ -92,6 +92,8 @@ public final class ServerConfig {
     public final ConfigValue<Integer> villagerHealthBonusPerLevel;
     public final ConfigValue<Integer> burnedClothingTickLength;
     public final ConfigValue<Double> coloredHairChance;
+    public final ConfigValue<Double> slimVillagerSpawnChance;
+    public final ConfigValue<List<? extends String>> disabledEyeTextures;
     public final ConfigValue<Integer> heartsRequiredToAutoSpawnGravestone;
     public final ConfigValue<String> defaultHeadstoneType;
     public final ConfigValue<Boolean> enableMourning;
@@ -586,6 +588,15 @@ public final class ServerConfig {
                 .comment("Chance (0-1) that a villager will spawn with colored hair.")
                 .translation("mca.configuration.coloredHairChance")
                 .defineInRange("coloredHairChance", 0.02, 0.0, 1.0);
+        slimVillagerSpawnChance = builder
+                .comment("Chance (0-1) that a newly spawned or bred MCA villager has the slim body type.")
+                .translation("mca.configuration.slimVillagerSpawnChance")
+                .defineInRange("slimVillagerSpawnChance", 0.0, 0.0, 1.0);
+        disabledEyeTextures = builder
+                .comment("Eye texture resource IDs disabled by the server. This list is synced to clients.")
+                .translation("mca.configuration.disabledEyeTextures")
+                .worldRestart()
+                .defineListAllowEmpty("disabledEyeTextures", List.of(), () -> "", Config::isResourceLocation);
         heartsRequiredToAutoSpawnGravestone = builder
 
                 .comment("Minimum hearts required for a villager to automatically appear on a tombstone when they die. Family members always appear regardless of this threshold.")
@@ -924,8 +935,7 @@ public final class ServerConfig {
                 .comment("List of valid blocks that can serve as the base of trees.")
                 .translation("mca.configuration.validTreeSources")
                 .defineListAllowEmpty("validTreeSources", List.of(
-            "minecraft:grass_block",
-            "minecraft:dirt"
+            "#minecraft:dirt"
     ), () -> "", value -> Config.isLoadSafeRegistrySelector(value, Registries.BLOCK));
         unSafeBlocksToTeleportOn = builder
 

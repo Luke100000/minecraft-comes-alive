@@ -85,6 +85,10 @@ class ConfigLegacyMigrationTest {
         Files.writeString(configDirectory.resolve(Config.LEGACY_FILE_NAME), """
                 {
                   "version": 2,
+                  "traitChance": 0.37,
+                  "eyePopulationPreset": "unknown",
+                  "disabledEyeTextures": ["mca:skins/face/normal/1.png"],
+                  "slimVillagerSpawnChance": 0.4,
                   "enableOnlineTTS": true,
                   "onlineTTSModel": "player2",
                   "enableVillagerChatAI": true,
@@ -208,6 +212,9 @@ class ConfigLegacyMigrationTest {
                     "legacy Inworld villager assignment was not preserved for world-data migration");
             requireEquals(false, Config.SERVER.allowGrimReaper.get(), "SERVER gameplay legacy value was not migrated");
             requireEquals(false, Config.SERVER.archerArrowsIgnoreVillagers.get(), "SERVER legacy value was not migrated");
+            requireEquals(0.37, Config.SERVER.traitChance.get(), "Retired eye population preset interfered with trait migration");
+            requireEquals(List.of("mca:skins/face/normal/1.png"), Config.SERVER.disabledEyeTextures.get(), "Disabled eye textures were not migrated");
+            requireEquals(0.4, Config.SERVER.slimVillagerSpawnChance.get(), "Slim villager chance was not migrated");
             requireEquals(true, Config.CLIENT.enableOnlineTTS.get(), "CLIENT TTS legacy value was not migrated");
             requireEquals("player2", Config.CLIENT.onlineTTSModel.get(), "CLIENT TTS model legacy value was not migrated");
             requireEquals(true, Config.COMMON.useSquidwardModels.get(), "COMMON model legacy value was not migrated");

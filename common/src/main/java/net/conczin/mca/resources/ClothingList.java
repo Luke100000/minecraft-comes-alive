@@ -19,7 +19,6 @@ import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.stream.Stream;
 
 public class ClothingList extends SimpleJsonResourceReloadListener {
     public static final ResourceLocation ID = MCA.locate("skins/clothing");
@@ -39,7 +38,7 @@ public class ClothingList extends SimpleJsonResourceReloadListener {
     protected void apply(Map<ResourceLocation, JsonElement> data, ResourceManager manager, ProfilerFiller profiler) {
         clothing.clear();
 
-        data.forEach((id, file) -> SkinCatalogLoader.addClothing(clothing, id, file));
+        data.forEach((id, file) -> AppearanceCatalogLoader.addClothing(clothing, id, file));
     }
 
     /**
@@ -80,7 +79,23 @@ public class ClothingList extends SimpleJsonResourceReloadListener {
     }
 
     private List<Clothing> allClothing() {
-        return Stream.concat(clothing.values().stream(), CustomClothingManager.getClothing().getEntries().values().stream()).toList();
+        return List.copyOf(effectiveClothing(clothing, CustomClothingManager.getClothing().getEntries()).values());
+    }
+
+    /** The same custom-over-datapack precedence as the authoritative appearance snapshot. */
+    public static HashMap<String, Clothing> effectiveClothing(Map<String, Clothing> datapack, Map<String, Clothing> custom) {
+        HashMap<String, Clothing> effective = new HashMap<>(datapack);
+        custom.forEach((identifier, entry) -> effective.put(identifier, resolveEffective(entry, effective.get(identifier))));
+        return effective;
+    }
+
+    @Nullable
+    public static Clothing resolveEffective(@Nullable Clothing custom, @Nullable Clothing datapack) {
+        return custom == null ? datapack : custom;
+    }
+
+    public Clothing getEffective(String identifier) {
+        return resolveEffective(CustomClothingManager.getClothing().getEntries().get(identifier), clothing.get(identifier));
     }
 
     private WeightedPool<String> toPool(List<Clothing> options) {

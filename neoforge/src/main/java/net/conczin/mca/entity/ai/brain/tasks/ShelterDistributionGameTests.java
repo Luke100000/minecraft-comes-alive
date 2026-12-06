@@ -27,7 +27,6 @@ import net.minecraft.world.entity.monster.Zombie;
 import net.minecraft.world.entity.npc.Villager;
 import net.minecraft.world.entity.ai.village.poi.PoiTypes;
 import net.minecraft.world.entity.ai.attributes.Attributes;
-import net.minecraft.world.entity.ai.behavior.BehaviorUtils;
 import net.minecraft.world.entity.ai.memory.MemoryModuleType;
 import net.minecraft.world.entity.ai.memory.WalkTarget;
 import net.minecraft.world.entity.schedule.Activity;
@@ -1084,7 +1083,10 @@ public final class ShelterDistributionGameTests {
             for (int x = 6; x <= 10; x++) for (int z = 0; z <= 4; z++) {
                 put(helper.getLevel(), center.offset(x, 3, z), Blocks.AIR.defaultBlockState());
             }
-            helper.startSequence().thenIdle(41).thenExecute(() -> {
+            helper.startSequence().thenIdle(30).thenExecute(() -> {
+                helper.assertTrue(manager.getIndoorRooms().resolveHouse(first).orElseThrow().membershipKnown(),
+                        "registered house was revalidated before the 40-tick cache expiry");
+            }).thenIdle(11).thenExecute(() -> {
                 var before = village.save();
                 var house = manager.getIndoorRooms().resolveHouse(first).orElseThrow();
                 helper.assertTrue(!house.membershipKnown(), "stale registered house imposed a guessed partial cap");

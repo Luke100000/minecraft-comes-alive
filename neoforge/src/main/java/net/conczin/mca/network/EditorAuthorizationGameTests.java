@@ -1,14 +1,18 @@
 package net.conczin.mca.network;
 
 import com.mojang.authlib.GameProfile;
+import it.unimi.dsi.fastutil.objects.Object2LongArrayMap;
 import net.conczin.mca.Config;
 import net.conczin.mca.entity.VillagerEntityMCA;
 import net.conczin.mca.entity.VillagerFactory;
+import net.conczin.mca.entity.VillagerLike;
 import net.conczin.mca.entity.ai.MoveState;
 import net.conczin.mca.entity.ai.Traits;
 import net.conczin.mca.entity.ai.relationship.Gender;
 import net.conczin.mca.entity.ai.relationship.Personality;
+import net.conczin.mca.entity.ai.relationship.RelationshipState;
 import net.conczin.mca.gametest.GameTestTerrain;
+import net.conczin.mca.item.BabyItem;
 import net.conczin.mca.network.c2s.CallToPlayerMessage;
 import net.conczin.mca.network.c2s.AddCustomClothingMessage;
 import net.conczin.mca.network.c2s.GetVillagerRequest;
@@ -47,6 +51,7 @@ import net.neoforged.neoforge.common.util.FakePlayer;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 
 import java.util.ArrayList;
+import java.lang.reflect.Field;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
@@ -54,6 +59,66 @@ import java.util.UUID;
 @PrefixGameTestTemplate(false)
 public final class EditorAuthorizationGameTests {
     private EditorAuthorizationGameTests() {
+    }
+
+    @GameTest(batch = "mca_procreation_request_expiry", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void expiredProcreationRequestCannotBeAcceptedBeforeCleanup(GameTestHelper helper) throws ReflectiveOperationException {
+        ServerPlayer sender = createPlayer(helper, "expiry-sender", new BlockPos(2, 2, 2));
+        ServerPlayer spouse = createPlayer(helper, "expiry-spouse", new BlockPos(4, 2, 2));
+        helper.getLevel().addNewPlayer(sender);
+        helper.getLevel().addNewPlayer(spouse);
+        ServerInteractionManager manager = ServerInteractionManager.getInstance();
+        Field field = ServerInteractionManager.class.getDeclaredField("procreateMap");
+        field.setAccessible(true);
+        @SuppressWarnings("unchecked")
+        Object2LongArrayMap<UUID> requests = (Object2LongArrayMap<UUID>) field.get(manager);
+        UUID expiredUnrelated = UUID.randomUUID();
+        UUID activeUnrelated = UUID.randomUUID();
+        try {
+            PlayerSaveData.get(sender).marry(spouse);
+            PlayerSaveData.get(spouse).marry(sender);
+            helper.assertTrue(PlayerSaveData.get(sender).getPartner().orElse(null) == spouse,
+                    "married spouse must resolve through the live level");
+            manager.procreate(sender);
+            helper.assertTrue(requests.containsKey(sender.getUUID()) && spouse.getInventory().isEmpty(),
+                    "a request without a pending spouse request must not immediately deliver a baby");
+            requests.removeLong(sender.getUUID());
+            long now = System.currentTimeMillis();
+            requests.put(spouse.getUUID(), now - 1_000L);
+            requests.put(expiredUnrelated, now - 1_000L);
+            requests.put(activeUnrelated, now + 60_000L);
+
+            manager.procreate(sender);
+            helper.assertTrue(spouse.getInventory().isEmpty(),
+                    "an expired request must not produce a baby before cleanup");
+            helper.assertTrue(!requests.containsKey(spouse.getUUID()) && !requests.containsKey(expiredUnrelated),
+                    "access must prune expired requests");
+            helper.assertTrue(requests.containsKey(activeUnrelated), "access must retain unrelated active requests");
+            helper.assertTrue(requests.getLong(sender.getUUID()) >= now + 10_000L,
+                    "the rejected acceptance must create a fresh ten-second request");
+
+            manager.procreate(spouse);
+            helper.assertTrue(sender.getInventory().items.stream().anyMatch(stack -> stack.getItem() instanceof BabyItem),
+                    "accepting a fresh request must still deliver a baby to the requester");
+            long originalDeadline = requests.getLong(sender.getUUID());
+            int babies = sender.getInventory().items.stream().filter(stack -> stack.getItem() instanceof BabyItem)
+                    .mapToInt(ItemStack::getCount).sum();
+            manager.procreate(spouse);
+            helper.assertTrue(requests.getLong(sender.getUUID()) == originalDeadline
+                            && sender.getInventory().items.stream().filter(stack -> stack.getItem() instanceof BabyItem)
+                            .mapToInt(ItemStack::getCount).sum() == babies + 1,
+                    "successful acceptance must preserve the existing request and its original deadline");
+        } finally {
+            requests.removeLong(sender.getUUID());
+            requests.removeLong(spouse.getUUID());
+            requests.removeLong(expiredUnrelated);
+            requests.removeLong(activeUnrelated);
+            PlayerSaveData.get(sender).endRelationShip(RelationshipState.SINGLE);
+            PlayerSaveData.get(spouse).endRelationShip(RelationshipState.SINGLE);
+            helper.getLevel().removePlayerImmediately(sender, Entity.RemovalReason.DISCARDED);
+            helper.getLevel().removePlayerImmediately(spouse, Entity.RemovalReason.DISCARDED);
+        }
+        helper.succeed();
     }
 
     @GameTest(batch = "mca_editor_authorization", templateNamespace = "minecraft", template = "bastion/blocks/air")
@@ -118,6 +183,7 @@ public final class EditorAuthorizationGameTests {
             CompoundTag patch = new CompoundTag();
             patch.putString("CustomName", "\"Forged name\"");
             patch.putString("FamilyTreeNewSpouseName", "Forged spouse");
+            patch.putInt("EyeHeight", -1);
             new VillagerEditorSyncRequest("sync", target.getUUID(), patch).handleServer(sender);
 
             helper.assertTrue(PlayerSaveData.get(target).getEntityData().equals(original),
@@ -140,10 +206,13 @@ public final class EditorAuthorizationGameTests {
         try {
             CompoundTag patch = new CompoundTag();
             patch.putString("CustomName", "\"Edited by operator\"");
+            patch.putInt("EyeHeight", 1);
             new VillagerEditorSyncRequest("sync", target.getUUID(), patch).handleServer(sender);
 
             helper.assertTrue("\"Edited by operator\"".equals(PlayerSaveData.get(target).getEntityData().getString("CustomName")),
                     "an operator should be able to edit another player's name without an editor item");
+            helper.assertTrue(PlayerSaveData.get(target).getEntityData().getInt("EyeHeight") == 1,
+                    "an operator should be able to edit another player's cosmetic eye height");
         } finally {
             helper.getLevel().removePlayerImmediately(sender, Entity.RemovalReason.DISCARDED);
             helper.getLevel().removePlayerImmediately(target, Entity.RemovalReason.DISCARDED);
@@ -156,6 +225,7 @@ public final class EditorAuthorizationGameTests {
         ServerPlayer sender = createPlayer(helper, "appearance-editor", new BlockPos(2, 2, 2), 2);
         helper.getLevel().addNewPlayer(sender);
         String skin = "mca:skins/skin/female/0.png";
+        String eye = "mca:skins/face/normal/female/0.png";
         String clothes = "mca:skins/clothing/normal/female/none/0.png";
         String styleId = "mca:gametest/female_style";
         String base = "mca:skins/layered_hair/base/1.png";
@@ -172,11 +242,17 @@ public final class EditorAuthorizationGameTests {
             CompoundTag initial = save.getEntityData();
             initial.putInt("Gender", Gender.MALE.getId());
             initial.putString("Skin", "mca:skins/skin/male/0.png");
+            initial.putString("EyeTexture", "mca:skins/face/normal/male/0.png");
             initial.putString("Clothes", "mca:skins/clothing/normal/male/none/0.png");
+            initial.remove("EyeHeight");
             save.setEntityData(initial);
+            helper.assertTrue(Objects.requireNonNull(VillagerLike.toVillager(save)).getEyeHeightOffset() == 0,
+                    "Legacy player appearance must use normal eye height");
 
             CompoundTag patch = new CompoundTag();
             patch.putString("Skin", skin);
+            patch.putString("EyeTexture", eye);
+            patch.putInt("EyeHeight", -1);
             patch.putString("Clothes", clothes);
             patch.putString("HairStyle", styleId);
             patch.putString("HairBase", base);
@@ -185,18 +261,31 @@ public final class EditorAuthorizationGameTests {
             CompoundTag edited = save.getEntityData();
             helper.assertTrue(edited.getInt("Gender") == Gender.MALE.getId(), "Manual appearance must not change gender");
             helper.assertTrue(skin.equals(edited.getString("Skin")), "Manual female skin should persist on a male target");
+            helper.assertTrue(eye.equals(edited.getString("EyeTexture")), "Manual female eyes should persist on a male target");
+            helper.assertTrue(edited.getInt("EyeHeight") == -1, "Manual eye height should persist");
+            helper.assertTrue(Objects.requireNonNull(VillagerLike.toVillager(save)).getEyeHeightOffset() == -1,
+                    "Player appearance must retain the edited height when reconstructed");
             helper.assertTrue(clothes.equals(edited.getString("Clothes")), "Manual female clothing should persist on a male target");
             helper.assertTrue(styleId.equals(edited.getString("HairStyle")), "Manual female hairstyle should persist on a male target");
             helper.assertTrue(base.equals(edited.getString("HairBase")), "Manual hair base should persist");
 
             CompoundTag invalid = new CompoundTag();
             invalid.putString("Skin", "mca:gametest/unknown_skin");
+            invalid.putString("EyeTexture", "mca:skins/face/normal/gametest_unknown.png");
+            invalid.putInt("EyeHeight", 2);
             invalid.putString("Clothes", "mca:gametest/unknown_clothes");
             invalid.putString("HairStyle", "mca:gametest/unknown_style");
             invalid.putString("HairBase", "mca:skins/layered_hair/bangs/1.png");
             new VillagerEditorSyncRequest("sync", sender.getUUID(), invalid).handleServer(sender);
             CompoundTag afterInvalid = save.getEntityData();
             helper.assertTrue(skin.equals(afterInvalid.getString("Skin")), "Unknown skin must not replace valid selection");
+            helper.assertTrue(eye.equals(afterInvalid.getString("EyeTexture")), "Unknown eyes must not replace valid selection");
+            helper.assertTrue(afterInvalid.getInt("EyeHeight") == -1, "Out-of-range eye height must retain the valid choice");
+            CompoundTag malformedHeight = new CompoundTag();
+            malformedHeight.putString("EyeHeight", "lower");
+            new VillagerEditorSyncRequest("sync", sender.getUUID(), malformedHeight).handleServer(sender);
+            helper.assertTrue(save.getEntityData().getInt("EyeHeight") == -1,
+                    "Non-integer eye height must retain the valid choice");
             helper.assertTrue(clothes.equals(afterInvalid.getString("Clothes")), "Unknown clothing must not replace valid selection");
             helper.assertTrue(styleId.equals(afterInvalid.getString("HairStyle")), "Unknown hairstyle must not replace valid selection");
             helper.assertTrue(base.equals(afterInvalid.getString("HairBase")), "Hair bangs must not replace a valid base");
@@ -331,12 +420,23 @@ public final class EditorAuthorizationGameTests {
         try {
             Config.SERVER.allowLimitedPlayerEditor.set(true);
             Config.SERVER.allowFullPlayerEditor.set(false);
+            PlayerSaveData save = PlayerSaveData.get(sender);
+            CompoundTag legacy = save.getEntityData();
+            legacy.remove("EyeHeight");
+            save.setEntityData(legacy);
             CompoundTag patch = new CompoundTag();
             patch.putString("CustomName", "\"Legal own name\"");
+            patch.putInt("EyeHeight", 0);
             new VillagerEditorSyncRequest("sync", sender.getUUID(), patch).handleServer(sender);
 
-            helper.assertTrue("\"Legal own name\"".equals(PlayerSaveData.get(sender).getEntityData().getString("CustomName")),
-                    "limited self editor was denied legal name field");
+            helper.assertTrue("\"Legal own name\"".equals(save.getEntityData().getString("CustomName")),
+                    "limited self editor was denied legal name field with legacy eye height echo");
+            patch.putString("CustomName", "\"Rejected name\"");
+            patch.putInt("EyeHeight", -1);
+            new VillagerEditorSyncRequest("sync", sender.getUUID(), patch).handleServer(sender);
+            helper.assertTrue("\"Legal own name\"".equals(save.getEntityData().getString("CustomName"))
+                            && save.getEntityData().getInt("EyeHeight") == 0,
+                    "limited self editor accepted a forbidden eye height change");
         } finally {
             Config.SERVER.allowLimitedPlayerEditor.set(originalLimited);
             Config.SERVER.allowFullPlayerEditor.set(originalFull);

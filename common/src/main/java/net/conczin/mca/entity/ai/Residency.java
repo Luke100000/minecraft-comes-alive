@@ -241,9 +241,12 @@ public class Residency {
     }
 
     public void tick() {
+        boolean reconcileHome = (entity.tickCount == 1 || entity.tickCount % 600 == 0) && entity.requiresHome();
+        boolean updateReputation = entity.tickCount % 1200 == 0;
+        if (!reconcileHome && !updateReputation) return;
         if (VillageManager.get((ServerLevel) entity.level()).hasUnreadableSavedData()) return;
         //report buildings close by
-        if (entity.requiresHome() && (entity.tickCount == 1 || entity.tickCount % 600 == 0)) {
+        if (reconcileHome) {
             Optional<Village> village = getHomeVillage();
             if (entity.tickCount % 600 == 0
                     && (village.isEmpty() && Config.SERVER.enableAutoScanByDefault.get()
@@ -257,7 +260,7 @@ public class Residency {
         }
 
         //slowly inject village boni
-        if (entity.tickCount % 1200 == 0) {
+        if (updateReputation) {
             getHomeVillage().ifPresentOrElse(village -> {
                 //update the reputation
                 entity.level().players().forEach(player -> {

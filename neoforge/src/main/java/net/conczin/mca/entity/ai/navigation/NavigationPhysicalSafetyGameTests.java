@@ -6,11 +6,13 @@ import net.conczin.mca.entity.VillagerFactory;
 import net.conczin.mca.entity.ai.Genetics;
 import net.conczin.mca.entity.ai.PathingBlockInteraction;
 import net.conczin.mca.entity.ai.Traits;
+import net.conczin.mca.entity.ai.brain.tasks.ExtendedWalkTowardsTask;
 import net.conczin.mca.entity.ai.brain.tasks.WanderOrTeleportToTargetTask;
 import net.conczin.mca.entity.ai.relationship.Gender;
 import net.conczin.mca.gametest.GameTestTerrain;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.GlobalPos;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.gametest.framework.AfterBatch;
 import net.minecraft.gametest.framework.GameTest;
@@ -20,6 +22,7 @@ import net.minecraft.world.entity.MobSpawnType;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.npc.Villager;
 import net.minecraft.world.entity.ai.behavior.Behavior;
+import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.ai.memory.MemoryModuleType;
 import net.minecraft.world.entity.ai.memory.WalkTarget;
 import net.minecraft.world.level.BlockGetter;
@@ -29,6 +32,7 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.FenceBlock;
 import net.minecraft.world.level.block.LadderBlock;
+import net.minecraft.world.level.block.ScaffoldingBlock;
 import net.minecraft.world.level.block.TrapDoorBlock;
 import net.minecraft.world.level.block.state.BlockBehaviour;
 import net.minecraft.world.level.block.state.BlockState;
@@ -279,6 +283,144 @@ public final class NavigationPhysicalSafetyGameTests {
         helper.succeedWhen(() -> helper.assertTrue(villager.getY() < initialY - 0.5D,
                 "completed partial climb kept its suspended endpoint forever: pos=" + villager.position()
                         + "; path=" + villager.getNavigation().getPath()));
+    }
+
+    @GameTest(batch = CLIMB_SAFETY_BATCH, templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 100)
+    public static void unreachableGlowBerryPlatformDoesNotDrawVillagerUpVine(GameTestHelper helper) {
+        BlockPos base = prepareClimbSafetyFixture(helper);
+        ServerLevel level = helper.getLevel();
+        BlockPos target = prepareUnreachableGlowBerryPlatform(level, base);
+
+        VillagerEntityMCA villager = spawnClimbSafetyVillager(level, base.north());
+        villager.setOnGround(true);
+        Path route = villager.getNavigation().createPath(Set.of(target), 0);
+        List<BlockPos> routeNodes = new ArrayList<>();
+        if (route != null) {
+            for (int i = 0; i < route.getNodeCount(); i++) {
+                routeNodes.add(route.getNodePos(i).subtract(base));
+            }
+            helper.assertTrue(!route.canReach(), "fixture unexpectedly reached diagonal platform: " + routeNodes);
+            villager.getNavigation().moveTo(route, 0.5D);
+        }
+        float initialHealth = villager.getHealth();
+        float initialMaxHealth = villager.getMaxHealth();
+        helper.onEachTick(() -> {
+            helper.assertTrue(villager.getY() <= base.getY() + 1.0D,
+                    "unreachable platform drew villager up the unsupported glow berry climb: pos="
+                            + villager.position() + "; path=" + routeNodes);
+            helper.assertTrue(villager.isAlive() && villager.getHealth() == villager.getMaxHealth(),
+                    "villager took damage attempting the unreachable platform: health=" + villager.getHealth()
+                            + "/" + villager.getMaxHealth() + "; initial=" + initialHealth + "/" + initialMaxHealth
+                            + "; level=" + villager.getVillagerData().getLevel() + "; source=" + villager.getLastDamageSource()
+                            + "; pos=" + villager.position() + "; path=" + routeNodes);
+        });
+        helper.startSequence().thenIdle(80).thenSucceed();
+    }
+
+    @GameTest(batch = CLIMB_SAFETY_BATCH, templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 400)
+    public static void repeatedUnreachableGlowBerryRequestsRemainGrounded(GameTestHelper helper) {
+        BlockPos base = prepareClimbSafetyFixture(helper);
+        ServerLevel level = helper.getLevel();
+        BlockPos target = prepareUnreachableGlowBerryPlatform(level, base);
+        VillagerEntityMCA villager = spawnClimbSafetyVillager(level, base.north());
+        villager.setOnGround(true);
+        villager.getBrain().setMemory(MemoryModuleType.HOME, GlobalPos.of(level.dimension(), target));
+        var producer = ExtendedWalkTowardsTask.createWithoutPoiRelease(
+                MemoryModuleType.HOME, 0.5F, 0, 300, ignored -> false, ignored -> {});
+        var sink = new WanderOrTeleportToTargetTask();
+        Set<WalkTarget> commands = new HashSet<>();
+        float initialHealth = villager.getHealth();
+        float initialMaxHealth = villager.getMaxHealth();
+        helper.onEachTick(() -> {
+            long now = level.getGameTime();
+            producer.tryStart(level, villager, now);
+            villager.getBrain().getMemory(MemoryModuleType.WALK_TARGET).ifPresent(commands::add);
+            if (sink.getStatus() == Behavior.Status.RUNNING) {
+                sink.tickOrStop(level, villager, now);
+            } else {
+                sink.tryStart(level, villager, now);
+            }
+            helper.assertTrue(villager.getY() <= base.getY() + 1.0D,
+                    "repeated unreachable home requests drew villager up the vine: " + villager.position());
+            helper.assertTrue(villager.isAlive() && villager.getHealth() == villager.getMaxHealth(),
+                    "villager took damage during repeated unreachable home requests: health=" + villager.getHealth()
+                            + "/" + villager.getMaxHealth() + "; initial=" + initialHealth + "/" + initialMaxHealth
+                            + "; level=" + villager.getVillagerData().getLevel() + "; source=" + villager.getLastDamageSource()
+                            + "; pos=" + villager.position() + "; tick=" + villager.tickCount);
+        });
+        helper.startSequence().thenIdle(350)
+                .thenExecute(() -> helper.assertTrue(commands.size() >= 2,
+                        "fixture did not exercise repeated walk target requests"))
+                .thenSucceed();
+    }
+
+    @GameTest(batch = CLIMB_SAFETY_BATCH, templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 100)
+    public static void reachableGlowBerryClimbStillReachesItsTarget(GameTestHelper helper) {
+        BlockPos base = prepareClimbSafetyFixture(helper);
+        ServerLevel level = helper.getLevel();
+        hangGlowBerryClimb(level, base);
+        BlockPos target = base.above(2);
+        VillagerEntityMCA villager = spawnClimbSafetyVillager(level, base.north());
+        villager.setOnGround(true);
+        Path route = villager.getNavigation().createPath(Set.of(target), 0);
+        helper.assertTrue(route != null && route.canReach(), "reachable vine target lost its route");
+        helper.assertTrue(villager.getNavigation().moveTo(route, 0.5D), "vine route did not start");
+        helper.succeedWhen(() -> helper.assertTrue(villager.blockPosition().equals(target)
+                        && villager.getNavigation().isDone(),
+                "villager did not reach its climb target: " + villager.position()));
+    }
+
+    @GameTest(batch = CLIMB_SAFETY_BATCH, templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 600)
+    public static void boundedClimbPathContinuesToUpperFloor(GameTestHelper helper) {
+        BlockPos base = prepareClimbSafetyFixture(helper);
+        ServerLevel level = helper.getLevel();
+        for (int y = 0; y <= 60; y++) {
+            BlockPos rung = base.above(y);
+            CLIMB_SAFETY_BLOCKS.putIfAbsent(rung, level.getBlockState(rung));
+            CLIMB_SAFETY_BLOCKS.putIfAbsent(rung.south(), level.getBlockState(rung.south()));
+            level.setBlock(rung.south(), Blocks.STONE.defaultBlockState(), 3);
+            level.setBlock(rung, Blocks.LADDER.defaultBlockState().setValue(LadderBlock.FACING, Direction.NORTH), 3);
+        }
+        BlockPos target = base.north().above(61);
+        CLIMB_SAFETY_BLOCKS.putIfAbsent(target.below(), level.getBlockState(target.below()));
+        level.setBlock(target.below(), Blocks.STONE.defaultBlockState(), 3);
+
+        VillagerEntityMCA villager = spawnClimbSafetyVillager(level, base.north());
+        villager.getAttribute(Attributes.FOLLOW_RANGE).setBaseValue(8.0D);
+        villager.setOnGround(true);
+        villager.getBrain().setMemory(MemoryModuleType.WALK_TARGET,
+                new WalkTarget(new PersistentPathTarget(target), 0.5F, 0));
+        Path first = villager.getNavigation().createPath(Set.of(target), 0);
+        helper.assertTrue(first != null && !first.canReach(), "fixture did not produce a bounded climb segment");
+        helper.assertTrue(first.getEndNode().y >= base.getY() + 20,
+                "bounded search discarded the usable climb segment: " + first.getEndNode());
+        helper.assertTrue(villager.getNavigation().moveTo(first, 0.5D), "bounded climb did not start");
+        helper.succeedWhen(() -> helper.assertTrue(villager.blockPosition().equals(target) && villager.onGround(),
+                "villager did not continue the climb to its supported destination: " + villager.position()));
+    }
+
+    private static BlockPos prepareUnreachableGlowBerryPlatform(ServerLevel level, BlockPos base) {
+        BlockPos target = base.east().north().above(5);
+        CLIMB_SAFETY_BLOCKS.put(target.below(), level.getBlockState(target.below()));
+        level.setBlock(target.below(), Blocks.STONE.defaultBlockState(), 3);
+        hangGlowBerryClimb(level, base);
+        return target;
+    }
+
+    private static void hangGlowBerryClimb(ServerLevel level, BlockPos base) {
+        BlockPos roof = base.above(5);
+        CLIMB_SAFETY_BLOCKS.put(roof, level.getBlockState(roof));
+        level.setBlock(roof, Blocks.STONE.defaultBlockState(), 3);
+        for (int y = 4; y > 0; y--) {
+            level.setBlock(base.above(y), Blocks.CAVE_VINES_PLANT.defaultBlockState(), 3);
+        }
+        level.setBlock(base, Blocks.CAVE_VINES.defaultBlockState()
+                .setValue(BlockStateProperties.AGE_25, 25)
+                .setValue(BlockStateProperties.BERRIES, true), 3);
     }
 
     @GameTest(batch = CLIMB_SAFETY_BATCH, templateNamespace = "mca",
@@ -1120,6 +1262,170 @@ public final class NavigationPhysicalSafetyGameTests {
             villager.discard();
         }
         helper.succeed();
+    }
+
+    @GameTest(batch = "mca_scaffolding_bridge", templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 300)
+    public static void villagerClimbsScaffoldingCrossesBridgeAndDescendsSafely(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        BlockPos columnBase = helper.absolutePos(new BlockPos(16, 1, 16));
+        GameTestTerrain.prepareFlatArea(helper, columnBase, 7, 12);
+
+        List<BlockPos> scaffoldingPositions = new ArrayList<>();
+        BlockState columnState = Blocks.SCAFFOLDING.defaultBlockState()
+                .setValue(ScaffoldingBlock.DISTANCE, 0)
+                .setValue(ScaffoldingBlock.BOTTOM, false);
+        for (int y = 0; y <= 5; y++) {
+            BlockPos pos = columnBase.above(y);
+            level.setBlock(pos, columnState, 3);
+            scaffoldingPositions.add(pos);
+        }
+        for (int distance = 1; distance <= 4; distance++) {
+            BlockPos pos = columnBase.offset(distance, 5, 0);
+            level.setBlock(pos, Blocks.SCAFFOLDING.defaultBlockState()
+                    .setValue(ScaffoldingBlock.DISTANCE, distance)
+                    .setValue(ScaffoldingBlock.BOTTOM, true), 3);
+            scaffoldingPositions.add(pos);
+        }
+
+        BlockPos tipStand = columnBase.offset(4, 6, 0);
+        BlockPos groundReturn = columnBase.west(2);
+        VillagerEntityMCA villager = spawnScaffoldingTraveler(level, groundReturn);
+        float initialHealth = villager.getHealth();
+        boolean[] descending = {false};
+        boolean[] started = {false};
+
+        helper.runAfterDelay(2, () -> {
+            for (BlockPos pos : scaffoldingPositions) {
+                helper.assertTrue(level.getBlockState(pos).is(Blocks.SCAFFOLDING),
+                        "scaffolding fixture did not remain settled at " + pos);
+            }
+            Path ascend = villager.getNavigation().createPath(Set.of(tipStand), 0);
+            helper.assertTrue(ascend != null && ascend.canReach(),
+                    "navigation failed to find path up 6-block scaffolding column and across 4-block arm to " + tipStand);
+            helper.assertTrue(villager.getNavigation().moveTo(ascend, 0.5D),
+                    "ascent/bridge path did not start");
+            started[0] = true;
+        });
+
+        helper.onEachTick(() -> {
+            if (!started[0]) {
+                return;
+            }
+            helper.assertTrue(villager.getHealth() >= initialHealth,
+                    "villager took damage traversing scaffolding bridge: health=" + villager.getHealth()
+                            + " initial=" + initialHealth + " pos=" + villager.position());
+            if (villager.getX() > columnBase.getX() + 0.9D) {
+                helper.assertTrue(villager.getY() >= columnBase.getY() + 5.0D - 0.1D,
+                        "villager fell off floating scaffolding bridge arm at " + villager.position());
+            }
+            if (!descending[0]) {
+                if (villager.blockPosition().equals(tipStand) && villager.onGround()) {
+                    descending[0] = true;
+                    Path descend = villager.getNavigation().createPath(Set.of(groundReturn), 0);
+                    helper.assertTrue(descend != null && descend.canReach(),
+                            "navigation failed to find return path from bridge tip " + tipStand + " to " + groundReturn
+                                    + "; pos=" + villager.position() + "; path=" + describePath(descend)
+                                    + "; startNeighbors=" + neighbors(level, villager, tipStand));
+                    helper.assertTrue(villager.getNavigation().moveTo(descend, 0.5D),
+                            "descent path from bridge tip did not start");
+                }
+            } else if (villager.blockPosition().equals(groundReturn) && villager.onGround()) {
+                villager.discard();
+                helper.succeed();
+            }
+        });
+    }
+
+    @GameTest(batch = "mca_scaffolding_standalone", templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 300)
+    public static void villagerClimbsStandaloneScaffoldingColumnTopAndDescendsDirectly(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        BlockPos columnBase = helper.absolutePos(new BlockPos(16, 1, 16));
+        GameTestTerrain.prepareFlatArea(helper, columnBase, 5, 10);
+
+        List<BlockPos> scaffoldingPositions = new ArrayList<>();
+        BlockState columnState = Blocks.SCAFFOLDING.defaultBlockState()
+                .setValue(ScaffoldingBlock.DISTANCE, 0)
+                .setValue(ScaffoldingBlock.BOTTOM, false);
+        for (int y = 0; y <= 3; y++) {
+            BlockPos pos = columnBase.above(y);
+            level.setBlock(pos, columnState, 3);
+            scaffoldingPositions.add(pos);
+        }
+
+        BlockPos topStand = columnBase.above(4);
+        BlockPos groundReturn = columnBase.west(2);
+        VillagerEntityMCA villager = spawnScaffoldingTraveler(level, groundReturn);
+        float initialHealth = villager.getHealth();
+        boolean[] descending = {false};
+        boolean[] started = {false};
+
+        helper.runAfterDelay(2, () -> {
+            for (BlockPos pos : scaffoldingPositions) {
+                helper.assertTrue(level.getBlockState(pos).is(Blocks.SCAFFOLDING),
+                        "standalone scaffolding column did not remain settled at " + pos);
+            }
+            Path ascend = villager.getNavigation().createPath(Set.of(topStand), 0);
+            helper.assertTrue(ascend != null && ascend.canReach(),
+                    "navigation failed to find path to top of standalone scaffolding column at " + topStand);
+            helper.assertTrue(villager.getNavigation().moveTo(ascend, 0.5D),
+                    "standalone scaffolding ascent did not start");
+            started[0] = true;
+        });
+
+        helper.onEachTick(() -> {
+            if (!started[0]) {
+                return;
+            }
+            helper.assertTrue(villager.getHealth() >= initialHealth,
+                    "villager took damage traversing standalone scaffolding column: health=" + villager.getHealth()
+                            + " pos=" + villager.position());
+            if (!descending[0]) {
+                if (villager.blockPosition().equals(topStand) && villager.onGround()) {
+                    descending[0] = true;
+                    Path descend = villager.getNavigation().createPath(Set.of(groundReturn), 0);
+                    helper.assertTrue(descend != null && descend.canReach(),
+                            "navigation failed to find direct descent path from " + topStand + " to " + groundReturn
+                                    + "; pos=" + villager.position() + "; path=" + describePath(descend)
+                                    + "; startNeighbors=" + neighbors(level, villager, topStand)
+                                    + "; topColumnNeighbors=" + neighborsAtPlannedNode(level, villager, topStand.below())
+                                    + "; baseNeighbors=" + neighborsAtPlannedNode(level, villager, columnBase));
+                    helper.assertTrue(villager.getNavigation().moveTo(descend, 0.5D),
+                            "direct scaffolding descent did not start");
+                }
+            } else if (villager.blockPosition().equals(groundReturn) && villager.onGround()) {
+                villager.discard();
+                helper.succeed();
+            }
+        });
+    }
+
+    private static String describePath(Path path) {
+        if (path == null) {
+            return "null";
+        }
+        List<String> nodes = new ArrayList<>(path.getNodeCount());
+        for (int i = 0; i < path.getNodeCount(); i++) {
+            Node n = path.getNode(i);
+            nodes.add(n.x + "," + n.y + "," + n.z + "(" + n.type + ")");
+        }
+        return "canReach=" + path.canReach() + " nodes=" + nodes;
+    }
+
+    private static VillagerEntityMCA spawnScaffoldingTraveler(ServerLevel level, BlockPos start) {
+        VillagerEntityMCA villager = VillagerFactory.newVillager(level).withAge(0).withGender(Gender.MALE)
+                .withPosition(Vec3.atBottomCenterOf(start)).spawn(MobSpawnType.STRUCTURE);
+        villager.getGenetics().setGene(Genetics.SIZE, 0.5F);
+        villager.getGenetics().setGene(Genetics.WIDTH, 0.5F);
+        villager.getTraits().removeTrait(Traits.DWARFISM);
+        villager.getTraits().removeTrait(Traits.TOUGH);
+        villager.getTraits().removeTrait(Traits.WEAK);
+        villager.refreshDimensions();
+        villager.refreshBrain(level);
+        villager.getBrain().removeAllBehaviors();
+        villager.setOnGround(true);
+        return villager;
     }
 
     private static void surroundWithOpenTrapdoors(ServerLevel level, BlockPos origin) {

@@ -8,6 +8,7 @@ import net.conczin.mca.entity.ai.brain.tasks.ExtendedWalkTowardsTask;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.tags.BlockTags;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Mob;
@@ -33,7 +34,9 @@ import net.minecraft.world.phys.shapes.Shapes;
 import net.minecraft.world.phys.shapes.VoxelShape;
 import org.jetbrains.annotations.Nullable;
 
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.WeakHashMap;
@@ -242,11 +245,22 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
     /** Probe with the persistent movement budget without changing the active journey. */
     @Nullable
     public Path createPathForPersistentIntent(Set<BlockPos> targets, int reachRange) {
+        return probePersistentIntent(targets, reachRange, Map.of());
+    }
+
+    /** Tests persistent-intent destinations with proposed block states, without changing the world or active path. */
+    @Nullable
+    public Path probePathWithBlockStates(Set<BlockPos> targets, Map<BlockPos, BlockState> proposedStates) {
+        return probePersistentIntent(targets, 0, proposedStates);
+    }
+
+    @Nullable
+    private Path probePersistentIntent(Set<BlockPos> targets, int reachRange, Map<BlockPos, BlockState> proposedStates) {
         float pathLength = Math.max(
                 (float)Config.SERVER.villagerPathfindingDistance.get(),
                 getOrdinaryPathLength(this.mob)
         );
-        return probe(targets, 8, false, reachRange, pathLength);
+        return probe(targets, 8, false, reachRange, pathLength, proposedStates);
     }
 
     /** Reachability query for MCA navigation, with the navigator's normal search as the fallback. */
@@ -282,6 +296,12 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
 
     @Nullable
     private Path probe(Set<BlockPos> targets, int radiusOffset, boolean above, int reachRange, float pathLength) {
+        return probe(targets, radiusOffset, above, reachRange, pathLength, Map.of());
+    }
+
+    @Nullable
+    private Path probe(Set<BlockPos> targets, int radiusOffset, boolean above, int reachRange, float pathLength,
+                       Map<BlockPos, BlockState> proposedStates) {
         PathRequestDiagnostics.recordNavigationRequest(this.mob);
         if (targets.isEmpty() || this.mob.getY() < this.level.getMinBuildHeight() || !canUpdatePath()) {
             return null;
@@ -291,8 +311,11 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
         var profiler = this.level.getProfiler();
         profiler.push("pathfind");
         try {
-            var region = new PathNavigationRegion(this.level,
-                    origin.offset(-radius, -radius, -radius), origin.offset(radius, radius, radius));
+            BlockPos min = origin.offset(-radius, -radius, -radius);
+            BlockPos max = origin.offset(radius, radius, radius);
+            // Use the same native search budget as the live probe so both queries have the same bounds.
+            PathNavigationRegion region = proposedStates.isEmpty() ? new PathNavigationRegion(this.level, min, max)
+                    : new ProjectedPathNavigationRegion(this.level, min, max, proposedStates);
             Path result = this.pathFinder.findPath(region, this.mob, targets, pathLength, reachRange,
                     this.maxVisitedNodesMultiplier);
             return result == null ? null : new ProbePath(result, reachRange);
@@ -337,18 +360,46 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
                                         (float) MAX_EXTENDED_VISITED_NODES / ordinaryBudget));
                     }
                 }
-                if (!PathRequestDiagnostics.enabled()) {
-                    return super.findPath(region, mob, targets, maxPathLength, reachRange,
-                            effectiveMultiplier);
-                }
-                long startedNanos = System.nanoTime();
+                boolean diagnosticsEnabled = PathRequestDiagnostics.enabled();
+                long startedNanos = diagnosticsEnabled ? System.nanoTime() : 0L;
                 Path result = super.findPath(region, mob, targets, maxPathLength, reachRange,
                         effectiveMultiplier);
-                PathRequestDiagnostics.recordSearch(mob, System.nanoTime() - startedNanos,
-                        maxPathLength > getOrdinaryPathLength(mob), evaluator.expandedNodes());
-                return result;
+                if (diagnosticsEnabled) {
+                    PathRequestDiagnostics.recordSearch(mob, System.nanoTime() - startedNanos,
+                            maxPathLength > getOrdinaryPathLength(mob), evaluator.expandedNodes());
+                }
+                return trimUnsupportedPartialClimb(result, region, mob, evaluator);
             }
         };
+    }
+
+    @Nullable
+    private static Path trimUnsupportedPartialClimb(@Nullable Path path, PathNavigationRegion region,
+                                                     Mob mob, MCAWalkNodeEvaluator evaluator) {
+        boolean terminal = evaluator.consumeTerminalClimb(path == null ? null : path.getEndNode());
+        if (!terminal || path == null || path.canReach() || path.getNodeCount() < 2) return path;
+        int end = path.getNodeCount() - 1;
+        BlockPos endpoint = path.getNodePos(end);
+        if (PathNodeGeometry.hasStandingSupport(region, mob,
+                PathNodeGeometry.bodyAt(mob, PathNodeGeometry.climbingPosition(endpoint)))) {
+            return path;
+        }
+
+        // A partial route may favor height gained on a vine or ladder even when
+        // there is no reachable exit. Keep its walking or descending prefix.
+        int lowest = end;
+        for (int i = end; i > 0 && region.getBlockState(path.getNodePos(i)).is(BlockTags.CLIMBABLE); i--) {
+            if (path.getNode(i - 1).y < path.getNode(lowest).y) {
+                lowest = i - 1;
+            }
+        }
+        if (lowest == end) return path;
+
+        // Path caches distance to its endpoint at construction, so rebuild the
+        // prefix rather than truncating its nodes in place.
+        List<Node> nodes = new ArrayList<>(lowest + 1);
+        for (int i = 0; i <= lowest; i++) nodes.add(path.getNode(i));
+        return new Path(nodes, path.getTarget(), false);
     }
 
     @Override

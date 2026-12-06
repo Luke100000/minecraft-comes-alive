@@ -250,10 +250,12 @@ final class ClimbTraversal {
 
     private double verticalVelocity(Context context) {
         if (!this.mob.onClimbable() && !isContinuingExit(context)) {
+            double minVelocity = context.verticalDirection() < 0 ? -VERTICAL_SPEED : 0.0D;
+            double maxVelocity = context.verticalDirection() < 0 ? 0.0D : VERTICAL_SPEED;
             return Mth.clamp(
                     context.climbableNode().y - this.mob.getY(),
-                    0.0D,
-                    VERTICAL_SPEED
+                    minVelocity,
+                    maxVelocity
             );
         }
 
@@ -291,13 +293,22 @@ final class ClimbTraversal {
         }
         return this.mob.onClimbable()
                 || isContinuingExit(context)
-                || isEnteringUpwardClimb(context);
+                || isEnteringUpwardClimb(context)
+                || isEnteringDownwardScaffoldingClimb(context);
     }
 
     private boolean isEnteringUpwardClimb(Context context) {
         return context.pathTargetsClimbable()
                 && context.verticalDirection() > 0
                 && context.climbableNode().y > this.mob.getY()
+                && isHorizontallyAlignedWithClimbable(context.climbableNode());
+    }
+
+    private boolean isEnteringDownwardScaffoldingClimb(Context context) {
+        return context.pathTargetsClimbable()
+                && context.verticalDirection() < 0
+                && context.climbableNode().y < this.mob.getY()
+                && this.level.getBlockState(context.climbableNode().asBlockPos()).is(Blocks.SCAFFOLDING)
                 && isHorizontallyAlignedWithClimbable(context.climbableNode());
     }
 

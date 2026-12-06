@@ -217,6 +217,20 @@ class ConfigLayoutTest {
     }
 
     @Test
+    void nativePathfindingAndMelodySettingsEnforceRanges() {
+        assertTrue(Config.SERVER.villagerPathfindingDistance.accepts(16));
+        assertTrue(Config.SERVER.villagerPathfindingDistance.accepts(256));
+        assertFalse(Config.SERVER.villagerPathfindingDistance.accepts(257));
+        assertTrue(Config.SERVER.villagerFollowRange.accepts(64));
+        assertFalse(Config.SERVER.villagerFollowRange.accepts(65));
+        assertTrue(Config.SERVER.immersiveMelodiesChance.accepts(0.0));
+        assertTrue(Config.SERVER.immersiveMelodiesChance.accepts(1.0));
+        assertFalse(Config.SERVER.immersiveMelodiesChance.accepts(-0.1));
+        assertFalse(Config.SERVER.immersiveMelodiesChance.accepts(1.1));
+        assertTrue(Config.SERVER.immersiveMelodiesNamespace.accepts("minecraft"));
+    }
+
+    @Test
     void restartMetadataMatchesActualLifecycleBoundaries() {
         for (ConfigValue<?> value : List.of(
                 Config.COMMON.useSquidwardModels,
@@ -235,6 +249,7 @@ class ConfigLayoutTest {
                 Config.SERVER.femaleVillagerHeightFactor,
                 Config.SERVER.maleVillagerWidthFactor,
                 Config.SERVER.femaleVillagerWidthFactor,
+                Config.SERVER.disabledEyeTextures,
                 Config.SERVER.scalePlayerHitboxWithSizeAndWidth)) {
             assertEquals(ConfigSchema.Restart.WORLD, Config.schema(scope(value)).entry(String.join(".", value.getPath())).restart());
         }

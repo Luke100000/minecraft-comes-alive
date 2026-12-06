@@ -2,7 +2,8 @@ package net.conczin.mca;
 
 import net.conczin.mca.client.gui.BlueprintScreen;
 import net.conczin.mca.client.gui.SkinLibraryScreen;
-import net.conczin.mca.client.resources.ClientSkinCatalog;
+import net.conczin.mca.client.render.DynamicSkinCache;
+import net.conczin.mca.client.resources.ClientAppearanceCatalog;
 import net.conczin.mca.client.tts.SpeechManager;
 import net.conczin.mca.entity.PlayerDimensions;
 import net.conczin.mca.entity.VillagerEntityMCA;
@@ -27,14 +28,20 @@ public class MCAClient {
     }
 
     public static void onLogin() {
-        playerData.clear();
-        playerDataRequests.clear();
-        fallbackVillager = null;
-        ClientSkinCatalog.clear();
-        ClientSkinCatalog.sync();
         // SERVER config is synchronized before entering play; refresh dimensions that
         // previously depended on MCA's removed ConfigResponse callback.
         refreshPlayerDataDependentDimensions();
+        Player player = Minecraft.getInstance().player;
+        if (player != null) {
+            getPlayerData(player.getUUID());
+        }
+    }
+
+    public static void clearConnectionState() {
+        playerData.clear();
+        playerDataRequests.clear();
+        fallbackVillager = null;
+        ClientAppearanceCatalog.clear();
     }
 
     public static Optional<VillagerLike<?>> getPlayerData(UUID uuid) {
@@ -82,7 +89,7 @@ public class MCAClient {
         return getRenderedGeneticsPlayerData(uuid).isPresent();
     }
 
-    static Optional<VillagerLike<?>> getRenderedGeneticsPlayerData(UUID uuid) {
+    public static Optional<VillagerLike<?>> getRenderedGeneticsPlayerData(UUID uuid) {
         if (!isPlayerRendererAllowed()) {
             return Optional.empty();
         }
@@ -90,9 +97,14 @@ public class MCAClient {
     }
 
     public static boolean useVillagerRenderer(UUID uuid) {
-        return isPlayerRendererAllowed() && getOrRequestPlayerData(uuid)
-                .filter(data -> data.getPlayerModel() == VillagerLike.PlayerModel.VILLAGER)
-                .isPresent();
+        return getRenderedVillagerPlayerData(uuid).isPresent();
+    }
+
+    public static Optional<VillagerLike<?>> getRenderedVillagerPlayerData(UUID uuid) {
+        if (!isPlayerRendererAllowed()) {
+            return Optional.empty();
+        }
+        return getOrRequestPlayerData(uuid).filter(data -> data.getPlayerModel() == VillagerLike.PlayerModel.VILLAGER);
     }
 
     public static boolean renderArms(UUID uuid, String key) {
@@ -112,6 +124,10 @@ public class MCAClient {
 
     public static void addPlayerData(UUID uuid, VillagerEntityMCA villager) {
         playerData.put(uuid, villager);
+
+        if (isPlayerRendererAllowed() && villager.getPlayerModel() == VillagerLike.PlayerModel.VILLAGER) {
+            DynamicSkinCache.preloadPlayerTextures(villager);
+        }
 
         Minecraft client = Minecraft.getInstance();
         if (client.level != null) {

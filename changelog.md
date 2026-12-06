@@ -1,3 +1,58 @@
+# 7.8.0-beta.3
+
+* Fixed eyes not being selectable in new worlds
+
+# 7.8.0-beta.2
+
+## Highlights
+* Old eyes are back!
+* MCA's villager and player models now use Minecraft's standard player model. This should improve compatibility with other mods, especially ones that change player models or animations.
+* Added slim arms for villagers and players, including support for HD skins.
+* Improved layout and spacing in the Villager Editor, with a searchable gallery for eyes, skins, hair and clothing.
+* Better villager pathfinding on scaffolding and other terrain, plus fixes to sleeping and chores.
+* Clearer terrain and foliage on the Blueprint Map.
+* You can now write on tombstones and move villagers' remains between graves.
+
+## Villager and player appearance
+
+* Choose wide or slim arms for villagers and your own character in the Villager Editor. Server owners can set `slimVillagerSpawnChance` to control how often villagers spawn with slim arms.
+* Brought back the old eyes
+* Villager children can inherit their parents' eye colours. You can also adjust eye height in the editor.
+* Removed ParCool from the default player renderer blacklist. Players with existing configurations may need to remove it manually.
+* Enable `allowEveryoneToAddContentGlobally` to let players add new clothing and hairstyles to the server's library. Editing or removing existing entries still requires permission.
+
+## Buildings and Blueprint
+
+* The Blueprint Map has clearer terrain contours and more natural grass and shows actual tree colours. New shading makes treetops, roofs and changes in ground height easier to tell apart.
+
+## Tombstones
+
+* Right-click a tombstone with an empty hand to write on it. This works on empty graves too.
+* Breaking an occupied tombstone normally drops a bone containing the villager's soul. Right-click an empty tombstone with the bone to bury the villager again. Its inscription is carried over if the new grave has no custom text.
+* If the tombstone itself drops, such as with Silk Touch, it retains its inscription and the villager's remains. Empty graves no longer drop bones.
+
+## Gameplay and fixes
+
+* Villagers are better at jumping diagonally, walking down ledges and getting around doors and gates.
+* Villagers climb up and down scaffolding and cross scaffolding platforms more reliably.
+* Fixed villagers climbing glow berry vines towards unreachable platforms and falling.
+* Villagers approach their beds more reliably. Fixed cases where they tried to sleep from unsafe or unreachable spots.
+* Better fishing casts from higher banks, especially for shorter villagers.
+* Archers account for their own movement speed when backing away to help them stay within firing range.
+* Harvesters can now collect pumpkins and melons without breaking their stems. Datapacks can extend the `mca:harvestable_fruits` block tag.
+* Woodcutters recognise more types of dirt under trees by default. If you have an existing config, you can add `#minecraft:dirt` to `validTreeSources`.
+* Scythes can now receive Mending and other durability enchantments in survival.
+* Improved how the No Aging trait works.
+* If a baby's spawn is blocked, the villager stays pregnant and tries again. The family tree records the child after a successful birth.
+* Villagers' text-to-speech voices are more consistent when using the realtime voice service.
+* If you use Immersive Melodies, update it to version 0.8.5 or newer.
+* Fixed MCA failing to save its configuration when the config folder was missing.
+
+## Performance
+* Improved client performance.
+* Reduced unnecessary work during villager ticks, pathfinding, fishing and indoor room checks.
+* Reduced network updates during tombstone resurrection and cut unnecessary work on server ticks.
+
 # 7.8.0-beta.1
 
 **Back up your world before updating.** MCA converts building and floor data from 7.7.36 when you load the world.

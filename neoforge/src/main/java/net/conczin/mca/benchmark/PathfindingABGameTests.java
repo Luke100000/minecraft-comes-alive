@@ -142,8 +142,6 @@ public final class PathfindingABGameTests {
 
         long initialProfiles = profileCount();
         long startTick = helper.getLevel().getGameTime();
-        MCA.LOGGER.info("[MCA AB] scenario=normal debugInstrumentationOptOut={}",
-                Boolean.getBoolean("mca.pathDebug.benchmarkWithoutDiagnostics"));
         MCA.LOGGER.info("[MCA AB] scenario=normal ready villagers={} registeredRooms={} equippedGuards={} "
                         + "warmup={} sample={}", COUNT, registeredRooms,
                 COUNT / 4, WARMUP, SAMPLE);

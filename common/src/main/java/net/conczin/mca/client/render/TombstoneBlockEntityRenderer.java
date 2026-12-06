@@ -7,19 +7,19 @@ import net.conczin.mca.block.TombstoneBlock.Data;
 import net.conczin.mca.util.localization.FlowingText;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.renderer.MultiBufferSource;
+import net.minecraft.client.resources.language.I18n;
 import net.minecraft.client.renderer.blockentity.BlockEntityRenderer;
 import net.minecraft.client.renderer.blockentity.BlockEntityRendererProvider;
 import net.minecraft.core.Direction;
-import net.minecraft.network.chat.Component;
-import net.minecraft.util.FormattedCharSequence;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.phys.Vec3;
 
-import java.util.List;
 
 public class TombstoneBlockEntityRenderer implements BlockEntityRenderer<TombstoneBlock.Data> {
     private final Font text;
+    // The renderer is recreated on resource reload, when font metrics can change.
+    private final Object textLayoutKey = new Object();
 
     public TombstoneBlockEntityRenderer(BlockEntityRendererProvider.Context context) {
         text = context.getFont();
@@ -32,7 +32,7 @@ public class TombstoneBlockEntityRenderer implements BlockEntityRenderer<Tombsto
 
     @Override
     public void render(Data entity, float tickDelta, PoseStack matrices, MultiBufferSource vertexConsumers, int light, int overlay) {
-        if (!entity.hasEntity()) {
+        if (!entity.hasContent()) {
             return;
         }
 
@@ -57,35 +57,20 @@ public class TombstoneBlockEntityRenderer implements BlockEntityRenderer<Tombsto
 
         int maxLineWidth = block.getLineWidth();
 
-        float y = drawText(text, text.split(Component.translatable("block.mca.tombstone.header"), maxLineWidth), 0, matrices, vertexConsumers, light);
+        int maxHeight = block.getMaxTextHeight();
+        FlowingText content = entity.getOrCreateText(textLayoutKey, I18n::get, raw -> FlowingText.Factory.wrapParagraphs(text, raw, maxLineWidth, maxHeight));
 
-        y += 5;
-
-        FlowingText name = entity.getOrCreateEntityName(n -> FlowingText.Factory.wrapLines(text, n, maxLineWidth, block.getMaxNameHeight()));
-
-        matrices.pushPose();
-        matrices.scale(name.scale(), name.scale(), name.scale());
-
-        y = drawText(text, name.lines(), y / name.scale(), matrices, vertexConsumers, light) * name.scale();
-
-        matrices.popPose();
-
-        y += 5;
-
-        drawText(text, text.split(Component.translatable("block.mca.tombstone.footer." + entity.getGender().binary().getDataName()), maxLineWidth), y, matrices, vertexConsumers, light);
+        // Centered in the space available, so a single line sits in the middle instead of at the top.
+        matrices.translate(0, (maxHeight - content.height() * content.scale()) / 2, 0);
+        matrices.scale(content.scale(), content.scale(), content.scale());
+        drawText(text, content, matrices, vertexConsumers, light);
 
         matrices.popPose();
     }
 
-    private float drawText(Font text, List<FormattedCharSequence> lines, float y, PoseStack matrices, MultiBufferSource vertexConsumers, int light) {
-        for (FormattedCharSequence line : lines) {
-            float x = -text.width(line) / 2F;
-
-            text.drawInBatch8xOutline(line, x, y, 0xFFFFFFFF, 0xFF000000, matrices.last().pose(), vertexConsumers, light);
-
-            y += 10;
+    private void drawText(Font text, FlowingText content, PoseStack matrices, MultiBufferSource vertexConsumers, int light) {
+        for (FlowingText.Line line : content.lines()) {
+            text.drawInBatch8xOutline(line.text(), line.x(), line.y(), 0xFFFFFFFF, 0xFF000000, matrices.last().pose(), vertexConsumers, light);
         }
-
-        return y;
     }
 }
