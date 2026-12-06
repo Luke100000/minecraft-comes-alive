@@ -724,7 +724,26 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
                 .is(Blocks.SCAFFOLDING)) {
             return hasScaffoldingClimbClearance(node, box, this.currentContext.level());
         }
-        return hasExactBlockClearance(box);
+        if (hasExactBlockClearance(box)) {
+            return true;
+        }
+
+        // The climb must be reachable before the Brain can open its hatch.
+        // Project only a hand-openable hatch immediately above the rungs in this column.
+        BlockPos feet = node.asBlockPos();
+        for (BlockPos hatch = feet.above(); hatch.getY() <= floorMax(box.maxY); hatch = hatch.above()) {
+            BlockState state = this.currentContext.getBlockState(hatch);
+            if (state.is(BlockTags.CLIMBABLE)) {
+                continue;
+            }
+            if (!PathingBlockInteraction.isHandOpenableTrapDoor(state) || state.getValue(TrapDoorBlock.OPEN)) {
+                return false;
+            }
+            CollisionGetter projected = new PathingCollisionView(
+                    this.currentContext.level(), feet, hatch.above(), this.mob);
+            return projected.noBlockCollision(this.mob, box);
+        }
+        return false;
     }
 
     private boolean hasScaffoldingClimbClearance(Node node, AABB box, CollisionGetter collisions) {
@@ -877,7 +896,31 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
             return node;
         }
 
-        return shouldCheckBlockClearance(node.type) && !hasBlockClearance(node) ? null : node;
+        if (shouldCheckBlockClearance(node.type)) {
+            return hasBlockClearance(node) ? node : null;
+        }
+        if ((node.type == PathType.TRAPDOOR || node.type == PathType.DANGER_TRAPDOOR)
+                && hitsClosedOverheadTrapdoor(node)) {
+            return null;
+        }
+        return node;
+    }
+
+    private boolean hitsClosedOverheadTrapdoor(Node node) {
+        // Vanilla can assign TRAPDOOR from head space. Only a panel at the feet
+        // can use the doorway handling for this walking transition.
+        AABB body = getMobBoxAt(node);
+        for (int y = Math.max(node.y + 1, floorMin(body.minY)); y <= floorMax(body.maxY); y++) {
+            BlockPos pos = this.collisionPos.set(node.x, y, node.z);
+            BlockState state = this.currentContext.getBlockState(pos);
+            if (state.getBlock() instanceof TrapDoorBlock && !state.getValue(TrapDoorBlock.OPEN)
+                    && Shapes.joinIsNotEmpty(Shapes.create(body.move(-node.x, -y, -node.z)),
+                            state.getCollisionShape(this.currentContext.level(), pos, CollisionContext.of(this.mob)),
+                            BooleanOp.AND)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static boolean shouldCheckBlockClearance(PathType type) {
