@@ -1,3 +1,9 @@
+# 7.8.0-beta.5
+
+* Villagers can climb through closed wooden ladder hatches and use low exits when they have enough headroom, including under top slabs.
+* Villagers slowed by cobwebs can reach fence gates more reliably.
+* Servers prepare the appearance catalog once per successful datapack reload and send it to connected players. Players who join receive the current catalog.
+
 # 7.8.0-beta.4
 
 * Fixed a crash when villagers opened or closed certain modded fence gates.
