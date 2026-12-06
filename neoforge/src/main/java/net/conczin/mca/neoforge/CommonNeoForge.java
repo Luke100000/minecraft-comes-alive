@@ -146,9 +146,12 @@ public final class CommonNeoForge {
     @SubscribeEvent
     public static void onDatapackSync(OnDatapackSyncEvent event) {
         if (event.getPlayer() == null) {
-            DestinyLocationResolver.refreshCachedDestinations(event.getPlayerList().getServer(), Config.getInstance());
+            var server = event.getPlayerList().getServer();
+            DestinyLocationResolver.refreshCachedDestinations(server, Config.getInstance());
+            AppearanceCatalogSync.sendToAll(server);
+        } else {
+            AppearanceCatalogSync.send(event.getPlayer());
         }
-        event.getRelevantPlayers().forEach(AppearanceCatalogSync::send);
     }
 
     @SubscribeEvent

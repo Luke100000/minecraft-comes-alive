@@ -359,17 +359,18 @@ public class TombstoneBlock extends BaseEntityBlock implements SimpleWaterlogged
 
     @Override
     public void playerDestroy(Level level, Player player, BlockPos pos, BlockState state, @Nullable BlockEntity blockEntity, ItemStack tool) {
-        if (!(blockEntity instanceof Data grave) || grave.pendingRemains.isEmpty() || grave.harvestPlayer != null) {
+        PlayerBreak playerBreak = blockEntity instanceof Data grave ? grave.playerBreak : null;
+        if (playerBreak == null || playerBreak.remains.isEmpty() || playerBreak.harvester != null) {
             super.playerDestroy(level, player, pos, state, blockEntity, tool);
             return;
         }
         // Both loaders call this only after removal and confirmation that the player may harvest.
-        grave.harvestPlayer = player;
+        playerBreak.harvester = player;
         try {
             super.playerDestroy(level, player, pos, state, blockEntity, tool);
         } finally {
-            grave.harvestPlayer = null;
-            grave.harvestLootClaimed = false;
+            playerBreak.harvester = null;
+            playerBreak.lootClaimed = false;
         }
     }
 
@@ -378,14 +379,12 @@ public class TombstoneBlock extends BaseEntityBlock implements SimpleWaterlogged
         if (!(builder.getOptionalParameter(LootContextParams.BLOCK_ENTITY) instanceof Data grave)) {
             return super.getDrops(state, builder);
         }
-        boolean claimsRemains = !grave.harvestLootClaimed && grave.harvestPlayer != null
-                && grave.harvestPlayer == builder.getOptionalParameter(LootContextParams.THIS_ENTITY);
-        if (claimsRemains) {
-            // Loot callbacks can query this grave again. Keep the capture available for fallback until the outer result is built.
-            grave.harvestLootClaimed = true;
+        PlayerBreak harvest = grave.playerBreak;
+        if (harvest != null && !harvest.claimLoot(builder.getOptionalParameter(LootContextParams.THIS_ENTITY))) {
+            harvest = null;
         }
         List<ItemStack> stacks = super.getDrops(state, builder);
-        ItemStack remains = claimsRemains ? grave.pendingRemains : ItemStack.EMPTY;
+        ItemStack remains = harvest == null ? ItemStack.EMPTY : harvest.remains;
         if (grave.text.isEmpty() && remains.isEmpty()) {
             return stacks;
         }
@@ -409,10 +408,27 @@ public class TombstoneBlock extends BaseEntityBlock implements SimpleWaterlogged
         if (!remains.isEmpty()) {
             drops.add(remains);
         }
-        if (claimsRemains) {
-            grave.pendingRemains = ItemStack.EMPTY;
+        if (harvest != null) {
+            harvest.remains = ItemStack.EMPTY;
         }
         return drops;
+    }
+
+    private static final class PlayerBreak {
+        private ItemStack remains = ItemStack.EMPTY;
+        @Nullable
+        private Player harvester;
+        private boolean lootClaimed;
+
+        private boolean claimLoot(@Nullable Entity breaker) {
+            if (lootClaimed || harvester == null || harvester != breaker) {
+                return false;
+            }
+            // Reserve the soul before loot callbacks can query the same grave again.
+            // Keep the remains available for fallback until the real loot result is built.
+            lootClaimed = true;
+            return true;
+        }
     }
 
     public static class Data extends BlockEntity {
@@ -430,11 +446,8 @@ public class TombstoneBlock extends BaseEntityBlock implements SimpleWaterlogged
         private String text = "";
         @Nullable
         private UUID allowedEditor;
-        private boolean playerBreaking;
-        private ItemStack pendingRemains = ItemStack.EMPTY;
         @Nullable
-        private Player harvestPlayer;
-        private boolean harvestLootClaimed;
+        private PlayerBreak playerBreak;
 
         public Data(BlockPos pos, BlockState state) {
             super(BlockEntityTypesMCA.TOMBSTONE, pos, state);
@@ -623,10 +636,7 @@ public class TombstoneBlock extends BaseEntityBlock implements SimpleWaterlogged
 
                 if (!level.isClientSide()) {
                     GraveyardManager graveyardManager = GraveyardManager.get((ServerLevel) level);
-                    GraveyardManager globalGraveyardManager = GraveyardManager.getGlobal((ServerLevel) level);
-                    GlobalPos grave = GlobalPos.of(level.dimension(), worldPosition);
-                    previousUuid.ifPresent(uuid -> globalGraveyardManager.clearOccupiedGrave(uuid, grave));
-                    getEntityUuid().ifPresent(uuid -> globalGraveyardManager.setOccupiedGrave(uuid, grave));
+                    updateOccupiedGrave((ServerLevel) level, previousUuid);
                     graveyardManager.setTombstoneState(worldPosition,
                             hasEntity() ? GraveyardManager.TombstoneState.FILLED : GraveyardManager.TombstoneState.EMPTY
                     );
@@ -642,8 +652,8 @@ public class TombstoneBlock extends BaseEntityBlock implements SimpleWaterlogged
                 getEntityUuid().ifPresent(uuid -> GraveyardManager.getGlobal(serverLevel).clearOccupiedGrave(uuid, grave));
                 if (hasEntity()) {
                     ItemStack remains = prepareRemains();
-                    if (playerBreaking) {
-                        pendingRemains = remains;
+                    if (playerBreak != null) {
+                        playerBreak.remains = remains;
                     } else {
                         popResource(serverLevel, pos, remains);
                     }
@@ -653,26 +663,20 @@ public class TombstoneBlock extends BaseEntityBlock implements SimpleWaterlogged
         }
 
         public boolean breakByPlayer(ServerLevel level, BooleanSupplier breakBlock) {
-            if (playerBreaking) {
+            if (playerBreak != null) {
                 return breakBlock.getAsBoolean();
             }
-            playerBreaking = true;
+            PlayerBreak activeBreak = new PlayerBreak();
+            playerBreak = activeBreak;
             try {
                 return breakBlock.getAsBoolean();
             } finally {
-                playerBreaking = false;
+                playerBreak = null;
                 // A denied or creative harvest skips playerDestroy. A canceled break never captured remains.
-                ItemStack remains = takePendingRemains();
-                if (!remains.isEmpty()) {
-                    popResource(level, worldPosition, remains);
+                if (!activeBreak.remains.isEmpty()) {
+                    popResource(level, worldPosition, activeBreak.remains);
                 }
             }
-        }
-
-        private ItemStack takePendingRemains() {
-            ItemStack remains = pendingRemains;
-            pendingRemains = ItemStack.EMPTY;
-            return remains;
         }
 
         public boolean hasEntity() {
@@ -862,14 +866,19 @@ public class TombstoneBlock extends BaseEntityBlock implements SimpleWaterlogged
             text = readText(tag);
             computedText = null;
             if (level instanceof ServerLevel serverLevel) {
-                GlobalPos grave = GlobalPos.of(serverLevel.dimension(), worldPosition);
-                GraveyardManager manager = GraveyardManager.getGlobal(serverLevel);
-                Optional<UUID> currentUuid = getEntityUuid();
-                previousUuid.filter(uuid -> currentUuid.filter(uuid::equals).isEmpty())
-                        .ifPresent(uuid -> manager.clearOccupiedGrave(uuid, grave));
-                currentUuid.ifPresent(uuid -> manager.setOccupiedGrave(uuid, grave));
+                updateOccupiedGrave(serverLevel, previousUuid);
                 sync();
             }
+        }
+
+        private void updateOccupiedGrave(ServerLevel level, Optional<UUID> previousUuid) {
+            GlobalPos grave = GlobalPos.of(level.dimension(), worldPosition);
+            GraveyardManager manager = GraveyardManager.getGlobal(level);
+            Optional<UUID> currentUuid = getEntityUuid();
+            if (!previousUuid.equals(currentUuid)) {
+                previousUuid.ifPresent(uuid -> manager.clearOccupiedGrave(uuid, grave));
+            }
+            currentUuid.ifPresent(uuid -> manager.setOccupiedGrave(uuid, grave));
         }
 
         private ItemStack prepareRemains() {

@@ -25,6 +25,7 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -110,6 +111,17 @@ public record AppearanceCatalogSync(
         HashMap<Identifier, EyeDefinition> eyes = copy(catalog.eyes().effectiveDefinitions());
 
         return new AppearanceCatalogSync(clothing, bodySkins, layeredHair, hairStyles, hair, eyes);
+    }
+
+    public static void sendToAll(MinecraftServer server) {
+        List<ServerPlayer> players = server.getPlayerList().getPlayers();
+        if (players.isEmpty()) {
+            return;
+        }
+        AppearanceCatalogSync snapshot = fittingSnapshot(server, null);
+        for (ServerPlayer player : players) {
+            sendSnapshot(player, snapshot);
+        }
     }
 
     public static void send(ServerPlayer player) {
