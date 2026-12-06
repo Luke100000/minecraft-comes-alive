@@ -4,6 +4,16 @@ on:
   push:
     tags:
       - '*\+*'
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Existing release tag whose uploads need to be retried
+        required: true
+        type: string
+      fabric_modrinth_only:
+        description: Skip Fabric uploads to CurseForge and GitHub if they already succeeded
+        default: false
+        type: boolean
 
 jobs:
   validate-tag:
@@ -17,8 +27,10 @@ jobs:
       - name: Validate release tag
         id: validate
         shell: bash
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
         run: |
-          tag="${GITHUB_REF_NAME}"
+          tag="${RELEASE_TAG}"
           tag_pattern='^[0-9]+[.][0-9]+[.][0-9]+(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?[+][0-9]+([.][0-9]+){1,2}$'
 
           if [[ ! "${tag}" =~ ${tag_pattern} ]]; then
@@ -51,8 +63,27 @@ jobs:
       - name: Checkout Commit
         uses: actions/checkout@v6
         with:
+          ref: refs/tags/${{ needs.validate-tag.outputs.tag }}
           fetch-depth: 0
           fetch-tags: true
+      - name: Extract current release notes
+        env:
+          RELEASE_VERSION: ${{ needs.validate-tag.outputs.version }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import re
+          from pathlib import Path
+
+          changelog = Path("changelog.md").read_text(encoding="utf-8-sig")
+          sections = re.split(r"(?m)^# ", changelog)
+          heading, _, body = sections[1].partition("\n") if len(sections) > 1 else ("", "", "")
+          if heading.strip() != os.environ["RELEASE_VERSION"] or not body.strip():
+              raise SystemExit("The first changelog section must match the release version and contain notes.")
+          output = Path("build/release-changelog.md")
+          output.parent.mkdir(parents=True, exist_ok=True)
+          output.write_text(body.strip() + "\n", encoding="utf-8")
+          PY
       - name: Set up JDK 25
         uses: actions/setup-java@v5
         with:
@@ -66,6 +97,7 @@ jobs:
       - name: Build Artifacts with Gradle
         run: ./gradlew build --configuration-cache --console=plain --non-interactive
       - name: Publish to Maven
+        if: github.event_name == 'push'
         run: ./gradlew publish --console=plain --non-interactive
       - name: "Upload Fabric"
         uses: Kir-Antipov/mc-publish@v3.3.1
@@ -73,11 +105,12 @@ jobs:
           modrinth-id: ${{ env.MODRINTH_ID }}
           modrinth-token: ${{ env.MODRINTH_TOKEN }}
           curseforge-id: ${{ env.CURSEFORGE_ID }}
-          curseforge-token: ${{ env.CURSEFORGE_TOKEN }}
-          github-token: ${{ secrets.GITHUB_TOKEN }}
+          curseforge-token: ${{ !inputs.fabric_modrinth_only && env.CURSEFORGE_TOKEN || '' }}
+          github-token: ${{ !inputs.fabric_modrinth_only && secrets.GITHUB_TOKEN || '' }}
+          github-tag: ${{ needs.validate-tag.outputs.tag }}
           environment: client | server
           name: "[Fabric ${{needs.validate-tag.outputs.minecraft_version}}] MCAR - ${{needs.validate-tag.outputs.version}}"
-          changelog-file: changelog.md
+          changelog-file: build/release-changelog.md
           version-type: ${{ contains(needs.validate-tag.outputs.version, 'beta') && 'beta' || contains(needs.validate-tag.outputs.version, 'alpha') && 'alpha' || 'release' }}
           files: "fabric/build/libs/mca-fabric-${{needs.validate-tag.outputs.tag}}.jar"
           loaders: |
@@ -96,10 +129,11 @@ jobs:
           curseforge-id: ${{ env.CURSEFORGE_ID }}
           curseforge-token: ${{ env.CURSEFORGE_TOKEN }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
+          github-tag: ${{ needs.validate-tag.outputs.tag }}
           environment: client | server
 
           name: "[NeoForge ${{needs.validate-tag.outputs.minecraft_version}}] MCAR - ${{needs.validate-tag.outputs.version}}"
-          changelog-file: changelog.md
+          changelog-file: build/release-changelog.md
           version-type: ${{ contains(needs.validate-tag.outputs.version, 'beta') && 'beta' || contains(needs.validate-tag.outputs.version, 'alpha') && 'alpha' || 'release' }}
           files: "neoforge/build/libs/mca-neoforge-${{needs.validate-tag.outputs.tag}}.jar"
           loaders: |
