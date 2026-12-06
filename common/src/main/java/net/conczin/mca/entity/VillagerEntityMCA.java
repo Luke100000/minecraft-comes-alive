@@ -1898,6 +1898,7 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
         getTypeDataManager().load(this, data);
         restoreGenderAfterLoad();
         restoreAgeAfterLoad(data);
+        getGenetics().finishEyeExpression(EyeGenetics.seed(getUUID(), 0));
         relations.clearProcreation();
         relations.readFromNbt(data);
         longTermMemory.readFromNbt(data);
@@ -1921,7 +1922,7 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
         }
 
         restoreMissingAppearance(data);
-        validateClothes();
+        validateAppearance();
 
         if (getVillagerBrain().getPersonality() == Personality.UNASSIGNED) {
             getVillagerBrain().randomize();

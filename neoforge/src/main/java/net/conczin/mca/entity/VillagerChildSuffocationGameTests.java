@@ -39,6 +39,53 @@ public final class VillagerChildSuffocationGameTests {
     }
 
     @GameTest(batch = "mca_child_suffocation", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void cancelledNaturalBirthKeepsPregnancyAndDoesNotRecordAChild(GameTestHelper helper) {
+        BlockPos birthPos = helper.absolutePos(new BlockPos(3, 1, 3));
+        var mother = spawnAdult(helper, Gender.FEMALE, birthPos);
+        var father = spawnAdult(helper, Gender.MALE, birthPos.east());
+        mother.getRelationships().marry(father);
+        father.getRelationships().marry(mother);
+        var pregnancy = mother.getRelationships().getPregnancy();
+        helper.assertTrue(pregnancy.tryStartGestation(), "fixture failed to start pregnancy");
+        pregnancy.setBabyAge(Config.getInstance().babyItemGrowUpTime - 60);
+
+        FamilyTree tree = FamilyTree.get(helper.getLevel());
+        List<UUID> rejected = new ArrayList<>();
+        List<UUID> placeholders = new ArrayList<>();
+        Consumer<EntityJoinLevelEvent> cancelChild = event -> {
+            if (event.getLevel() == helper.getLevel() && event.getEntity() instanceof VillagerEntityMCA child
+                    && child != mother && child != father && child.blockPosition().equals(birthPos)) {
+                rejected.add(child.getUUID());
+                tree.getOrEmpty(child.getUUID()).ifPresent(entry -> entry.getParents()
+                        .filter(parent -> parent.isUnpairedGeneratedParentOf(entry.id()))
+                        .forEach(parent -> placeholders.add(parent.id())));
+                event.setCanceled(true);
+            }
+        };
+        NeoForge.EVENT_BUS.addListener(EntityJoinLevelEvent.class, cancelChild);
+        try {
+            pregnancy.tick();
+        } finally {
+            NeoForge.EVENT_BUS.unregister(cancelChild);
+        }
+
+        helper.assertTrue(rejected.size() == 1, "fixture did not reject exactly one birth attempt");
+        helper.assertTrue(tree.getOrEmpty(rejected.getFirst()).isEmpty(), "cancelled birth left a child in the family tree");
+        helper.assertTrue(placeholders.stream().allMatch(id -> tree.getOrEmpty(id).isEmpty()),
+                "cancelled birth left placeholder parents in the family tree");
+        helper.assertTrue(pregnancy.isPregnant(), "cancelled birth consumed the pregnancy");
+
+        pregnancy.tick();
+        pregnancy.tick();
+        var children = helper.getLevel().getEntitiesOfClass(VillagerEntityMCA.class, mother.getBoundingBox().inflate(3),
+                child -> child != mother && child != father && child.getAgeState() == AgeState.TODDLER);
+        helper.assertTrue(children.size() == 1 && !pregnancy.isPregnant(), "retry failed to deliver exactly one child");
+        var entry = tree.getOrEmpty(children.getFirst().getUUID()).orElseThrow();
+        helper.assertTrue(entry.isParent(mother.getUUID()) && entry.isParent(father.getUUID()), "birth did not register both parents");
+        helper.succeed();
+    }
+
+    @GameTest(batch = "mca_child_suffocation", templateNamespace = "minecraft", template = "bastion/blocks/air")
     public static void naturalBirthFromLowSeatedMotherDoesNotSpawnChildInsideFloor(GameTestHelper helper) {
         BlockPos floorPos = helper.absolutePos(new BlockPos(3, 1, 3));
         BlockPos fatherPos = helper.absolutePos(new BlockPos(5, 1, 3));

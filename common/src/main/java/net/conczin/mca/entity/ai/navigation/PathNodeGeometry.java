@@ -4,6 +4,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.level.BlockGetter;
+import net.minecraft.world.level.CollisionGetter;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.pathfinder.PathComputationType;
@@ -43,6 +44,12 @@ public final class PathNodeGeometry {
         AABB box = mob.getBoundingBox();
         return box.move(feet.x - (box.minX + box.maxX) * 0.5D,
                 feet.y - box.minY, feet.z - (box.minZ + box.maxZ) * 0.5D);
+    }
+
+    static boolean hasStandingSupport(CollisionGetter level, Mob mob, AABB body) {
+        AABB footSlice = new AABB(body.minX, body.minY - FLOOR_EPSILON, body.minZ,
+                body.maxX, body.minY, body.maxZ);
+        return level.findSupportingBlock(mob, footSlice).isPresent();
     }
 
     public static double walkingFloorY(BlockGetter level, BlockPos pos, Mob mob, double floorY) {

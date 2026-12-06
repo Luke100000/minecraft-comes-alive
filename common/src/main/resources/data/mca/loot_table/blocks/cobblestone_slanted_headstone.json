@@ -54,13 +54,6 @@
           "functions": [
             {"function": "minecraft:set_count", "count": {"min": 3, "max": 8}}
           ]
-        },
-        {
-          "type": "minecraft:item",
-          "name": "minecraft:bone",
-          "conditions": [
-            {"condition": "minecraft:survives_explosion"}
-          ]
         }
       ],
       "conditions": [

@@ -3,7 +3,7 @@ package net.conczin.mca;
 import net.conczin.mca.client.gui.BlueprintScreen;
 import net.conczin.mca.client.gui.SkinLibraryScreen;
 import net.conczin.mca.client.render.DynamicSkinCache;
-import net.conczin.mca.client.resources.ClientSkinCatalog;
+import net.conczin.mca.client.resources.ClientAppearanceCatalog;
 import net.conczin.mca.client.tts.SpeechManager;
 import net.conczin.mca.entity.PlayerDimensions;
 import net.conczin.mca.entity.VillagerEntityMCA;
@@ -35,13 +35,20 @@ public class MCAClient {
         playerData.clear();
         playerDataRequests.clear();
         fallbackVillager = null;
-        ClientSkinCatalog.clear();
+        ClientAppearanceCatalog.clear();
         Network.sendToServer(new ConfigRequest());
         Player player = Minecraft.getInstance().player;
         if (player != null) {
             getPlayerData(player.getUUID());
         }
-        ClientSkinCatalog.sync();
+    }
+
+    public static void onLogout() {
+        dialoguePresentation().ifPresent(ClientHandlerImpl.DialoguePresentation::clear);
+        playerData.clear();
+        playerDataRequests.clear();
+        fallbackVillager = null;
+        ClientAppearanceCatalog.clear();
     }
 
     public static Optional<VillagerLike<?>> getPlayerData(UUID uuid) {
@@ -89,7 +96,7 @@ public class MCAClient {
         return getRenderedGeneticsPlayerData(uuid).isPresent();
     }
 
-    static Optional<VillagerLike<?>> getRenderedGeneticsPlayerData(UUID uuid) {
+    public static Optional<VillagerLike<?>> getRenderedGeneticsPlayerData(UUID uuid) {
         if (!isPlayerRendererAllowed()) {
             return Optional.empty();
         }
@@ -97,9 +104,14 @@ public class MCAClient {
     }
 
     public static boolean useVillagerRenderer(UUID uuid) {
-        return isPlayerRendererAllowed() && getOrRequestPlayerData(uuid)
-                .filter(data -> data.getPlayerModel() == VillagerLike.PlayerModel.VILLAGER)
-                .isPresent();
+        return getRenderedVillagerPlayerData(uuid).isPresent();
+    }
+
+    public static Optional<VillagerLike<?>> getRenderedVillagerPlayerData(UUID uuid) {
+        if (!isPlayerRendererAllowed()) {
+            return Optional.empty();
+        }
+        return getOrRequestPlayerData(uuid).filter(data -> data.getPlayerModel() == VillagerLike.PlayerModel.VILLAGER);
     }
 
     public static boolean renderArms(UUID uuid, String key) {
@@ -120,10 +132,6 @@ public class MCAClient {
         }
 
         SpeechManager.INSTANCE.tick(client);
-    }
-
-    public static void onDisconnect() {
-        dialoguePresentation().ifPresent(ClientHandlerImpl.DialoguePresentation::clear);
     }
 
     private static Optional<ClientHandlerImpl.DialoguePresentation> dialoguePresentation() {

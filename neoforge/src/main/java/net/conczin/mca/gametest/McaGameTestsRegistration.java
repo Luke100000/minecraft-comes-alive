@@ -20,6 +20,7 @@ import net.conczin.mca.entity.ai.ProcreationInventoryGameTests;
 import net.conczin.mca.entity.ai.BedOccupancyLifecycleGameTests;
 import net.conczin.mca.entity.ai.BedPoiCompatibilityGameTests;
 import net.conczin.mca.entity.ai.ResidencyGoHomeGameTests;
+import net.conczin.mca.entity.ai.EyeGeneticsGameTests;
 import net.conczin.mca.entity.ai.ResidencySetHomeGameTests;
 import net.conczin.mca.entity.ai.brain.ForcedHomeOccupiedBedGameTests;
 import net.conczin.mca.entity.ai.brain.sensor.GuardEnemiesSensorGameTests;
@@ -121,6 +122,7 @@ public final class McaGameTestsRegistration {
             DialogueEngineGameTests.class,
             DialogueLifeEventGameTests.class,
             DialogueReferenceGameTests.class,
+            EyeGeneticsGameTests.class,
             ScytheEnchantmentGameTests.class,
             VillagerBedAlignmentGameTests.class,
             VillagerCarryPositionGameTests.class,

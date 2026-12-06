@@ -2,10 +2,13 @@ package net.conczin.mca.network;
 
 import net.conczin.mca.Config;
 import net.conczin.mca.MCAClient;
+import net.conczin.mca.block.TombstoneBlock;
 import net.conczin.mca.client.book.Book;
 import net.conczin.mca.client.book.CivilRegistryBook;
 import net.conczin.mca.client.gui.*;
-import net.conczin.mca.client.resources.ClientSkinCatalog;
+import net.conczin.mca.client.render.DynamicSkinCache;
+import net.conczin.mca.client.render.layer.FaceLayer;
+import net.conczin.mca.client.resources.ClientAppearanceCatalog;
 import net.conczin.mca.client.tts.SpeechManager;
 import net.conczin.mca.dialogue.DialogueEngine;
 import net.conczin.mca.entity.VillagerEntityMCA;
@@ -28,6 +31,7 @@ import net.minecraft.network.chat.contents.PlainTextContents;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.resources.ResourceLocation;
 
 import java.text.BreakIterator;
 import java.util.ArrayList;
@@ -127,6 +131,14 @@ public class ClientHandlerImpl implements ClientHandler {
                 client.setScreen(new VillagerTrackerSearchScreen());
                 break;
             default:
+        }
+    }
+
+    @Override
+    public void handleTombstoneEditor(OpenTombstoneEditorMessage message) {
+        if (client.level != null && client.level.getBlockEntity(message.pos()) instanceof TombstoneBlock.Data data
+                && data.getBlockState().getBlock() instanceof TombstoneBlock block) {
+            client.setScreen(new TombstoneEditScreen(message.pos(), block, data));
         }
     }
 
@@ -290,11 +302,41 @@ public class ClientHandlerImpl implements ClientHandler {
     }
 
     @Override
-    public void handleCustomSkinListResponse(CustomSkinListResponse message) {
+    public void handleAppearanceCatalogSync(AppearanceCatalogSync message) {
         Screen screen = client.screen;
-        ClientSkinCatalog.installServerDelta(message.clothing(), message.bodySkins(), message.layeredHair(), message.hairStyles(), message.hair());
-        if (screen instanceof SkinListUpdateListener gui) {
-            gui.skinListUpdatedCallback();
+        ClientAppearanceCatalog.installServerSnapshot(
+                message.clothing(),
+                message.bodySkins(),
+                message.layeredHair(),
+                message.hairStyles(),
+                message.hair(),
+                message.eyes()
+        );
+        FaceLayer.clearGeneratedEyeTextureCache();
+        DynamicSkinCache.clear();
+        if (screen instanceof AppearanceCatalogUpdateListener gui) {
+            gui.appearanceCatalogUpdated();
+        }
+    }
+
+    @Override
+    public void handleAppearanceClothingUpdate(AppearanceClothingUpdate message) {
+        if (ClientAppearanceCatalog.applyClothingUpdate(message.identifier(), message.effectiveClothing())) {
+            appearanceEntryUpdated(message.identifier());
+        }
+    }
+
+    @Override
+    public void handleAppearanceHairUpdate(AppearanceHairUpdate message) {
+        if (ClientAppearanceCatalog.applyHairUpdate(message.identifier(), message.customHair(), message.effectiveStyle())) {
+            appearanceEntryUpdated(message.identifier());
+        }
+    }
+
+    private void appearanceEntryUpdated(String identifier) {
+        DynamicSkinCache.invalidateSourceTexture(ResourceLocation.tryParse(identifier));
+        if (client.screen instanceof AppearanceCatalogUpdateListener listener) {
+            listener.appearanceCatalogUpdated();
         }
     }
 
@@ -314,14 +356,6 @@ public class ClientHandlerImpl implements ClientHandler {
         MutableComponent full = message.prefix().copy().append(message.message());
         client.getChatListener().handleSystemMessage(full, false);
         SpeechManager.INSTANCE.onChatMessage(message.message(), message.uuid());
-    }
-
-    @Override
-    public void handleCustomSkinsChangedMessage(CustomSkinsChangedMessage message) {
-        ClientSkinCatalog.markCustomSkinsOutdated();
-        if (client.screen instanceof SkinListUpdateListener) {
-            ClientSkinCatalog.sync();
-        }
     }
 
     @Override
