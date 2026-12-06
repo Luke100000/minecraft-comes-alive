@@ -399,11 +399,7 @@ public record VillagerEditorSyncRequest(String command, UUID uuid, CompoundTag d
 
     private void sanitizeVisualIdentifiers(CompoundTag villagerData, CompoundTag fallback) {
         migrateLegacyHairStyle(villagerData);
-        // An existing datapack selection can be temporarily unavailable. Reject new invalid
-        // selections, but do not erase the saved ID when an unrelated editor field changes.
-        if (!villagerData.getString("EyeTexture").equals(fallback.getString("EyeTexture"))) {
-            clearInvalidIdentifier(villagerData, fallback, "EyeTexture", SkinVisualIds::isEyeTexture);
-        }
+        sanitizeEyeSelection(villagerData, fallback, SkinVisualIds::isEyeTexture);
         // Gender affects random appearance selection, not explicit editor choices.
         clearInvalidIdentifier(villagerData, fallback, "Skin", SkinVisualIds::isBodySkin);
         clearInvalidIdentifier(villagerData, fallback, "Clothes", SkinVisualIds::isClothing);
@@ -422,6 +418,20 @@ public record VillagerEditorSyncRequest(String command, UUID uuid, CompoundTag d
             }
             mcaData.putString("HairStyle", "");
             mcaData.putString("Hair", "");
+        }
+    }
+
+    static void sanitizeEyeSelection(CompoundTag appearance, CompoundTag saved, Predicate<String> validEye) {
+        if (Objects.equals(appearance.get("EyeTexture"), saved.get("EyeTexture"))) {
+            return;
+        }
+        if (appearance.contains("EyeTexture", Tag.TAG_STRING) && validEye.test(appearance.getString("EyeTexture"))) {
+            return;
+        }
+        if (saved.contains("EyeTexture", Tag.TAG_STRING)) {
+            appearance.putString("EyeTexture", saved.getString("EyeTexture"));
+        } else {
+            appearance.remove("EyeTexture");
         }
     }
 

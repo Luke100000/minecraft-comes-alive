@@ -52,16 +52,6 @@ public final class EyeSelection {
                 .toList();
     }
 
-    public static List<ResourceLocation> idsForQuickSelector(Map<ResourceLocation, EyeDefinition> definitions, Gender gender, boolean showAll) {
-        if (!showAll) {
-            List<ResourceLocation> compatible = idsForGender(definitions, gender);
-            if (!compatible.isEmpty()) {
-                return compatible;
-            }
-        }
-        return idsForEditor(definitions, Gender.UNASSIGNED);
-    }
-
     static List<EyeDefinition> definitionsForGender(Map<ResourceLocation, EyeDefinition> definitions, Gender gender) {
         return definitions.values().stream()
                 .filter(entry -> SkinSelection.matchesGender(entry.gender(), gender))

@@ -114,7 +114,7 @@ public class SkinExporter {
     }
 
     public static ResourceLocation getFace(VillagerLike<?> villager) {
-        return ClientAppearanceCatalog.resolveEye(villager.getEyeTexture(), villager.getGenetics().getGender());
+        return EyeTextureLayers.resolveTexture(villager);
     }
 
     public static ResourceLocation getClothes(VillagerLike<?> villager) {

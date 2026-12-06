@@ -14,6 +14,7 @@ import net.minecraft.ResourceLocationException;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.GsonHelper;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -65,9 +66,10 @@ final class AppearanceCatalogLoader {
         addLayeredHair(layeredHair, id, SkinListJson.textureCollection(id, file));
     }
 
-    static void addEyes(Map<ResourceLocation, EyeDefinition> eyes, ResourceLocation id, List<SkinListJson.Entry> entries) {
+    static List<EyeDefinition> parseEyes(ResourceLocation id, JsonElement file) {
         Gender fileGender = eyeGender(id);
-        for (SkinListJson.Entry entry : entries) {
+        List<EyeDefinition> eyes = new ArrayList<>();
+        for (SkinListJson.Entry entry : SkinListJson.entries(id, file)) {
             ResourceLocation texture;
             try {
                 texture = ResourceLocation.parse(entry.identifier());
@@ -88,11 +90,12 @@ final class AppearanceCatalogLoader {
                     gender = Gender.NEUTRAL;
                 }
                 EyeDefinition definition = EyeDefinition.parse(texture, gender, entry.metadata());
-                eyes.put(texture, definition);
+                eyes.add(definition);
             } catch (com.google.gson.JsonParseException | IllegalArgumentException | UnsupportedOperationException exception) {
                 MCA.LOGGER.warn("Invalid eye definition {}", texture, exception);
             }
         }
+        return eyes;
     }
 
     private static Gender eyeGender(ResourceLocation id) {

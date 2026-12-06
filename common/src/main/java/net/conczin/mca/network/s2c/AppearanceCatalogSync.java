@@ -47,7 +47,7 @@ public record AppearanceCatalogSync(
         ClothingList clothingList = ClothingList.getInstance();
         BodySkinList bodySkinList = BodySkinList.getInstance();
         LayeredHairList layeredHairList = LayeredHairList.getInstance();
-        EyeCatalog eyeCatalog = EyeCatalog.getInstance();
+        EyeCatalog eyeCatalog = EyeCatalog.forResources(server.getResourceManager());
 
         HashMap<String, Clothing> clothing = ClothingList.effectiveClothing(
                 clothingList == null ? Map.of() : clothingList.clothing,
@@ -62,7 +62,7 @@ public record AppearanceCatalogSync(
 
         HashMap<String, BodySkin> bodySkins = copy(bodySkinList == null ? Map.of() : bodySkinList.skins);
         HashMap<String, LayeredHair> layeredHair = copy(layeredHairList == null ? Map.of() : layeredHairList.hair);
-        HashMap<ResourceLocation, EyeDefinition> eyes = copy(eyeCatalog == null ? Map.of() : eyeCatalog.effectiveDefinitions());
+        HashMap<ResourceLocation, EyeDefinition> eyes = copy(eyeCatalog.effectiveDefinitions());
 
         return new AppearanceCatalogSync(clothing, bodySkins, layeredHair, hairStyles, hair, eyes);
     }

@@ -6,38 +6,51 @@ import net.conczin.mca.entity.ai.relationship.Gender;
 import net.conczin.mca.resources.data.skin.SkinListEntry;
 import net.minecraft.ResourceLocationException;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.packs.resources.PreparableReloadListener;
 import net.minecraft.server.packs.resources.ResourceManager;
 import net.minecraft.server.packs.resources.SimplePreparableReloadListener;
 import net.minecraft.util.profiling.ProfilerFiller;
 
 import java.util.*;
 
-public class EyeCatalog extends SimplePreparableReloadListener<Map<ResourceLocation, List<SkinListJson.Entry>>> {
+public final class EyeCatalog {
     public static final ResourceLocation ID = MCA.locate("skins/eyes");
-    private static EyeCatalog INSTANCE;
-    private Map<ResourceLocation, EyeDefinition> definitions = Map.of();
+    private static final Map<ResourceManager, EyeCatalog> CATALOGS = Collections.synchronizedMap(new WeakHashMap<>());
+    private static final EyeCatalog EMPTY = new EyeCatalog(Map.of());
+    private final Map<ResourceLocation, EyeDefinition> definitions;
 
-    public EyeCatalog() {
-        INSTANCE = this;
+    private EyeCatalog(Map<ResourceLocation, EyeDefinition> definitions) {
+        this.definitions = definitions;
     }
 
     public static EyeCatalog getInstance() {
-        return INSTANCE;
+        return MCA.getServer().map(server -> forResources(server.getResourceManager())).orElse(EMPTY);
     }
 
-    @Override
-    protected Map<ResourceLocation, List<SkinListJson.Entry>> prepare(ResourceManager manager, ProfilerFiller profiler) {
-        return SkinListJson.textureEntryCollections(manager, ID.getPath());
+    public static EyeCatalog forResources(ResourceManager manager) {
+        // The server keeps its old resource manager if a reload never commits.
+        return CATALOGS.getOrDefault(manager, EMPTY);
     }
 
-    @Override
-    protected void apply(Map<ResourceLocation, List<SkinListJson.Entry>> data, ResourceManager manager, ProfilerFiller profiler) {
-        Map<ResourceLocation, EyeDefinition> loaded = new HashMap<>();
-        data.forEach((id, entries) -> AppearanceCatalogLoader.addEyes(loaded, id, entries));
-        definitions = selectEnabledDefinitions(loaded);
+    public static PreparableReloadListener reloadListener() {
+        return new SimplePreparableReloadListener<Map<ResourceLocation, List<EyeDefinition>>>() {
+            @Override
+            protected Map<ResourceLocation, List<EyeDefinition>> prepare(ResourceManager manager, ProfilerFiller profiler) {
+                return SkinListJson.textureCollections(manager, ID.getPath(), AppearanceCatalogLoader::parseEyes);
+            }
+
+            @Override
+            protected void apply(Map<ResourceLocation, List<EyeDefinition>> data, ResourceManager manager, ProfilerFiller profiler) {
+                Map<ResourceLocation, EyeDefinition> loaded = new HashMap<>();
+                for (List<EyeDefinition> entries : data.values()) {
+                    entries.forEach(definition -> loaded.put(definition.id(), definition));
+                }
+                CATALOGS.put(manager, new EyeCatalog(selectEnabledDefinitions(loaded)));
+            }
+        };
     }
 
-    private Map<ResourceLocation, EyeDefinition> selectEnabledDefinitions(Map<ResourceLocation, EyeDefinition> loaded) {
+    private static Map<ResourceLocation, EyeDefinition> selectEnabledDefinitions(Map<ResourceLocation, EyeDefinition> loaded) {
         Set<ResourceLocation> disabled = new HashSet<>();
         List<String> configured = Config.getInstance().disabledEyeTextures;
         if (configured != null) {

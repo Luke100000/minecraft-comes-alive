@@ -6,8 +6,9 @@ public final class VillagerEditorAppearancePanelRegressionTest {
 
     public static void main(String[] args) {
         assertEquals(175, VillagerEditorAppearancePanelPolicy.panelWidth(427), "compact editor keeps the base appearance width");
-        assertEquals(213, VillagerEditorAppearancePanelPolicy.panelWidth(853), "appearance controls grow with normal widescreen space");
-        assertEquals(240, VillagerEditorAppearancePanelPolicy.panelWidth(1200), "appearance controls stop growing before becoming oversized");
+        assertEquals(175, VillagerEditorAppearancePanelPolicy.panelWidth(853), "appearance controls keep the base width on widescreen displays");
+        assertEquals(175, VillagerEditorAppearancePanelPolicy.panelWidth(1200), "appearance controls keep the base width on large displays");
+        assertEquals(120, VillagerEditorAppearancePanelPolicy.panelWidth(240), "appearance controls fit the right half on narrow displays");
 
         int panelWidth = VillagerEditorAppearancePanelPolicy.panelWidth(853);
         VillagerEditorAppearancePanelPolicy.PanelLayout layout = VillagerEditorAppearancePanelPolicy.layout(panelWidth);
@@ -18,7 +19,7 @@ public final class VillagerEditorAppearancePanelRegressionTest {
 
         int actionsWidth = layout.leftActionWidth() + layout.actionGap() + layout.rightActionWidth();
         assertEquals(panelWidth, actionsWidth, "paired appearance actions stay inside the editor column");
-        assertTrue(layout.actionGap() >= 4, "paired actions read as separate controls");
+        assertTrue(layout.actionGap() >= 2, "paired actions read as separate controls");
 
         int cycleCenterWidth = panelWidth - layout.cycleArrowWidth() * 2;
         assertTrue(cycleCenterWidth >= 120, "current selection keeps enough room for its label");

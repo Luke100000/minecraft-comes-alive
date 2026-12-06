@@ -8,6 +8,20 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class VillagerEditorEyeGeneticsPatchTest {
+    @Test
+    void rejectingAnEyeEditKeepsAnUnavailableSavedStyle() {
+        CompoundTag saved = new CompoundTag();
+        saved.putString("EyeTexture", "pack:skins/face/absent.png");
+        String replacement = "mca:skins/face/normal/0.png";
+        for (String attempt : new String[]{"", "pack:skins/face/unknown.png", replacement}) {
+            CompoundTag edit = saved.copy();
+            edit.putString("EyeTexture", attempt);
+            VillagerEditorSyncRequest.sanitizeEyeSelection(edit, saved, replacement::equals);
+            assertEquals(replacement.equals(attempt) ? replacement : "pack:skins/face/absent.png",
+                    edit.getString("EyeTexture"));
+        }
+    }
+
     @BeforeAll
     static void bootstrap() {
         SharedConstants.tryDetectVersion();

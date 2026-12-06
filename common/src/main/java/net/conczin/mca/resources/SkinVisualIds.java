@@ -26,8 +26,7 @@ public final class SkinVisualIds {
 
     public static boolean isEyeTexture(String identifier) {
         ResourceLocation id = ResourceLocation.tryParse(identifier);
-        EyeCatalog list = EyeCatalog.getInstance();
-        return isEyeTexturePath(id) && list != null && list.contains(id);
+        return isEyeTexturePath(id) && EyeCatalog.getInstance().contains(id);
     }
 
     public static boolean isEyeTexturePath(ResourceLocation id) {

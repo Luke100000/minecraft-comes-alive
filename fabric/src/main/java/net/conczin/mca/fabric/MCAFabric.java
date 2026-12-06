@@ -127,7 +127,7 @@ public final class MCAFabric implements ModInitializer {
         managerHelper.registerReloadListener(new FabricClothingList());
         registerReloadListener(managerHelper, HairStyleList.ID, new HairStyleList());
         registerReloadListener(managerHelper, LayeredHairList.ID, new LayeredHairList());
-        registerReloadListener(managerHelper, EyeCatalog.ID, new EyeCatalog());
+        registerReloadListener(managerHelper, EyeCatalog.ID, EyeCatalog.reloadListener());
         managerHelper.registerReloadListener(new FabricGiftLoader());
         managerHelper.registerReloadListener(new FabricDialogues());
         managerHelper.registerReloadListener(new FabricTasks());

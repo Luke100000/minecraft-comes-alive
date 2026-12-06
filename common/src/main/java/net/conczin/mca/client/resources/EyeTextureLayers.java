@@ -7,6 +7,9 @@ import net.conczin.mca.entity.ai.Genetics;
 import net.conczin.mca.entity.ai.Traits;
 import net.conczin.mca.entity.ai.relationship.Gender;
 import net.conczin.mca.resources.EyeDefinition;
+import net.minecraft.ChatFormatting;
+import net.minecraft.client.Minecraft;
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.FastColor;
 import net.minecraft.util.Mth;
@@ -22,8 +25,19 @@ public final class EyeTextureLayers {
     private static final int NATURAL_DYE = 0xFFFFFFFF;
     private static final int IRIS_MARKER_ALPHA = 254;
     private static final Map<ResourceLocation, HeightRange> HEIGHT_RANGES = new ConcurrentHashMap<>();
+    private static final Map<ResourceLocation, Boolean> TEXTURE_EXISTS = new ConcurrentHashMap<>();
 
     private EyeTextureLayers() {
+    }
+
+    public static ResourceLocation resolveTexture(VillagerLike<?> villager) {
+        var client = Minecraft.getInstance();
+        var player = client.player;
+        return ClientAppearanceCatalog.resolveEyeForRendering(
+                villager.getEyeTexture(), villager.getGenetics().getGender(),
+                id -> TEXTURE_EXISTS.computeIfAbsent(id, path -> client.getResourceManager().getResource(path).isPresent()),
+                player == null ? null : id -> player.sendSystemMessage(
+                        Component.translatable("chat.mca.missing_eye_texture", id.toString()).withStyle(ChatFormatting.YELLOW)));
     }
 
     public static int getStaticEyeColor(VillagerLike<?> villager, boolean left) {
@@ -182,6 +196,10 @@ public final class EyeTextureLayers {
         return effectiveHeight(heightRange(open), heightRange(blink), defaultHeight, requested);
     }
 
+    public static int displayedHeightOffset(int defaultHeight, int requestedOffset, int effectiveHeight) {
+        return effectiveHeight == defaultHeight + requestedOffset ? requestedOffset : 0;
+    }
+
     private static int effectiveHeight(HeightRange open, HeightRange blink, int defaultHeight, int requested) {
         int height = defaultHeight + VillagerLike.normalizeEyeHeight(requested);
         if (open.contains(height) && blink.contains(height)) {
@@ -190,8 +208,9 @@ public final class EyeTextureLayers {
         return open.contains(defaultHeight) && blink.contains(defaultHeight) ? defaultHeight : 0;
     }
 
-    public static void clearHeightCache() {
+    public static void clearTextureCaches() {
         HEIGHT_RANGES.clear();
+        TEXTURE_EXISTS.clear();
     }
 
     private static HeightRange heightRange(ResourceLocation id) {

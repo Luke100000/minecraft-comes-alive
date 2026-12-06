@@ -114,7 +114,7 @@ public final class CommonNeoForge {
         event.addListener(new ClothingList());
         event.addListener(new HairStyleList());
         event.addListener(new LayeredHairList());
-        event.addListener(new EyeCatalog());
+        event.addListener(EyeCatalog.reloadListener());
         event.addListener(new GiftLoader());
         event.addListener(new Dialogues());
         event.addListener(new Tasks());

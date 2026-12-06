@@ -101,8 +101,7 @@ public class FaceLayer<T extends LivingEntity> extends VillagerLayer<T> {
 
     @Override
     public ResourceLocation getSkin(T villager) {
-        VillagerLike<?> villagerLike = getVillager(villager);
-        return ClientAppearanceCatalog.resolveEye(villagerLike.getEyeTexture(), villagerLike.getGenetics().getGender());
+        return EyeTextureLayers.resolveTexture(getVillager(villager));
     }
 
     private ResourceLocation getBlinkSkin(int height) {
@@ -142,7 +141,7 @@ public class FaceLayer<T extends LivingEntity> extends VillagerLayer<T> {
         EYE_TEXTURE_CACHE.clear();
         BLINK_TEXTURE_CACHE.values().stream().filter(id -> id.getPath().startsWith("dynamic/eye/")).distinct().forEach(textures::release);
         BLINK_TEXTURE_CACHE.clear();
-        EyeTextureLayers.clearHeightCache();
+        EyeTextureLayers.clearTextureCaches();
     }
 
     private EyeLayerTextures getOrGenerateEyeLayers(ResourceLocation id, int height) {

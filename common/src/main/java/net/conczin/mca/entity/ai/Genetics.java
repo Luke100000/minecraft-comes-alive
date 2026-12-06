@@ -178,8 +178,7 @@ public class Genetics implements Iterable<Genetics.Gene> {
             getGenome(type).randomize();
         }
 
-        EyeCatalog eyes = EyeCatalog.getInstance();
-        entity.setEyeTexture(eyes == null ? EyeStyles.DEFAULT : eyes.pick(getGender()));
+        entity.setEyeTexture(EyeCatalog.getInstance().pick(getGender()));
 
         // size is more centered
         setGene(SIZE, centeredRandom());
@@ -236,8 +235,10 @@ public class Genetics implements Iterable<Genetics.Gene> {
         ResourceLocation inheritedEye = random.nextBoolean()
                 ? (mother == null ? EyeStyles.DEFAULT : mother.entity.getEyeTexture())
                 : (father == null ? EyeStyles.DEFAULT : father.entity.getEyeTexture());
-        EyeCatalog eyes = EyeCatalog.getInstance();
-        entity.setEyeTexture(eyes == null ? inheritedEye : eyes.resolve(inheritedEye, getGender()));
+        if (entity.asEntity().level() instanceof ServerLevel level) {
+            inheritedEye = EyeCatalog.forResources(level.getServer().getResourceManager()).resolve(inheritedEye, getGender());
+        }
+        entity.setEyeTexture(inheritedEye);
         if (!entity.asEntity().level().isClientSide) {
             setEyePayload(EyeGenetics.encode(EyeGenetics.inheritWithMissingParent(maternalEyes, paternalEyes,
                     RandomSource.create(eyeSeed)), null, new CompoundTag()));

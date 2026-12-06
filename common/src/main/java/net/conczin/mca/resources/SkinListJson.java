@@ -104,11 +104,7 @@ public final class SkinListJson {
         return textureCollections(manager, directory, SkinListJson::stringEntries);
     }
 
-    public static Map<ResourceLocation, List<Entry>> textureEntryCollections(ResourceManager manager, String directory) {
-        return textureCollections(manager, directory, SkinListJson::entries);
-    }
-
-    private static <T> Map<ResourceLocation, List<T>> textureCollections(
+    static <T> Map<ResourceLocation, List<T>> textureCollections(
             ResourceManager manager,
             String directory,
             BiFunction<ResourceLocation, JsonElement, List<T>> entryReader
@@ -152,15 +148,25 @@ public final class SkinListJson {
         }
 
         JsonObject object = file.getAsJsonObject();
-        if (GsonHelper.getAsBoolean(object, "replace", false)) {
-            textures.clear();
-        }
+        boolean replace = GsonHelper.getAsBoolean(object, "replace", false);
         JsonElement textureArray = object.get("textures");
         if (textureArray == null) {
             MCA.LOGGER.warn("Invalid skin texture collection {}, missing textures", id);
             return;
         }
-        textures.addAll(entryReader.apply(id, textureArray));
+        if (!textureArray.isJsonArray()) {
+            throw new JsonParseException("Expected textures array");
+        }
+
+        List<T> entries = entryReader.apply(id, textureArray);
+        if (replace) {
+            if (entries.isEmpty() && !textureArray.getAsJsonArray().isEmpty()) {
+                MCA.LOGGER.warn("Ignoring skin texture replacement {} with no valid entries", id);
+                return;
+            }
+            textures.clear();
+        }
+        textures.addAll(entries);
     }
 
     private static List<String> stringEntries(ResourceLocation id, JsonElement textureArray) {

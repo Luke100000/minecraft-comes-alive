@@ -115,6 +115,18 @@ class EyeTextureLayersTest {
         }
     }
 
+    @Test void heightLabelTracksWhetherTheWholeArtworkActuallyMoved() {
+        try (NativeImage open = new NativeImage(64, 64, true);
+             NativeImage blink = new NativeImage(64, 64, true)) {
+            open.setPixelRGBA(9, 9, 0xFFFFFFFF);
+            blink.setPixelRGBA(9, 11, 0xFFFFFFFF);
+            int maleHeight = EyeTextureLayers.effectiveHeight(open, blink, -1, -1);
+            int femaleHeight = EyeTextureLayers.effectiveHeight(open, blink, 0, -1);
+            assertEquals(0, EyeTextureLayers.displayedHeightOffset(-1, -1, maleHeight));
+            assertEquals(-1, EyeTextureLayers.displayedHeightOffset(0, -1, femaleHeight));
+        }
+    }
+
     @Test void translationRetainsAllOutsideFacePixelsAndUnmodifiedMarkerValues() {
         try (NativeImage source = new NativeImage(128, 128, true)) {
             source.setPixelRGBA(18, 24, 0xFE00FF00);

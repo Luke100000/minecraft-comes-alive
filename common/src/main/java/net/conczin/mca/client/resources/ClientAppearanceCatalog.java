@@ -4,16 +4,24 @@ import net.conczin.mca.entity.ai.relationship.Gender;
 import net.conczin.mca.resources.BuiltInAppearanceCatalog;
 import net.conczin.mca.resources.EyeDefinition;
 import net.conczin.mca.resources.EyeSelection;
+import net.conczin.mca.resources.EyeStyles;
 import net.conczin.mca.resources.data.skin.*;
 import net.minecraft.resources.ResourceLocation;
 
 import java.util.List;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import java.util.function.Consumer;
+import java.util.function.Predicate;
 
 public final class ClientAppearanceCatalog {
     private static final BuiltInAppearanceCatalog.Catalog BUILT_IN = BuiltInAppearanceCatalog.get();
+    private static final EyeDefinition BUNDLED_FALLBACK_EYE =
+            new EyeDefinition(EyeStyles.DEFAULT, Gender.NEUTRAL, 1.0F, Map.of());
+    private static final Set<ResourceLocation> WARNED_MISSING_EYES = new HashSet<>();
 
     private static Map<String, Clothing> clothing = BUILT_IN.clothing();
     private static Map<String, BodySkin> bodySkins = BUILT_IN.bodySkins();
@@ -51,6 +59,7 @@ public final class ClientAppearanceCatalog {
         hair = Map.of();
         eyes = Map.of();
         serverSnapshotReady = false;
+        WARNED_MISSING_EYES.clear();
     }
 
     public static boolean applyClothingUpdate(String identifier, Optional<Clothing> value) {
@@ -119,16 +128,37 @@ public final class ClientAppearanceCatalog {
         return EyeSelection.idsForEditor(eyes, filterGender);
     }
 
-    public static List<ResourceLocation> eyeIdsForQuickSelector(Gender gender, boolean showAll) {
-        return EyeSelection.idsForQuickSelector(eyes, gender, showAll);
+    public static List<ResourceLocation> eyeIdsForQuickSelector(Gender gender, boolean genderSpecific) {
+        return genderSpecific ? EyeSelection.idsForGender(eyes, gender) : eyeIdsForEditor(Gender.UNASSIGNED);
     }
 
     public static ResourceLocation resolveEye(ResourceLocation eye, Gender gender) {
         return EyeSelection.resolveManual(eyes, eye, gender);
     }
 
+    static ResourceLocation resolveEyeForRendering(ResourceLocation eye, Gender gender,
+                                                   Predicate<ResourceLocation> available,
+                                                   Consumer<ResourceLocation> warnMissing) {
+        if (!available.test(eye)) {
+            warnMissingEye(eye, warnMissing);
+            return EyeStyles.DEFAULT;
+        }
+        ResourceLocation selected = resolveEye(eye, gender);
+        if (!selected.equals(eye) && !available.test(selected)) {
+            warnMissingEye(selected, warnMissing);
+            return EyeStyles.DEFAULT;
+        }
+        return selected;
+    }
+
+    private static void warnMissingEye(ResourceLocation eye, Consumer<ResourceLocation> warnMissing) {
+        if (serverSnapshotReady && warnMissing != null && WARNED_MISSING_EYES.add(eye)) {
+            warnMissing.accept(eye);
+        }
+    }
+
     public static EyeDefinition eyeDefinition(ResourceLocation id) {
-        return eyes.get(id);
+        return EyeStyles.DEFAULT.equals(id) ? eyes.getOrDefault(id, BUNDLED_FALLBACK_EYE) : eyes.get(id);
     }
 
 }
