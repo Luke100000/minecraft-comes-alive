@@ -4,8 +4,6 @@ import com.google.gson.Gson;
 import com.google.gson.JsonObject;
 import net.conczin.mca.Config;
 import net.conczin.mca.MCA;
-import net.conczin.mca.network.Network;
-import net.conczin.mca.network.s2c.CustomSkinsChangedMessage;
 import net.conczin.mca.resources.data.skin.Clothing;
 import net.conczin.mca.resources.data.skin.Hair;
 import net.conczin.mca.resources.data.skin.SkinListEntry;
@@ -22,7 +20,6 @@ import net.minecraft.world.level.storage.SavedDataStorage;
 import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.Map;
-import java.util.Optional;
 import java.util.function.BiFunction;
 
 public class CustomClothingManager {
@@ -37,28 +34,29 @@ public class CustomClothingManager {
     }
 
     public static boolean canAdd(ServerPlayer player, boolean alreadyExists) {
-        return canManage(player)
-                || (!alreadyExists && Config.getInstance().allowEveryoneToAddContentGlobally);
+        return canManage(player) || !alreadyExists && Config.getInstance().allowEveryoneToAddContentGlobally;
     }
 
     public static Storage<Clothing> getClothing() {
-        Optional<MinecraftServer> server = MCA.getServer();
-        return server.<Storage<Clothing>>map(minecraftServer -> {
-            var world = minecraftServer.overworld();
-            var storage = world.getDataStorage();
-            return loadSafely(storage, WorldUtils.getSavedDataFolder(storage), world.registryAccess(),
-                    "immersive_library_clothing", Clothing::new);
-        }).orElse(CLOTHING_DUMMY);
+        return MCA.getServer().map(CustomClothingManager::getClothing).orElse(CLOTHING_DUMMY);
+    }
+
+    public static Storage<Clothing> getClothing(MinecraftServer server) {
+        var world = server.overworld();
+        var storage = world.getDataStorage();
+        return loadSafely(storage, WorldUtils.getSavedDataFolder(storage), world.registryAccess(),
+                "immersive_library_clothing", Clothing::new);
     }
 
     public static Storage<Hair> getHair() {
-        Optional<MinecraftServer> server = MCA.getServer();
-        return server.<Storage<Hair>>map(minecraftServer -> {
-            var world = minecraftServer.overworld();
-            var storage = world.getDataStorage();
-            return loadSafely(storage, WorldUtils.getSavedDataFolder(storage), world.registryAccess(),
-                    "immersive_library_hair", Hair::new);
-        }).orElse(HAIR_DUMMY);
+        return MCA.getServer().map(CustomClothingManager::getHair).orElse(HAIR_DUMMY);
+    }
+
+    public static Storage<Hair> getHair(MinecraftServer server) {
+        var world = server.overworld();
+        var storage = world.getDataStorage();
+        return loadSafely(storage, WorldUtils.getSavedDataFolder(storage), world.registryAccess(),
+                "immersive_library_hair", Hair::new);
     }
 
     static <T extends SkinListEntry> Storage<T> loadSafely(SavedDataStorage storage, Path dataFolder,
@@ -114,25 +112,22 @@ public class CustomClothingManager {
             return entries;
         }
 
-        public void addEntry(String id, T entry) {
+        public boolean addEntry(String id, T entry) {
+            T previous = entries.get(id);
+            if (previous != null && previous.toJson().equals(entry.toJson())) {
+                return false;
+            }
             entries.put(id, entry);
             setDirty();
+            return true;
         }
 
-        public void removeEntry(String id) {
-            entries.remove(id);
+        public boolean removeEntry(String id) {
+            if (entries.remove(id) == null) {
+                return false;
+            }
             setDirty();
-        }
-
-        @Override
-        public void setDirty() {
-            super.setDirty();
-
-            MCA.getServer().ifPresent(s -> {
-                for (ServerPlayer player : s.getPlayerList().getPlayers()) {
-                    Network.sendToPlayer(new CustomSkinsChangedMessage(), player);
-                }
-            });
+            return true;
         }
     }
 }

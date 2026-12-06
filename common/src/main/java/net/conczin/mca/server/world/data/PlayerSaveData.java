@@ -10,6 +10,9 @@ import net.conczin.mca.MCA;
 import net.conczin.mca.datafix.McaDataFixers;
 import net.conczin.mca.entity.PlayerDimensions;
 import net.conczin.mca.entity.VillagerEntityMCA;
+import net.conczin.mca.entity.VillagerLike;
+import net.conczin.mca.entity.ai.EyeGenetics;
+import net.conczin.mca.entity.ai.Traits;
 import net.conczin.mca.entity.ai.relationship.EntityRelationship;
 import net.conczin.mca.entity.ai.relationship.Gender;
 import net.conczin.mca.entity.ai.relationship.RelationshipState;
@@ -29,6 +32,7 @@ import net.minecraft.ChatFormatting;
 import net.minecraft.SharedConstants;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.HolderLookup;
+import net.minecraft.core.RegistryAccess;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.IntTag;
 import net.minecraft.nbt.ListTag;
@@ -391,13 +395,17 @@ public class PlayerSaveData extends SavedData implements EntityRelationship {
 
         VillagerEntityMCA villager = EntitiesMCA.MALE_VILLAGER.create(world, EntitySpawnReason.LOAD);
         assert villager != null;
+        villager.setUUID(uuid);
         villager.initializeSkin(true);
         villager.getGenetics().randomize();
         villager.getTraits().randomize();
+        villager.getGenetics().finishEyeExpression(EyeGenetics.seed(uuid, 0));
         villager.getVillagerBrain().randomize();
         TagValueOutput output = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, world.registryAccess());
         villager.saveWithoutId(output);
         entityData = output.buildResult();
+        McaDataFixers.stampCurrentVersion(entityData);
+        setDirty();
     }
 
     public boolean isEntityDataSet() {
@@ -435,8 +443,15 @@ public class PlayerSaveData extends SavedData implements EntityRelationship {
         refreshPlayerDimensions();
     }
 
-    private static CompoundTag normalizeEntityData(CompoundTag entityData) {
-        return McaDataFixers.update(entityData.copy());
+    private CompoundTag normalizeEntityData(CompoundTag entityData) {
+        CompoundTag normalized = McaDataFixers.update(entityData.copy());
+        if (normalized.getIntOr(McaDataFixers.DATA_VERSION_KEY, 0) > McaDataFixers.CURRENT_VERSION) return normalized;
+        CompoundTag appearance = NbtHelper.getCompoundOrSelf(normalized, "MCAData");
+        if (appearance.getIntOr(McaDataFixers.DATA_VERSION_KEY, 0) > McaDataFixers.CURRENT_VERSION) return normalized;
+        VillagerLike.EYE_HEIGHT.save(appearance, VillagerLike.EYE_HEIGHT.load(appearance, RegistryAccess.EMPTY), RegistryAccess.EMPTY);
+        appearance.put(EyeGenetics.KEY, EyeGenetics.initializeSavedPayload(appearance.getCompoundOrEmpty(EyeGenetics.KEY), uuid,
+                appearance.getCompoundOrEmpty("Traits").contains(Traits.HETEROCHROMIA.getId().toString()), EyeGenetics.seed(uuid, 0)));
+        return normalized;
     }
 
     @Nullable

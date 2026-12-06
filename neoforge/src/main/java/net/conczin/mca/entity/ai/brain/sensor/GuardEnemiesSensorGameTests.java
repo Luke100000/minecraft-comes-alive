@@ -536,7 +536,8 @@ public final class GuardEnemiesSensorGameTests {
                     "fixture must contain two visible nearby actors and an outside hostile");
             villager.getBrain().setMemory(MemoryModuleTypeMCA.NEAREST_GUARD_ENEMY, outside);
 
-            new GuardEnemiesSensor().doTick(level, villager);
+            // A normal sensor tick selects this villager's range for vanilla visibility checks.
+            new GuardEnemiesSensor().tick(level, villager);
             var nearby = villager.getBrain().getMemory(MemoryModuleType.NEAREST_LIVING_ENTITIES).orElseThrow();
             var visible = villager.getBrain().getMemory(MemoryModuleType.NEAREST_VISIBLE_LIVING_ENTITIES).orElseThrow();
             helper.assertTrue(nearby.stream().filter(actor -> actor == closer).count() == 1

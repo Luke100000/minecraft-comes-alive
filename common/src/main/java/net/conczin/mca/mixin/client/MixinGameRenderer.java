@@ -2,6 +2,7 @@ package net.conczin.mca.mixin.client;
 
 import net.conczin.mca.Config;
 import net.conczin.mca.MCAClient;
+import net.conczin.mca.client.render.GeneratedTextures;
 import net.conczin.mca.entity.VillagerLike;
 import net.conczin.mca.resources.data.SerializablePair;
 import net.minecraft.client.DeltaTracker;
@@ -27,6 +28,21 @@ public abstract class MixinGameRenderer {
 
     @Shadow
     public abstract java.util.List<Identifier> getRequestedPostEffects();
+
+    @Inject(method = "extract(Lnet/minecraft/client/DeltaTracker;Z)V", at = @At("HEAD"))
+    private void mca$beginTextureFrame(DeltaTracker deltaTracker, boolean advanceGameTime, CallbackInfo ci) {
+        GeneratedTextures.beginFrame();
+    }
+
+    @Inject(method = "render()V", at = @At("TAIL"))
+    private void mca$finishTextureFrame(CallbackInfo ci) {
+        GeneratedTextures.endFrame(minecraft.getTextureManager());
+    }
+
+    @Inject(method = "close", at = @At("HEAD"))
+    private void mca$finishTextureRetirementOnClose(CallbackInfo ci) {
+        GeneratedTextures.endFrame(minecraft.getTextureManager());
+    }
 
     @Unique
     private static @Nullable VillagerLike<?> mca$getCameraVillager(Entity entity) {

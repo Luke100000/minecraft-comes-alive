@@ -7,6 +7,7 @@ plugins {
 }
 
 dependencies {
+    compileOnly "net.conczin:immersive_melodies:${immersive_melodies_version}+${minecraft_version}+neoforge"
     implementation(jarJar(
             "io.github.llamalad7:mixinextras-neoforge:${mixin_extras_version}"
     )) {
@@ -18,13 +19,13 @@ dependencies {
     runtimeOnly "maven.modrinth:sodium:${sodium_neoforge_version}"
     runtimeOnly "maven.modrinth:lithium:${lithium_neoforge_version}"
     runtimeOnly "maven.modrinth:jei:${jei_neoforge_version}"
+    runtimeOnly "net.mezzdev.config:mezz_config-${minecraft_version}-neoforge:${mezz_config_version}"
     //runtimeOnly "maven.modrinth:iris:${iris_neoforge_version}"
     runtimeOnly "maven.modrinth:ferrite-core:${ferritecore_neoforge_version}"
     runtimeOnly "maven.modrinth:immediatelyfast:${immediatelyfast_neoforge_version}"
     runtimeOnly "maven.modrinth:packet-fixer:${packetfixer_neoforge_version}"
     runtimeOnly "maven.modrinth:entity-model-features:${emf_neoforge_version}"
     runtimeOnly "maven.modrinth:entitytexturefeatures:${etf_neoforge_version}"
-    runtimeOnly "maven.modrinth:h1E7sQNL:${cpm_neoforge_version}"
 }
 
 def focusedGameTest = providers.gradleProperty('mcaGameTest')
@@ -112,8 +113,6 @@ neoForge {
             programArguments.addAll '--tests', 'mca:pathfindingabgametests/*'
             systemProperty('mca.gametest.repairChunkTickets', 'true')
             systemProperty('mca.pathABBenchmark', 'true')
-            // Exclude development-only StackWalker diagnostics from comparative CPU samples.
-            systemProperty('mca.pathDebug.benchmarkWithoutDiagnostics', 'true')
         }
         benchmarkOpenGameTestServer {
             type.set('gameTestServer')
@@ -123,8 +122,6 @@ neoForge {
             systemProperty('mca.gametest.repairChunkTickets', 'true')
             systemProperty('mca.pathABBenchmark', 'true')
             systemProperty('mca.pathABOpenOnly', 'true')
-            // Isolate released navigation costs; regular development runs still retain all path debug logs.
-            systemProperty('mca.pathDebug.benchmarkWithoutDiagnostics', 'true')
         }
         searchBudgetGameTestServer {
             type.set('gameTestServer')

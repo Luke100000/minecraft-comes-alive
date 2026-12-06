@@ -9,12 +9,10 @@ import java.util.Collections;
 import java.util.Map;
 import java.util.WeakHashMap;
 
-/** Development-only pathfinding counters used by regression and profiling fixtures. */
+/** Pathfinding counters enabled only for development regression and profiling fixtures. */
 public final class PathRequestDiagnostics {
-    private static final boolean BENCHMARK_WITHOUT_DIAGNOSTICS =
-            Boolean.getBoolean("mca.pathDebug.benchmarkWithoutDiagnostics");
-    private static final boolean ENABLED = shouldCollect(
-            MCA.platformHelper.isDevelopmentEnvironment(), BENCHMARK_WITHOUT_DIAGNOSTICS);
+    private static final boolean ENABLED = MCA.platformHelper.isDevelopmentEnvironment()
+            && (Boolean.getBoolean("mca.gametest.enabled") || Boolean.getBoolean("mca.pathSearchBenchmark"));
     private static final ThreadLocal<Boolean> SINK_REQUEST = new ThreadLocal<>();
     private static final Map<Mob, EntityStats> ENTITY_STATS = Collections.synchronizedMap(new WeakHashMap<>());
     private static final Map<Mob, RecomputeStats> RECOMPUTE_STATS = Collections.synchronizedMap(new WeakHashMap<>());
@@ -120,10 +118,6 @@ public final class PathRequestDiagnostics {
 
     static boolean enabled() {
         return ENABLED;
-    }
-
-    static boolean shouldCollect(boolean developmentEnvironment, boolean benchmarkWithoutDiagnostics) {
-        return developmentEnvironment && !benchmarkWithoutDiagnostics;
     }
 
     private static final class EntityStats {

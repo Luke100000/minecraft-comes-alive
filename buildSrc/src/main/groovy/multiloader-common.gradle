@@ -100,7 +100,7 @@ processResources {
             'neoforge_version_range'       : neoforge_version_range,
             'credits'                      : credits,
             'java_version'                 : java_version,
-            'immersive_melodies_version'    : immersive_melodies_version
+            'immersive_melodies_min_version': immersive_melodies_min_version
     ]
 
     var jsonExpandProps = expandProps.collectEntries {

@@ -16,15 +16,10 @@ import java.util.Map;
 
 public class LayeredHairList extends SimplePreparableReloadListener<Map<Identifier, List<String>>> {
     public static final Identifier ID = MCA.locate("hair_layers");
-    private static LayeredHairList INSTANCE;
     public final HashMap<String, LayeredHair> hair = new HashMap<>();
 
-    public LayeredHairList() {
-        INSTANCE = this;
-    }
-
     public static LayeredHairList getInstance() {
-        return INSTANCE;
+        return MCA.getServer().map(ServerAppearanceCatalog::current).map(ServerAppearanceCatalog::layeredHair).orElse(null);
     }
 
     @Override
@@ -35,7 +30,7 @@ public class LayeredHairList extends SimplePreparableReloadListener<Map<Identifi
     @Override
     protected void apply(Map<Identifier, List<String>> data, ResourceManager manager, ProfilerFiller profiler) {
         hair.clear();
-        data.forEach((id, textures) -> SkinCatalogLoader.addLayeredHair(hair, id, textures));
+        data.forEach((id, textures) -> AppearanceCatalogLoader.addLayeredHair(hair, id, textures));
     }
 
     public boolean containsIdentifier(String identifier) {

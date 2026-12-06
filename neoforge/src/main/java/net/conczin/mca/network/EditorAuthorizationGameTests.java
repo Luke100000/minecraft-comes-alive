@@ -5,7 +5,7 @@ import it.unimi.dsi.fastutil.objects.Object2LongArrayMap;
 import net.conczin.mca.Config;
 import net.conczin.mca.entity.VillagerEntityMCA;
 import net.conczin.mca.entity.VillagerFactory;
-import net.conczin.mca.util.NbtHelper;
+import net.conczin.mca.entity.VillagerLike;
 import net.conczin.mca.entity.ai.MoveState;
 import net.conczin.mca.entity.ai.Traits;
 import net.conczin.mca.entity.ai.relationship.Gender;
@@ -31,6 +31,7 @@ import net.conczin.mca.server.ServerInteractionManager;
 import net.conczin.mca.server.world.data.FamilyTree;
 import net.conczin.mca.server.world.data.FamilyTreeNode;
 import net.conczin.mca.server.world.data.PlayerSaveData;
+import net.conczin.mca.util.NbtHelper;
 import net.minecraft.core.BlockPos;
 import net.conczin.mca.neoforge.gametest.GameTest;
 import net.conczin.mca.neoforge.gametest.GameTestHolder;
@@ -137,6 +138,7 @@ public final class EditorAuthorizationGameTests {
             CompoundTag patch = new CompoundTag();
             patch.putString("CustomName", "Forged name");
             patch.putString("FamilyTreeNewSpouseName", "Forged spouse");
+            mca(patch).putInt("EyeHeight", -1);
             new VillagerEditorSyncRequest("sync", target.getUUID(), patch).handleServer(sender);
 
             helper.assertTrue(PlayerSaveData.get(target).getEntityData().equals(original),
@@ -159,10 +161,13 @@ public final class EditorAuthorizationGameTests {
         try {
             CompoundTag patch = new CompoundTag();
             patch.putString("CustomName", "Edited by operator");
+            mca(patch).putInt("EyeHeight", 1);
             new VillagerEditorSyncRequest("sync", target.getUUID(), patch).handleServer(sender);
 
             helper.assertTrue("Edited by operator".equals(PlayerSaveData.get(target).getEntityData().getString("CustomName").orElse("")),
                     "an operator should be able to edit another player's name without an editor item");
+            helper.assertTrue(mca(PlayerSaveData.get(target).getEntityData()).getIntOr("EyeHeight", 0) == 1,
+                    "an operator should be able to edit another player's cosmetic eye height");
         } finally {
             helper.getLevel().removePlayerImmediately(sender, Entity.RemovalReason.DISCARDED);
             helper.getLevel().removePlayerImmediately(target, Entity.RemovalReason.DISCARDED);
@@ -175,6 +180,7 @@ public final class EditorAuthorizationGameTests {
         ServerPlayer sender = createPlayer(helper, "appearance-editor", new BlockPos(2, 2, 2), 2);
         helper.getLevel().addNewPlayer(sender);
         String skin = "mca:skins/skin/female/0.png";
+        String eye = "mca:skins/face/normal/female/0.png";
         String clothes = "mca:skins/clothing/normal/female/none/0.png";
         String styleId = "mca:gametest/female_style";
         String base = "mca:skins/layered_hair/base/1.png";
@@ -191,31 +197,50 @@ public final class EditorAuthorizationGameTests {
             CompoundTag initial = save.getEntityData();
             mca(initial).putInt("Gender", Gender.MALE.getId());
             mca(initial).putString("Skin", "mca:skins/skin/male/0.png");
+            mca(initial).putString("EyeTexture", "mca:skins/face/normal/male/0.png");
             mca(initial).putString("Clothes", "mca:skins/clothing/normal/male/none/0.png");
+            mca(initial).remove("EyeHeight");
             save.setEntityData(initial);
+            helper.assertTrue(Objects.requireNonNull(VillagerLike.toVillager(save)).getEyeHeightOffset() == 0,
+                    "Legacy player appearance must use normal eye height");
 
             CompoundTag patch = new CompoundTag();
             mca(patch).putString("Skin", skin);
+            mca(patch).putString("EyeTexture", eye);
+            mca(patch).putInt("EyeHeight", -1);
             mca(patch).putString("Clothes", clothes);
             mca(patch).putString("HairStyle", styleId);
             mca(patch).putString("HairBase", base);
             new VillagerEditorSyncRequest("sync", sender.getUUID(), patch).handleServer(sender);
 
             CompoundTag edited = mca(save.getEntityData());
-            helper.assertTrue(edited.getInt("Gender").orElse(-1) == Gender.MALE.getId(), "Manual appearance must not change gender");
+            helper.assertTrue(edited.getIntOr("Gender", -1) == Gender.MALE.getId(), "Manual appearance must not change gender");
             helper.assertTrue(skin.equals(edited.getString("Skin").orElse("")), "Manual female skin should persist on a male target");
+            helper.assertTrue(eye.equals(edited.getString("EyeTexture").orElse("")), "Manual female eyes should persist on a male target");
+            helper.assertTrue(edited.getIntOr("EyeHeight", 0) == -1, "Manual eye height should persist");
+            helper.assertTrue(Objects.requireNonNull(VillagerLike.toVillager(save)).getEyeHeightOffset() == -1,
+                    "Player appearance must retain the edited height when reconstructed");
             helper.assertTrue(clothes.equals(edited.getString("Clothes").orElse("")), "Manual female clothing should persist on a male target");
             helper.assertTrue(styleId.equals(edited.getString("HairStyle").orElse("")), "Manual female hairstyle should persist on a male target");
             helper.assertTrue(base.equals(edited.getString("HairBase").orElse("")), "Manual hair base should persist");
 
             CompoundTag invalid = new CompoundTag();
             mca(invalid).putString("Skin", "mca:gametest/unknown_skin");
+            mca(invalid).putString("EyeTexture", "mca:skins/face/normal/gametest_unknown.png");
+            mca(invalid).putInt("EyeHeight", 2);
             mca(invalid).putString("Clothes", "mca:gametest/unknown_clothes");
             mca(invalid).putString("HairStyle", "mca:gametest/unknown_style");
             mca(invalid).putString("HairBase", "mca:skins/layered_hair/bangs/1.png");
             new VillagerEditorSyncRequest("sync", sender.getUUID(), invalid).handleServer(sender);
             CompoundTag afterInvalid = mca(save.getEntityData());
             helper.assertTrue(skin.equals(afterInvalid.getString("Skin").orElse("")), "Unknown skin must not replace valid selection");
+            helper.assertTrue(eye.equals(afterInvalid.getString("EyeTexture").orElse("")), "Unknown eyes must not replace valid selection");
+            helper.assertTrue(afterInvalid.getIntOr("EyeHeight", 0) == -1, "Out-of-range eye height must retain the valid choice");
+            CompoundTag malformedHeight = new CompoundTag();
+            mca(malformedHeight).putString("EyeHeight", "lower");
+            new VillagerEditorSyncRequest("sync", sender.getUUID(), malformedHeight).handleServer(sender);
+            helper.assertTrue(mca(save.getEntityData()).getIntOr("EyeHeight", 0) == -1,
+                    "Non-integer eye height must retain the valid choice");
             helper.assertTrue(clothes.equals(afterInvalid.getString("Clothes").orElse("")), "Unknown clothing must not replace valid selection");
             helper.assertTrue(styleId.equals(afterInvalid.getString("HairStyle").orElse("")), "Unknown hairstyle must not replace valid selection");
             helper.assertTrue(base.equals(afterInvalid.getString("HairBase").orElse("")), "Hair bangs must not replace a valid base");
@@ -350,12 +375,23 @@ public final class EditorAuthorizationGameTests {
         try {
             Config.getInstance().allowLimitedPlayerEditor = true;
             Config.getInstance().allowFullPlayerEditor = false;
+            PlayerSaveData save = PlayerSaveData.get(sender);
+            CompoundTag legacy = save.getEntityData();
+            mca(legacy).remove("EyeHeight");
+            save.setEntityData(legacy);
             CompoundTag patch = new CompoundTag();
             patch.putString("CustomName", "Legal own name");
+            mca(patch).putInt("EyeHeight", 0);
             new VillagerEditorSyncRequest("sync", sender.getUUID(), patch).handleServer(sender);
 
-            helper.assertTrue("Legal own name".equals(PlayerSaveData.get(sender).getEntityData().getString("CustomName").orElse("")),
-                    "limited self editor was denied legal name field");
+            helper.assertTrue("Legal own name".equals(save.getEntityData().getString("CustomName").orElse("")),
+                    "limited self editor was denied legal name field with legacy eye height echo");
+            patch.putString("CustomName", "Rejected name");
+            mca(patch).putInt("EyeHeight", -1);
+            new VillagerEditorSyncRequest("sync", sender.getUUID(), patch).handleServer(sender);
+            helper.assertTrue("Legal own name".equals(save.getEntityData().getString("CustomName").orElse(""))
+                            && mca(save.getEntityData()).getIntOr("EyeHeight", 0) == 0,
+                    "limited self editor accepted a forbidden eye height change");
         } finally {
             Config.getInstance().allowLimitedPlayerEditor = originalLimited;
             Config.getInstance().allowFullPlayerEditor = originalFull;

@@ -124,6 +124,13 @@ public class FamilyTree extends SavedData {
         setDirty();
     }
 
+    public void removeUnspawnedChild(UUID id) {
+        getOrEmpty(id).ifPresent(entry -> {
+            entry.clearParentsAndDiscardPlaceholders();
+            remove(id);
+        });
+    }
+
     @NotNull
     public FamilyTreeNode getOrCreate(UUID id, String name, Gender gender) {
         return getOrCreate(id, name, gender, false);

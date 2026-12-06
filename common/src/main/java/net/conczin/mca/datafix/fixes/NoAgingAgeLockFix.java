@@ -28,7 +28,8 @@ public final class NoAgingAgeLockFix extends DataFix {
     }
 
     private static <T> Dynamic<T> rewrite(Dynamic<T> root) {
-        if (root.get("Traits").get(NO_AGING_TRAIT_ID).result().isEmpty()) {
+        if (root.get(McaDataFixers.AGE_LOCKED_MIGRATION_KEY).result().isPresent()
+                || root.get("Traits").get(NO_AGING_TRAIT_ID).result().isEmpty()) {
             return root;
         }
         return root.set(McaDataFixers.AGE_LOCKED_MIGRATION_KEY, root.createBoolean(true));

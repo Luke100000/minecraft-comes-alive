@@ -42,5 +42,11 @@
     "fabric-api": "*",
     "minecraft": "${minecraft_version}",
     "java": ">=${java_version}"
+  },
+  "suggests": {
+    "immersive_melodies": ">=${immersive_melodies_min_version}"
+  },
+  "breaks": {
+    "immersive_melodies": "<${immersive_melodies_min_version}"
   }
 }

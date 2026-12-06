@@ -1,9 +1,9 @@
 package net.conczin.mca.mixin.client;
 
 import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
-import net.conczin.mca.MCAClient;
 import net.conczin.mca.client.render.DynamicSkinCache;
 import net.conczin.mca.client.render.VillagerRenderState;
+import net.conczin.mca.client.render.VillagerRenderStateHooks;
 import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.client.renderer.entity.EntityRenderDispatcher;
 import net.minecraft.client.renderer.entity.EntityRenderer;
@@ -27,8 +27,11 @@ public abstract class MixinEntityRenderDispatcher {
     @ModifyExpressionValue(method = "getAvatarRenderer", at = @At(value = "INVOKE",
             target = "Lnet/minecraft/world/entity/player/PlayerSkin;model()Lnet/minecraft/world/entity/player/PlayerModelType;"))
     private PlayerModelType mca$selectArmModel(PlayerModelType original, Map<?, ?> rendererMap, Avatar entity) {
-        if (entity instanceof AbstractClientPlayer player && MCAClient.useVillagerRenderer(player.getUUID())) {
-            return DynamicSkinCache.getPlayerModel(original, MCAClient.resolveVillager(player));
+        if (entity instanceof AbstractClientPlayer player) {
+            var data = VillagerRenderStateHooks.playerRenderData(player);
+            if (data != null && data.usesVillagerRenderer()) {
+                return DynamicSkinCache.getPlayerModel(original, data.visuals());
+            }
         }
         return original;
     }

@@ -28,8 +28,6 @@ dependencies {
 tasks.named('compileJava', JavaCompile) {
     dependsOn(configurations.commonJava)
     source(configurations.commonJava)
-    // 26.3: do not compile integration sources until a matching dependency exists.
-    exclude '**/PlayImmersiveMelodyTask.java'
 }
 
 processResources {
@@ -56,7 +54,6 @@ def developmentResourceGlobs = developmentResourcePaths.collect { it + '**' }
 tasks.named('javadoc', Javadoc).configure {
     dependsOn(configurations.commonJava)
     source(configurations.commonJava)
-    exclude '**/PlayImmersiveMelodyTask.java'
     // Exclude inputs, not generated HTML alone: Javadoc search indexes must
     // not advertise the excluded classes or packages either.
     exclude developmentPackageGlobs
@@ -67,7 +64,6 @@ tasks.named('javadoc', Javadoc).configure {
 tasks.named('sourcesJar', Jar) {
     dependsOn(configurations.commonJava)
     from(configurations.commonJava)
-    exclude '**/PlayImmersiveMelodyTask.java'
     dependsOn(configurations.commonResources)
     from(configurations.commonResources)
     exclude developmentPackageGlobs

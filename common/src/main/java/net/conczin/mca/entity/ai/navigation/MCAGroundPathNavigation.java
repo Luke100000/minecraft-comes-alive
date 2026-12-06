@@ -8,6 +8,7 @@ import net.conczin.mca.entity.ai.brain.tasks.ExtendedWalkTowardsTask;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.tags.BlockTags;
 import net.minecraft.util.Mth;
 import net.minecraft.util.profiling.Profiler;
 import net.minecraft.world.entity.Mob;
@@ -16,6 +17,7 @@ import net.minecraft.world.entity.ai.memory.MemoryModuleType;
 import net.minecraft.world.entity.ai.memory.WalkTarget;
 import net.minecraft.world.entity.ai.navigation.GroundPathNavigation;
 import net.minecraft.world.entity.ai.navigation.PathNavigation;
+import net.minecraft.world.level.CollisionGetter;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.PathNavigationRegion;
 import net.minecraft.world.level.block.DoorBlock;
@@ -32,11 +34,14 @@ import net.minecraft.world.phys.shapes.Shapes;
 import net.minecraft.world.phys.shapes.VoxelShape;
 import org.jetbrains.annotations.Nullable;
 
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.WeakHashMap;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Function;
 
 public class MCAGroundPathNavigation extends GroundPathNavigation {
     private static final class BlockUpdate {
@@ -64,6 +69,8 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
     private static final int FALL_RESYNC_LOOKAHEAD = 2;
     private static final int FALL_RESYNC_HORIZONTAL_DISTANCE = 2;
     private static final int FALL_RESYNC_MIN_VERTICAL_DROP = 2;
+    private static final int VANILLA_STUCK_CHECK_INTERVAL = 100;
+    private static final double MIN_SLOW_WAYPOINT_PROGRESS = 0.25D;
     private static final long FAILED_EXTENDED_RETRY_TICKS = 100L;
     private static final long MAX_FAILED_EXTENDED_RETRY_TICKS = 800L;
     private static final double FAILED_EXTENDED_RETRY_MOVE_DISTANCE_SQR = 16.0D;
@@ -241,11 +248,22 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
     /** Probe with the persistent movement budget without changing the active journey. */
     @Nullable
     public Path createPathForPersistentIntent(Set<BlockPos> targets, int reachRange) {
+        return probePersistentIntent(targets, reachRange, Map.of());
+    }
+
+    /** Tests persistent-intent destinations with proposed block states, without changing the world or active path. */
+    @Nullable
+    public Path probePathWithBlockStates(Set<BlockPos> targets, Map<BlockPos, BlockState> proposedStates) {
+        return probePersistentIntent(targets, 0, proposedStates);
+    }
+
+    @Nullable
+    private Path probePersistentIntent(Set<BlockPos> targets, int reachRange, Map<BlockPos, BlockState> proposedStates) {
         float pathLength = Math.max(
                 (float)Config.getInstance().getVillagerPathfindingDistance(),
                 getOrdinaryPathLength(this.mob)
         );
-        return probe(targets, 8, false, reachRange, pathLength);
+        return probe(targets, 8, false, reachRange, pathLength, proposedStates);
     }
 
     /** Reachability query for MCA navigation, with the navigator's normal search as the fallback. */
@@ -281,6 +299,12 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
 
     @Nullable
     private Path probe(Set<BlockPos> targets, int radiusOffset, boolean above, int reachRange, float pathLength) {
+        return probe(targets, radiusOffset, above, reachRange, pathLength, Map.of());
+    }
+
+    @Nullable
+    private Path probe(Set<BlockPos> targets, int radiusOffset, boolean above, int reachRange, float pathLength,
+                       Map<BlockPos, BlockState> proposedStates) {
         PathRequestDiagnostics.recordNavigationRequest(this.mob);
         if (targets.isEmpty() || this.mob.getY() < this.level.getMinY() || !canUpdatePath()) {
             return null;
@@ -290,8 +314,11 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
         var profiler = Profiler.get();
         profiler.push("pathfind");
         try {
-            var region = new PathNavigationRegion(this.level,
-                    origin.offset(-radius, -radius, -radius), origin.offset(radius, radius, radius));
+            BlockPos min = origin.offset(-radius, -radius, -radius);
+            BlockPos max = origin.offset(radius, radius, radius);
+            // Use the same native search budget as the live probe so both queries have the same bounds.
+            PathNavigationRegion region = proposedStates.isEmpty() ? new PathNavigationRegion(this.level, min, max)
+                    : new ProjectedPathNavigationRegion(this.level, min, max, proposedStates);
             Path result = this.pathFinder.findPath(region, this.mob, targets, pathLength, reachRange,
                     this.maxVisitedNodesMultiplier);
             return result == null ? null : new ProbePath(result, reachRange);
@@ -318,9 +345,16 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
                 int requestedBudget = Math.max(ordinaryBudget, Mth.floor(maxPathLength * VISITED_NODES_PER_BLOCK));
                 float effectiveBudget = visitedNodesMultiplier * requestedBudget;
                 if (maxPathLength > ordinaryPathLength) {
+                    boolean projected = region instanceof ProjectedPathNavigationRegion;
+                    PathfindingContext projectedContext = projected
+                            ? MCAWalkNodeEvaluator.createProjectedContext(region, mob) : null;
+                    Function<BlockPos, PathType> pathType = projectedContext != null
+                            ? pos -> evaluator.getPathType(mob, pos, projectedContext)
+                            : pos -> getLivePathType(mob, evaluator, pos);
+                    CollisionGetter collisions = projected ? region : level;
                     boolean nearbyApproach = false;
                     for (BlockPos target : targets) {
-                        if (!requiresExtendedPath(mob, target) && hasWalkableApproach(target)) {
+                        if (!requiresExtendedPath(mob, target) && hasWalkableApproach(target, collisions, pathType)) {
                             nearbyApproach = true;
                             break;
                         }
@@ -343,18 +377,46 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
                 if ((int) (finderBudget * effectiveMultiplier) < intendedAllowance) {
                     effectiveMultiplier = Math.nextUp(effectiveMultiplier);
                 }
-                if (!PathRequestDiagnostics.enabled()) {
-                    return super.findPath(region, mob, targets, maxPathLength, reachRange,
-                            effectiveMultiplier);
-                }
-                long startedNanos = System.nanoTime();
+                boolean diagnosticsEnabled = PathRequestDiagnostics.enabled();
+                long startedNanos = diagnosticsEnabled ? System.nanoTime() : 0L;
                 Path result = super.findPath(region, mob, targets, maxPathLength, reachRange,
                         effectiveMultiplier);
-                PathRequestDiagnostics.recordSearch(mob, System.nanoTime() - startedNanos,
-                        maxPathLength > getOrdinaryPathLength(mob), evaluator.expandedNodes());
-                return result;
+                if (diagnosticsEnabled) {
+                    PathRequestDiagnostics.recordSearch(mob, System.nanoTime() - startedNanos,
+                            maxPathLength > getOrdinaryPathLength(mob), evaluator.expandedNodes());
+                }
+                return trimUnsupportedPartialClimb(result, region, mob, evaluator);
             }
         };
+    }
+
+    @Nullable
+    private static Path trimUnsupportedPartialClimb(@Nullable Path path, PathNavigationRegion region,
+                                                     Mob mob, MCAWalkNodeEvaluator evaluator) {
+        boolean terminal = evaluator.consumeTerminalClimb(path == null ? null : path.getEndNode());
+        if (!terminal || path == null || path.canReach() || path.getNodeCount() < 2) return path;
+        int end = path.getNodeCount() - 1;
+        BlockPos endpoint = path.getNodePos(end);
+        if (PathNodeGeometry.hasStandingSupport(region, mob,
+                PathNodeGeometry.bodyAt(mob, PathNodeGeometry.climbingPosition(endpoint)))) {
+            return path;
+        }
+
+        // A partial route may favor height gained on a vine or ladder even when
+        // there is no reachable exit. Keep its walking or descending prefix.
+        int lowest = end;
+        for (int i = end; i > 0 && region.getBlockState(path.getNodePos(i)).is(BlockTags.CLIMBABLE); i--) {
+            if (path.getNode(i - 1).y < path.getNode(lowest).y) {
+                lowest = i - 1;
+            }
+        }
+        if (lowest == end) return path;
+
+        // Path caches distance to its endpoint at construction, so rebuild the
+        // prefix rather than truncating its nodes in place.
+        List<Node> nodes = new ArrayList<>(lowest + 1);
+        for (int i = 0; i <= lowest; i++) nodes.add(path.getNode(i));
+        return new Path(nodes, path.getTarget(), false);
     }
 
     @Override
@@ -1251,24 +1313,29 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
     }
 
     private boolean hasWalkableApproach(BlockPos destination) {
+        return hasWalkableApproach(destination, this.level, pos -> getLivePathType(this.mob, this.nodeEvaluator, pos));
+    }
+
+    private boolean hasWalkableApproach(BlockPos destination, CollisionGetter collisions,
+                                        Function<BlockPos, PathType> pathType) {
         // Recovery eligibility must agree with the evaluator used for real paths:
         // MCA can traverse operable closed gates/doors, open doors, water-bordered
         // landings, and single-block vertical steps into or onto the destination.
         for (Direction direction : Direction.Plane.HORIZONTAL) {
             BlockPos approach = destination.relative(direction);
-            PathType type = getLivePathType(this.mob, this.nodeEvaluator, approach);
+            PathType type = pathType.apply(approach);
             if (isPassableApproachType(type)) {
                 return true;
             }
             if (type == PathType.OPEN
-                    && isPassableApproachType(getLivePathType(this.mob, this.nodeEvaluator, approach.below()))
-                    && this.level.noBlockCollision(this.mob,
+                    && isPassableApproachType(pathType.apply(approach.below()))
+                    && collisions.noBlockCollision(this.mob,
                             PathNodeGeometry.bodyAt(this.mob, Vec3.atBottomCenterOf(approach)))) {
                 return true;
             }
             if (type == PathType.BLOCKED
-                    && isPassableApproachType(getLivePathType(this.mob, this.nodeEvaluator, approach.above()))
-                    && this.level.noBlockCollision(this.mob,
+                    && isPassableApproachType(pathType.apply(approach.above()))
+                    && collisions.noBlockCollision(this.mob,
                             PathNodeGeometry.bodyAt(this.mob, Vec3.atBottomCenterOf(destination.above())))) {
                 return true;
             }
@@ -1483,8 +1550,24 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
                 // Keep vanilla's separate physical-progress check and stalled-node limit.
                 this.timeoutTimer = 0L;
             }
+            if (hasMadeSlowWaypointProgress(this.path, position)) {
+                // Cobwebs and other terrain can reduce actual movement below vanilla's
+                // speed-based threshold. Count real approach on this sample and keep the node timeout.
+                this.lastStuckCheck = this.tick;
+                this.lastStuckCheckPos = position;
+            }
         }
         super.doStuckDetection(position);
+    }
+
+    private boolean hasMadeSlowWaypointProgress(Path path, Vec3 position) {
+        if (this.tick - this.lastStuckCheck <= VANILLA_STUCK_CHECK_INTERVAL
+                || this.isStuck() || !this.mob.onGround()) {
+            return false;
+        }
+        Vec3 waypoint = getStandingPosition(path.getNextNodePos(), path.getNextEntityPos(this.mob));
+        return this.lastStuckCheckPos.distanceTo(waypoint) - position.distanceTo(waypoint)
+                >= MIN_SLOW_WAYPOINT_PROGRESS;
     }
 
     private void resynchronizeGroundedPathAfterFall() {

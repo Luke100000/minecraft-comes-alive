@@ -65,6 +65,7 @@ neoForge {
 }
 
 dependencies {
+    compileOnly "net.conczin:immersive_melodies:${immersive_melodies_version}+${minecraft_version}+common"
     compileOnly 'org.spongepowered:mixin:0.8.7'
     compileOnly 'org.ow2.asm:asm-tree:9.10.1'
     // Loader modules provide the runtime; common only needs the API and processor.
@@ -74,12 +75,12 @@ dependencies {
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
 
-// Temporarily exclude the integration until Immersive Melodies publishes a 26.3 build.
-// Keep the source in place for re-enabling on a supported version.
-sourceSets.main.java.exclude '**/PlayImmersiveMelodyTask.java'
-
 tasks.withType(Test).configureEach {
-    useJUnitPlatform()
+    useJUnitPlatform {
+        if (!project.hasProperty('includeExperimentalTests')) {
+            excludeTags 'experimental'
+        }
+    }
 }
 
 sourceSets.test.compileClasspath += sourceSets.main.compileClasspath

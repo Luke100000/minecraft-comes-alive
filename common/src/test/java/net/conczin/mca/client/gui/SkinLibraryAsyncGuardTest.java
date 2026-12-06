@@ -14,7 +14,6 @@ import net.conczin.mca.client.gui.immersive_library.responses.ContentResponse;
 import net.conczin.mca.client.gui.immersive_library.types.Content;
 import net.conczin.mca.client.gui.immersive_library.types.LiteContent;
 import net.conczin.mca.client.gui.widget.ToggleableTooltipIconButtonWidget;
-import net.conczin.mca.client.resources.ClientSkinCatalog;
 import net.minecraft.SharedConstants;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.AbstractWidget;
@@ -77,7 +76,6 @@ class SkinLibraryAsyncGuardTest {
     private CountDownLatch requestEntered;
     private AtomicInteger requestCount;
     private Integer uploadFixtureId;
-    private Boolean formerCatalogOutdated;
     private final ArrayList<Workspace> workspaces = new ArrayList<>();
 
     @BeforeEach
@@ -137,9 +135,6 @@ class SkinLibraryAsyncGuardTest {
         Config.getInstance().immersiveLibraryUrl = formerUrl;
         field(Auth.class, "currentToken").set(null, formerToken);
         field(Minecraft.class, "instance").set(null, formerMinecraft);
-        if (formerCatalogOutdated != null) {
-            field(ClientSkinCatalog.class, "customSkinsOutdated").setBoolean(null, formerCatalogOutdated);
-        }
         for (Workspace workspace : workspaces) {
             workspace.close();
         }
@@ -437,9 +432,6 @@ class SkinLibraryAsyncGuardTest {
     }
 
     private void prepareLibrary(ObservedScreen screen, SkinLibraryScreen.SubscriptionFilter filter, List<LiteContent> cached) throws Exception {
-        Field catalogOutdated = field(ClientSkinCatalog.class, "customSkinsOutdated");
-        formerCatalogOutdated = catalogOutdated.getBoolean(null);
-        catalogOutdated.setBoolean(null, false);
         field(SkinLibraryScreen.class, "authenticated").setBoolean(screen, true);
         field(SkinLibraryScreen.class, "subscriptionFilter").set(screen, filter);
         field(SkinLibraryScreen.class, "sortingMode").set(screen, SkinLibraryScreen.SortingMode.RECOMMENDATIONS);

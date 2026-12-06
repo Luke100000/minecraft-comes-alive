@@ -6,7 +6,7 @@ import net.conczin.mca.client.gui.immersive_library.SkinCache;
 import net.conczin.mca.client.render.RainbowColor;
 import net.conczin.mca.client.render.VillagerVisuals;
 import net.conczin.mca.entity.VillagerEntityMCA;
-import net.conczin.mca.resources.FaceList;
+import net.conczin.mca.resources.EyeDefinition;
 import net.conczin.mca.resources.data.skin.LayeredHair;
 import net.conczin.mca.entity.VillagerLike;
 import net.conczin.mca.entity.ai.Genetics;
@@ -16,8 +16,6 @@ import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.util.ARGB;
-import java.io.File;
-import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
@@ -195,8 +193,7 @@ public class SkinExporter {
     }
 
     public static Identifier getFace(VillagerVisuals visuals) {
-        FaceList list = FaceList.getInstance();
-        return list == null ? BLINK_FACE : list.pick("normal", visuals.faceGene());
+        return visuals.eyes().texture();
     }
 
     public static Identifier getClothes(VillagerVisuals visuals) {
@@ -244,17 +241,9 @@ public class SkinExporter {
 
     public static NativeImage loadTexture(Identifier id) {
         if (id.getNamespace().equals("immersive_library")) {
-            try {
-                int contentId = Integer.parseInt(id.getPath());
-                File file = new File("immersive_library/" + contentId + ".png");
-                if (file.exists()) {
-                    try (InputStream stream = new FileInputStream(file)) {
-                        return NativeImage.read(stream);
-                    }
-                }
-            } catch (Exception e) {
-                // ignore
-            }
+            Identifier registered = SkinCache.resolveTextureIdentifier(id.toString());
+            return registered == null || !registered.getNamespace().equals("immersive_library")
+                    ? null : SkinCache.copyRegisteredImage(registered);
         }
         try {
             var resource = Minecraft.getInstance().getResourceManager().getResource(id);
@@ -285,53 +274,47 @@ public class SkinExporter {
         return Minecraft.getInstance().getResourceManager().getResource(overlay).isPresent() ? overlay : null;
     }
 
-    public static void compositeFace(NativeImage base, Identifier faceId, VillagerVisuals visuals) {
-        NativeImage face = loadTexture(faceId);
-        if (face == null) {
+    private static void compositeFace(NativeImage base, NativeImage face, VillagerVisuals visuals) {
+        compositeFace(base, face, visuals.eyes(), visuals.tickCount());
+    }
+
+    static void compositeFace(NativeImage base, NativeImage face, EyeTextureLayers.Appearance eyes, float time) {
+        if (eyes.definition() == null) {
+            composite(base, face, 0xFFFFFFFF);
             return;
         }
-
-        try {
-            compositeFace(base, face, visuals);
-        } finally {
-            face.close();
+        if (eyes.height() == 0) {
+            compositeFacePixels(base, face, eyes, time);
+        } else {
+            try (NativeImage shifted = EyeTextureLayers.translate(face, eyes.height())) {
+                compositeFacePixels(base, shifted, eyes, time);
+            }
         }
     }
 
-    private static void compositeFace(NativeImage base, NativeImage face, VillagerVisuals visuals) {
+    private static void compositeFacePixels(NativeImage base, NativeImage face, EyeTextureLayers.Appearance eyes, float time) {
         EyeTextureLayers.Bounds bounds = EyeTextureLayers.findBounds(face);
         int splitX = bounds.minX() + bounds.width() / 2;
-        compositeEyeLayer(base, face, EyeTextureLayers.Layer.SCLERA, EyeTextureLayers.Side.FULL, splitX, 0xFFFFFFFF);
-        compositeEyeLayer(base, face, EyeTextureLayers.Layer.DETAILS, EyeTextureLayers.Side.FULL, splitX, EyeTextureLayers.DETAILS_TINT);
-        if (visuals.heterochromia()) {
-            compositeEyeLayer(base, face, EyeTextureLayers.Layer.IRIS, EyeTextureLayers.Side.LEFT, splitX, getEyeColor(visuals, true));
-            compositeEyeLayer(base, face, EyeTextureLayers.Layer.IRIS, EyeTextureLayers.Side.RIGHT, splitX, getEyeColor(visuals, false));
-        } else {
-            compositeEyeLayer(base, face, EyeTextureLayers.Layer.IRIS, EyeTextureLayers.Side.FULL, splitX, getEyeColor(visuals, false));
-        }
-    }
-
-    public static int getEyeColor(VillagerVisuals visuals, boolean left) {
-        return visuals.eyeColor(0.0f, left);
-    }
-
-    public static void compositeEyeLayer(NativeImage base, NativeImage face, EyeTextureLayers.Layer layer, EyeTextureLayers.Side side, int splitX, int tintColor) {
+        EyeDefinition.Tones right = eyes.tones(time, false);
+        EyeDefinition.Tones left = eyes.heterochromia() ? eyes.tones(time, true) : right;
         boolean scaled = isSquareSkin(base) && isSquareSkin(face);
         int width = scaled ? base.getWidth() : Math.min(base.getWidth(), face.getWidth());
         int height = scaled ? base.getHeight() : Math.min(base.getHeight(), face.getHeight());
         for (int x = 0; x < width; x++) {
             int sourceX = scaled ? x * face.getWidth() / width : x;
-            if (!EyeTextureLayers.isInSide(sourceX, splitX, side)) {
-                continue;
-            }
+            EyeDefinition.Tones tones = sourceX >= splitX ? left : right;
             for (int y = 0; y < height; y++) {
                 int sourceY = scaled ? y * face.getHeight() / height : y;
-                int pixel = face.getPixel(sourceX, sourceY);
-                int alpha = ARGB.alpha(pixel);
-                if (!EyeTextureLayers.isPixelForLayer(layer, alpha, ARGB.red(pixel), ARGB.green(pixel), ARGB.blue(pixel))) {
+                EyeTextureLayers.DecodedPixel decoded = EyeTextureLayers.decodePixel(face.getPixel(sourceX, sourceY));
+                if (decoded == null) {
                     continue;
                 }
-                compositePixel(base, x, y, pixel, tintColor);
+                int tint = decoded.kind() == EyeTextureLayers.PixelKind.FIXED ? 0xFFFFFFFF : switch (decoded.tone()) {
+                    case SHADOW -> tones.shadow();
+                    case PRIMARY -> tones.primary();
+                    case HIGHLIGHT -> tones.highlight();
+                };
+                compositePixel(base, x, y, decoded.pixel(), tint);
             }
         }
     }

@@ -11,21 +11,19 @@ import net.minecraft.client.renderer.blockentity.BlockEntityRenderer;
 import net.minecraft.client.renderer.blockentity.BlockEntityRendererProvider;
 import net.minecraft.client.renderer.feature.ModelFeatureRenderer.CrumblingOverlay;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
-import net.minecraft.core.Direction;
-import net.minecraft.network.chat.Component;
-import net.minecraft.util.FormattedCharSequence;
+import net.minecraft.client.resources.language.I18n;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.phys.Vec3;
 import org.jspecify.annotations.Nullable;
 
-import java.util.List;
-
-public class TombstoneBlockEntityRenderer implements BlockEntityRenderer<TombstoneBlock.Data, TombstoneBlockEntityRenderState> {
-    private final Font text;
+public class TombstoneBlockEntityRenderer implements BlockEntityRenderer<Data, TombstoneBlockEntityRenderState> {
+    private final Font font;
+    // A new renderer on resource reload invalidates existing font and language layout.
+    private final Object textLayoutKey = new Object();
 
     public TombstoneBlockEntityRenderer(BlockEntityRendererProvider.Context context) {
-        this.text = context.font();
+        this.font = context.font();
     }
 
     @Override
@@ -41,62 +39,43 @@ public class TombstoneBlockEntityRenderer implements BlockEntityRenderer<Tombsto
     @Override
     public void extractRenderState(Data entity, TombstoneBlockEntityRenderState state, float partialTicks, Vec3 cameraPosition, @Nullable CrumblingOverlay breakProgress) {
         BlockEntityRenderer.super.extractRenderState(entity, state, partialTicks, cameraPosition, breakProgress);
-        state.data = entity;
-    }
-
-    @Override
-    public void submit(TombstoneBlockEntityRenderState state, PoseStack matrices, SubmitNodeCollector submitNodeCollector, CameraRenderState camera) {
-        if (state.data == null || !state.data.hasEntity()) {
+        BlockState blockState = entity.getBlockState();
+        if (!entity.hasContent() || !(blockState.getBlock() instanceof TombstoneBlock block)) {
+            state.text = null;
             return;
         }
 
-        BlockState blockState = state.data.getBlockState();
+        state.yaw = -blockState.getValue(BlockStateProperties.HORIZONTAL_FACING).getOpposite().toYRot();
+        state.rotation = block.getRotation();
+        state.offset = block.getNameplateOffset();
+        int maxHeight = block.getMaxTextHeight();
+        FlowingText text = entity.getOrCreateText(textLayoutKey, I18n::get,
+                raw -> FlowingText.Factory.wrapParagraphs(font, raw, block.getLineWidth(), maxHeight));
+        state.text = text;
+        state.textTop = (maxHeight - text.height() * text.scale()) / 2;
+    }
+
+    @Override
+    public void submit(TombstoneBlockEntityRenderState state, PoseStack matrices, SubmitNodeCollector collector, CameraRenderState camera) {
+        FlowingText text = state.text;
+        if (text == null) {
+            return;
+        }
 
         matrices.pushPose();
         matrices.translate(0.5, 0.5, 0.5);
+        matrices.rotateDegrees(Axis.YP, state.yaw);
+        matrices.scale(1.0F / 96, 1.0F / 96, 1.0F / 96);
+        matrices.rotateDegrees(Axis.ZP, 180);
+        matrices.rotateDegrees(Axis.XP, state.rotation);
+        Vec3 offset = state.offset;
+        matrices.translate(offset.x(), offset.y() + state.textTop, offset.z());
+        matrices.scale(text.scale(), text.scale(), text.scale());
 
-        Direction facing = blockState.getValue(BlockStateProperties.HORIZONTAL_FACING).getOpposite();
-        matrices.rotateDegrees(Axis.YP, -facing.toYRot());
-        matrices.scale(0.010416667F, 0.010416667F, 0.010416667F);
-        matrices.rotateDegrees(Axis.ZP, 180.0F);
-
-        TombstoneBlock block = (TombstoneBlock) blockState.getBlock();
-        matrices.rotateDegrees(Axis.XP, block.getRotation());
-
-        Vec3 offset = block.getNameplateOffset();
-        matrices.translate(offset.x(), offset.y(), offset.z());
-
-        int maxLineWidth = block.getLineWidth();
-
-        float y = drawText(submitNodeCollector, this.text.split(Component.translatable("block.mca.tombstone.header"), maxLineWidth), 0.0F, matrices, state.lightCoords);
-        y += 5.0F;
-
-        FlowingText name = state.data.getOrCreateEntityName(n -> FlowingText.Factory.wrapLines(this.text, n, maxLineWidth, block.getMaxNameHeight()));
-
-        matrices.pushPose();
-        matrices.scale(name.scale(), name.scale(), name.scale());
-        y = drawText(submitNodeCollector, name.lines(), y / name.scale(), matrices, state.lightCoords) * name.scale();
-        matrices.popPose();
-
-        y += 5.0F;
-        drawText(
-            submitNodeCollector,
-            this.text.split(Component.translatable("block.mca.tombstone.footer." + state.data.getGender().binary().getDataName()), maxLineWidth),
-            y,
-            matrices,
-            state.lightCoords
-        );
-
-        matrices.popPose();
-    }
-
-    private float drawText(SubmitNodeCollector submitNodeCollector, List<FormattedCharSequence> lines, float y, PoseStack matrices, int lightCoords) {
-        for (FormattedCharSequence line : lines) {
-            float x = -this.text.width(line) / 2F;
-            submitNodeCollector.submitText(matrices, x, y, line, false, Font.DisplayMode.POLYGON_OFFSET, lightCoords, 0xFFFFFFFF, 0xFF000000, 0xFF000000);
-            y += 10.0F;
+        for (FlowingText.Line line : text.lines()) {
+            collector.submitText(matrices, line.x(), line.y(), line.text(), false, Font.DisplayMode.POLYGON_OFFSET,
+                    state.lightCoords, 0xFFFFFFFF, 0, 0xFF000000);
         }
-
-        return y;
+        matrices.popPose();
     }
 }

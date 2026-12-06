@@ -116,11 +116,13 @@ public abstract class MixinPlayerRenderer extends LivingEntityRenderer<LivingEnt
                                         int methodLight, Identifier originalSkin, ModelPart methodArm, boolean hasSleeve) {
         AbstractClientPlayer player = Minecraft.getInstance().player;
         boolean right = arm == model.rightArm;
-        if (player == null || mca$clothingLayer == null || !MCAClient.renderArms(player.getUUID(), right ? "right_arm" : "left_arm")) {
+        var data = player == null ? null : VillagerRenderStateHooks.playerRenderData(player);
+        if (data == null || !data.usesVillagerRenderer() || mca$clothingLayer == null
+                || !MCAClient.isArmRendererAllowed(right ? "right_arm" : "left_arm")) {
             original.call(collector, arm, matrices, originalType, light, overlay, sprite);
             return;
         }
-        VillagerVisuals visuals = VillagerVisuals.capture(MCAClient.resolveVillager(player));
+        VillagerVisuals visuals = data.visuals();
         Identifier skin = DynamicSkinCache.getSkinTexture(visuals, mca$slim);
         if (!mca$clothingLayer.canUse(skin)) {
             original.call(collector, arm, matrices, originalType, light, overlay, sprite);
