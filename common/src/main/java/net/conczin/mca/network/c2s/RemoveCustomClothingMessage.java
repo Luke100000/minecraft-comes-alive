@@ -1,5 +1,6 @@
 package net.conczin.mca.network.c2s;
 
+import io.netty.handler.codec.DecoderException;
 import net.conczin.mca.MCA;
 import net.conczin.mca.network.HandleablePayload;
 import net.conczin.mca.network.s2c.AppearanceClothingUpdate;
@@ -15,9 +16,9 @@ import net.minecraft.server.level.ServerPlayer;
 public record RemoveCustomClothingMessage(Type kind, String identifier) implements HandleablePayload {
     public static final CustomPacketPayload.Type<RemoveCustomClothingMessage> TYPE = new CustomPacketPayload.Type<>(MCA.locate("remove_custom_clothing"));
     public static final StreamCodec<FriendlyByteBuf, RemoveCustomClothingMessage> STREAM_CODEC = StreamCodec.composite(
-            ByteBufCodecs.INT, m -> m.kind().ordinal(),
+            ByteBufCodecs.INT.map(Type::fromOrdinal, Type::ordinal), RemoveCustomClothingMessage::kind,
             ByteBufCodecs.STRING_UTF8, RemoveCustomClothingMessage::identifier,
-            (i, id) -> new RemoveCustomClothingMessage(Type.values()[i], id)
+            RemoveCustomClothingMessage::new
     );
 
     public RemoveCustomClothingMessage(Type kind, ResourceLocation identifier) {
@@ -49,6 +50,15 @@ public record RemoveCustomClothingMessage(Type kind, String identifier) implemen
 
     public enum Type {
         CLOTHING,
-        HAIR
+        HAIR;
+
+        private static final Type[] VALUES = values();
+
+        private static Type fromOrdinal(int ordinal) {
+            if (ordinal < 0 || ordinal >= VALUES.length) {
+                throw new DecoderException("Invalid custom clothing removal type: " + ordinal);
+            }
+            return VALUES[ordinal];
+        }
     }
 }
