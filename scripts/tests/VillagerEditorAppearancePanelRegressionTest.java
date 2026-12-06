@@ -13,13 +13,11 @@ public final class VillagerEditorAppearancePanelRegressionTest {
         int panelWidth = VillagerEditorAppearancePanelPolicy.panelWidth(853);
         VillagerEditorAppearancePanelPolicy.PanelLayout layout = VillagerEditorAppearancePanelPolicy.layout(panelWidth);
 
-        int tabsWidth = layout.tabWidth() * 3 + layout.lastTabWidth() + layout.tabGap() * 3;
-        assertEquals(panelWidth, tabsWidth, "appearance tabs stay inside the editor column");
-        assertTrue(layout.tabGap() >= 2, "appearance tabs are visually separated");
+        int tabsWidth = layout.tabWidth() * 3 + layout.lastTabWidth();
+        assertEquals(panelWidth, tabsWidth, "adjacent appearance tabs fill the editor column");
 
-        int actionsWidth = layout.leftActionWidth() + layout.actionGap() + layout.rightActionWidth();
-        assertEquals(panelWidth, actionsWidth, "paired appearance actions stay inside the editor column");
-        assertTrue(layout.actionGap() >= 2, "paired actions read as separate controls");
+        int actionsWidth = layout.leftActionWidth() + layout.rightActionWidth();
+        assertEquals(panelWidth, actionsWidth, "adjacent appearance actions fill the editor column");
 
         int cycleCenterWidth = panelWidth - layout.cycleArrowWidth() * 2;
         assertTrue(cycleCenterWidth >= 120, "current selection keeps enough room for its label");

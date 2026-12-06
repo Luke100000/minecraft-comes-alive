@@ -6,6 +6,8 @@ import net.conczin.mca.MCA;
 import net.conczin.mca.Config;
 import net.conczin.mca.entity.VillagerEntityMCA;
 import net.conczin.mca.entity.VillagerFactory;
+import net.conczin.mca.entity.ai.Genetics;
+import net.conczin.mca.entity.ai.Traits;
 import net.conczin.mca.entity.ai.brain.tasks.ExtendedWalkTowardsTask;
 import net.conczin.mca.entity.ai.brain.tasks.SmarterOpenDoorsTask;
 import net.conczin.mca.entity.ai.brain.tasks.WanderOrTeleportToTargetTask;
@@ -32,6 +34,7 @@ import net.minecraft.world.entity.schedule.ScheduleBuilder;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.FenceGateBlock;
+import net.minecraft.world.level.block.LadderBlock;
 import net.minecraft.world.level.block.StairBlock;
 import net.minecraft.world.level.block.TrapDoorBlock;
 import net.minecraft.world.level.block.state.BlockState;
@@ -66,6 +69,7 @@ public final class AutonomousPathfindingGameTests {
     private static final String ENCLOSED_GATE_BATCH = "mca_autonomous_enclosed_gate_exit";
     private static final String ENCLOSED_RAISED_GATE_BATCH = "mca_autonomous_enclosed_raised_gate_exit";
     private static final String ENCLOSED_HATCH_BATCH = "mca_autonomous_enclosed_hatch_exit";
+    private static final String LADDER_HATCH_BATCH = "mca_autonomous_ladder_hatch";
     private static final String UPRIGHT_TRAPDOOR_BATCH = "mca_autonomous_upright_trapdoor_doorway";
     private static final String DECORATIVE_GATE_BATCH = "mca_autonomous_decorative_raised_gate";
     private static final String WALL_GATE_BATCH = "mca_autonomous_wall_gate_approaches";
@@ -633,6 +637,114 @@ public final class AutonomousPathfindingGameTests {
                         + ", hatchOpened=" + openedHatch[0]
                         + ", descended=" + descended[0]
                         + ", path=" + villager.getNavigation().getPath());
+            }
+        });
+    }
+
+    @GameTest(batch = LADDER_HATCH_BATCH, templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 280)
+    public static void shortVillagerClimbsThroughClosedLadderHatch(GameTestHelper helper) {
+        assertClimbsThroughClosedLadderHatch(helper, 0.0F, false);
+    }
+
+    @GameTest(batch = LADDER_HATCH_BATCH, templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 280)
+    public static void tallVillagerClimbsThroughClosedLadderHatch(GameTestHelper helper) {
+        assertClimbsThroughClosedLadderHatch(helper, 1.0F, false);
+    }
+
+    @GameTest(batch = LADDER_HATCH_BATCH, templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 280)
+    public static void shortVillagerClimbsThroughLadderHatchUnderLowCeiling(GameTestHelper helper) {
+        assertClimbsThroughClosedLadderHatch(helper, 0.0F, true);
+    }
+
+    @GameTest(batch = LADDER_HATCH_BATCH, templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 280)
+    public static void tallVillagerRejectsLadderHatchUnderLowCeiling(GameTestHelper helper) {
+        assertClimbsThroughClosedLadderHatch(helper, 1.0F, true);
+    }
+
+    private static void assertClimbsThroughClosedLadderHatch(GameTestHelper helper, float size, boolean lowCeiling) {
+        BlockPos base = helper.absolutePos(new BlockPos(16, 2, 16));
+        BlockPos hatch = base.above(3);
+        BlockPos target = hatch.east(2);
+        ServerLevel level = helper.getLevel();
+        rememberArea(level, base, 4);
+        rememberArea(level, hatch, 4);
+        prepareFlatArea(helper, base, 4, 8);
+        for (int y = 0; y <= 3; y++) {
+            level.setBlock(base.above(y).south(), Blocks.STONE.defaultBlockState(), 3);
+            if (y < 3) {
+                level.setBlock(base.above(y), Blocks.LADDER.defaultBlockState()
+                        .setValue(LadderBlock.FACING, Direction.NORTH), 3);
+            }
+        }
+        level.setBlock(hatch.east().below(), Blocks.STONE.defaultBlockState(), 3);
+        level.setBlock(target.below(), Blocks.STONE.defaultBlockState(), 3);
+        if (lowCeiling) {
+            BlockState ceiling = Blocks.OAK_TRAPDOOR.defaultBlockState()
+                    .setValue(TrapDoorBlock.HALF, Half.TOP);
+            level.setBlock(hatch.east().above(), ceiling, 3);
+            level.setBlock(target.above(), ceiling, 3);
+        }
+        BlockState panel = Blocks.OAK_TRAPDOOR.defaultBlockState()
+                .setValue(TrapDoorBlock.FACING, Direction.SOUTH);
+        level.setBlock(hatch, panel.setValue(TrapDoorBlock.OPEN, true), 3);
+        VillagerEntityMCA villager = spawnAutonomousVillager(helper, base, target, 0.7F, true);
+        villager.getGenetics().setGene(Genetics.SIZE, size);
+        villager.getGenetics().setGene(Genetics.WIDTH, 0.5F);
+        villager.getTraits().removeTrait(Traits.DWARFISM);
+        villager.getTraits().removeTrait(Traits.TOUGH);
+        villager.getTraits().removeTrait(Traits.WEAK);
+        villager.refreshDimensions();
+        float height = villager.getBbHeight();
+        helper.assertTrue(size == 0.0F ? height < 1.6F : height > 1.85F,
+                "fixture did not produce the requested adult height: " + height);
+        helper.assertTrue(level.noBlockCollision(villager, villager.getBoundingBox().move(0.0D, 3.0D, 0.0D)),
+                "the open hatch obstructs the centered villager at height " + height);
+        boolean fitsAtExit = !lowCeiling || size == 0.0F;
+        Vec3 exitOffset = Vec3.atBottomCenterOf(target).subtract(villager.position());
+        helper.assertTrue(level.noBlockCollision(villager, villager.getBoundingBox().move(exitOffset)) == fitsAtExit,
+                "fixture did not create the requested headroom at height " + height);
+        Path openControl = MCAGroundPathNavigation.probePath(villager.getNavigation(), target, 0);
+        helper.assertTrue((openControl != null && openControl.canReach()) == fitsAtExit,
+                "open hatch path did not match the exit clearance at height " + height
+                        + ", target=" + target + ", end=" + (openControl == null ? "none" : openControl.getEndNode())
+                        + ", endType=" + (openControl == null ? "none" : openControl.getEndNode().type));
+        level.setBlock(hatch, panel, 3);
+        Path closedProbe = MCAGroundPathNavigation.probePath(villager.getNavigation(), target, 0);
+        if (!fitsAtExit) {
+            helper.assertTrue(closedProbe == null || !closedProbe.canReach(),
+                    "closed hatch was treated as a route through a solid ceiling");
+            helper.runAfterDelay(80, () -> {
+                helper.assertTrue(!villager.blockPosition().equals(target),
+                        "villager reached an exit without enough headroom");
+                helper.succeed();
+            });
+            return;
+        }
+
+        boolean[] reachedHatch = {false};
+        Vec3[] last = {villager.position()};
+        helper.onEachTick(() -> {
+            Vec3 pos = villager.position();
+            boolean open = level.getBlockState(hatch).getValue(TrapDoorBlock.OPEN);
+            helper.assertTrue(pos.distanceToSqr(last[0]) < 4.0D, "villager teleported past the hatch");
+            last[0] = pos;
+            reachedHatch[0] |= open && villager.getBlockX() == hatch.getX()
+                    && villager.getBlockZ() == hatch.getZ() && pos.y > hatch.getY() - 0.15D;
+            if (villager.blockPosition().equals(target) && villager.onGround()) {
+                helper.assertTrue(reachedHatch[0], "villager reached the platform without climbing through the hatch");
+                helper.succeed();
+            } else if (helper.getTick() >= 260) {
+                Path path = villager.getNavigation().getPath();
+                helper.fail("villager did not reach the upper platform: height=" + height + ", pos=" + pos
+                        + ", hatchOpen=" + open + ", crossed=" + reachedHatch[0]
+                        + ", initialClosedEnd=" + (closedProbe == null ? "none" : closedProbe.getEndNode())
+                        + ", initialClosedReachable=" + (closedProbe != null && closedProbe.canReach())
+                        + ", pathTarget=" + (path == null ? "none" : path.getTarget())
+                        + ", next=" + (path == null || path.isDone() ? "none" : path.getNextNode().asBlockPos()));
             }
         });
     }
@@ -1266,6 +1378,11 @@ public final class AutonomousPathfindingGameTests {
 
     @AfterBatch(batch = ENCLOSED_HATCH_BATCH)
     public static void cleanupEnclosedHatch(ServerLevel level) {
+        cleanup(level);
+    }
+
+    @AfterBatch(batch = LADDER_HATCH_BATCH)
+    public static void cleanupLadderHatch(ServerLevel level) {
         cleanup(level);
     }
 
