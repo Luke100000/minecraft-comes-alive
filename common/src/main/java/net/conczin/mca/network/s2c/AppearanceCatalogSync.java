@@ -19,6 +19,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Player;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -61,6 +62,17 @@ public record AppearanceCatalogSync(
         HashMap<ResourceLocation, EyeDefinition> eyes = copy(catalog.eyes().effectiveDefinitions());
 
         return new AppearanceCatalogSync(clothing, bodySkins, layeredHair, hairStyles, hair, eyes);
+    }
+
+    public static void sendToAll(MinecraftServer server) {
+        List<ServerPlayer> players = server.getPlayerList().getPlayers();
+        if (players.isEmpty()) {
+            return;
+        }
+        AppearanceCatalogSync snapshot = current(server);
+        for (ServerPlayer player : players) {
+            Network.sendToPlayer(snapshot, player);
+        }
     }
 
     public static void send(ServerPlayer player) {
