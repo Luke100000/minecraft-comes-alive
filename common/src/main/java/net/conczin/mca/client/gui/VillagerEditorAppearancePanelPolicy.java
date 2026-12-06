@@ -15,22 +15,18 @@ final class VillagerEditorAppearancePanelPolicy {
     }
 
     static PanelLayout layout(int width, int rowGap, int groupGap) {
-        int tabGap = 2;
-        int actionGap = 2;
         int cycleArrowWidth = 22;
 
-        int tabWidth = Math.max(1, (width - tabGap * 3) / 4);
-        int lastTabWidth = Math.max(1, width - tabWidth * 3 - tabGap * 3);
-        int leftActionWidth = Math.max(1, (width - actionGap) / 2);
-        int rightActionWidth = Math.max(1, width - actionGap - leftActionWidth);
+        int tabWidth = Math.max(1, width / 4);
+        int lastTabWidth = Math.max(1, width - tabWidth * 3);
+        int leftActionWidth = Math.max(1, width / 2);
+        int rightActionWidth = Math.max(1, width - leftActionWidth);
 
         return new PanelLayout(
-                tabGap,
                 tabWidth,
                 lastTabWidth,
                 rowGap,
                 groupGap,
-                actionGap,
                 leftActionWidth,
                 rightActionWidth,
                 cycleArrowWidth
@@ -54,12 +50,10 @@ final class VillagerEditorAppearancePanelPolicy {
     }
 
     record PanelLayout(
-            int tabGap,
             int tabWidth,
             int lastTabWidth,
             int rowGap,
             int groupGap,
-            int actionGap,
             int leftActionWidth,
             int rightActionWidth,
             int cycleArrowWidth

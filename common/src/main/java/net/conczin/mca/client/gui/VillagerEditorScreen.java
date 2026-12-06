@@ -464,7 +464,7 @@ public class VillagerEditorScreen extends Screen implements AppearanceCatalogUpd
 
                 addGeneSlider(width / 2, y, appearanceLayout.leftActionWidth(), Genetics.BREAST);
                 addRenderableWidget(new TooltipButtonWidget(
-                        width / 2 + appearanceLayout.leftActionWidth() + appearanceLayout.actionGap(),
+                        width / 2 + appearanceLayout.leftActionWidth(),
                         y,
                         appearanceLayout.rightActionWidth(),
                         20,
@@ -564,7 +564,7 @@ public class VillagerEditorScreen extends Screen implements AppearanceCatalogUpd
                             init();
                         }));
                 addRenderableWidget(new ButtonWidget(
-                        width / 2 + appearanceLayout.leftActionWidth() + appearanceLayout.actionGap(),
+                        width / 2 + appearanceLayout.leftActionWidth(),
                         y,
                         appearanceLayout.rightActionWidth(),
                         20,
@@ -669,7 +669,7 @@ public class VillagerEditorScreen extends Screen implements AppearanceCatalogUpd
                 ButtonWidget selectEyesButton = addRenderableWidget(new ButtonWidget(
                         width / 2,
                         y,
-                        appearanceWidth - EYE_FILTER_WIDTH - appearanceLayout.actionGap(),
+                        appearanceWidth - EYE_FILTER_WIDTH,
                         20,
                         Component.translatable("gui.villager_editor.selectEyes"),
                         b -> setPage("eyes_catalog")
@@ -716,7 +716,7 @@ public class VillagerEditorScreen extends Screen implements AppearanceCatalogUpd
 
                 boolean activeHsv = editingLeftEye ? hsvColoredEyesLeft : hsvColoredEyes;
                 addRenderableWidget(new TooltipButtonWidget(
-                        width / 2 + appearanceLayout.leftActionWidth() + appearanceLayout.actionGap(),
+                        width / 2 + appearanceLayout.leftActionWidth(),
                         y,
                         appearanceLayout.rightActionWidth(),
                         20,
@@ -1271,6 +1271,9 @@ public class VillagerEditorScreen extends Screen implements AppearanceCatalogUpd
         int displayedOffset = EyeTextureLayers.displayedHeightOffset(defaultHeight, current, height);
         boolean canRaise = current > 0 || (current == 0 && definition != null
                 && EyeTextureLayers.effectiveHeight(eye, definition, gender, -1) == defaultHeight - 1);
+        int lowerHeight = defaultHeight + 1;
+        boolean canLower = current < 0 || (current == 0 && definition != null && height < lowerHeight
+                && EyeTextureLayers.effectiveHeight(eye, definition, gender, 1) == lowerHeight);
         int arrowWidth = getAppearancePanelLayout().cycleArrowWidth();
         int panelWidth = getAppearancePanelWidth();
         int x = width / 2;
@@ -1287,13 +1290,13 @@ public class VillagerEditorScreen extends Screen implements AppearanceCatalogUpd
                 Component.translatable("gui.villager_editor.eye_height", Component.translatable("gui.villager_editor.eye_height." + choice)),
                 b -> {}));
         heightLabel.active = false;
-        if (current != displayedOffset || (current == 0 && !canRaise)) {
+        if (current != displayedOffset || (current == 0 && !canRaise && !canLower)) {
             heightLabel.setTooltip(Tooltip.create(Component.translatable("gui.villager_editor.eye_height.unavailable")));
         }
         addRenderableWidget(new ButtonWidget(x + panelWidth - arrowWidth, y, arrowWidth, 20, Component.literal(">"), b -> {
             villager.setEyeHeightOffset(current + 1);
             init();
-        })).active = current < 0;
+        })).active = canLower;
         return y + 20;
     }
 
@@ -1303,15 +1306,11 @@ public class VillagerEditorScreen extends Screen implements AppearanceCatalogUpd
 
     private int addCharacterSubpageTabs(int y, String selectedPage, VillagerEditorAppearancePanelPolicy.PanelLayout appearanceLayout) {
         int tabWidth = appearanceLayout.tabWidth();
-        int tabGap = appearanceLayout.tabGap();
         int x = width / 2;
         addCharacterSubpageTab(x, y, tabWidth, "body", selectedPage);
-        x += tabWidth + tabGap;
-        addCharacterSubpageTab(x, y, tabWidth, "clothing_style", selectedPage);
-        x += tabWidth + tabGap;
-        addCharacterSubpageTab(x, y, tabWidth, "hair_style", selectedPage);
-        x += tabWidth + tabGap;
-        addCharacterSubpageTab(x, y, appearanceLayout.lastTabWidth(), "eyes", selectedPage);
+        addCharacterSubpageTab(x + tabWidth, y, tabWidth, "clothing_style", selectedPage);
+        addCharacterSubpageTab(x + tabWidth * 2, y, tabWidth, "hair_style", selectedPage);
+        addCharacterSubpageTab(x + tabWidth * 3, y, appearanceLayout.lastTabWidth(), "eyes", selectedPage);
         return y + 20 + appearanceLayout.groupGap();
     }
 
@@ -1347,7 +1346,7 @@ public class VillagerEditorScreen extends Screen implements AppearanceCatalogUpd
         VillagerEditorAppearancePanelPolicy.PanelLayout appearanceLayout = getAppearancePanelLayout();
         addRenderableWidget(new ButtonWidget(width / 2, y, appearanceLayout.leftActionWidth(), 20, randomLabel, b -> randomAction.run()));
         addRenderableWidget(new ButtonWidget(
-                width / 2 + appearanceLayout.leftActionWidth() + appearanceLayout.actionGap(),
+                width / 2 + appearanceLayout.leftActionWidth(),
                 y,
                 appearanceLayout.rightActionWidth(),
                 20,
