@@ -40,6 +40,7 @@ import net.minecraft.world.level.block.TrapDoorBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.block.state.properties.Half;
+import net.minecraft.world.level.block.state.properties.SlabType;
 import net.minecraft.world.level.gameevent.BlockPositionSource;
 import net.minecraft.world.level.gameevent.DynamicGameEventListener;
 import net.minecraft.world.level.gameevent.GameEvent;
@@ -48,6 +49,7 @@ import net.minecraft.world.level.gameevent.PositionSource;
 import net.minecraft.world.level.pathfinder.Path;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -644,28 +646,44 @@ public final class AutonomousPathfindingGameTests {
     @GameTest(batch = LADDER_HATCH_BATCH, templateNamespace = "mca",
             template = "gametest/isolated_ai_arena", timeoutTicks = 280)
     public static void shortVillagerClimbsThroughClosedLadderHatch(GameTestHelper helper) {
-        assertClimbsThroughClosedLadderHatch(helper, 0.0F, false);
+        assertClimbsThroughClosedLadderHatch(helper, 0.0F, null);
     }
 
     @GameTest(batch = LADDER_HATCH_BATCH, templateNamespace = "mca",
             template = "gametest/isolated_ai_arena", timeoutTicks = 280)
     public static void tallVillagerClimbsThroughClosedLadderHatch(GameTestHelper helper) {
-        assertClimbsThroughClosedLadderHatch(helper, 1.0F, false);
+        assertClimbsThroughClosedLadderHatch(helper, 1.0F, null);
     }
 
     @GameTest(batch = LADDER_HATCH_BATCH, templateNamespace = "mca",
             template = "gametest/isolated_ai_arena", timeoutTicks = 280)
     public static void shortVillagerClimbsThroughLadderHatchUnderLowCeiling(GameTestHelper helper) {
-        assertClimbsThroughClosedLadderHatch(helper, 0.0F, true);
+        assertClimbsThroughClosedLadderHatch(helper, 0.0F,
+                Blocks.OAK_TRAPDOOR.defaultBlockState().setValue(TrapDoorBlock.HALF, Half.TOP));
     }
 
     @GameTest(batch = LADDER_HATCH_BATCH, templateNamespace = "mca",
             template = "gametest/isolated_ai_arena", timeoutTicks = 280)
     public static void tallVillagerRejectsLadderHatchUnderLowCeiling(GameTestHelper helper) {
-        assertClimbsThroughClosedLadderHatch(helper, 1.0F, true);
+        assertClimbsThroughClosedLadderHatch(helper, 1.0F,
+                Blocks.OAK_TRAPDOOR.defaultBlockState().setValue(TrapDoorBlock.HALF, Half.TOP));
     }
 
-    private static void assertClimbsThroughClosedLadderHatch(GameTestHelper helper, float size, boolean lowCeiling) {
+    @GameTest(batch = LADDER_HATCH_BATCH, templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 280)
+    public static void shortVillagerClimbsThroughLadderHatchUnderTopSlabs(GameTestHelper helper) {
+        assertClimbsThroughClosedLadderHatch(helper, 0.0F,
+                Blocks.SMOOTH_STONE_SLAB.defaultBlockState().setValue(BlockStateProperties.SLAB_TYPE, SlabType.TOP));
+    }
+
+    @GameTest(batch = LADDER_HATCH_BATCH, templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 280)
+    public static void tallVillagerRejectsLadderHatchUnderTopSlabs(GameTestHelper helper) {
+        assertClimbsThroughClosedLadderHatch(helper, 1.0F,
+                Blocks.SMOOTH_STONE_SLAB.defaultBlockState().setValue(BlockStateProperties.SLAB_TYPE, SlabType.TOP));
+    }
+
+    private static void assertClimbsThroughClosedLadderHatch(GameTestHelper helper, float size, @Nullable BlockState ceiling) {
         BlockPos base = helper.absolutePos(new BlockPos(16, 2, 16));
         BlockPos hatch = base.above(3);
         BlockPos target = hatch.east(2);
@@ -682,9 +700,7 @@ public final class AutonomousPathfindingGameTests {
         }
         level.setBlock(hatch.east().below(), Blocks.STONE.defaultBlockState(), 3);
         level.setBlock(target.below(), Blocks.STONE.defaultBlockState(), 3);
-        if (lowCeiling) {
-            BlockState ceiling = Blocks.OAK_TRAPDOOR.defaultBlockState()
-                    .setValue(TrapDoorBlock.HALF, Half.TOP);
+        if (ceiling != null) {
             level.setBlock(hatch.east().above(), ceiling, 3);
             level.setBlock(target.above(), ceiling, 3);
         }
@@ -703,7 +719,7 @@ public final class AutonomousPathfindingGameTests {
                 "fixture did not produce the requested adult height: " + height);
         helper.assertTrue(level.noBlockCollision(villager, villager.getBoundingBox().move(0.0D, 3.0D, 0.0D)),
                 "the open hatch obstructs the centered villager at height " + height);
-        boolean fitsAtExit = !lowCeiling || size == 0.0F;
+        boolean fitsAtExit = ceiling == null || size == 0.0F;
         Vec3 exitOffset = Vec3.atBottomCenterOf(target).subtract(villager.position());
         helper.assertTrue(level.noBlockCollision(villager, villager.getBoundingBox().move(exitOffset)) == fitsAtExit,
                 "fixture did not create the requested headroom at height " + height);
@@ -1040,6 +1056,14 @@ public final class AutonomousPathfindingGameTests {
         }
         enableFenceGateMovementWithoutTeleporting();
         VillagerEntityMCA villager = spawnAutonomousVillager(helper, start, destination, 0.7F, true);
+        villager.getGenetics().setGene(Genetics.SIZE, 0.5F);
+        villager.getGenetics().setGene(Genetics.WIDTH, 0.5F);
+        villager.getTraits().removeTrait(Traits.DWARFISM);
+        villager.getTraits().removeTrait(Traits.TOUGH);
+        villager.getTraits().removeTrait(Traits.WEAK);
+        villager.getTraits().addTrait(Traits.ATHLETIC);
+        villager.refreshDimensions();
+        villager.updateAttributes();
         villager.addEffect(new MobEffectInstance(MobEffects.MOVEMENT_SLOWDOWN, 1_200, 3));
         int[] opens = {0};
         int[] closesBeforeCrossing = {0};
@@ -1102,6 +1126,11 @@ public final class AutonomousPathfindingGameTests {
                     "head-height gate closed before the approaching villager reached it; opens=" + opens[0]
                             + ", closes=" + closesBeforeCrossing[0] + ", headNodeTicks=" + headNodeTicks[0]
                             + ", pos=" + villager.position() + ", firstClose=" + prematureCloseState[0]);
+            if (opens[0] > 0 && !passed[0]) {
+                helper.assertTrue(!villager.getNavigation().isStuck(),
+                        "villager was incorrectly flagged as stuck while walking through the open head-height gate; pos="
+                                + villager.position());
+            }
             if (villager.position().distanceToSqr(Vec3.atBottomCenterOf(destination)) < 2.25D) {
                 helper.assertTrue(passed[0] && opens[0] > 0 && headNodeTicks[0] > 0,
                         "fixture did not exercise an autonomous path beneath the gate; opens=" + opens[0]

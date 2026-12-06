@@ -68,6 +68,8 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
     private static final int FALL_RESYNC_LOOKAHEAD = 2;
     private static final int FALL_RESYNC_HORIZONTAL_DISTANCE = 2;
     private static final int FALL_RESYNC_MIN_VERTICAL_DROP = 2;
+    private static final int VANILLA_STUCK_CHECK_INTERVAL = 100;
+    private static final double MIN_SLOW_WAYPOINT_PROGRESS = 0.25D;
     private static final long FAILED_EXTENDED_RETRY_TICKS = 100L;
     private static final long MAX_FAILED_EXTENDED_RETRY_TICKS = 800L;
     private static final double FAILED_EXTENDED_RETRY_MOVE_DISTANCE_SQR = 16.0D;
@@ -1526,8 +1528,24 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
                 // Keep vanilla's separate physical-progress check and stalled-node limit.
                 this.timeoutTimer = 0L;
             }
+            if (hasMadeSlowWaypointProgress(this.path, position)) {
+                // Cobwebs and other terrain can reduce actual movement below vanilla's
+                // speed-based threshold. Count real approach on this sample and keep the node timeout.
+                this.lastStuckCheck = this.tick;
+                this.lastStuckCheckPos = position;
+            }
         }
         super.doStuckDetection(position);
+    }
+
+    private boolean hasMadeSlowWaypointProgress(Path path, Vec3 position) {
+        if (this.tick - this.lastStuckCheck <= VANILLA_STUCK_CHECK_INTERVAL
+                || this.isStuck() || !this.mob.onGround()) {
+            return false;
+        }
+        Vec3 waypoint = getStandingPosition(path.getNextNodePos(), path.getNextEntityPos(this.mob));
+        return this.lastStuckCheckPos.distanceTo(waypoint) - position.distanceTo(waypoint)
+                >= MIN_SLOW_WAYPOINT_PROGRESS;
     }
 
     private void resynchronizeGroundedPathAfterFall() {

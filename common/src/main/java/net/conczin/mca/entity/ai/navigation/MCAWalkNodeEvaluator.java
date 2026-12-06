@@ -20,10 +20,12 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.LiquidBlock;
 import net.minecraft.world.level.block.ScaffoldingBlock;
+import net.minecraft.world.level.block.SlabBlock;
 import net.minecraft.world.level.block.TrapDoorBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.block.state.properties.Half;
+import net.minecraft.world.level.block.state.properties.SlabType;
 import net.minecraft.world.level.pathfinder.*;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
@@ -778,6 +780,36 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
     }
 
     @Override
+    public PathType getPathTypeOfMob(PathfindingContext context, int x, int y, int z, Mob mob) {
+        PathType type = super.getPathTypeOfMob(context, x, y, z, mob);
+        int sampledHeight = this.entityHeight;
+        if (type != PathType.BLOCKED || context != this.currentContext || mob != this.mob
+                || this.entityWidth != 1 || this.entityDepth != 1 || sampledHeight < 2) {
+            return type;
+        }
+
+        int ceilingY = y + sampledHeight - 1;
+        BlockState ceiling = context.getBlockState(this.collisionPos.set(x, ceilingY, z));
+        if (!(ceiling.getBlock() instanceof SlabBlock) || ceiling.getValue(SlabBlock.TYPE) != SlabType.TOP) {
+            return type;
+        }
+
+        // A rounded cell sample blocks the whole top slab, even when the body fits below it.
+        AABB body = getMobBoxAt(this.collisionPos.set(x, y, z));
+        if (hitsBlockCollisionShape(body, this.collisionPos.set(x, ceilingY, z), ceiling)) {
+            return type;
+        }
+
+        // Reuse vanilla's door, rail and hazard rules for every remaining sample.
+        this.entityHeight = sampledHeight - 1;
+        try {
+            return super.getPathTypeOfMob(context, x, y, z, mob);
+        } finally {
+            this.entityHeight = sampledHeight;
+        }
+    }
+
+    @Override
     public PathType getPathType(PathfindingContext context, int x, int y, int z) {
         return getPathType(context, x, y, z, this.mob);
     }
@@ -914,13 +946,17 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
             BlockPos pos = this.collisionPos.set(node.x, y, node.z);
             BlockState state = this.currentContext.getBlockState(pos);
             if (state.getBlock() instanceof TrapDoorBlock && !state.getValue(TrapDoorBlock.OPEN)
-                    && Shapes.joinIsNotEmpty(Shapes.create(body.move(-node.x, -y, -node.z)),
-                            state.getCollisionShape(this.currentContext.level(), pos, CollisionContext.of(this.mob)),
-                            BooleanOp.AND)) {
+                    && hitsBlockCollisionShape(body, pos, state)) {
                 return true;
             }
         }
         return false;
+    }
+
+    private boolean hitsBlockCollisionShape(AABB body, BlockPos pos, BlockState state) {
+        return Shapes.joinIsNotEmpty(Shapes.create(body.move(-pos.getX(), -pos.getY(), -pos.getZ())),
+                state.getCollisionShape(this.currentContext.level(), pos, CollisionContext.of(this.mob)),
+                BooleanOp.AND);
     }
 
     private static boolean shouldCheckBlockClearance(PathType type) {
@@ -986,7 +1022,10 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
     }
 
     private AABB getMobBoxAt(Node node) {
-        BlockPos pos = this.collisionPos.set(node.x, node.y, node.z);
+        return getMobBoxAt(this.collisionPos.set(node.x, node.y, node.z));
+    }
+
+    private AABB getMobBoxAt(BlockPos pos) {
         Vec3 standing = PathNodeGeometry.walkingPosition(this.currentContext.level(), pos, this.mob, this.getFloorLevel(pos));
         return PathNodeGeometry.bodyAt(this.mob, standing).move(0.0D, FLOOR_EPSILON, 0.0D);
     }
