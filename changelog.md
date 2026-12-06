@@ -1,15 +1,49 @@
+# 8.2.0-beta.2
+
+## Highlights
+
+* Classic eyes return with inherited eye colours and searchable appearance galleries.
+* Write on tombstones and move villagers' remains between graves.
+* Villagers navigate scaffolding, ladder hatches and gates more reliably.
+
+## Appearance
+
+* Search for eyes, skins, hairstyles and clothing in the Villager Editor. Adjust eye height and rotate or zoom the preview.
+* Villagers and players use Minecraft's standard player model. Choose wide or slim arms in the Villager Editor and use HD skins on either model. Clothing follows the player's pose in first and third person.
+* Server owners can set `slimVillagerSpawnChance` to control how often villagers spawn with slim arms.
+* New configurations no longer blacklist ParCool from MCA's player renderer. Existing configurations may still contain the entry.
+* Eye choices are available in newly created worlds. Connected players receive updated appearance choices after a successful server datapack reload.
+* Server owners can enable `allowEveryoneToAddContentGlobally` to let players contribute new clothing and hairstyles. Replacing or removing existing entries still requires permission.
+
+## Villagers and gameplay
+
+* Villagers can climb through closed wooden ladder hatches and use low exits when they have enough headroom, including under top slabs.
+* Villagers slowed by cobwebs can reach fence gates more reliably. Fixed a crash when villagers used certain modded fence gates.
+* Villagers handle scaffolding, diagonal jumps and drops more reliably, and avoid climbing vines towards unreachable ledges.
+* Harvesters can collect pumpkins and melons without breaking their stems. Datapacks can extend the `mca:harvestable_fruits` block tag.
+* Woodcutters recognise more types of ground under trees by default. Add `#minecraft:substrate_overworld` to `validTreeSources` to enable this in an existing configuration.
+* Improved fishing casts from raised banks and how archers keep their distance while retreating.
+* If a baby's spawn is blocked, the villager stays pregnant and tries again. The Family Tree records the child after a successful birth.
+* Scythes can receive Mending and other durability enchantments in survival.
+
+## Tombstones
+
+* Right-click a tombstone with an empty hand to write an inscription, including on an empty grave.
+* Breaking an occupied grave normally drops a bone containing the villager's remains. Use it on an empty tombstone to bury the villager again. The inscription carries over if the new grave has none.
+* When the tombstone itself drops, such as with Silk Touch, it keeps the inscription and any remains. Empty graves no longer drop a bonus bone.
+
+## Blueprint Map
+
+* Clearer terrain contours and foliage shading make roofs, treetops and changes in elevation easier to distinguish.
+
 # 8.2.0-beta.1
 
 **Back up your world before updating.** MCA converts building and floor data from 7.7.36 when you load the world.
 
 ## Highlights
 
-* Rewrote MCA's villager and player models to use Minecraft's standard player model. This should improve compatibility with other mods, especially those that change player models or animations.
-* Added slim arms for villagers and players, with support for HD skins.
-* Brought back classic eye styles and added searchable appearance galleries in the Villager Editor.
-* You can write on tombstones and move villagers' remains between graves.
-* Improved villager movement, pathfinding, home assignments, shelter and mourning. Villagers can traverse scaffolding more reliably.
-* More reliable building scans and room editing, with pan, zoom and improved terrain and foliage rendering on the Blueprint Map.
+* Improved villager movement, pathfinding, home assignments, shelter and mourning.
+* More reliable building scans and room editing, with pan and zoom controls on the Blueprint Map.
 * Visible villager fishing, improved harvesting, woodcutting and hunting, and better guard and archer behaviour.
 * Redesigned Family Tree, improved ChatAI and more Destiny destinations across dimensions.
 * Immersive Library v3 brings better search and discovery for community-made hairstyles and clothing.
@@ -23,7 +57,6 @@
 * MCA protects unreadable village save data from being overwritten and warns players when village changes cannot be saved.
 * Added a Remove Floor option for empty floors and improved Main Room selection and shared building requirements.
 * You can now pan the Blueprint Map and zoom towards the mouse cursor. Room tooltips show assigned residents, and floor controls have been improved.
-* The Blueprint Map shows clearer terrain contours and more natural tree and grass colours, with shading that better distinguishes treetops, roofs and changes in ground elevation.
 * The Building Catalog shows current and required block counts for the room you are standing in. Building edits retain their original room and floor if you move before confirming.
 
 ## Villagers and movement
@@ -31,7 +64,6 @@
 * Villagers navigate stairs, ladders, doors, gates, partial blocks and uneven terrain more reliably. They're also less likely to get stuck when a path fails.
 * Added `villagerPathfindingDistance` to control how far villagers search for paths to places like their beds. Disable `enableVillagerCollisions` to help villagers get past each other in tight spaces.
 * Villagers can use fence gates and interact with Dramatic Doors. `villagersInteractWithFenceGates` and `villagersInteractWithAnyDoor` control door and gate interactions.
-* Fixed a crash when villagers opened or closed certain modded fence gates.
 * Improved home, bed, workplace and village residency assignments. More modded beds work as homes, and Set Home checks whether the villager can reach the bed.
 * Inn guests free up their beds when they leave. Wandering traders visit by default; datapacks can change which mobs visit using the `mca:spawn_at_inn` entity type tag.
 * Use `villagersChangeProfession` to control whether assigning a workplace can change a villager's profession.
@@ -39,23 +71,14 @@
 * Villagers visit graves in smaller groups at staggered times without interrupting important activities. Use `enableMourning` to turn mourning on or off.
 * Fixed temporary activity items replacing villagers' equipment after saving and loading.
 * Villagers following a player can hold their position on ladders. Villagers also move to a safe position beside their beds before sleeping.
-* Villagers are better at jumping diagonally, walking down ledges and getting around doors and gates.
-* Villagers can more reliably climb up and down scaffolding and walk across scaffolding platforms.
-* Improved how villagers approach their beds and fixed villagers trying to sleep from unsafe or unreachable spots.
-* Improved how the No Aging trait works.
 
 ## Chores and combat
 
 * Harvesters are better at choosing which crops to pick. Fixed issues with collecting drops, managing inventory and switching jobs when harvesting or woodcutting.
-* Harvesters can now collect pumpkins and melons without breaking their stems. Datapacks can extend the `mca:harvestable_fruits` block tag.
-* Woodcutters recognise more types of dirt under trees by default. Existing configurations can use `#minecraft:substrate_overworld` in `validTreeSources` to enable this.
-* Scythes can now receive Mending and other durability enchantments in survival.
 * Hunters collect loot from animals they kill and leave anything they cannot carry on the ground.
 * Villagers take a break from assigned chores during their scheduled rest and resume work afterwards.
 * Villagers choose better fishing spots and you can now watch them cast, wait for a bite and reel in their catch. Rain and Lure can speed up bites, and Luck of the Sea affects fishing loot.
-* Improved fishing casts from elevated banks, especially for shorter villagers.
 * Archers aim better at moving enemies, choose targets more reliably and find better places to shoot from on difficult terrain.
-* Archers take their movement speed into account when retreating to help them stay within firing range.
 * Crossbow archers fire sooner after loading. Quick Charge still speeds up loading.
 * Guards respond to threats more reliably and can keep fighting while following a player.
 * Village iron golems can target hostile outlaws and alert nearby guards when attacked.
@@ -68,7 +91,6 @@
 * Improved ChatAI replies and name handling. ChatAI now generates replies in the background.
 * Villager interaction memories survive infection and curing. Revived villagers can also regain their previous mood and marriage.
 * Baby creation checks for enough inventory space for twins. Placing a baby from an item is safer.
-* If a baby's spawn is blocked, the villager stays pregnant and tries again. The Family Tree records the child after a successful birth.
 * Improved the Villager Editor, Tracker, whistle, and gift interactions. Added `whistleCallMakesVillagersFollow`.
 * You can choose skins, clothes and hairstyles in the editor regardless of the character's gender.
 * Press Enter or numpad Enter to give one gift. Right-click still works.
@@ -77,22 +99,6 @@
 * Configure Destiny's village discovery and allowed destinations with `autoDiscoverDestinyLocations`, `destinySpawnLocationBlacklist`, `destinyOverworldOnly` and `destinyDimensionBlacklist`.
 * Destiny no longer repeatedly reopens over other mods' menus when joining a world. Structure searches for Destiny and villager rumours run in the background.
 * Restored legacy Family Tree migration and fixed Destiny teleport chunks remaining loaded indefinitely.
-
-## Villager and player appearance
-
-* You can choose wide or slim arms in the Villager Editor for both villagers and your own character. Server owners can use `slimVillagerSpawnChance` to control how often villagers spawn with slim arms.
-* Updated clothing, hair, hats, armour and body shapes for the new models.
-* Search galleries for eye styles, skins, hairstyles and clothing in the Villager Editor. You can change the gallery layout and zoom or rotate the character preview.
-* Villager children can inherit their parents' eye colours. You can also adjust eye height in the editor.
-* Fixed eye styles being unavailable in newly created worlds.
-* Slim skins and clothing load in the background, including HD textures from the Immersive Library.
-* Removed ParCool from the default player renderer blacklist. Players with existing configurations may need to remove it manually.
-
-## Tombstones
-
-* Right-click a tombstone with an empty hand to write an inscription, including on empty graves.
-* Breaking an occupied tombstone normally drops a bone containing the villager's remains. Use it on an empty tombstone to bury the villager again. The original inscription carries over if the new grave has none.
-* If the tombstone itself drops, such as with Silk Touch, it keeps its inscription and any remains. Breaking an empty grave no longer drops a bone.
 
 ## Skin Library
 
@@ -107,15 +113,13 @@
 
 * The server checks permissions for villager editing, family whistles and village management, and validates baby naming and Destiny requests.
 * Without full editor permissions, combs and needles can only change their respective appearance settings.
-* Server owners can use `addContentGloballyPermissionLevel` to control who may manage hairstyles and clothing in the server-wide skin pool. The default permission level is 3.
-* With `allowEveryoneToAddContentGlobally` enabled, players can add new clothing and hairstyles to the server's library. Editing or removing existing entries still requires permission.
+* Server owners can use `addContentGloballyPermissionLevel` to control who may add or remove hairstyles and clothing from the server-wide skin pool. The default permission level is 3.
 * Added request limits to reduce server load from repeated Family Tree and Blueprint requests.
 
 ## Music and voices
 
 * Villagers can play Immersive Melodies instruments while socialising, and nearby villagers can join in. Use `immersiveMelodiesChance` and `immersiveMelodiesNamespace` to configure this.
 * Fixed overlapping voice lines and stale text-to-speech replies. If an audio download is interrupted, MCA discards the partial audio so it can try again.
-* Villagers keep more consistent text-to-speech voices when using the realtime voice service.
 
 ## Other fixes
 
@@ -123,9 +127,6 @@
 * Fixed blacklisted items opening villager interactions or trades. Added `villagerTagBlacklist` to prevent conversion of villagers with specified scoreboard tags.
 * VillagersPlus professions use matching MCA clothing. Improved player-model compatibility with Mowzie's Mobs, Custom Player Models, Woodwalkers, Remorphed, ParCool and Mo' Bends. Existing config files are supported.
 * Reduced server load from villager bed and workplace searches, pathfinding and building scans, and reduced stalls while loading Blueprint map terrain.
-* Reduced unnecessary work during villager ticks, pathfinding, fishing and indoor room checks.
-* Reduced network updates during tombstone resurrection and unnecessary server tick processing.
-* Fixed an issue where MCA could fail to save its configuration if the config folder was missing.
 * Restored intended MCA drops and fixed the root and bouquet advancements on 1.21.1.
 * Fixed several baby and crib issues, including carried hitboxes, ageing, zombie villager conversion and crib interactions. Ready, named baby items can be placed directly on safe blocks.
 * Fixed villager voice pitch, size, eye height, name tags and hitboxes during growth, after loading saved villagers and during other transitions. Fixed player size after changing dimensions.
