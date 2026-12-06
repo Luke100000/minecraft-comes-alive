@@ -12,9 +12,12 @@ import java.util.List;
 import java.util.Optional;
 import java.util.stream.Collectors;
 
-public record FlowingText(List<FormattedCharSequence> lines, List<Float> offsets, float height, float scale) {
+public record FlowingText(List<Line> lines, float height, float scale) {
     public static final int LINE_HEIGHT = 10;
     public static final int PARAGRAPH_GAP = 5;
+
+    public record Line(FormattedCharSequence text, float x, float y) {
+    }
 
     public boolean fits(float maxHeight) {
         return height * scale <= maxHeight;
@@ -47,19 +50,18 @@ public record FlowingText(List<FormattedCharSequence> lines, List<Float> offsets
         }
 
         private static FlowingText layout(Font renderer, String text, int maxBlockWidth, float scale) {
-            List<FormattedCharSequence> lines = new ArrayList<>();
-            List<Float> offsets = new ArrayList<>();
+            List<Line> lines = new ArrayList<>();
             float y = 0;
             for (String paragraph : text.split("\n", -1)) {
                 List<FormattedCharSequence> wrapped = renderer.split(Component.literal(paragraph), (int) Math.ceil(maxBlockWidth / scale));
                 for (int i = 0; i < Math.max(1, wrapped.size()); i++) {
-                    lines.add(wrapped.isEmpty() ? FormattedCharSequence.EMPTY : wrapped.get(i));
-                    offsets.add(y);
+                    FormattedCharSequence line = wrapped.isEmpty() ? FormattedCharSequence.EMPTY : wrapped.get(i);
+                    lines.add(new Line(line, -renderer.width(line) / 2F, y));
                     y += LINE_HEIGHT;
                 }
                 y += PARAGRAPH_GAP;
             }
-            return new FlowingText(lines, offsets, y - PARAGRAPH_GAP, scale);
+            return new FlowingText(List.copyOf(lines), y - PARAGRAPH_GAP, scale);
         }
     }
 }

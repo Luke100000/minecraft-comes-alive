@@ -22,6 +22,7 @@ public record EditTombstoneMessage(BlockPos pos, Optional<String> text) implemen
     );
 
     @Override
+    @SuppressWarnings("deprecation")
     public void handleServer(ServerPlayer player) {
         if (!player.serverLevel().hasChunkAt(pos)) {
             return;

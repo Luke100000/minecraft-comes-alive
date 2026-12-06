@@ -213,6 +213,7 @@ public class TombstoneBlock extends BaseEntityBlock implements SimpleWaterlogged
     }
 
     @Override
+    @SuppressWarnings("deprecation")
     public BlockState playerWillDestroy(Level level, BlockPos pos, BlockState state, Player player) {
         if (!level.isClientSide) {
             Data.of(level.getBlockEntity(pos)).ifPresent(data ->
@@ -429,6 +430,8 @@ public class TombstoneBlock extends BaseEntityBlock implements SimpleWaterlogged
 
         @Nullable
         private FlowingText computedText;
+        @Nullable
+        private Object textLayoutKey;
 
         private int resurrectionProgress;
         private boolean cure;
@@ -692,9 +695,10 @@ public class TombstoneBlock extends BaseEntityBlock implements SimpleWaterlogged
                    + translate.apply("block.mca.tombstone.footer." + getGender().binary().getDataName());
         }
 
-        public FlowingText getOrCreateText(Function<String, String> translate, Function<String, FlowingText> layout) {
-            if (computedText == null) {
+        public FlowingText getOrCreateText(Object layoutKey, Function<String, String> translate, Function<String, FlowingText> layout) {
+            if (computedText == null || textLayoutKey != layoutKey) {
                 computedText = layout.apply(getDisplayText(translate));
+                textLayoutKey = layoutKey;
             }
             return computedText;
         }
