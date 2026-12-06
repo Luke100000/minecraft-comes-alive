@@ -4,6 +4,7 @@
 
 * MCA's villager and player models now use Minecraft's standard player model. This should improve compatibility with other mods, especially ones that change player models or animations.
 * Added slim arms for villagers and players, including support for HD skins.
+* Improved layout and spacing in the Villager Editor, with a searchable gallery for eyes, skins, hair and clothing.
 * Better villager pathfinding on scaffolding and other terrain, plus fixes to sleeping and chores.
 * Clearer terrain and foliage on the Blueprint Map.
 * You can now write on tombstones and move villagers' remains between graves.
@@ -13,6 +14,8 @@
 * Choose wide or slim arms for villagers and your own character in the Villager Editor. Server owners can set `slimVillagerSpawnChance` to control how often villagers spawn with slim arms.
 * Updated clothing, hair, hats, armour and body shapes for the new models.
 * Slim skins and clothing load in the background, including HD textures from the Immersive Library.
+* Villager children can inherit their parents' eye colours. You can also adjust eye height in the editor.
+* Some older custom eye packs may need an update. If a texture is missing, MCA shows default eyes until the artwork is available again.
 * Removed ParCool from the default player renderer blacklist. Players with existing configurations may need to remove it manually.
 * Enable `allowEveryoneToAddContentGlobally` to let players add new clothing and hairstyles to the server's library. Editing or removing existing entries still requires permission.
 * Reduced repeated download requests for missing Immersive Library content. MCA also handles server errors better.
