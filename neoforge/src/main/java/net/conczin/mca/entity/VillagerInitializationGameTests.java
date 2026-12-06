@@ -209,6 +209,24 @@ public final class VillagerInitializationGameTests {
             villager.aiStep();
             helper.assertTrue(villager.isAgeLocked() && villager.getAge() == -AgeState.getMaxAge(),
                     "age normalization removed the age lock");
+            helper.assertTrue(villager.getTraits().hasTrait(Traits.NO_AGING), "native lock did not restore the No Aging trait");
+            villager.toggleAgeLockedAtCurrentAge();
+            TagValueOutput output = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, villager.registryAccess());
+            villager.saveWithoutId(output);
+            CompoundTag unlocked = output.buildResult();
+            helper.assertTrue(!unlocked.getBoolean("AgeLocked").orElseThrow(), "native unlock was not saved");
+            // A stale legacy migration flag must not override the native field.
+            unlocked.getCompoundOrEmpty(VillagerEntityMCA.MCA_DATA_KEY).putBoolean("AgeLocked", true);
+            unlocked.remove("UUID");
+            VillagerEntityMCA reloaded = (VillagerEntityMCA) summon(helper, MALE, unlocked, false);
+            try {
+                helper.assertTrue(!reloaded.isAgeLocked() && !reloaded.getTraits().hasTrait(Traits.NO_AGING),
+                        "reload restored the removed lock or trait");
+                reloaded.aiStep();
+                helper.assertTrue(reloaded.getAge() == -AgeState.getMaxAge() + 1, "unlocked child did not age after reload");
+            } finally {
+                reloaded.discard();
+            }
         } finally {
             villager.discard();
         }
@@ -220,6 +238,29 @@ public final class VillagerInitializationGameTests {
             assertAge(helper, villager, AgeState.BABY, -AgeState.getMaxAge());
             villager.aiStep();
             helper.assertTrue(villager.getAge() == -AgeState.getMaxAge() + 1, "legacy growth was not normalized before aging");
+        } finally {
+            villager.discard();
+        }
+        helper.succeed();
+    }
+
+    @GameTest(batch = BATCH, templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void legacyNoAgingLocksAnAdultBreedingCooldown(GameTestHelper helper) throws CommandSyntaxException {
+        CompoundTag nbt = freshNbt();
+        nbt.putInt("Age", 600);
+        CompoundTag traits = new CompoundTag();
+        traits.putBoolean(Traits.NO_AGING.getId().toString(), true);
+        nbt.put("Traits", traits);
+        VillagerEntityMCA villager = (VillagerEntityMCA) summon(helper, FEMALE, nbt, false);
+        try {
+            helper.assertTrue(villager.isAgeLocked() && villager.getTraits().hasTrait(Traits.NO_AGING),
+                    "legacy No Aging did not become a native age lock");
+            villager.aiStep();
+            helper.assertTrue(villager.getAge() == 600, "locked adult breeding cooldown advanced");
+            villager.getTraits().removeTrait(Traits.NO_AGING);
+            villager.aiStep();
+            helper.assertTrue(!villager.isAgeLocked() && villager.getAge() == 599,
+                    "adult breeding cooldown did not resume when the trait was removed");
         } finally {
             villager.discard();
         }

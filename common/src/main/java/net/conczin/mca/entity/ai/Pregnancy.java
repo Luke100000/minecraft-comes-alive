@@ -6,12 +6,14 @@ import net.conczin.mca.entity.ai.relationship.AgeState;
 import net.conczin.mca.entity.ai.relationship.Gender;
 import net.conczin.mca.item.BabyItem;
 import net.conczin.mca.registry.CriterionMCA;
+import net.conczin.mca.server.world.data.FamilyTree;
 import net.conczin.mca.server.world.data.Village;
 import net.conczin.mca.util.WorldUtils;
 import net.conczin.mca.util.network.datasync.CDataManager;
 import net.conczin.mca.util.network.datasync.CDataParameter;
 import net.conczin.mca.util.network.datasync.CParameter;
 import net.minecraft.network.chat.Component;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.entity.Entity;
@@ -60,26 +62,35 @@ public class Pregnancy {
     }
 
     public void tick() {
-        if (!isPregnant()) {
+        if (!isPregnant() || !(mother.level() instanceof ServerLevel level)) {
             return;
         }
 
-        setBabyAge(getBabyAge() + 60);
+        int gestationTime = Config.getInstance().babyItemGrowUpTime;
+        setBabyAge((int) Math.min((long) getBabyAge() + 60, gestationTime));
 
-        if (getBabyAge() < Config.getInstance().babyItemGrowUpTime) {
+        if (getBabyAge() < gestationTime) {
+            return;
+        }
+
+        VillagerEntityMCA father = getFather().orElse(null);
+        if (father == null) {
+            setBabyAge(0);
+            return;
+        }
+
+        VillagerEntityMCA child = prepareChild(getGender(), father);
+        child.setPos(mother.getX(), mother.getY(), mother.getZ());
+        if (!WorldUtils.trySpawnEntity(level, child, EntitySpawnReason.BREEDING)) {
+            FamilyTree.get(level).removeUnspawnedChild(child.getUUID());
             return;
         }
 
         setBabyAge(0);
-        getFather().ifPresent(father -> {
-            setPregnant(false);
-
-            VillagerEntityMCA child = createChild(getGender(), father);
-
-            child.setPos(mother.getX(), mother.getY(), mother.getZ());
-            WorldUtils.spawnEntity(mother.level(), child, EntitySpawnReason.BREEDING);
-            child.moveToSafePositionIfSuffocating();
-        });
+        setPregnant(false);
+        child.getRelationships().getFamilyEntry().clearParentsAndDiscardPlaceholders();
+        recordBirth(child, father);
+        child.moveToSafePositionIfSuffocating();
     }
 
     public boolean tryStartGestation() {
@@ -109,12 +120,23 @@ public class Pregnancy {
     }
 
     public VillagerEntityMCA createChild(Gender gender, VillagerEntityMCA partner) {
+        VillagerEntityMCA child = prepareChild(gender, partner);
+        recordBirth(child, partner);
+        return child;
+    }
+
+    private VillagerEntityMCA prepareChild(Gender gender, VillagerEntityMCA partner) {
         VillagerEntityMCA child = Objects.requireNonNull(gender.getVillagerType().create(mother.level(), EntitySpawnReason.BREEDING));
 
         child.getGenetics().combine(partner.getGenetics(), mother.getGenetics());
         child.getTraits().inherit(partner.getTraits());
         child.getTraits().inherit(mother.getTraits());
+        child.getGenetics().finishEyeExpression(EyeGenetics.seed(child.getUUID(), 0));
         child.setAge(getNaturalChildStartingAge());
+        return child;
+    }
+
+    private void recordBirth(VillagerEntityMCA child, VillagerEntityMCA partner) {
         child.getRelationships().getFamilyEntry().replaceParents(mother.getRelationships(), partner.getRelationships());
 
         // advancement
@@ -125,8 +147,6 @@ public class Pregnancy {
 
         // civil entry
         mother.getResidency().getHomeVillage().flatMap(Village::getCivilRegistry).ifPresent(r -> r.addText(Component.translatable("events.baby", mother.getName(), partner.getName())));
-
-        return child;
     }
 
     public VillagerEntityMCA createChild(Gender gender) {

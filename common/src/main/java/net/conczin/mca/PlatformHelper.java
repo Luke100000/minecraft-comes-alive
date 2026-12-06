@@ -1,5 +1,8 @@
 package net.conczin.mca;
 
+import net.conczin.mca.resources.ServerAppearanceCatalog;
+import net.minecraft.server.MinecraftServer;
+
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -20,5 +23,9 @@ public class PlatformHelper {
 
     public String getModVersion() {
         return "unknown";
+    }
+
+    public ServerAppearanceCatalog getServerAppearanceCatalog(MinecraftServer server) {
+        throw new IllegalStateException("No server appearance catalog provider");
     }
 }

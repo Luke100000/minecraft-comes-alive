@@ -1,7 +1,7 @@
 package net.conczin.mca.resources;
 
 import com.google.gson.JsonElement;
-import com.google.gson.JsonParser;
+import net.minecraft.util.StrictJsonParser;
 import net.conczin.mca.MCA;
 import net.conczin.mca.resources.data.skin.BodySkin;
 import net.conczin.mca.resources.data.skin.Clothing;
@@ -18,13 +18,13 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-public final class BuiltInSkinCatalog {
+public final class BuiltInAppearanceCatalog {
     private static final List<String> BODY_SKIN_FILES = List.of("skins", "female", "male");
     private static final List<String> GENDERED_SKIN_FILES = List.of("skin", "female", "male", "neutral");
     private static final List<String> HAIR_LAYER_FILES = List.of("back", "bangs", "base", "extra", "front");
     private static final Catalog CATALOG = load();
 
-    private BuiltInSkinCatalog() {
+    private BuiltInAppearanceCatalog() {
     }
 
     public static Catalog get() {
@@ -37,20 +37,16 @@ public final class BuiltInSkinCatalog {
         HashMap<String, LayeredHair> layeredHair = new HashMap<>();
         HashMap<String, HairStyle> hairStyles = new HashMap<>();
 
-        readBundledJsonFiles(ClothingList.ID.getPath(), GENDERED_SKIN_FILES,
-                (id, file) -> SkinCatalogLoader.addClothing(clothing, id, file));
-        readBundledJsonFiles(BodySkinList.ID.getPath(), BODY_SKIN_FILES,
-                (id, file) -> SkinCatalogLoader.addBodySkins(bodySkins, id, file));
-        readBundledJsonFiles(HairStyleList.ID.getPath(), GENDERED_SKIN_FILES,
-                (id, file) -> SkinCatalogLoader.addHairStyles(hairStyles, id, file));
-        readBundledJsonFiles(LayeredHairList.ID.getPath(), HAIR_LAYER_FILES,
-                (id, file) -> SkinCatalogLoader.addLayeredHair(layeredHair, id, file));
+        readBundledJsonFiles(ClothingList.ID.getPath(), GENDERED_SKIN_FILES, (id, file) -> AppearanceCatalogLoader.addClothing(clothing, id, file));
+        readBundledJsonFiles(BodySkinList.ID.getPath(), BODY_SKIN_FILES, (id, file) -> AppearanceCatalogLoader.addBodySkins(bodySkins, id, file));
+        readBundledJsonFiles(HairStyleList.ID.getPath(), GENDERED_SKIN_FILES, (id, file) -> AppearanceCatalogLoader.addHairStyles(hairStyles, id, file));
+        readBundledJsonFiles(LayeredHairList.ID.getPath(), HAIR_LAYER_FILES, (id, file) -> AppearanceCatalogLoader.addLayeredHair(layeredHair, id, file));
 
         return new Catalog(clothing, bodySkins, layeredHair, hairStyles);
     }
 
     private static void readBundledJsonFiles(String directory, List<String> files, JsonFileConsumer consumer) {
-        ClassLoader loader = BuiltInSkinCatalog.class.getClassLoader();
+        ClassLoader loader = BuiltInAppearanceCatalog.class.getClassLoader();
         List<String> missing = new ArrayList<>();
         boolean foundAny = false;
         for (String file : files) {
@@ -60,7 +56,7 @@ public final class BuiltInSkinCatalog {
                 if (stream != null) {
                     foundAny = true;
                     try (Reader reader = new InputStreamReader(stream, StandardCharsets.UTF_8)) {
-                        consumer.accept(id, JsonParser.parseReader(reader));
+                        consumer.accept(id, StrictJsonParser.parse(reader));
                     }
                 } else {
                     missing.add(path);
@@ -75,7 +71,12 @@ public final class BuiltInSkinCatalog {
         }
     }
 
-    public record Catalog(Map<String, Clothing> clothing, Map<String, BodySkin> bodySkins, Map<String, LayeredHair> layeredHair, Map<String, HairStyle> hairStyles) {
+    public record Catalog(
+            Map<String, Clothing> clothing,
+            Map<String, BodySkin> bodySkins,
+            Map<String, LayeredHair> layeredHair,
+            Map<String, HairStyle> hairStyles
+    ) {
         public Catalog {
             clothing = Map.copyOf(clothing);
             bodySkins = Map.copyOf(bodySkins);

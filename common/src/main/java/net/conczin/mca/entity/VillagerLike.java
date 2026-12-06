@@ -5,6 +5,7 @@ import net.conczin.mca.Config;
 import net.conczin.mca.MCA;
 import net.conczin.mca.entity.ai.DialogueType;
 import net.conczin.mca.entity.ai.Genetics;
+import net.conczin.mca.entity.ai.EyeGenetics;
 import net.conczin.mca.entity.ai.Messenger;
 import net.conczin.mca.entity.ai.Traits;
 import net.conczin.mca.entity.ai.brain.VillagerBrain;
@@ -24,11 +25,13 @@ import net.conczin.mca.util.network.datasync.*;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NbtOps;
+import net.minecraft.nbt.IntTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.ComponentSerialization;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.network.syncher.EntityDataAccessor;
+import net.minecraft.network.syncher.EntityDataSerializers;
 import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerPlayer;
@@ -72,6 +75,12 @@ public interface VillagerLike<E extends Entity & VillagerLike<E>> extends CTrack
     CDataParameter<String> HAIR_BACK = CParameter.create("HairBack", "");
     CDataParameter<String> HAIR_FRONT = CParameter.create("HairFront", "");
     CDataParameter<String> HAIR_EXTRA = CParameter.create("HairExtra", "");
+    CResourceLocationParameter EYE_TEXTURE = CParameter.create("EyeTexture", EyeStyles.DEFAULT);
+    CDataParameter<Integer> EYE_HEIGHT = new CDataParameter<>(
+            "EyeHeight", EntityDataSerializers.INT, 0,
+            (nbt, key, registries) -> nbt.get(key) instanceof IntTag height ? normalizeEyeHeight(height.value()) : 0,
+            (nbt, key, value, registries) -> nbt.putInt(key, normalizeEyeHeight(value))
+    ) {};
     CDataParameter<Integer> SKIN_COLOR = CParameter.create("SkinColor", 0xFF000000);
     CDataParameter<Integer> HAIR_COLOR = CParameter.create("HairColor", 0xFF000000);
     CDataParameter<Integer> EYE_COLOR = CParameter.create("EyeColor", 0xFFFFFFFF);
@@ -82,7 +91,7 @@ public interface VillagerLike<E extends Entity & VillagerLike<E>> extends CTrack
     static <E extends Entity> CDataManager.Builder<E> createTrackedData(CDataManager.Builder<E> builder) {
         return builder
                 .addAll(CLOTHES, SKIN, HAIR, HAIR_STYLE, HAIR_BASE, HAIR_BANGS, HAIR_BACK, HAIR_FRONT, HAIR_EXTRA,
-                        SKIN_COLOR, HAIR_COLOR, EYE_COLOR, EYE_COLOR_LEFT, CLOTHING_LOCKED, SLIM)
+                        EYE_TEXTURE, SKIN_COLOR, HAIR_COLOR, EYE_COLOR, EYE_COLOR_LEFT, CLOTHING_LOCKED, SLIM, EYE_HEIGHT)
                 .add(Genetics::createTrackedData)
                 .add(Traits::createTrackedData)
                 .add(VillagerBrain::createTrackedData);
@@ -94,6 +103,7 @@ public interface VillagerLike<E extends Entity & VillagerLike<E>> extends CTrack
         if (villager == null) {
             return null;
         }
+        villager.setUUID(player.getUUID());
         villager.readAdditionalSaveDataForEditor(villagerData);
         return villager;
     }
@@ -123,6 +133,10 @@ public interface VillagerLike<E extends Entity & VillagerLike<E>> extends CTrack
     EntityCommandHandler<?> getInteractions();
 
     default void initialize(EntitySpawnReason spawnReason) {
+        if (getGenetics().getGender() == Gender.UNASSIGNED) {
+            getGenetics().setGender(Gender.getRandom());
+        }
+
         if (spawnReason != EntitySpawnReason.CONVERSION) {
             if (spawnReason != EntitySpawnReason.BREEDING) {
                 getGenetics().randomize();
@@ -133,15 +147,12 @@ public interface VillagerLike<E extends Entity & VillagerLike<E>> extends CTrack
             getVillagerBrain().randomize();
         }
 
-        if (getGenetics().getGender() == Gender.UNASSIGNED) {
-            getGenetics().setGender(Gender.getRandom());
-        }
-
         if (asEntity().getCustomName() == null) {
             asEntity().setCustomName(Component.literal(Names.pickCitizenName(getGenetics().getGender(), asEntity())));
         }
 
-        validateClothes();
+        getGenetics().finishEyeExpression(EyeGenetics.seed(asEntity().getUUID(), 0));
+        validateAppearance();
 
         asEntity().refreshDimensions();
     }
@@ -334,6 +345,26 @@ public interface VillagerLike<E extends Entity & VillagerLike<E>> extends CTrack
         for (LayeredHair.Category category : LayeredHair.Category.values()) {
             setLayeredHair(category, "");
         }
+    }
+
+    default Identifier getEyeTexture() {
+        return getTrackedValue(EYE_TEXTURE);
+    }
+
+    default void setEyeTexture(Identifier eyeTexture) {
+        setTrackedValue(EYE_TEXTURE, eyeTexture);
+    }
+
+    static int normalizeEyeHeight(int height) {
+        return height >= -1 && height <= 1 ? height : 0;
+    }
+
+    default int getEyeHeightOffset() {
+        return normalizeEyeHeight(getTrackedValue(EYE_HEIGHT));
+    }
+
+    default void setEyeHeightOffset(int height) {
+        setTrackedValue(EYE_HEIGHT, normalizeEyeHeight(height));
     }
 
     default void setHairStyle(HairStyle style) {
@@ -618,7 +649,7 @@ public interface VillagerLike<E extends Entity & VillagerLike<E>> extends CTrack
         }
     }
 
-    default void validateClothes() {
+    default void validateAppearance() {
         if (!asEntity().level().isClientSide()) {
             migrateLegacyHairStyle();
 
@@ -689,6 +720,7 @@ public interface VillagerLike<E extends Entity & VillagerLike<E>> extends CTrack
         this.getTypeDataManager().load((E) asEntity(), input);
         readAdditionalConversionData(input);
         onTraitsLoaded();
+        getGenetics().finishEyeExpression(EyeGenetics.seed(asEntity().getUUID(), 0));
         asEntity().refreshDimensions();
     }
 

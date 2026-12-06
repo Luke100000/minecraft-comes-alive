@@ -20,18 +20,22 @@ public final class VillagerRenderStateHooks {
             return;
         }
 
-        VillagerLike<?> visualsSource = MCAClient.getRenderedGeneticsPlayerData(entity.getUUID()).orElse(null);
+        holder.mca$setVillagerRenderData(playerRenderData((Player) entity));
+    }
+
+    public static @org.jspecify.annotations.Nullable VillagerRenderData playerRenderData(Player player) {
+        VillagerLike<?> visualsSource = MCAClient.getRenderedGeneticsPlayerData(player.getUUID()).orElse(null);
         VillagerLike.PlayerModel playerModel = visualsSource != null
                 ? visualsSource.getPlayerModel()
                 : VillagerLike.PlayerModel.VANILLA;
 
         if (Minecraft.getInstance().screen instanceof VillagerEditorScreen editor && editor.hasVillagerData()
-                && editor.isEditingPlayer(entity.getUUID()) && MCAClient.isPlayerRendererAllowed()) {
+                && editor.isEditingPlayer(player.getUUID()) && MCAClient.isPlayerRendererAllowed()) {
             visualsSource = editor.getVillager();
             playerModel = editor.getSelectedPlayerModel();
         }
 
-        holder.mca$setVillagerRenderData(VillagerRenderData.create(playerModel, visualsSource));
+        return VillagerRenderData.create(playerModel, visualsSource);
     }
 
     public static void extractScaledBounds(LivingEntity entity, LivingEntityRenderState state) {

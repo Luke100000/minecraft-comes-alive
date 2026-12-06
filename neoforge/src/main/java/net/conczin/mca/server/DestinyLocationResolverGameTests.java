@@ -60,7 +60,9 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BooleanSupplier;
 
 @GameTestHolder("minecraft")
 @PrefixGameTestTemplate(false)
@@ -519,11 +521,7 @@ public final class DestinyLocationResolverGameTests {
             }
             throw error;
         }
-        AtomicBoolean cleanedUp = new AtomicBoolean();
         Runnable cleanup = () -> {
-            if (!cleanedUp.compareAndSet(false, true)) {
-                return;
-            }
             try {
                 interactionManager.clearDestinySession(first.getUUID());
                 interactionManager.clearDestinySession(second.getUUID());
@@ -575,57 +573,31 @@ public final class DestinyLocationResolverGameTests {
             }
             ringGate.complete(strongholdTarget == null ? List.of() : List.of(strongholdTarget.chunk()));
 
-            helper.runAtTickTime(90, () -> {
-                if (!cleanedUp.get()) {
-                    try {
-                        MCA.LOGGER.warn("Destiny watchdog: scenario={}, chunk={}, ringGateDone={}, allowTeleport={}",
-                                scenario, strongholdTarget == null ? null : strongholdTarget.chunk(),
-                                ringGate.isDone(), Config.getInstance().allowDestinyTeleportation);
-                        for (DestinyTestPlayer player : List.of(first, second)) {
-                            MCA.LOGGER.warn("Destiny watchdog: player={}, pending={}, accepting={}, disconnected={}, removed={}, failures={}, teleports={}",
-                                    player.getUUID(), interactionManager.hasPendingDestinyTeleport(player),
-                                    player.connection.isAcceptingMessages(), player.hasDisconnected(), player.isRemoved(),
-                                    player.failureMessages, player.teleports);
-                        }
-                    } finally {
-                        cleanup.run();
-                    }
-                    helper.fail("Destiny searches did not release their pending selections");
-                }
-            });
-            helper.startSequence()
-                    .thenWaitUntil(() -> helper.assertTrue(!interactionManager.hasPendingDestinyTeleport(first)
-                                    && !interactionManager.hasPendingDestinyTeleport(second),
-                            "Destiny searches must release pending selections"))
-                    .thenExecute(() -> {
-                        // The watchdog runs before sequences on the same tick and clears both pending flags.
-                        // Do not overwrite its timeout failure with assertions against the cleaned-up fixture.
-                        if (cleanedUp.get()) {
-                            return;
-                        }
-                        try {
-                            if (scenario == GatedFailure.DEPARTURE) {
-                                helper.assertTrue(first.failureMessages == 0 && first.teleports == 0
-                                                && !PlayerSaveData.get(first).isEntityDataSet(),
-                                        "closed play connection must receive no late Destiny teleport, feedback or onboarding mutations");
-                                helper.assertTrue(second.level() == server.getLevel(Level.NETHER),
-                                        "late Destiny selection must preserve the player's new world");
-                            } else if (scenario == GatedFailure.DISABLED) {
-                                assertFailedDestinySelection(helper, first, startPos);
-                            }
-                            assertFailedDestinySelection(helper, second, startPos);
-                            ServerInteractionManager.launchDestiny(second);
-                            helper.assertTrue(interactionManager.hasActiveDestinySession(second),
-                                    "finished failure must permit a newly authorized selection");
-                        } finally {
-                            cleanup.run();
-                        }
-                    })
-                    .thenSucceed();
-        } catch (Throwable error) {
+            BooleanSupplier searchesFinished = () -> !interactionManager.hasPendingDestinyTeleport(first)
+                    && !interactionManager.hasPendingDestinyTeleport(second);
+            // The GameTest server runs unpaced ticks while the structure lookup uses real worker time.
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            server.managedBlock(() -> searchesFinished.getAsBoolean() || System.nanoTime() >= deadline);
+            helper.assertTrue(searchesFinished.getAsBoolean(),
+                    "Destiny searches did not release pending selections for " + scenario);
+
+            if (scenario == GatedFailure.DEPARTURE) {
+                helper.assertTrue(first.failureMessages == 0 && first.teleports == 0
+                                && !PlayerSaveData.get(first).isEntityDataSet(),
+                        "closed play connection must receive no late Destiny teleport, feedback or onboarding mutations");
+                helper.assertTrue(second.level() == server.getLevel(Level.NETHER),
+                        "late Destiny selection must preserve the player's new world");
+            } else if (scenario == GatedFailure.DISABLED) {
+                assertFailedDestinySelection(helper, first, startPos);
+            }
+            assertFailedDestinySelection(helper, second, startPos);
+            ServerInteractionManager.launchDestiny(second);
+            helper.assertTrue(interactionManager.hasActiveDestinySession(second),
+                    "finished failure must permit a newly authorized selection");
+        } finally {
             cleanup.run();
-            throw error;
         }
+        helper.succeed();
     }
 
     private static void assertFailedDestinySelection(GameTestHelper helper, DestinyTestPlayer player, Vec3 startPos) {

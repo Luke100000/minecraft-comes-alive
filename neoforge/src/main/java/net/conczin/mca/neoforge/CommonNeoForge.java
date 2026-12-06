@@ -12,6 +12,7 @@ import net.conczin.mca.entity.interaction.gifts.GiftLoader;
 import net.conczin.mca.network.HandleablePayload;
 import net.conczin.mca.network.MessagesMCA;
 import net.conczin.mca.network.Network;
+import net.conczin.mca.network.s2c.AppearanceCatalogSync;
 import net.conczin.mca.registry.*;
 import net.conczin.mca.resources.*;
 import net.conczin.mca.server.ServerInteractionManager;
@@ -47,7 +48,7 @@ import net.neoforged.neoforge.event.entity.EntityAttributeCreationEvent;
 import net.neoforged.neoforge.event.entity.EntityJoinLevelEvent;
 import net.neoforged.neoforge.event.entity.EntityLeaveLevelEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
-import net.neoforged.neoforge.event.server.ServerStartingEvent;
+import net.neoforged.neoforge.event.server.ServerAboutToStartEvent;
 import net.neoforged.neoforge.event.server.ServerStartedEvent;
 import net.neoforged.neoforge.event.server.ServerStoppingEvent;
 import net.neoforged.neoforge.event.server.ServerStoppedEvent;
@@ -121,10 +122,7 @@ public final class CommonNeoForge {
     @SubscribeEvent
     public static void onAddReloadListener(AddServerReloadListenersEvent event) {
         event.addListener(MCA.locate("api"), new ApiReloadListener());
-        event.addListener(MCA.locate("body_skins"), new BodySkinList());
-        event.addListener(MCA.locate("clothing"), new ClothingList());
-        event.addListener(MCA.locate("hair_styles"), new HairStyleList());
-        event.addListener(MCA.locate("layered_hair"), new LayeredHairList());
+        NeoforgePlatformHelper.registerAppearanceReloadListeners(event);
         event.addListener(MCA.locate("gifts"), new GiftLoader());
         event.addListener(MCA.locate("dialogues"), new Dialogues());
         event.addListener(MCA.locate("tasks"), new Tasks());
@@ -146,7 +144,15 @@ public final class CommonNeoForge {
     }
 
     @SubscribeEvent
-    public static void onServerStarting(ServerStartingEvent event) {
+    public static void onDatapackSync(OnDatapackSyncEvent event) {
+        if (event.getPlayer() == null) {
+            DestinyLocationResolver.refreshCachedDestinations(event.getPlayerList().getServer(), Config.getInstance());
+        }
+        event.getRelevantPlayers().forEach(AppearanceCatalogSync::send);
+    }
+
+    @SubscribeEvent
+    public static void onServerAboutToStart(ServerAboutToStartEvent event) {
         MCA.startServer(event.getServer());
     }
 
@@ -171,13 +177,6 @@ public final class CommonNeoForge {
     }
 
     @SubscribeEvent
-    public static void onDatapackSync(OnDatapackSyncEvent event) {
-        if (event.getPlayer() == null) {
-            DestinyLocationResolver.refreshCachedDestinations(event.getPlayerList().getServer(), Config.getInstance());
-        }
-    }
-
-    @SubscribeEvent
     public static void onServerStopping(ServerStoppingEvent event) {
         DestinyLocationResolver.clearCachedDestinations(event.getServer());
         MCA.stopServer(event.getServer());
@@ -198,6 +197,7 @@ public final class CommonNeoForge {
     @SubscribeEvent
     public static void onPlayerLoggedOutEvent(PlayerEvent.PlayerLoggedOutEvent event) {
         if (event.getEntity() instanceof ServerPlayer player) {
+            AppearanceCatalogSync.forget(player.connection);
             ServerInteractionManager.getInstance().clearDestinySession(player.getUUID());
         }
     }
@@ -231,9 +231,9 @@ public final class CommonNeoForge {
         @Override
         public <T extends HandleablePayload> void register(HandleablePayload.Type<T> type, StreamCodec<? super RegistryFriendlyByteBuf, T> codec, boolean isServer) {
             if (isServer) {
-                registrar.playToServer(type, codec, (payload, ctx) -> ctx.enqueueWork(() -> payload.handle(ctx.player())));
+                registrar.playToServer(type, codec, (payload, ctx) -> payload.handle(ctx.player()));
             } else {
-                registrar.playToClient(type, codec, (payload, ctx) -> ctx.enqueueWork(() -> payload.handle(ctx.player())));
+                registrar.playToClient(type, codec, (payload, ctx) -> payload.handle(ctx.player()));
             }
         }
     }

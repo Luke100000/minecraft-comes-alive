@@ -3,7 +3,7 @@ package net.conczin.mca;
 import net.conczin.mca.client.gui.BlueprintScreen;
 import net.conczin.mca.client.gui.SkinLibraryScreen;
 import net.conczin.mca.client.render.DynamicSkinCache;
-import net.conczin.mca.client.resources.ClientSkinCatalog;
+import net.conczin.mca.client.resources.ClientAppearanceCatalog;
 import net.conczin.mca.client.tts.SpeechManager;
 import net.conczin.mca.entity.VillagerEntityMCA;
 import net.conczin.mca.entity.VillagerLike;
@@ -33,13 +33,19 @@ public class MCAClient {
         playerData.clear();
         playerDataRequests.clear();
         fallbackVillager = null;
-        ClientSkinCatalog.clear();
         Network.sendToServer(new ConfigRequest());
         Player player = Minecraft.getInstance().player;
         if (player != null) {
             getPlayerData(player.getUUID());
         }
-        ClientSkinCatalog.sync();
+    }
+
+    public static void onLogout() {
+        playerData.clear();
+        playerDataRequests.clear();
+        fallbackVillager = null;
+        ClientAppearanceCatalog.clear();
+        DynamicSkinCache.clear();
     }
 
     public static Optional<VillagerLike<?>> getPlayerData(UUID uuid) {
@@ -90,7 +96,14 @@ public class MCAClient {
     }
 
     public static boolean useVillagerRenderer(UUID uuid) {
-        return isPlayerRendererAllowed() && getOrRequestPlayerData(uuid).filter(data -> data.getPlayerModel() == VillagerLike.PlayerModel.VILLAGER).isPresent();
+        return getRenderedVillagerPlayerData(uuid).isPresent();
+    }
+
+    public static Optional<VillagerLike<?>> getRenderedVillagerPlayerData(UUID uuid) {
+        if (!isPlayerRendererAllowed()) {
+            return Optional.empty();
+        }
+        return getOrRequestPlayerData(uuid).filter(data -> data.getPlayerModel() == VillagerLike.PlayerModel.VILLAGER);
     }
 
     public static Optional<VillagerLike<?>> getGeneticsRendererData(UUID uuid) {
@@ -102,7 +115,11 @@ public class MCAClient {
     }
 
     public static boolean renderArms(UUID uuid, String key) {
-        return useVillagerRenderer(uuid) && !isRendererBlocked("arms", key);
+        return useVillagerRenderer(uuid) && isArmRendererAllowed(key);
+    }
+
+    public static boolean isArmRendererAllowed(String key) {
+        return !isRendererBlocked("arms", key);
     }
 
     public static void tickClient(Minecraft client) {

@@ -6,6 +6,8 @@
 
 * Rewrote MCA's villager and player models to use Minecraft's standard player model. This should improve compatibility with other mods, especially those that change player models or animations.
 * Added slim arms for villagers and players, with support for HD skins.
+* Brought back classic eye styles and added searchable appearance galleries in the Villager Editor.
+* You can write on tombstones and move villagers' remains between graves.
 * Improved villager movement, pathfinding, home assignments, shelter and mourning. Villagers can traverse scaffolding more reliably.
 * More reliable building scans and room editing, with pan, zoom and improved terrain and foliage rendering on the Blueprint Map.
 * Visible villager fishing, improved harvesting, woodcutting and hunting, and better guard and archer behaviour.
@@ -29,6 +31,7 @@
 * Villagers navigate stairs, ladders, doors, gates, partial blocks and uneven terrain more reliably. They're also less likely to get stuck when a path fails.
 * Added `villagerPathfindingDistance` to control how far villagers search for paths to places like their beds. Disable `enableVillagerCollisions` to help villagers get past each other in tight spaces.
 * Villagers can use fence gates and interact with Dramatic Doors. `villagersInteractWithFenceGates` and `villagersInteractWithAnyDoor` control door and gate interactions.
+* Fixed a crash when villagers opened or closed certain modded fence gates.
 * Improved home, bed, workplace and village residency assignments. More modded beds work as homes, and Set Home checks whether the villager can reach the bed.
 * Inn guests free up their beds when they leave. Wandering traders visit by default; datapacks can change which mobs visit using the `mca:spawn_at_inn` entity type tag.
 * Use `villagersChangeProfession` to control whether assigning a workplace can change a villager's profession.
@@ -65,6 +68,7 @@
 * Improved ChatAI replies and name handling. ChatAI now generates replies in the background.
 * Villager interaction memories survive infection and curing. Revived villagers can also regain their previous mood and marriage.
 * Baby creation checks for enough inventory space for twins. Placing a baby from an item is safer.
+* If a baby's spawn is blocked, the villager stays pregnant and tries again. The Family Tree records the child after a successful birth.
 * Improved the Villager Editor, Tracker, whistle, and gift interactions. Added `whistleCallMakesVillagersFollow`.
 * You can choose skins, clothes and hairstyles in the editor regardless of the character's gender.
 * Press Enter or numpad Enter to give one gift. Right-click still works.
@@ -78,8 +82,17 @@
 
 * You can choose wide or slim arms in the Villager Editor for both villagers and your own character. Server owners can use `slimVillagerSpawnChance` to control how often villagers spawn with slim arms.
 * Updated clothing, hair, hats, armour and body shapes for the new models.
+* Search galleries for eye styles, skins, hairstyles and clothing in the Villager Editor. You can change the gallery layout and zoom or rotate the character preview.
+* Villager children can inherit their parents' eye colours. You can also adjust eye height in the editor.
+* Fixed eye styles being unavailable in newly created worlds.
 * Slim skins and clothing load in the background, including HD textures from the Immersive Library.
 * Removed ParCool from the default player renderer blacklist. Players with existing configurations may need to remove it manually.
+
+## Tombstones
+
+* Right-click a tombstone with an empty hand to write an inscription, including on empty graves.
+* Breaking an occupied tombstone normally drops a bone containing the villager's remains. Use it on an empty tombstone to bury the villager again. The original inscription carries over if the new grave has none.
+* If the tombstone itself drops, such as with Silk Touch, it keeps its inscription and any remains. Breaking an empty grave no longer drops a bone.
 
 ## Skin Library
 

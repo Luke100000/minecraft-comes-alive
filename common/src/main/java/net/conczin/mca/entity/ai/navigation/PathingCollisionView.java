@@ -32,9 +32,13 @@ final class PathingCollisionView implements CollisionGetter {
     private final int bodyHeight;
 
     PathingCollisionView(CollisionGetter level, Node first, Node second, Mob mob) {
+        this(level, first.asBlockPos(), second.asBlockPos(), mob);
+    }
+
+    PathingCollisionView(CollisionGetter level, BlockPos first, BlockPos second, Mob mob) {
         this.level = level;
-        this.first = first.asBlockPos();
-        this.second = second.asBlockPos();
+        this.first = first;
+        this.second = second;
         this.bodyHeight = Mth.ceil(mob.getBbHeight());
     }
 

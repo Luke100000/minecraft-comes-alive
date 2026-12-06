@@ -42,7 +42,7 @@ class SkinCatalogLoaderTest {
                 }
                 """);
 
-        SkinCatalogLoader.addHairStyles(styles, Identifier.parse("mca:skins/hair_styles/skin"), json);
+        AppearanceCatalogLoader.addHairStyles(styles, Identifier.parse("mca:skins/hair_styles/skin"), json);
 
         assertEquals(Gender.NEUTRAL, styles.get("test:style").getGender());
         assertEquals(0.4f, styles.get("test:style").getChance());
@@ -59,7 +59,7 @@ class SkinCatalogLoaderTest {
                 .result().isEmpty());
 
         var styles = new HashMap<String, HairStyle>();
-        SkinCatalogLoader.addHairStyles(styles, Identifier.parse("mca:skins/hair_styles/neutral"),
+        AppearanceCatalogLoader.addHairStyles(styles, Identifier.parse("mca:skins/hair_styles/neutral"),
                 JsonParser.parseString("{\"test:invalid\": {\"gender\": \"not-a-gender\"}}"));
 
         assertEquals(Gender.NEUTRAL, styles.get("test:invalid").getGender());
@@ -69,7 +69,7 @@ class SkinCatalogLoaderTest {
     void invalidLayeredHairTextureIsSkipped() {
         var hair = new HashMap<String, LayeredHair>();
 
-        SkinCatalogLoader.addLayeredHair(hair, Identifier.parse("mca:hair_layers/front"),
+        AppearanceCatalogLoader.addLayeredHair(hair, Identifier.parse("mca:hair_layers/front"),
                 List.of("bad id !", "mca:wrong/path", "mca:skins/layered_hair/front/0"));
 
         assertEquals(1, hair.size());
@@ -83,9 +83,9 @@ class SkinCatalogLoaderTest {
     void layeredHairUsesPathSegmentCategory() {
         var hair = new HashMap<String, LayeredHair>();
 
-        SkinCatalogLoader.addLayeredHair(hair, Identifier.parse("mca:hair_layers/variants/back/summer"),
+        AppearanceCatalogLoader.addLayeredHair(hair, Identifier.parse("mca:hair_layers/variants/back/summer"),
                 JsonParser.parseString("[\"mca:skins/layered_hair/back/0\"]"));
-        SkinCatalogLoader.addLayeredHair(hair, Identifier.parse("mca:hair_layers/variants/unknown"),
+        AppearanceCatalogLoader.addLayeredHair(hair, Identifier.parse("mca:hair_layers/variants/unknown"),
                 List.of("mca:skins/layered_hair/base/0"));
 
         assertEquals(LayeredHair.Category.BACK,
@@ -107,7 +107,7 @@ class SkinCatalogLoaderTest {
                 ]
                 """);
         var expected = new HashMap<String, Clothing>();
-        SkinCatalogLoader.addClothing(expected, fileId, json);
+        AppearanceCatalogLoader.addClothing(expected, fileId, json);
         ClothingList reloader = ClothingList.getInstance() == null ? new ClothingList() : ClothingList.getInstance();
         var old = new HashMap<>(reloader.clothing);
         try {
@@ -147,7 +147,7 @@ class SkinCatalogLoaderTest {
                 ]
                 """);
         var expected = new HashMap<String, BodySkin>();
-        SkinCatalogLoader.addBodySkins(expected, fileId, json);
+        AppearanceCatalogLoader.addBodySkins(expected, fileId, json);
         BodySkinList reloader = BodySkinList.getInstance() == null ? new BodySkinList() : BodySkinList.getInstance();
         var old = new HashMap<>(reloader.skins);
         try {
@@ -179,7 +179,7 @@ class SkinCatalogLoaderTest {
                 }
                 """);
         var expected = new HashMap<String, HairStyle>();
-        SkinCatalogLoader.addHairStyles(expected, fileId, json);
+        AppearanceCatalogLoader.addHairStyles(expected, fileId, json);
         HairStyleList reloader = HairStyleList.getInstance() == null ? new HairStyleList() : HairStyleList.getInstance();
         var old = new HashMap<>(reloader.styles);
         try {
@@ -209,7 +209,7 @@ class SkinCatalogLoaderTest {
         Identifier fileId = Identifier.parse("mca:hair_layers/variants/back/seasonal");
         List<String> textures = List.of("mca:skins/layered_hair/back/1", "bad id !", "mca:wrong/path");
         var expected = new HashMap<String, LayeredHair>();
-        SkinCatalogLoader.addLayeredHair(expected, fileId, textures);
+        AppearanceCatalogLoader.addLayeredHair(expected, fileId, textures);
         LayeredHairList reloader = LayeredHairList.getInstance() == null ? new LayeredHairList() : LayeredHairList.getInstance();
         var old = new HashMap<>(reloader.hair);
         try {
@@ -229,7 +229,7 @@ class SkinCatalogLoaderTest {
 
     @Test
     void bundledSkinCollectionsRemainAvailable() {
-        BuiltInSkinCatalog.Catalog catalog = BuiltInSkinCatalog.get();
+        BuiltInAppearanceCatalog.Catalog catalog = BuiltInAppearanceCatalog.get();
         assertFalse(catalog.clothing().isEmpty());
         assertFalse(catalog.bodySkins().isEmpty());
         assertFalse(catalog.hairStyles().isEmpty());
@@ -245,7 +245,7 @@ class SkinCatalogLoaderTest {
         assertEquals(LayeredHair.Category.BACK,
                 catalog.layeredHair().get("mca:skins/layered_hair/back/1.png|neutral|back").getCategory());
 
-        ClassLoader loader = BuiltInSkinCatalog.class.getClassLoader();
+        ClassLoader loader = BuiltInAppearanceCatalog.class.getClassLoader();
         for (String path : List.of("skins/body/skins.json", "skins/clothing/female.json",
                 "skins/clothing/male.json", "skins/clothing/neutral.json",
                 "skins/hair_styles/female.json", "skins/hair_styles/male.json",
@@ -285,7 +285,7 @@ class SkinCatalogLoaderTest {
 
     @Test
     void bundledStylesAndLayersAgreeWithReloaders() throws Exception {
-        var builtIn = BuiltInSkinCatalog.get();
+        var builtIn = BuiltInAppearanceCatalog.get();
         var stylesJson = bundledJson("skins/hair_styles/neutral.json");
         var layersJson = bundledJson("hair_layers/back.json");
         HairStyleList styles = HairStyleList.getInstance() == null ? new HairStyleList() : HairStyleList.getInstance();
@@ -316,7 +316,7 @@ class SkinCatalogLoaderTest {
 
     private static com.google.gson.JsonElement bundledJson(String relativePath) throws Exception {
         try (var reader = new InputStreamReader(
-                BuiltInSkinCatalog.class.getClassLoader().getResourceAsStream("data/mca/" + relativePath),
+                BuiltInAppearanceCatalog.class.getClassLoader().getResourceAsStream("data/mca/" + relativePath),
                 StandardCharsets.UTF_8)) {
             return JsonParser.parseReader(reader);
         }

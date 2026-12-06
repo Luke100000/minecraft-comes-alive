@@ -11,6 +11,7 @@ import net.conczin.mca.entity.interaction.gifts.GiftLoader;
 import net.conczin.mca.network.HandleablePayload;
 import net.conczin.mca.network.MessagesMCA;
 import net.conczin.mca.network.Network;
+import net.conczin.mca.network.s2c.AppearanceCatalogSync;
 import net.conczin.mca.registry.*;
 import net.conczin.mca.resources.*;
 import net.conczin.mca.server.ServerInteractionManager;
@@ -62,7 +63,7 @@ public final class MCAFabric implements ModInitializer {
         public <T extends HandleablePayload> void register(CustomPacketPayload.Type<T> type, StreamCodec<? super RegistryFriendlyByteBuf, T> codec, boolean isServer) {
             if (isServer) {
                 PayloadTypeRegistry.serverboundPlay().register(type, codec);
-                ServerPlayNetworking.registerGlobalReceiver(type, (payload, ctx) -> ctx.server().execute(() -> payload.handle(ctx.player())));
+                ServerPlayNetworking.registerGlobalReceiver(type, (payload, ctx) -> payload.handle(ctx.player()));
             } else {
                 PayloadTypeRegistry.clientboundPlay().register(type, codec);
                 if (FabricLoader.getInstance().getEnvironmentType() == EnvType.CLIENT) {
@@ -119,10 +120,7 @@ public final class MCAFabric implements ModInitializer {
         // Register resource reload listeners
         ResourceLoader resourceLoader = ResourceLoader.get(PackType.SERVER_DATA);
         registerReloadListener(resourceLoader, ApiReloadListener.ID, new ApiReloadListener());
-        registerReloadListener(resourceLoader, BodySkinList.ID, new BodySkinList());
-        registerReloadListener(resourceLoader, ClothingList.ID, new ClothingList());
-        registerReloadListener(resourceLoader, HairStyleList.ID, new HairStyleList());
-        registerReloadListener(resourceLoader, LayeredHairList.ID, new LayeredHairList());
+        FabricPlatformHelper.registerAppearanceReloadListeners();
         registerReloadListener(resourceLoader, GiftLoader.ID, new GiftLoader());
         registerReloadListener(resourceLoader, Dialogues.ID, new Dialogues());
         registerReloadListener(resourceLoader, Tasks.ID, new Tasks());
@@ -158,13 +156,15 @@ public final class MCAFabric implements ModInitializer {
         });
         ServerLifecycleEvents.SERVER_STOPPED.register(MCA::finishServerStop);
         ServerTickEvents.END_LEVEL_TICK.register(w -> VillageManager.get(w).tick());
+        ServerLifecycleEvents.SYNC_DATA_PACK_CONTENTS.register((player, joined) -> AppearanceCatalogSync.send(player));
 
         ServerPlayConnectionEvents.JOIN.register((handler, sender, server) ->
                 ServerInteractionManager.getInstance().onPlayerJoin(handler.player)
         );
-        ServerPlayConnectionEvents.DISCONNECT.register((handler, server) ->
-                ServerInteractionManager.getInstance().clearDestinySession(handler.player.getUUID())
-        );
+        ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> {
+            AppearanceCatalogSync.forget(handler);
+            ServerInteractionManager.getInstance().clearDestinySession(handler.player.getUUID());
+        });
 
         ServerPlayerEvents.AFTER_RESPAWN.register((oldPlayer, newPlayer, alive) ->
                 ServerInteractionManager.getInstance().onPlayerRespawn(newPlayer)
@@ -178,7 +178,7 @@ public final class MCAFabric implements ModInitializer {
 
     private static final class ClientProxy {
         public static <T extends HandleablePayload> void register(HandleablePayload.Type<T> type) {
-            ClientPlayNetworking.registerGlobalReceiver(type, (payload, ctx) -> ctx.client().execute(() -> payload.handle(ctx.player())));
+            ClientPlayNetworking.registerGlobalReceiver(type, (payload, ctx) -> payload.handle(ctx.player()));
         }
     }
 }

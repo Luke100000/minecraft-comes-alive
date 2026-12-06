@@ -66,7 +66,6 @@ public class BabyItem extends Item {
 
         VillagerLike<?> motherVillager = VillagerLike.toVillager(mother);
         VillagerLike<?> fatherVillager = VillagerLike.toVillager(father);
-
         // Create dummy child to generate genes and traits
         VillagerEntityMCA child = VillagerFactory.newVillager(mother.level())
                 .withPosition(mother.position())
@@ -76,14 +75,15 @@ public class BabyItem extends Item {
 
         // Combine genes
         child.getGenetics().combine(
-                motherVillager.getGenetics(),
-                fatherVillager.getGenetics(),
+                motherVillager == null ? null : motherVillager.getGenetics(),
+                fatherVillager == null ? null : fatherVillager.getGenetics(),
                 seed
         );
 
         // Inherit traits
-        child.getTraits().inherit(motherVillager.getTraits(), seed);
-        child.getTraits().inherit(fatherVillager.getTraits(), seed);
+        if (motherVillager != null) child.getTraits().inherit(motherVillager.getTraits(), seed);
+        if (fatherVillager != null) child.getTraits().inherit(fatherVillager.getTraits(), seed);
+        child.getGenetics().finishEyeExpression(seed);
 
         // Save child for later
         TagValueOutput childData = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, mother.level().registryAccess());
@@ -273,14 +273,7 @@ public class BabyItem extends Item {
 
         FamilyTree tree = FamilyTree.get(world);
         if (!WorldUtils.trySpawnEntity(world, child, EntitySpawnReason.BREEDING)) {
-            // Spawn initialization creates a family entry and can generate placeholder parents.
-            tree.getOrEmpty(child.getUUID()).ifPresent(entry -> {
-                entry.getParents()
-                        .filter(parent -> parent.isUnpairedGeneratedParentOf(entry.id()))
-                        .forEach(parent -> tree.remove(parent.id()));
-                entry.clearParents();
-                tree.remove(entry.id());
-            });
+            tree.removeUnspawnedChild(child.getUUID());
             return Optional.empty();
         }
 

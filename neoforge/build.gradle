@@ -25,7 +25,6 @@ dependencies {
     runtimeOnly "maven.modrinth:packet-fixer:${packetfixer_neoforge_version}"
     runtimeOnly "maven.modrinth:entity-model-features:${emf_neoforge_version}"
     runtimeOnly "maven.modrinth:entitytexturefeatures:${etf_neoforge_version}"
-    runtimeOnly "maven.modrinth:h1E7sQNL:${cpm_neoforge_version}"
 }
 
 def focusedGameTest = providers.gradleProperty('mcaGameTest')
@@ -113,8 +112,6 @@ neoForge {
             programArguments.addAll '--tests', 'mca:pathfindingabgametests/*'
             systemProperty('mca.gametest.repairChunkTickets', 'true')
             systemProperty('mca.pathABBenchmark', 'true')
-            // Exclude development-only StackWalker diagnostics from comparative CPU samples.
-            systemProperty('mca.pathDebug.benchmarkWithoutDiagnostics', 'true')
         }
         benchmarkOpenGameTestServer {
             type.set('gameTestServer')
@@ -124,8 +121,6 @@ neoForge {
             systemProperty('mca.gametest.repairChunkTickets', 'true')
             systemProperty('mca.pathABBenchmark', 'true')
             systemProperty('mca.pathABOpenOnly', 'true')
-            // Isolate released navigation costs; regular development runs still retain all path debug logs.
-            systemProperty('mca.pathDebug.benchmarkWithoutDiagnostics', 'true')
         }
         searchBudgetGameTestServer {
             type.set('gameTestServer')

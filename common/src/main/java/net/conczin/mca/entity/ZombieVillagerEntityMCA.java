@@ -1,7 +1,9 @@
 package net.conczin.mca.entity;
 
 import net.conczin.mca.Config;
+import net.conczin.mca.datafix.McaDataFixers;
 import net.conczin.mca.entity.ai.Genetics;
+import net.conczin.mca.entity.ai.EyeGenetics;
 import net.conczin.mca.entity.ai.LongTermMemory;
 import net.conczin.mca.entity.ai.Relationship;
 import net.conczin.mca.entity.ai.Traits;
@@ -298,13 +300,14 @@ public class ZombieVillagerEntityMCA extends ZombieVillager implements VillagerL
 
     @Override
     public void readAdditionalSaveData(ValueInput input) {
-        CompoundTag nbt = VillagerEntityMCA.readMcaSaveData(input);
+        CompoundTag nbt = McaDataFixers.update(VillagerEntityMCA.readMcaSaveData(input));
         super.readAdditionalSaveData(input);
         getTypeDataManager().load(this, nbt);
         restoreGenderAfterLoad();
         if (getAgeState() == AgeState.UNASSIGNED) {
             setTrackedValue(AGE_STATE, isBaby() ? AgeState.BABY : AgeState.ADULT);
         }
+        getGenetics().finishEyeExpression(EyeGenetics.seed(getUUID(), 0));
         relations.readFromNbt(nbt);
         chatAIPrompt = nbt.getString(VillagerEntityMCA.CHAT_AI_PROMPT_KEY).orElse("");
         nicknameData = nbt.getCompound(VillagerEntityMCA.NICKNAMES_KEY).orElseGet(CompoundTag::new).copy();
@@ -316,7 +319,7 @@ public class ZombieVillagerEntityMCA extends ZombieVillager implements VillagerL
         InventoryUtils.readFromNBT(this.registryAccess(), inventory, nbt);
 
         restoreMissingAppearance(nbt);
-        validateClothes();
+        validateAppearance();
         refreshDimensions();
     }
 
@@ -349,6 +352,7 @@ public class ZombieVillagerEntityMCA extends ZombieVillager implements VillagerL
         nbt.putString(VillagerEntityMCA.CHAT_AI_PROMPT_KEY, chatAIPrompt);
         nbt.put(VillagerEntityMCA.NICKNAMES_KEY, nicknameData.copy());
         nbt.put(LongTermMemory.NBT_KEY, longTermMemoryData.copy());
+        McaDataFixers.stampCurrentVersion(nbt);
         VillagerEntityMCA.storeMcaSaveData(output, nbt);
     }
 

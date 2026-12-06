@@ -4,6 +4,8 @@ import it.unimi.dsi.fastutil.longs.Long2BooleanMap;
 import it.unimi.dsi.fastutil.longs.Long2BooleanOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ByteMap;
 import it.unimi.dsi.fastutil.longs.Long2ByteOpenHashMap;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+import it.unimi.dsi.fastutil.longs.LongSet;
 import net.conczin.mca.entity.ai.PathingBlockInteraction;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -18,10 +20,12 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.LiquidBlock;
 import net.minecraft.world.level.block.ScaffoldingBlock;
+import net.minecraft.world.level.block.SlabBlock;
 import net.minecraft.world.level.block.TrapDoorBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.block.state.properties.Half;
+import net.minecraft.world.level.block.state.properties.SlabType;
 import net.minecraft.world.level.pathfinder.*;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
@@ -54,6 +58,7 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
     private final Long2ByteMap descendingProbeCache = new Long2ByteOpenHashMap();
     private final Long2ByteMap openTrapdoorCache = new Long2ByteOpenHashMap();
     private final Long2ByteMap scaffoldingSupportCache = new Long2ByteOpenHashMap();
+    private final LongSet terminalClimbNodes = new LongOpenHashSet();
     private final BlockPos.MutableBlockPos climbablePos = new BlockPos.MutableBlockPos();
     private final BlockPos.MutableBlockPos collisionPos = new BlockPos.MutableBlockPos();
     private final BlockPos.MutableBlockPos descendingPos = new BlockPos.MutableBlockPos();
@@ -64,14 +69,37 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
 
     @Override
     public void prepare(PathNavigationRegion region, Mob mob) {
+        this.terminalClimbNodes.clear();
         this.expandedNodes = 0;
         this.countExpandedNodes = PathRequestDiagnostics.enabled();
         super.prepare(region, mob);
+        if (region instanceof ProjectedPathNavigationRegion) {
+            this.currentContext = createProjectedContext(region, mob);
+        }
+    }
+
+    static PathfindingContext createProjectedContext(PathNavigationRegion region, Mob mob) {
+        return new PathfindingContext(region, mob) {
+            private final BlockPos.MutableBlockPos position = new BlockPos.MutableBlockPos();
+
+            @Override
+            public PathType getPathTypeFromState(int x, int y, int z) {
+                // The shared ServerLevel cache represents live blocks at these coordinates.
+                return MCAWalkNodeEvaluator.getPathTypeFromState(region, this.position.set(x, y, z));
+            }
+        };
     }
 
     /** Neighbor expansions, not heap pops: reached goals and range-cutoff nodes are excluded. */
     int expandedNodes() {
         return this.expandedNodes;
+    }
+
+    /** Evidence from expanded nodes survives done() until the pathfinder returns its result. */
+    boolean consumeTerminalClimb(@Nullable Node endpoint) {
+        boolean terminal = endpoint != null && this.terminalClimbNodes.contains(BlockPos.asLong(endpoint.x, endpoint.y, endpoint.z));
+        this.terminalClimbNodes.clear();
+        return terminal;
     }
 
     @Override
@@ -212,6 +240,18 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
             nodeCount = addUpperFloorExits(nodes, nodeCount, originPos);
         }
 
+        // An unexpanded endpoint may be the frontier of a bounded search. Only
+        // record an evaluated climb that has no upward or lateral continuation.
+        boolean terminal = true;
+        for (int i = 0; i < nodeCount; i++) {
+            Node next = nodes[i];
+            if (next.y >= origin.y || next.x != origin.x || next.z != origin.z) {
+                terminal = false;
+                break;
+            }
+        }
+        if (terminal) this.terminalClimbNodes.add(originPos.asLong());
+
         BlockPos below = originPos.below();
         if (isClimbable(below)) {
             nodeCount = addClimbableNode(nodes, nodeCount, below);
@@ -227,9 +267,7 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
             AABB body = this.mob.getBoundingBox();
             if (feet.equals(origin.asBlockPos())
                     && body.minY > this.getFloorLevel(feet) + RAISED_START_EPSILON) {
-                AABB footSlice = new AABB(body.minX, body.minY - FLOOR_EPSILON, body.minZ,
-                        body.maxX, body.minY, body.maxZ);
-                if (this.currentContext.level().findSupportingBlock(this.mob, footSlice).isPresent()) {
+                if (PathNodeGeometry.hasStandingSupport(this.currentContext.level(), this.mob, body)) {
                     // Actual footing is higher than the floor modeled beneath the body's center.
                     // Correct vanilla's departure height for this expansion before checking the live sweep.
                     this.liveOverhangDepartureFloor = body.minY;
@@ -692,7 +730,26 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
                 .is(Blocks.SCAFFOLDING)) {
             return hasScaffoldingClimbClearance(node, box, this.currentContext.level());
         }
-        return hasExactBlockClearance(box);
+        if (hasExactBlockClearance(box)) {
+            return true;
+        }
+
+        // The climb must be reachable before the Brain can open its hatch.
+        // Project only a hand-openable hatch immediately above the rungs in this column.
+        BlockPos feet = node.asBlockPos();
+        for (BlockPos hatch = feet.above(); hatch.getY() <= floorMax(box.maxY); hatch = hatch.above()) {
+            BlockState state = this.currentContext.getBlockState(hatch);
+            if (state.is(BlockTags.CLIMBABLE)) {
+                continue;
+            }
+            if (!PathingBlockInteraction.isHandOpenableTrapDoor(state) || state.getValue(TrapDoorBlock.OPEN)) {
+                return false;
+            }
+            CollisionGetter projected = new PathingCollisionView(
+                    this.currentContext.level(), feet, hatch.above(), this.mob);
+            return projected.noBlockCollision(this.mob, box);
+        }
+        return false;
     }
 
     private boolean hasScaffoldingClimbClearance(Node node, AABB box, CollisionGetter collisions) {
@@ -727,14 +784,47 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
     }
 
     @Override
+    public PathType getPathTypeOfMob(PathfindingContext context, int x, int y, int z, Mob mob) {
+        PathType type = super.getPathTypeOfMob(context, x, y, z, mob);
+        int sampledHeight = this.entityHeight;
+        if (type != PathType.BLOCKED || context != this.currentContext || mob != this.mob
+                || this.entityWidth != 1 || this.entityDepth != 1 || sampledHeight < 2) {
+            return type;
+        }
+
+        int ceilingY = y + sampledHeight - 1;
+        BlockState ceiling = context.getBlockState(this.collisionPos.set(x, ceilingY, z));
+        if (!(ceiling.getBlock() instanceof SlabBlock) || ceiling.getValue(SlabBlock.TYPE) != SlabType.TOP) {
+            return type;
+        }
+
+        // A rounded cell sample blocks the whole top slab, even when the body fits below it.
+        AABB body = getMobBoxAt(this.collisionPos.set(x, y, z));
+        if (hitsBlockCollisionShape(body, this.collisionPos.set(x, ceilingY, z), ceiling)) {
+            return type;
+        }
+
+        // Reuse vanilla's door, rail and hazard rules for every remaining sample.
+        this.entityHeight = sampledHeight - 1;
+        try {
+            return super.getPathTypeOfMob(context, x, y, z, mob);
+        } finally {
+            this.entityHeight = sampledHeight;
+        }
+    }
+
+    @Override
     public PathType getPathType(PathfindingContext context, int x, int y, int z) {
         return getPathType(context, x, y, z, this.mob);
     }
 
     @Override
     public PathType getPathType(Mob mob, BlockPos pos) {
-        return getPathType(new PathfindingContext(mob.level(), mob),
-                pos.getX(), pos.getY(), pos.getZ(), mob);
+        return getPathType(mob, pos, new PathfindingContext(mob.level(), mob));
+    }
+
+    PathType getPathType(Mob mob, BlockPos pos, PathfindingContext context) {
+        return getPathType(context, pos.getX(), pos.getY(), pos.getZ(), mob);
     }
 
     private PathType getPathType(PathfindingContext context, int x, int y, int z, @Nullable Mob mob) {
@@ -845,7 +935,35 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
             return node;
         }
 
-        return shouldCheckBlockClearance(node.type) && !hasBlockClearance(node) ? null : node;
+        if (shouldCheckBlockClearance(node.type)) {
+            return hasBlockClearance(node) ? node : null;
+        }
+        if ((node.type == PathType.TRAPDOOR || node.type == PathType.ON_TOP_OF_TRAPDOOR)
+                && hitsClosedOverheadTrapdoor(node)) {
+            return null;
+        }
+        return node;
+    }
+
+    private boolean hitsClosedOverheadTrapdoor(Node node) {
+        // Vanilla can assign TRAPDOOR from head space. Only a panel at the feet
+        // can use the doorway handling for this walking transition.
+        AABB body = getMobBoxAt(node);
+        for (int y = Math.max(node.y + 1, floorMin(body.minY)); y <= floorMax(body.maxY); y++) {
+            BlockPos pos = this.collisionPos.set(node.x, y, node.z);
+            BlockState state = this.currentContext.getBlockState(pos);
+            if (state.getBlock() instanceof TrapDoorBlock && !state.getValue(TrapDoorBlock.OPEN)
+                    && hitsBlockCollisionShape(body, pos, state)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean hitsBlockCollisionShape(AABB body, BlockPos pos, BlockState state) {
+        return Shapes.joinIsNotEmpty(Shapes.create(body.move(-pos.getX(), -pos.getY(), -pos.getZ())),
+                state.getCollisionShape(this.currentContext.level(), pos, CollisionContext.of(this.mob)),
+                BooleanOp.AND);
     }
 
     private static boolean shouldCheckBlockClearance(PathType type) {
@@ -911,7 +1029,10 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
     }
 
     private AABB getMobBoxAt(Node node) {
-        BlockPos pos = this.collisionPos.set(node.x, node.y, node.z);
+        return getMobBoxAt(this.collisionPos.set(node.x, node.y, node.z));
+    }
+
+    private AABB getMobBoxAt(BlockPos pos) {
         Vec3 standing = PathNodeGeometry.walkingPosition(this.currentContext.level(), pos, this.mob, this.getFloorLevel(pos));
         return PathNodeGeometry.bodyAt(this.mob, standing).move(0.0D, FLOOR_EPSILON, 0.0D);
     }

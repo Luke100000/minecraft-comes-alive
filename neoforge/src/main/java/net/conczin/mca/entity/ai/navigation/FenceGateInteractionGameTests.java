@@ -53,6 +53,39 @@ public final class FenceGateInteractionGameTests {
         helper.succeed();
     }
 
+    @GameTest(batch = "mca_fence_gate_missing_wood_type", templateNamespace = "minecraft",
+            template = "bastion/blocks/air", timeoutTicks = 40)
+    public static void gateWithoutWoodTypeOpensAndCloses(GameTestHelper helper) throws ReflectiveOperationException {
+        var level = helper.getLevel();
+        BlockPos gatePos = helper.absolutePos(new BlockPos(3, 2, 4));
+        BlockState closed = Blocks.OAK_FENCE_GATE.defaultBlockState();
+        level.setBlockAndUpdate(gatePos, closed);
+
+        // Vanilla's constructor requires a wood type. Reproduce the reported field value on a tagged gate.
+        var type = FenceGateBlock.class.getDeclaredField("type");
+        type.setAccessible(true);
+        Object originalType = type.get(closed.getBlock());
+        var config = Config.getServerConfig();
+        boolean originalSetting = config.villagersInteractWithFenceGates;
+        try {
+            type.set(closed.getBlock(), null);
+            config.villagersInteractWithFenceGates = true;
+
+            helper.assertTrue(PathingBlockInteraction.setOpen(null, level, closed, gatePos, true),
+                    "gate without a wood type could not open");
+            BlockState opened = level.getBlockState(gatePos);
+            helper.assertTrue(opened.getValue(FenceGateBlock.OPEN), "gate stayed closed");
+
+            helper.assertTrue(PathingBlockInteraction.setOpen(null, level, opened, gatePos, false),
+                    "gate without a wood type could not close");
+            helper.assertTrue(!level.getBlockState(gatePos).getValue(FenceGateBlock.OPEN), "gate stayed open");
+        } finally {
+            config.villagersInteractWithFenceGates = originalSetting;
+            type.set(closed.getBlock(), originalType);
+        }
+        helper.succeed();
+    }
+
     @GameTest(batch = "mca_fence_gate_config", templateNamespace = "minecraft", template = "bastion/blocks/air", timeoutTicks = 40)
     public static void fenceGateInteractionControlsPathingAndOpening(GameTestHelper helper) {
         BlockPos villagerPos = helper.absolutePos(new BlockPos(3, 2, 4));

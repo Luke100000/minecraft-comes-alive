@@ -6,6 +6,8 @@ import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.Identifier;
+import net.minecraft.sounds.SoundEvent;
+import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.tags.TagKey;
@@ -18,6 +20,7 @@ import net.minecraft.world.level.block.TrapDoorBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockSetType;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.level.block.state.properties.WoodType;
 import net.minecraft.world.level.gameevent.GameEvent;
 import org.jetbrains.annotations.Nullable;
 
@@ -161,6 +164,11 @@ public final class PathingBlockInteraction {
         }
 
         if (state.getBlock() instanceof FenceGateBlock fenceGate) {
+            WoodType woodType = fenceGate.type;
+            SoundEvent sound = open ? SoundEvents.FENCE_GATE_OPEN : SoundEvents.FENCE_GATE_CLOSE;
+            if (woodType != null) {
+                sound = open ? woodType.fenceGateOpen() : woodType.fenceGateClose();
+            }
             level.setBlock(
                     pos,
                     state.setValue(BlockStateProperties.OPEN, open),
@@ -170,7 +178,7 @@ public final class PathingBlockInteraction {
             level.playSound(
                     entity,
                     pos,
-                    open ? fenceGate.type.fenceGateOpen() : fenceGate.type.fenceGateClose(),
+                    sound,
                     SoundSource.BLOCKS,
                     1.0F,
                     level.getRandom().nextFloat() * 0.1F + 0.9F

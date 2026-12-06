@@ -3,6 +3,7 @@ package net.conczin.mca.datafix;
 import net.minecraft.SharedConstants;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.GlobalPos;
+import net.conczin.mca.entity.ai.EyeGenetics;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NbtOps;
 import net.minecraft.server.Bootstrap;
@@ -12,6 +13,7 @@ import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class McaDataFixersTest {
     @BeforeAll
@@ -43,7 +45,7 @@ class McaDataFixersTest {
 
         CompoundTag migrated = McaDataFixers.update(input);
 
-        assertEquals(2, migrated.getInt(McaDataFixers.DATA_VERSION_KEY).orElseThrow());
+        assertEquals(4, migrated.getInt(McaDataFixers.DATA_VERSION_KEY).orElseThrow());
         CompoundTag migratedMemories = migrated.getCompound("Brain").orElseThrow()
                 .getCompound("memories").orElseThrow();
         CompoundTag migratedSite = migratedMemories.getCompound("mca:mourning_site").orElseThrow();
@@ -111,5 +113,64 @@ class McaDataFixersTest {
 
         assertFalse(migratedMemories.contains("mca:mourning_site"));
         assertEquals(untouchedMemory, migratedMemories.getCompound("minecraft:home").orElseThrow());
+    }
+
+    @Test
+    void nestedPayloadKeepsIndependentVersionAndNativeUnlockedState() {
+        CompoundTag input = new CompoundTag();
+        input.putInt(McaDataFixers.DATA_VERSION_KEY, 1);
+        input.putBoolean("AgeLocked", false);
+        CompoundTag nested = new CompoundTag();
+        nested.putInt(McaDataFixers.DATA_VERSION_KEY, 3);
+        nested.putFloat("GeneEyeColor", 0.75F);
+        nested.putInt("EyeColor", 0xFF112233);
+        nested.putInt("EyeHeight", -1);
+        input.put("MCAData", nested);
+        CompoundTag before = input.copy();
+
+        CompoundTag migrated = McaDataFixers.update(input);
+        CompoundTag appearance = migrated.getCompound("MCAData").orElseThrow();
+        assertEquals(4, migrated.getInt(McaDataFixers.DATA_VERSION_KEY).orElseThrow());
+        assertEquals(4, appearance.getInt(McaDataFixers.DATA_VERSION_KEY).orElseThrow());
+        assertFalse(migrated.getBoolean("AgeLocked").orElseThrow());
+        assertFalse(migrated.contains(EyeGenetics.KEY));
+        assertFalse(migrated.contains("GeneEyeColor"));
+        assertEquals(0xFF112233, appearance.getInt("EyeColor").orElseThrow());
+        assertEquals(-1, appearance.getInt("EyeHeight").orElseThrow());
+        assertEquals(0.75F, appearance.getCompound(EyeGenetics.KEY).orElseThrow()
+                .getCompound("LegacyNatural").orElseThrow().getFloat("Scalar").orElseThrow());
+        assertEquals(before, input);
+        assertEquals(migrated, McaDataFixers.update(migrated));
+    }
+
+    @Test
+    void nestedFuturePayloadIsOpaqueEvenWhenOuterVersionNeedsMigration() {
+        CompoundTag future = new CompoundTag();
+        future.putInt(McaDataFixers.DATA_VERSION_KEY, 5);
+        future.putString("EyeHeight", "future-format");
+        future.putString(EyeGenetics.KEY, "opaque");
+        CompoundTag input = new CompoundTag();
+        input.putInt(McaDataFixers.DATA_VERSION_KEY, 2);
+        input.put("MCAData", future);
+
+        CompoundTag migrated = McaDataFixers.update(input);
+        assertEquals(4, migrated.getInt(McaDataFixers.DATA_VERSION_KEY).orElseThrow());
+        assertEquals(future, migrated.getCompound("MCAData").orElseThrow());
+        assertFalse(migrated.contains(EyeGenetics.KEY));
+        McaDataFixers.stampCurrentVersion(migrated);
+        assertEquals(future, migrated.getCompound("MCAData").orElseThrow());
+        assertEquals(migrated, McaDataFixers.update(migrated));
+    }
+
+    @Test
+    void legacyNoAgingTraitMigratesButExplicitUnlockedStateSurvives() {
+        CompoundTag traits = new CompoundTag();
+        traits.putBoolean("mca:no_aging", true);
+        CompoundTag legacy = new CompoundTag();
+        legacy.put("Traits", traits);
+        assertTrue(McaDataFixers.update(legacy).getBoolean("AgeLocked").orElseThrow());
+
+        legacy.putBoolean("AgeLocked", false);
+        assertFalse(McaDataFixers.update(legacy).getBoolean("AgeLocked").orElseThrow());
     }
 }

@@ -26,6 +26,7 @@
     "MixinScreenHandler",
     "MixinServerGamePacketListenerImpl",
     "MixinServerPlayer",
+    "MixinServerPlayerGameMode",
     "MixinSleepInBed",
     "MixinValidateNearbyPoi",
     "MixinServerWorld",
@@ -49,6 +50,7 @@
     "client.MixinLivingEntityRenderState",
     "client.MixinModel",
     "client.MixinPlayerRenderer",
+    "client.MixinRenderTypes",
     "client.MixinFirstPersonArmSubmit",
     "client.MixinSkinTintSubmit",
     "client.MixinDeferredPlayerPoseSubmit",
@@ -57,7 +59,8 @@
     "client.MixinSkinTintByteBuffer",
     "client.MixinSkinTintBufferResult",
     "client.MixinSkinTintRenderType",
-    "client.MixinSoundBufferLibrary"
+    "client.MixinSoundBufferLibrary",
+    "client.TextureManagerAccessor"
   ],
   "injectors": {
     "defaultRequire": 1

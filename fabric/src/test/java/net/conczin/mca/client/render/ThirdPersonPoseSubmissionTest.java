@@ -10,7 +10,10 @@ import com.mojang.blaze3d.vertex.VertexFormat;
 import net.conczin.mca.client.model.MCAModelGeometry;
 import net.conczin.mca.client.model.VillagerOverlayModel;
 import net.conczin.mca.client.render.layer.ClothingLayer;
+import net.conczin.mca.client.render.layer.VillagerLayer;
+import net.conczin.mca.client.resources.EyeTextureLayers;
 import net.conczin.mca.entity.VillagerLike;
+import net.conczin.mca.resources.EyeStyles;
 import net.minecraft.SharedConstants;
 import net.minecraft.client.model.geom.ModelPart;
 import net.minecraft.client.model.geom.builders.CubeDeformation;
@@ -48,32 +51,51 @@ class ThirdPersonPoseSubmissionTest {
     }
 
     @Test
-    void outlineOnlyClothingFollowsSkinEvenWhenTextureBucketsWouldDrawClothingFirst() {
+    void outlineOnlyClothingFollowsSkinEvenWhenTextureBucketsWouldDrawClothingFirst() throws ReflectiveOperationException {
         SharedConstants.tryDetectVersion();
         Bootstrap.bootStrap();
-        Identifier first = Identifier.parse("mca:dynamic/outline_0");
+        Identifier first = Identifier.parse("test:outline_0");
         // Vanilla batches solid submissions by RenderType in a HashMap. Select
         // two actual outline types whose buckets would draw the clothing first.
         for (int i = 1; i < 64; i++) {
-            Identifier second = Identifier.parse("mca:dynamic/outline_" + i);
+            Identifier second = Identifier.parse("test:outline_" + i);
             RenderType a = RenderTypes.outline(first);
             RenderType b = RenderTypes.outline(second);
             Map<RenderType, Boolean> buckets = new HashMap<>();
             buckets.put(a, true);
             buckets.put(b, false);
             if (buckets.keySet().iterator().next() == b) {
-                assertClothingFollowsSkin(true, first, second, false);
+                assertOutlineWithAvailableClothing(first, second);
                 return;
             }
             buckets.clear();
             buckets.put(b, true);
             buckets.put(a, false);
             if (buckets.keySet().iterator().next() == a) {
-                assertClothingFollowsSkin(true, second, first, false);
+                assertOutlineWithAvailableClothing(second, first);
                 return;
             }
         }
         throw new AssertionError("Could not find distinct outline texture buckets");
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void assertOutlineWithAvailableClothing(Identifier skin, Identifier clothing)
+            throws ReflectiveOperationException {
+        // The headless fixture tests draw order. Supply a resource lookup result without a GPU.
+        var field = VillagerLayer.class.getDeclaredField("TEXTURE_EXIST_CACHE");
+        field.setAccessible(true);
+        var availability = (Map<Identifier, Boolean>) field.get(null);
+        Boolean previous = availability.put(clothing, true);
+        try {
+            assertClothingFollowsSkin(true, skin, clothing, false);
+        } finally {
+            if (previous == null) {
+                availability.remove(clothing);
+            } else {
+                availability.put(clothing, previous);
+            }
+        }
     }
 
     private static void assertClothingFollowsSkin(boolean outlineOnly, Identifier skinTexture,
@@ -159,11 +181,12 @@ class ThirdPersonPoseSubmissionTest {
     }
 
     private static VillagerVisuals visuals() {
+        var eyes = new EyeTextureLayers.Appearance(EyeStyles.DEFAULT, null, 0, -1, -1, false, false, 1.0F);
         return new VillagerVisuals("male", false, false, 0,
                 new VillagerVisuals.Dimensions(1, 1, 1, 1), 1, 1,
-                false, false, false, false, false,
-                0, 0, 0, 0, 0, 0, 0,
-                "", "", "", "", "", "", -1, -1, -1, -1,
+                false, false, false,
+                0, 0, 0, 0, 0, eyes,
+                "", "", "", "", "", "", -1, -1,
                 "", 0, 20, 1, false, false, false, false);
     }
 }

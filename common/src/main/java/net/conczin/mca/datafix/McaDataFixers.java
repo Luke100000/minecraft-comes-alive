@@ -5,9 +5,12 @@ import com.mojang.datafixers.DataFixer;
 import com.mojang.datafixers.DataFixerBuilder;
 import com.mojang.datafixers.schemas.Schema;
 import com.mojang.serialization.Dynamic;
-import net.conczin.mca.datafix.fixes.NoAgingAgeLockFix;
+import net.conczin.mca.datafix.fixes.EyeGeneticsFix;
+import net.conczin.mca.datafix.fixes.FamilyEyeGeneticsFix;
 import net.conczin.mca.datafix.fixes.MourningSiteMemoryFix;
+import net.conczin.mca.datafix.fixes.NoAgingAgeLockFix;
 import net.conczin.mca.datafix.fixes.PersonalityAndTraitsFix;
+import net.conczin.mca.entity.ai.EyeGenetics;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NbtOps;
 import net.minecraft.nbt.Tag;
@@ -22,7 +25,7 @@ import net.minecraft.nbt.Tag;
 public final class McaDataFixers {
     public static final String DATA_VERSION_KEY = "MCADataVersion";
     public static final String AGE_LOCKED_MIGRATION_KEY = "AgeLocked";
-    public static final int CURRENT_VERSION = 2;
+    public static final int CURRENT_VERSION = 4;
     public static final DSL.TypeReference MCA_DATA = () -> "mca:data";
 
     private static final String LEGACY_MCA_DATA_KEY = "MCAData";
@@ -86,6 +89,15 @@ public final class McaDataFixers {
         }
 
         CompoundTag copy = input.copy();
+        if (copy.getCompound(LEGACY_MCA_DATA_KEY).isEmpty()
+                && copy.getCompoundOrEmpty(EyeGenetics.KEY).isEmpty()) {
+            copy.remove(EyeGenetics.KEY);
+            CompoundTag captured = new CompoundTag();
+            captured.putInt("Format", EyeGenetics.FORMAT);
+            CompoundTag legacy = EyeGenetics.captureLegacyNatural(input);
+            if (!legacy.isEmpty()) captured.put("LegacyNatural", legacy);
+            copy.put(FamilyEyeGeneticsFix.CAPTURE_KEY, captured);
+        }
         Dynamic<Tag> result = FIXER.update(
                 MCA_DATA,
                 new Dynamic<>(NbtOps.INSTANCE, copy),
@@ -115,6 +127,12 @@ public final class McaDataFixers {
         Schema versionTwo = builder.addSchema(2, Schema::new);
         builder.addFixer(new NoAgingAgeLockFix(versionTwo));
         builder.addFixer(new MourningSiteMemoryFix(versionTwo));
+        // Reapply the idempotent mourning fix for version-2 saves from either branch.
+        Schema versionThree = builder.addSchema(3, Schema::new);
+        builder.addFixer(new MourningSiteMemoryFix(versionThree));
+        builder.addFixer(new EyeGeneticsFix(versionThree));
+        Schema versionFour = builder.addSchema(4, Schema::new);
+        builder.addFixer(new FamilyEyeGeneticsFix(versionFour));
         return builder.build().fixer();
     }
 }

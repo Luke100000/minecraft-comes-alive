@@ -388,10 +388,9 @@ public class ServerInteractionManager {
                 infoMessage(spouse, Component.translatable("server.procreationRequest", sender.getScoreboardName()));
             } else {
                 // On success, add a randomly generated baby to the original requester.
+                spouse.addItem(BabyItem.createItem(spouse, sender, spouse.getRandom().nextLong()));
                 successMessage(sender, Component.translatable("server.procreationSuccessful"));
                 successMessage(spouse, Component.translatable("server.procreationSuccessful"));
-
-                spouse.addItem(BabyItem.createItem(spouse, sender, spouse.getRandom().nextLong()));
             }
         }, () -> failMessage(sender, Component.translatable("server.spouseNotPresent")));
     }

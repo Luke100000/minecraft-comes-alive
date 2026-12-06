@@ -7,11 +7,15 @@ import net.conczin.mca.MCAClient;
 import net.conczin.mca.entity.VillagerEntityMCA;
 import net.conczin.mca.client.gui.SkinLibraryScreen;
 import net.conczin.mca.client.render.DynamicSkinCache;
+import net.conczin.mca.client.render.GeneratedTextures;
+import net.conczin.mca.mixin.client.TextureManagerAccessor;
+import net.minecraft.client.renderer.texture.AbstractTexture;
 import net.conczin.mca.client.gui.immersive_library.responses.ContentListResponse;
 import net.conczin.mca.client.gui.immersive_library.responses.Response;
 import net.conczin.mca.client.gui.immersive_library.types.Content;
 import net.conczin.mca.client.gui.immersive_library.types.LiteContent;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.rendertype.RenderTypes;
 import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.client.renderer.texture.TextureManager;
 import net.minecraft.resources.Identifier;
@@ -49,11 +53,80 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 @ExtendWith(HeadlessTextureDevice.class)
 class SkinCacheVersionTest {
+    @Test
+    void generatedRenderTypesStayMemoizedOnlyWhileTheirTextureCanDraw() throws Exception {
+        Minecraft formerMinecraft = Minecraft.getInstance();
+        TextureManager textureManager = new TestTextureManager();
+        Minecraft minecraft = allocate(Minecraft.class);
+        field(Minecraft.class, "gameThread").set(minecraft, Thread.currentThread());
+        field(Minecraft.class, "textureManager").set(minecraft, textureManager);
+        field(Minecraft.class, "instance").set(null, minecraft);
+        Identifier generated = null;
+        try {
+            Identifier ordinary = Identifier.parse("test:overlay.png");
+            generated = GeneratedTextures.register(Identifier.parse("mca:dynamic/eye/test"),
+                    NativeImage.read(createSolidPng(0xFF112233)));
+            var ordinaryCalls = new AtomicInteger();
+            var solidCalls = new AtomicInteger();
+            var outlineCalls = new AtomicInteger();
+            var outline = GeneratedTextures.<Boolean>memoizeRenderTypes((id, cull) -> {
+                outlineCalls.incrementAndGet();
+                return RenderTypes.lines();
+            }, (id, cull) -> fail("Generated outline IDs must bypass the permanent vanilla cache"));
+            var solid = GeneratedTextures.memoizeRenderTypes(id -> {
+                solidCalls.incrementAndGet();
+                // RenderType resolves an outline while building an ordinary render type.
+                outline.apply(id, true);
+                return RenderTypes.lines();
+            }, id -> {
+                assertEquals(ordinary, id, "Generated IDs must bypass the permanent vanilla cache");
+                ordinaryCalls.incrementAndGet();
+                return RenderTypes.lines();
+            });
+            solid.apply(ordinary);
+            GeneratedTextures.beginFrame();
+            solid.apply(generated);
+            outline.apply(generated, true);
+            outline.apply(generated, false);
+            var dissolve = GeneratedTextures.<Identifier>memoizeRenderTypes(RenderTypes::entityCutoutDissolve,
+                    (base, mask) -> fail("A generated texture in either sampler must bypass the permanent vanilla cache"));
+            var generatedBase = dissolve.apply(generated, ordinary);
+            var generatedMask = dissolve.apply(ordinary, generated);
+            assertNotSame(generatedBase, generatedMask, "The base texture and dissolve mask are ordered");
+            assertSame(generatedBase, dissolve.apply(generated, ordinary));
+            assertSame(generatedMask, dissolve.apply(ordinary, generated));
+            GeneratedTextures.retire(generated);
+            solid.apply(generated);
+            outline.apply(generated, true);
+            outline.apply(generated, false);
+            assertEquals(1, ordinaryCalls.get());
+            assertEquals(1, solidCalls.get(), "An extracted draw can still reuse the retired texture's render type");
+            assertEquals(2, outlineCalls.get(), "Both cull modes should remain separately memoized for the frame");
+
+            GeneratedTextures.endFrame(textureManager);
+            assertNull(GeneratedTextures.registered(textureManager, generated));
+            solid.apply(generated);
+            solid.apply(generated);
+            outline.apply(generated, true);
+            outline.apply(generated, true);
+            assertEquals(3, solidCalls.get(), "Late stale references should bypass both memoizers");
+            assertEquals(6, outlineCalls.get(), "Late stale outline references should bypass both memoizers");
+        } finally {
+            if (generated != null) {
+                GeneratedTextures.retire(generated);
+            }
+            GeneratedTextures.endFrame(textureManager);
+            textureManager.close();
+            field(Minecraft.class, "instance").set(null, formerMinecraft);
+        }
+    }
+
     @ParameterizedTest
     @ValueSource(ints = {64, 128, 256})
     void receivingSlimPlayerDataPreparesSkinAndClothingBeforeRendering(int size) throws Exception {
@@ -65,7 +138,7 @@ class SkinCacheVersionTest {
         UUID player = UUID.randomUUID();
         Minecraft formerMinecraft = (Minecraft) field(Minecraft.class, "instance").get(null);
         Queue<Runnable> clientTasks = new ConcurrentLinkedQueue<>();
-        TextureManager textureManager = new TextureManager(null);
+        TextureManager textureManager = new TestTextureManager();
         Config config = Config.getInstance();
         boolean previousEnabled = config.enableVillagerPlayerModel;
         Map<String, String> previousBlacklist = config.playerRendererBlacklist;
@@ -75,8 +148,10 @@ class SkinCacheVersionTest {
             SkinCache.writeAtomic(SkinCache.CACHE_DIR.resolve(skinId + ".png"), createSolidPng(0xFF123456, size));
             SkinCache.writeAtomic(SkinCache.CACHE_DIR.resolve(clothingId + ".png"), createSolidPng(0xFFABCDEF, size));
             SkinCache.cachedVersions.put(skinId, 1);
+            SkinCache.loadedVersions.put(skinId, 1);
             SkinCache.textureIdentifiers.put(skinId, skin);
             SkinCache.cachedVersions.put(clothingId, 1);
+            SkinCache.loadedVersions.put(clothingId, 1);
             SkinCache.textureIdentifiers.put(clothingId, clothing);
             Minecraft minecraft = allocate(Minecraft.class);
             field(Minecraft.class, "gameThread").set(minecraft, Thread.currentThread());
@@ -187,7 +262,7 @@ class SkinCacheVersionTest {
         int id = uniqueTestId();
         Minecraft formerMinecraft = (Minecraft) field(Minecraft.class, "instance").get(null);
         Queue<Runnable> clientTasks = new ConcurrentLinkedQueue<>();
-        TextureManager textureManager = new TextureManager(null);
+        TextureManager textureManager = new TestTextureManager();
         Identifier source = Identifier.fromNamespaceAndPath("immersive_library", Integer.toString(id));
         try {
             Minecraft minecraft = allocate(Minecraft.class);
@@ -200,7 +275,7 @@ class SkinCacheVersionTest {
             SkinCache.store(first);
             SkinCache.sync(first.lite());
             awaitAndDrainClientTasks(clientTasks);
-            assertEquals(source, SkinCache.getTextureIdentifier(first.lite()));
+            source = SkinCache.getTextureIdentifier(first.lite());
 
             Content replacement = pngContent(id, 2, 0xFF445566);
             SkinCache.store(replacement);
@@ -216,6 +291,10 @@ class SkinCacheVersionTest {
 
             SkinCache.sync(replacement.lite());
             awaitAndDrainClientTasks(clientTasks);
+            Identifier retiredSource = source;
+            source = SkinCache.getTextureIdentifier(replacement.lite());
+            assertNotEquals(retiredSource, source);
+            assertNull(GeneratedTextures.registered(textureManager, retiredSource));
             assertNull(DynamicSkinCache.getOrCreateSlimTexture(source));
             awaitAndDrainClientTasks(clientTasks);
             DynamicTexture updated = assertInstanceOf(DynamicTexture.class,
@@ -231,13 +310,13 @@ class SkinCacheVersionTest {
     }
 
     @Test
-    void slimConversionRegistersOnlyAfterClientThreadCompletion() throws Exception {
+    void slimConversionRecoversFromFailureAndRegistersOnlyAfterClientThreadCompletion() throws Exception {
         int id = uniqueTestId();
         Identifier source = Identifier.fromNamespaceAndPath("immersive_library", Integer.toString(id));
         Path png = SkinCache.CACHE_DIR.resolve(id + ".png");
         Minecraft formerMinecraft = (Minecraft) field(Minecraft.class, "instance").get(null);
         Queue<Runnable> clientTasks = new ConcurrentLinkedQueue<>();
-        TextureManager textureManager = new TextureManager(null);
+        TextureManager textureManager = new TestTextureManager();
         try {
             SkinCache.writeAtomic(png, createSolidPng(0xFF123456));
             Minecraft minecraft = allocate(Minecraft.class);
@@ -245,7 +324,16 @@ class SkinCacheVersionTest {
             field(BlockableEventLoop.class, "pendingRunnables").set(minecraft, clientTasks);
             field(Minecraft.class, "textureManager").set(minecraft, textureManager);
             field(Minecraft.class, "instance").set(null, minecraft);
+
+            assertNull(DynamicSkinCache.getOrCreateSlimTexture(source));
+            awaitAndDrainClientTasks(clientTasks);
             textureManager.register(source, new DynamicTexture(() -> "test skin", NativeImage.read(createSolidPng(0xFF123456))));
+
+            // Advance the retry deadline without sleeping for the production cooldown.
+            @SuppressWarnings("unchecked")
+            Map<Identifier, Long> failures = (Map<Identifier, Long>) field(
+                    DynamicSkinCache.class, "SLIM_TEXTURE_FAILED").get(null);
+            failures.put(source, System.nanoTime() - 1);
 
             Identifier pending = DynamicSkinCache.getOrCreateSlimTexture(source);
             awaitClientTasks(clientTasks);
@@ -276,7 +364,7 @@ class SkinCacheVersionTest {
         Path png = SkinCache.CACHE_DIR.resolve(id + ".png");
         Minecraft formerMinecraft = (Minecraft) field(Minecraft.class, "instance").get(null);
         Queue<Runnable> clientTasks = new ConcurrentLinkedQueue<>();
-        TextureManager textureManager = new TextureManager(null);
+        TextureManager textureManager = new TestTextureManager();
         try {
             SkinCache.writeAtomic(png, createSolidPng(0xFF123456));
             Minecraft minecraft = allocate(Minecraft.class);
@@ -393,8 +481,8 @@ class SkinCacheVersionTest {
     @Test
     void concurrentAtomicWritesNeverExposeTruncatedOrCorruptedFiles(@TempDir Path tempDir) throws Exception {
         Path target = tempDir.resolve("concurrent_skin.json");
-        byte[] payloadA = ("{\"title\":\"alpha-żółć\",\"pad\":\"" + "a".repeat(2048) + "\"}").getBytes(StandardCharsets.UTF_8);
-        byte[] payloadB = ("{\"title\":\"beta-ümlaut\",\"pad\":\"" + "b".repeat(4096) + "\"}").getBytes(StandardCharsets.UTF_8);
+        byte[] payloadA = ("{\"title\":\"alpha-Å¼Ã³Å‚Ä‡\",\"pad\":\"" + "a".repeat(2048) + "\"}").getBytes(StandardCharsets.UTF_8);
+        byte[] payloadB = ("{\"title\":\"beta-Ã¼mlaut\",\"pad\":\"" + "b".repeat(4096) + "\"}").getBytes(StandardCharsets.UTF_8);
         SkinCache.writeAtomic(target, payloadA);
 
         int writers = 4;
@@ -435,11 +523,60 @@ class SkinCacheVersionTest {
     }
 
     @Test
+    void failedReplacementKeepsRegisteredSkinAndMetadata() throws Exception {
+        int id = uniqueTestId();
+        Minecraft formerMinecraft = (Minecraft) field(Minecraft.class, "instance").get(null);
+        Queue<Runnable> clientTasks = new ConcurrentLinkedQueue<>();
+        TextureManager textureManager = new TestTextureManager();
+        Path blocked = SkinCache.CACHE_DIR.resolve(id + ".json");
+        Path sentinel = blocked.resolve("sentinel");
+        try {
+            Minecraft minecraft = allocate(Minecraft.class);
+            field(Minecraft.class, "gameThread").set(minecraft, Thread.currentThread());
+            field(BlockableEventLoop.class, "pendingRunnables").set(minecraft, clientTasks);
+            field(Minecraft.class, "textureManager").set(minecraft, textureManager);
+            field(Minecraft.class, "instance").set(null, minecraft);
+
+            Content first = pngContent(id, 1, 0xFF112233);
+            SkinCache.store(first);
+            SkinCache.sync(first.lite());
+            awaitAndDrainClientTasks(clientTasks);
+            Identifier source = SkinCache.getTextureIdentifier(first.lite());
+
+            Files.delete(blocked);
+            Files.createDirectory(blocked);
+            Files.createFile(sentinel);
+            Content replacement = pngContent(id, 2, 0xFF445566);
+            SkinCache.store(replacement);
+            assertEquals(source, SkinCache.getTextureIdentifier(replacement.lite()));
+            assertEquals(0xFF112233, SkinCache.getImage(replacement.lite()).orElseThrow().getPixel(0, 0));
+            assertEquals(1, SkinCache.getMeta(replacement.lite()).orElseThrow().getTemperature());
+
+            Files.delete(sentinel);
+            Files.delete(blocked);
+            SkinCache.store(replacement);
+            SkinCache.sync(replacement.lite());
+            awaitAndDrainClientTasks(clientTasks);
+            assertEquals(0xFF445566, SkinCache.getImage(replacement.lite()).orElseThrow().getPixel(0, 0));
+            assertEquals(2, SkinCache.getMeta(replacement.lite()).orElseThrow().getTemperature());
+        } finally {
+            drain(clientTasks);
+            if (Files.isDirectory(blocked)) {
+                Files.deleteIfExists(sentinel);
+            }
+            field(Minecraft.class, "instance").set(null, formerMinecraft);
+            textureManager.close();
+            SkinCache.retryAfter.remove(id);
+            cleanup(id);
+        }
+    }
+
+    @Test
     void replacingDynamicTextureFreesOldPixelsWhileEditorReadsLiveUpdatedPixels() throws Exception {
         int id = uniqueTestId();
         Minecraft formerMinecraft = (Minecraft) field(Minecraft.class, "instance").get(null);
         Queue<Runnable> clientTasks = new ConcurrentLinkedQueue<>();
-        TextureManager textureManager = new TextureManager(null);
+        TextureManager textureManager = new TestTextureManager();
         try {
             Minecraft minecraft = allocate(Minecraft.class);
             field(Minecraft.class, "gameThread").set(minecraft, Thread.currentThread());
@@ -483,7 +620,7 @@ class SkinCacheVersionTest {
         int id = uniqueTestId();
         Minecraft formerMinecraft = (Minecraft) field(Minecraft.class, "instance").get(null);
         Queue<Runnable> clientTasks = new ConcurrentLinkedQueue<>();
-        TextureManager textureManager = new TextureManager(null);
+        TextureManager textureManager = new TestTextureManager();
         try {
             Minecraft minecraft = allocate(Minecraft.class);
             field(Minecraft.class, "gameThread").set(minecraft, Thread.currentThread());
@@ -537,7 +674,7 @@ class SkinCacheVersionTest {
         int id = uniqueTestId();
         Minecraft formerMinecraft = (Minecraft) field(Minecraft.class, "instance").get(null);
         Queue<Runnable> clientTasks = new ConcurrentLinkedQueue<>();
-        TextureManager textureManager = new TextureManager(null);
+        TestTextureManager textureManager = new TestTextureManager();
         try {
             Minecraft minecraft = allocate(Minecraft.class);
             field(Minecraft.class, "gameThread").set(minecraft, Thread.currentThread());
@@ -556,11 +693,13 @@ class SkinCacheVersionTest {
             Content repaired = pngContent(id, 2, 0xFF445566, 3);
             SkinCache.store(repaired);
             SkinCache.sync(repaired.lite());
+            var registrations = Map.copyOf(textureManager.mca$getRegisteredTextures());
             invalidatedRegistration.run();
 
-            Identifier identifier = Identifier.fromNamespaceAndPath("immersive_library", String.valueOf(id));
             assertAll(
-                    () -> assertFalse(((Map<?, ?>) field(TextureManager.class, "byPath").get(textureManager)).containsKey(identifier)),
+                    () -> assertEquals(registrations, textureManager.mca$getRegisteredTextures(),
+                            "Cancelled decode must not change texture registrations"),
+                    () -> assertFalse(SkinCache.isLoaded(id)),
                     () -> assertNull(SkinCache.metas.get(id)),
                     () -> assertThrows(IllegalStateException.class, () -> invalidatedPixels.getPixel(0, 0)),
                     () -> assertTrue(SkinCache.loading.containsKey(id), "Cancellation must leave the replacement load active"));
@@ -730,7 +869,7 @@ class SkinCacheVersionTest {
         }
     }
 
-    private static Field field(Class<?> owner, String name) throws Exception {
+    private static Field field(Class<?> owner, String name) throws NoSuchFieldException {
         Field f = owner.getDeclaredField(name);
         f.setAccessible(true);
         return f;
@@ -760,6 +899,7 @@ class SkinCacheVersionTest {
 
     private static void cleanup(int id) throws Exception {
         SkinCache.cachedVersions.remove(id);
+        SkinCache.loadedVersions.remove(id);
         SkinCache.textureIdentifiers.remove(id);
         SkinCache.loading.remove(id);
         SkinCache.metas.remove(id);
@@ -769,4 +909,20 @@ class SkinCacheVersionTest {
         Files.deleteIfExists(directory.resolve(id + ".json"));
         Files.deleteIfExists(directory.resolve(id + ".version"));
     }
+    private static final class TestTextureManager extends TextureManager implements TextureManagerAccessor {
+        TestTextureManager() {
+            super(null);
+        }
+
+        @Override
+        @SuppressWarnings("unchecked")
+        public Map<Identifier, AbstractTexture> mca$getRegisteredTextures() {
+            try {
+                return (Map<Identifier, AbstractTexture>) field(TextureManager.class, "byPath").get(this);
+            } catch (ReflectiveOperationException exception) {
+                throw new AssertionError(exception);
+            }
+        }
+    }
+
 }
