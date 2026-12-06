@@ -775,7 +775,9 @@ public final class MCAGroundPathNavigationGameTests {
     public static void offRouteBlockUpdateStillInvalidatesPartialPath(GameTestHelper helper) {
         BlockPos start = helper.absolutePos(new BlockPos(4, 1, 4));
         BlockPos destination = start.east(100);
+        BlockPos offRoute = start.east(4).south(4);
         prepareFlatPath(helper, start, destination);
+        prepareFlatArea(helper, offRoute, 0);
         VillagerEntityMCA villager = VillagerFactory.newVillager(helper.getLevel())
                 .withAge(0).withPosition(Vec3.atBottomCenterOf(start)).spawn(MobSpawnType.STRUCTURE);
         villager.refreshBrain(helper.getLevel());
@@ -792,12 +794,14 @@ public final class MCAGroundPathNavigationGameTests {
 
         helper.runAfterDelay(21, () -> {
             try {
-                BlockPos offRoute = start.east(4).south(4);
+                helper.assertTrue(helper.getLevel().getBlockState(offRoute).isAir(),
+                        "fixture requires an empty off-route block before adding an obstruction");
                 helper.assertTrue(villager.getNavigation().shouldRecomputePath(offRoute),
                         "partial route lost vanilla's broader block-update invalidation");
                 PathRequestDiagnostics.RecomputeSnapshot before =
                         PathRequestDiagnostics.recomputeSnapshot(villager);
-                helper.getLevel().setBlock(offRoute, Blocks.STONE.defaultBlockState(), 3);
+                helper.assertTrue(helper.getLevel().setBlock(offRoute, Blocks.STONE.defaultBlockState(), 3),
+                        "fixture failed to add off-route obstruction");
                 PathRequestDiagnostics.RecomputeSnapshot after =
                         PathRequestDiagnostics.recomputeSnapshot(villager);
                 helper.assertTrue(after.blockUpdates() > before.blockUpdates(),

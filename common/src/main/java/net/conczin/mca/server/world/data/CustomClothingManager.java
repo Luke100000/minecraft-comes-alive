@@ -34,8 +34,7 @@ public class CustomClothingManager {
     }
 
     public static boolean canAdd(ServerPlayer player, boolean alreadyExists) {
-        return canManage(player)
-                || (!alreadyExists && Config.getInstance().allowEveryoneToAddContentGlobally);
+        return canManage(player) || !alreadyExists && Config.getInstance().allowEveryoneToAddContentGlobally;
     }
 
     public static Storage<Clothing> getClothing() {

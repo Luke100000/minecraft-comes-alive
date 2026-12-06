@@ -205,6 +205,7 @@
   "block.mca.tombstone.footer.male": "May he rest in peace",
   "block.mca.tombstone.footer.female": "May she rest in peace",
   "block.mca.tombstone.remains": "%2$s's %1$s",
+  "block.mca.tombstone.remains.tooltip": "Right-click an empty gravestone to lay them to rest.",
 
   "relation.spouse": "Spouse",
   "relation.daughter": "Daughter",
@@ -606,6 +607,7 @@
   "gui.blueprint.settlement": "Small Settlement",
 
   "gui.nameBaby.title": "Name Baby",
+  "gui.tombstone.title": "Write on Tombstone",
 
   "gui.whistle.title": "Whistle",
   "gui.whistle.noFamily": "No family members could be found in the area.",

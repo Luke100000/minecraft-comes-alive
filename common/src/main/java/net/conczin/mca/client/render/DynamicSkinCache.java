@@ -19,12 +19,12 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.Entity;
 
 import java.nio.charset.StandardCharsets;
-import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 
 public final class DynamicSkinCache {
     private static final ResourceLocation STEVE = ResourceLocation.parse("textures/entity/steve.png");
@@ -33,14 +33,14 @@ public final class DynamicSkinCache {
     private static final Set<SkinKey> INCOMPLETE_CACHE = new HashSet<>();
     private static final Set<SkinKey> INCOMPLETE_FACE_CACHE = new HashSet<>();
     private static final Map<ResourceLocation, Object> SLIM_TEXTURE_PENDING = new HashMap<>();
-    private static final Set<ResourceLocation> SLIM_TEXTURE_FAILED =
-            Collections.newSetFromMap(new MaxSizeHashMap<ResourceLocation, Boolean>(256));
+    private static final Map<ResourceLocation, Long> SLIM_TEXTURE_FAILED = new MaxSizeHashMap<>(256);
+    private static final long SLIM_RETRY_NANOS = TimeUnit.SECONDS.toNanos(30);
     private static final Map<ResourceLocation, ResourceLocation> SLIM_TEXTURE_CACHE = new MaxSizeHashMap<>(256) {
         @Override
         protected boolean removeEldestEntry(Map.Entry<ResourceLocation, ResourceLocation> eldest) {
             boolean remove = super.removeEldestEntry(eldest);
             if (remove) {
-                releaseDynamicTexture(eldest.getValue());
+                releaseAfterRender(eldest.getValue());
             }
             return remove;
         }
@@ -50,7 +50,7 @@ public final class DynamicSkinCache {
         protected boolean removeEldestEntry(Map.Entry<SkinKey, ResourceLocation> eldest) {
             boolean remove = super.removeEldestEntry(eldest);
             if (remove) {
-                releaseDynamicTexture(eldest.getValue());
+                releaseAfterRender(eldest.getValue());
                 INCOMPLETE_CACHE.remove(eldest.getKey());
             }
             return remove;
@@ -61,7 +61,7 @@ public final class DynamicSkinCache {
         protected boolean removeEldestEntry(Map.Entry<SkinKey, ResourceLocation> eldest) {
             boolean remove = super.removeEldestEntry(eldest);
             if (remove) {
-                releaseDynamicTexture(eldest.getValue());
+                releaseAfterRender(eldest.getValue());
                 INCOMPLETE_FACE_CACHE.remove(eldest.getKey());
             }
             return remove;
@@ -129,7 +129,14 @@ public final class DynamicSkinCache {
         if (cached != null) {
             return cached;
         }
-        if (SLIM_TEXTURE_FAILED.contains(source) || SLIM_TEXTURE_PENDING.containsKey(source)) {
+        Long retryAfter = SLIM_TEXTURE_FAILED.get(source);
+        if (retryAfter != null) {
+            if (System.nanoTime() - retryAfter < 0) {
+                return null;
+            }
+            SLIM_TEXTURE_FAILED.remove(source);
+        }
+        if (SLIM_TEXTURE_PENDING.containsKey(source)) {
             return null;
         }
         Minecraft client = Minecraft.getInstance();
@@ -143,6 +150,7 @@ public final class DynamicSkinCache {
             SkinCache.loadSlimTextureAsync(source, image -> finishSlimTexture(source, request, image));
         } catch (RuntimeException e) {
             SLIM_TEXTURE_PENDING.remove(source, request);
+            SLIM_TEXTURE_FAILED.put(source, System.nanoTime() + SLIM_RETRY_NANOS);
             MCA.LOGGER.error("Failed to schedule slim MCA texture {}", source, e);
         }
         return null;
@@ -217,7 +225,7 @@ public final class DynamicSkinCache {
                 return;
             }
             if (image == null) {
-                SLIM_TEXTURE_FAILED.add(source);
+                SLIM_TEXTURE_FAILED.put(source, System.nanoTime() + SLIM_RETRY_NANOS);
                 return;
             }
             ResourceLocation id = MCA.locate("dynamic/slim/" + UUID.nameUUIDFromBytes(
@@ -228,7 +236,7 @@ public final class DynamicSkinCache {
             SLIM_TEXTURE_CACHE.put(source, id);
         } catch (Exception exception) {
             if (SLIM_TEXTURE_PENDING.get(source) == request) {
-                SLIM_TEXTURE_FAILED.add(source);
+                SLIM_TEXTURE_FAILED.put(source, System.nanoTime() + SLIM_RETRY_NANOS);
             }
             MCA.LOGGER.error("Failed to generate slim MCA texture {}", source, exception);
         } finally {
@@ -373,6 +381,24 @@ public final class DynamicSkinCache {
     private static void releaseDynamicTexture(ResourceLocation id) {
         if (id.getNamespace().equals(MCA.MOD_ID) && id.getPath().startsWith("dynamic/")) {
             Minecraft.getInstance().getTextureManager().release(id);
+        }
+    }
+
+    private static void releaseAfterRender(ResourceLocation id) {
+        if (!id.getNamespace().equals(MCA.MOD_ID) || !id.getPath().startsWith("dynamic/")) {
+            return;
+        }
+        Minecraft client = Minecraft.getInstance();
+        var textureManager = client.getTextureManager();
+        AbstractTexture evicted = textureManager.getTexture(id, null);
+        if (evicted != null) {
+            // Buffered render layers can still reference the evicted texture this frame.
+            // tell queues even on the client thread; execute may run inline.
+            client.tell(() -> {
+                if (textureManager.getTexture(id, null) == evicted) {
+                    textureManager.release(id);
+                }
+            });
         }
     }
 

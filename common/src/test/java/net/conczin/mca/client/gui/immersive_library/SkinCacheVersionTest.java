@@ -70,8 +70,10 @@ class SkinCacheVersionTest {
             SkinCache.writeAtomic(SkinCache.CACHE_DIR.resolve(skinId + ".png"), createSolidPng(0xFF123456, size));
             SkinCache.writeAtomic(SkinCache.CACHE_DIR.resolve(clothingId + ".png"), createSolidPng(0xFFABCDEF, size));
             SkinCache.cachedVersions.put(skinId, 1);
+            SkinCache.loadedVersions.put(skinId, 1);
             SkinCache.textureIdentifiers.put(skinId, skin);
             SkinCache.cachedVersions.put(clothingId, 1);
+            SkinCache.loadedVersions.put(clothingId, 1);
             SkinCache.textureIdentifiers.put(clothingId, clothing);
             Minecraft minecraft = allocate(Minecraft.class);
             field(Minecraft.class, "gameThread").set(minecraft, Thread.currentThread());
@@ -226,7 +228,7 @@ class SkinCacheVersionTest {
     }
 
     @Test
-    void slimConversionRegistersOnlyAfterClientThreadCompletion() throws Exception {
+    void slimConversionRecoversFromFailureAndRegistersOnlyAfterClientThreadCompletion() throws Exception {
         int id = uniqueTestId();
         ResourceLocation source = ResourceLocation.fromNamespaceAndPath("immersive_library", Integer.toString(id));
         Path png = SkinCache.CACHE_DIR.resolve(id + ".png");
@@ -240,7 +242,16 @@ class SkinCacheVersionTest {
             field(BlockableEventLoop.class, "pendingRunnables").set(minecraft, clientTasks);
             field(Minecraft.class, "textureManager").set(minecraft, textureManager);
             field(Minecraft.class, "instance").set(null, minecraft);
+
+            assertNull(DynamicSkinCache.getOrCreateSlimTexture(source));
+            awaitAndDrainClientTasks(clientTasks);
             textureManager.register(source, new DynamicTexture(NativeImage.read(createSolidPng(0xFF123456))));
+
+            // Advance the retry deadline without sleeping for the production cooldown.
+            @SuppressWarnings("unchecked")
+            Map<ResourceLocation, Long> failures = (Map<ResourceLocation, Long>) field(
+                    DynamicSkinCache.class, "SLIM_TEXTURE_FAILED").get(null);
+            failures.put(source, System.nanoTime() - 1);
 
             ResourceLocation pending = DynamicSkinCache.getOrCreateSlimTexture(source);
             awaitClientTasks(clientTasks);
@@ -426,6 +437,53 @@ class SkinCacheVersionTest {
 
         try (var residual = Files.list(tempDir)) {
             assertEquals(List.of(target), residual.toList(), "Temporary sibling files must be cleaned up");
+        }
+    }
+
+    @Test
+    void failedReplacementKeepsRegisteredSkinAndMetadata() throws Exception {
+        int id = uniqueTestId();
+        Minecraft formerMinecraft = (Minecraft) field(Minecraft.class, "instance").get(null);
+        Queue<Runnable> clientTasks = new ConcurrentLinkedQueue<>();
+        TextureManager textureManager = new TextureManager(null);
+        Path blocked = SkinCache.CACHE_DIR.resolve(id + ".json");
+        Path sentinel = blocked.resolve("sentinel");
+        try {
+            Minecraft minecraft = allocate(Minecraft.class);
+            field(Minecraft.class, "gameThread").set(minecraft, Thread.currentThread());
+            field(BlockableEventLoop.class, "pendingRunnables").set(minecraft, clientTasks);
+            field(Minecraft.class, "textureManager").set(minecraft, textureManager);
+            field(Minecraft.class, "instance").set(null, minecraft);
+
+            Content first = pngContent(id, 1, 0xFF112233);
+            SkinCache.store(first);
+            SkinCache.sync(first.lite());
+            awaitAndDrainClientTasks(clientTasks);
+            ResourceLocation source = SkinCache.getTextureIdentifier(first.lite());
+
+            Files.delete(blocked);
+            Files.createDirectory(blocked);
+            Files.createFile(sentinel);
+            Content replacement = pngContent(id, 2, 0xFF445566);
+            SkinCache.store(replacement);
+            assertEquals(source, SkinCache.getTextureIdentifier(replacement.lite()));
+            assertEquals(0xFF112233, SkinCache.getImage(replacement.lite()).orElseThrow().getPixelRGBA(0, 0));
+            assertEquals(1, SkinCache.getMeta(replacement.lite()).orElseThrow().getTemperature());
+
+            Files.delete(sentinel);
+            Files.delete(blocked);
+            SkinCache.store(replacement);
+            SkinCache.sync(replacement.lite());
+            awaitAndDrainClientTasks(clientTasks);
+            assertEquals(0xFF445566, SkinCache.getImage(replacement.lite()).orElseThrow().getPixelRGBA(0, 0));
+            assertEquals(2, SkinCache.getMeta(replacement.lite()).orElseThrow().getTemperature());
+        } finally {
+            drain(clientTasks);
+            Files.deleteIfExists(sentinel);
+            field(Minecraft.class, "instance").set(null, formerMinecraft);
+            textureManager.close();
+            SkinCache.retryAfter.remove(id);
+            cleanup(id);
         }
     }
 
@@ -752,6 +810,7 @@ class SkinCacheVersionTest {
 
     private static void cleanup(int id) throws Exception {
         SkinCache.cachedVersions.remove(id);
+        SkinCache.loadedVersions.remove(id);
         SkinCache.textureIdentifiers.remove(id);
         SkinCache.loading.remove(id);
         SkinCache.metas.remove(id);

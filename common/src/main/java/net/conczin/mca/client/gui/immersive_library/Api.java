@@ -83,9 +83,7 @@ public class Api {
                 try (InputStream errorStream = con.getErrorStream()) {
                     error = errorStream == null ? "" : IOUtils.toString(errorStream, StandardCharsets.UTF_8);
                 }
-                JsonObject object = gson.fromJson(error, JsonObject.class);
-                boolean hasMessage = object != null && object.has("message");
-                return new ErrorResponse(responseCode, hasMessage ? object.get("message").getAsString() : error);
+                return new ErrorResponse(responseCode, errorMessage(error));
             }
 
             // Parse answer
@@ -107,6 +105,18 @@ public class Api {
                 con.disconnect();
             }
         }
+    }
+
+    private static String errorMessage(String error) {
+        try {
+            JsonObject object = gson.fromJson(error, JsonObject.class);
+            if (object != null && object.has("message")) {
+                return object.get("message").getAsString();
+            }
+        } catch (RuntimeException ignored) {
+            // Fall back to the raw body
+        }
+        return error;
     }
 
     private static String userAgent() {
