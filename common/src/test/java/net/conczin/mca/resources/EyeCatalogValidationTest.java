@@ -38,6 +38,20 @@ class EyeCatalogValidationTest {
     }
 
     @Test
+    void newlyOpenedWorldCanUseEyesWithAReplacementResourceManager(@TempDir Path packs) throws Exception {
+        var eye = ResourceLocation.parse("pack:skins/face/custom.png");
+        var root = packs.resolve("eyes");
+        try (var creation = eyePack(root, eye);
+             var running = eyePack(root, eye)) {
+            SimpleReloadInstance.create(creation, List.of(EyeCatalog.reloadListener()), Runnable::run, Runnable::run,
+                    CompletableFuture.completedFuture(Unit.INSTANCE), false).done().join();
+
+            assertEquals(List.of(eye), EyeSelection.idsForEditor(
+                    EyeCatalog.forResources(running).effectiveDefinitions(), Gender.UNASSIGNED));
+        }
+    }
+
+    @Test
     void anUnacceptedReloadDoesNotReplaceTheRunningManagersEyes(@TempDir Path packs) throws Exception {
         var original = ResourceLocation.parse("pack:skins/face/original.png");
         var replacement = ResourceLocation.parse("pack:skins/face/replacement.png");

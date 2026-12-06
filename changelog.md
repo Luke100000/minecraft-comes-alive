@@ -1,3 +1,7 @@
+# 7.8.0-beta.3
+
+* Fixed eyes not being selectable in new worlds
+
 # 7.8.0-beta.2
 
 ## Highlights

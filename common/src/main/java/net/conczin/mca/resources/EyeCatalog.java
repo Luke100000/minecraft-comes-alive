@@ -28,26 +28,35 @@ public final class EyeCatalog {
     }
 
     public static EyeCatalog forResources(ResourceManager manager) {
-        // The server keeps its old resource manager if a reload never commits.
-        return CATALOGS.getOrDefault(manager, EMPTY);
+        // A newly created world can open with a different manager than the one used for its datapack reload.
+        return CATALOGS.computeIfAbsent(manager, resources -> fromCollections(readCollections(resources)));
     }
 
     public static PreparableReloadListener reloadListener() {
         return new SimplePreparableReloadListener<Map<ResourceLocation, List<EyeDefinition>>>() {
             @Override
             protected Map<ResourceLocation, List<EyeDefinition>> prepare(ResourceManager manager, ProfilerFiller profiler) {
-                return SkinListJson.textureCollections(manager, ID.getPath(), AppearanceCatalogLoader::parseEyes);
+                return readCollections(manager);
             }
 
             @Override
             protected void apply(Map<ResourceLocation, List<EyeDefinition>> data, ResourceManager manager, ProfilerFiller profiler) {
-                Map<ResourceLocation, EyeDefinition> loaded = new HashMap<>();
-                for (List<EyeDefinition> entries : data.values()) {
-                    entries.forEach(definition -> loaded.put(definition.id(), definition));
-                }
-                CATALOGS.put(manager, new EyeCatalog(selectEnabledDefinitions(loaded)));
+                // An uncommitted reload must never replace the running manager's catalog.
+                CATALOGS.put(manager, fromCollections(data));
             }
         };
+    }
+
+    private static Map<ResourceLocation, List<EyeDefinition>> readCollections(ResourceManager manager) {
+        return SkinListJson.textureCollections(manager, ID.getPath(), AppearanceCatalogLoader::parseEyes);
+    }
+
+    private static EyeCatalog fromCollections(Map<ResourceLocation, List<EyeDefinition>> collections) {
+        Map<ResourceLocation, EyeDefinition> loaded = new HashMap<>();
+        for (List<EyeDefinition> entries : collections.values()) {
+            entries.forEach(definition -> loaded.put(definition.id(), definition));
+        }
+        return new EyeCatalog(selectEnabledDefinitions(loaded));
     }
 
     private static Map<ResourceLocation, EyeDefinition> selectEnabledDefinitions(Map<ResourceLocation, EyeDefinition> loaded) {
