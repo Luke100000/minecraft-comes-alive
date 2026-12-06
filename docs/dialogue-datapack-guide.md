@@ -1,14 +1,12 @@
 # Making MCA dialogue datapacks
 
-You can add your own conversations to Minecraft Comes Alive (MCA) without writing Java or building a mod. A dialogue datapack decides **when a villager can say something**, **what they say**, **how the player can answer**, and **what happens after the conversation**.
+Add a conversation to Minecraft Comes Alive (MCA) on Minecraft 1.21.1 with a world datapack and a client resource pack. The example adds **How are you doing?** to Talk and awards two hearts for a friendly reply.
 
-Want to try a conversation first? The optional [DialogueEvent showcase](../testpacks/dialogue-showcase/README.md) includes working examples. Install its datapack and resource pack in a test world; it is not part of normal MCA content.
-
-This guide is for Minecraft **1.21.1** and MCA's **DialogueEvent** system. It starts with a conversation that works for any available MCA villager, then shows how to make it more interesting.
+To try a ready-made conversation, install the [DialogueEvent showcase](../testpacks/dialogue-showcase/README.md) in a test world.
 
 ## 1. Set up two packs
 
-Minecraft loads dialogue **rules** from a datapack, but it loads the **words shown on screen** from a resource pack. For this example, make these two folders:
+Put event JSON in the datapack and translations in the resource pack. Create this directory layout.
 
 ```text
 <your world>/datapacks/Villager Stories/
@@ -52,7 +50,7 @@ Put this in the **resource pack's** `pack.mcmeta`:
 
 These pack formats are for Minecraft 1.21.1. If you target another Minecraft version, check that version's datapack and resource-pack formats.
 
-**Important:** `assets` inside a server datapack is not a replacement for an enabled client resource pack. In multiplayer, the server needs the datapack and each player needs the resource pack (or the server must provide it as a server resource pack).
+In multiplayer, install the datapack on the server world. Each client must enable the resource pack or accept it from the server.
 
 On NeoForge, MCA loads these as ordinary server datapack resources. Use MCA `requirements` to restrict when a conversation can appear; the separate `neoforge:conditions` field is not supported in event JSON. See the [developer guide](dialogue-system-guide.md#1-loading-and-validating-events) for loader details.
 
@@ -103,13 +101,7 @@ Create `data/villager_stories/dialogue_events/hello_neighbor.json` and paste:
 }
 ```
 
-What it does:
-
-1. Adds **How are you doing?** under **Conversations** in an MCA villager's Talk menu.
-2. Lets the villager greet the player.
-3. Offers two player replies, each leading to a different last line.
-4. Gives **2 hearts** for the friendly reply once the player finishes the conversation.
-5. Makes that event available again after a **5-second cooldown** for that player and villager.
+The greeting leads to one of two endings. Finishing the friendly branch grants two hearts. Both endings start a five-second cooldown for this player and villager.
 
 `start` names the first node, `hello`. The `next` values point to other nodes **inside the same event file**. Every reachable path in this example ends with `complete: true`.
 
@@ -129,7 +121,7 @@ Create `assets/villager_stories/lang/en_us.json` in the **resource pack**:
 }
 ```
 
-The JSON event contains **translation keys**, not the displayed sentences. Every `prompt`, `resume_prompt`, `line`, and choice `text` needs a matching key in the client language file. You can provide other languages by adding files such as `de_de.json` with the same keys.
+Supply client translations for `prompt`, `resume_prompt`, `line` and each choice’s `text`. You can provide other languages by adding files such as `de_de.json` with the same keys.
 
 ## 4. Try it in Minecraft
 
@@ -139,13 +131,13 @@ The JSON event contains **translation keys**, not the displayed sentences. Every
 4. Interact with an awake, available **MCA villager**, open **Talk**, expand **Conversations** and choose **How are you doing?**.
 5. Pick a reply. On the final line, click **Finish & return to topics**. This returns you to the topic list and applies any earned reward.
 
-If you quit the Talk screen midway, MCA can offer a topic-specific continuation when you return to that villager. Closing the screen is **not** the same as completing the dialogue.
+If you quit Talk midway, reopen it with the same villager and select the topic-specific **Continue** row to resume before the pause expires.
 
 You can also distribute either pack as a ZIP. Keep `pack.mcmeta`, `data/`, or `assets/` at the **top level of the ZIP**, not inside an extra enclosing folder.
 
 ## 5. Set conditions
 
-Add a `requirements` array to the **top level** of the event, alongside `trigger` and `presentation`. For example:
+Add a `requirements` array alongside `trigger` and `presentation`. This example checks the weather and friendship.
 
 ```json
 "requirements": [
@@ -154,9 +146,9 @@ Add a `requirements` array to the **top level** of the event, alongside `trigger
 ]
 ```
 
-Now the event appears only when **both** requirements match: the weather is rain and this villager has at least 20 hearts for the player. Remove the array to return to an always-eligible starter conversation.
+The event now requires rain and at least 20 hearts with this villager. Remove the array to make the starter topic available in any weather and at any friendship level.
 
-You can also put `requirements` on an individual **choice** or **outcome**. This hides or excludes only that reply or outcome, rather than the whole event.
+You can also put `requirements` on an individual **choice** or **outcome**. These checks apply only to the reply or outcome they belong to.
 
 See the [authoring reference](dialogue-authoring.md#requirements) for conditions, including personality, mood, biome and recent gameplay events.
 
@@ -167,14 +159,14 @@ See the [authoring reference](dialogue-authoring.md#requirements) for conditions
 | Mode | Behavior | Good for |
 | --- | --- | --- |
 | `ask` | Selectable entry in its topic section | Ordinary topics and questions |
-| `highlighted` | Featured entry in its topic section | Important current stories |
-| `ambient` | Candidate for **What's on your mind?** within Conversations | Random small talk |
+| `highlighted` | The first eligible highlighted event gets the starred row. Other highlighted events appear in their topic sections. | Stories worth featuring |
+| `ambient` | Candidate for **Hear what's on their mind** or **Hear a different thought** within Conversations | Random small talk |
 
-Talk has five expandable sections: **Conversations**, **Relationships**, **Personal stories**, **Practical matters** and **Other topics**. For example, `"topic": "small_talk"` places the starter event in Conversations. Unknown or missing topics appear in Other topics. Ambient conversations are selected separately within Conversations; `ambient` is a mode, not a topic.
+Talk can show five expandable sections. The starter event uses `"topic": "small_talk"` to appear in **Conversations**. The other sections are **Relationships**, **Personal Stories**, **Practical Matters** and **Other Topics**. Unknown or missing topics go to **Other Topics**.
 
 `ask` and `highlighted` require a `prompt`. Every mode requires a `resume_prompt`; `ambient` needs no `prompt`. For exact topic names and selection priority, see [presentation modes](dialogue-authoring.md#presentation-modes).
 
-Tip: start with `ask` while testing. It's easier to verify than a random ambient conversation.
+Use `ask` during testing to select the event directly.
 
 ## 7. Add more lines, replies and outcomes
 
@@ -189,7 +181,7 @@ Replace a node's single `line` with `lines` when you want the villager to speak 
 
 Add translations for **both** keys. After those lines, the node still needs exactly one continuation: `next`, `choices`, `complete: true`, or `end: true`.
 
-If one player reply can lead to several reactions, use weighted `outcomes` instead of a direct `next`. The engine filters out ineligible results, keeps the highest-priority eligible tier and then uses `weight` to choose within that tier. See [choices and outcomes](dialogue-authoring.md#choices-and-weighted-outcomes) for a complete example and node limits.
+If one player reply can lead to several reactions, use weighted `outcomes` instead of a direct `next`. The engine filters by requirements and positive effective weight, then draws from the highest eligible priority tier. See [choices and outcomes](dialogue-authoring.md#choices-and-weighted-outcomes) for a complete example and node limits.
 
 ## 8. Rewards, repeat rules and follow-up stories
 
@@ -219,7 +211,7 @@ With `history: "story"`, MCA saves the completed event and **which reply IDs wer
 ]
 ```
 
-Use these requirements in a **separate new event file** with its own `presentation`, `repeat`, `start`, `nodes`, and translation keys. The follow-up becomes available after the first event **successfully finishes**; it does not start automatically.
+Put these requirements in a separate event with its own `presentation`, `repeat`, `start`, `nodes` and translations. Once the first event finishes, the player can select the follow-up in Talk.
 
 For throwaway small talk with a cooldown, `history: "scheduling"` is an option, but those events cannot be referenced by `event_completed` or `event_choice`.
 
@@ -231,17 +223,17 @@ An installed Java addon may also expose a namespaced interaction command. You ca
 
 The addon must register `myaddon:inspect` through the server's Java `InteractionCommands` API. Otherwise that choice cannot successfully commit. You cannot define executable commands, scripts or `.mcfunction` behavior in a dialogue datapack. Authors can use the same command in an existing resource-pack menu layout via an optional button `"command": "myaddon:inspect"`, but the server still decides whether it is permitted. See the [developer guide](dialogue-system-guide.md#register-a-server-side-interaction-command) for Java registration and a complete button example.
 
-**Rewards and story history are saved only when the player selects Finish & return to topics on a `complete: true` ending.** Walking away, closing the menu or reaching an `end: true` node does not count as successful completion.
+An ordinary `complete: true` ending saves rewards and history when the player selects **Finish & return to topics**. A reply that leads directly to a completed one-line slap reaction commits on selection. Walking away, closing the menu or reaching an `end: true` node leaves rewards and completion history uncommitted.
 
 ## 9. Resolve a dialogue line with an addon or a structure search
 
-An optional `resolve` object lets a **registered server-side resolver** supply a line while the Talk screen stays open. MCA shows one disabled grey three-square reply row while it waits. A genuine server-confirmed async lookup also displays a localized pending sentence and an indeterminate bar **inside the parchment**. When the result arrives, the bar disappears and the result reveals character by character. **Finish & return to topics** or the actual reply choices appear together only after the line is revealed. Ordinary text reveal uses the grey row without the async bar.
+Use `resolve` when a line depends on a registered server-side lookup. While the lookup runs, Talk shows a disabled reply row, a pending line and a progress bar in the speech panel. When the result arrives, its line reveals like ordinary speech. The relevant action appears once the full line is visible.
 
 Version 1 requires a single `line` on a resolved node and exactly one continuation (`choices`, `next`, `complete`, or `end`). Do not use `lines` or automatic `outcomes` on that node. The `resolve` object needs a registered namespaced `type` and a `failure_line`; `pending_line` is optional and defaults to `gui.dialogue.searching`. Any extra fields belong to the registered resolver's codec. Unrecognized resolver IDs, invalid fields or conflicting node shapes cause the event to be rejected on `/reload`.
 
 ### Addon example with a registered resolver
 
-Create `data/villager_stories/dialogue_events/old_well.json` in the datapack. This is a **complete event**, but `landmarkaddon:landmark_note` is an **illustrative addon resolver ID**, not an MCA built-in. It works only when an installed Java addon registers that exact ID and accepts its `clue` parameter before the datapack reloads.
+Create `data/villager_stories/dialogue_events/old_well.json` in the datapack. This example needs a Java addon that registers `landmarkaddon:landmark_note` and accepts its `clue` parameter before the datapack reloads.
 
 ```json
 {
@@ -270,7 +262,7 @@ Create `data/villager_stories/dialogue_events/old_well.json` in the datapack. Th
 }
 ```
 
-For a minimal addon implementation, the following registration can be placed in the addon's **common initialization**, before dialogue resources load. It uses a completed future to demonstrate the codec and result contract. A real asynchronous provider would return its read-only lookup's `CompletionStage` instead. This code is an **example for a separate addon mod**, not a class or resolver already shipped by MCA.
+Register the resolver during the addon’s common initialization. This example returns a completed future. For a background lookup, return its read-only `CompletionStage`.
 
 ```java
 DialogueAsyncResolver.register(
@@ -343,7 +335,7 @@ MCA's villager translator supplies the player's name as **`%1$s`**. The first ar
 
 Install MCA and the addon providing `landmarkaddon:landmark_note` on the **server** (and on clients if that addon itself requires a client installation). MCA's resolver codec/registry is shared by Fabric and NeoForge, but install the addon build for the loader you run. Enable the datapack on the world or server, enable the matching client resource pack, then run `/datapack list` and `/reload`. Use **F3+T** on each client after editing `en_us.json`. Enter Talk with an available MCA villager and select the new Ask entries under **Conversations** (the `location` topic). Select a resolver entry, check the pending text and bar when work is genuinely asynchronous, then the inline result and Finish after reveal.
 
-A pending operation has a hard deadline of **600 server ticks (30 seconds)**. Closing or leaving Talk, switching villagers, disconnecting or reloading invalidates that request. A paused lookup may restart only on explicit Resume with a fresh identity; an old callback cannot update the new conversation. The result cannot commit rewards or history until the normal Finish acknowledgment. Datapacks can **configure registered resolvers** but cannot define executable Java providers, scripts or arbitrary commands.
+A pending operation times out after 600 server ticks (30 seconds at 20 TPS). Closing or leaving Talk, switching villagers, disconnecting or reloading invalidates that request. A paused lookup may restart only on explicit Resume with a fresh identity; an old callback cannot update the new conversation. The result cannot commit rewards or history until the normal Finish acknowledgment. Datapacks can **configure registered resolvers** but cannot define executable Java providers, scripts or arbitrary commands.
 
 ## Optional colour, formatting and copyable phrases
 

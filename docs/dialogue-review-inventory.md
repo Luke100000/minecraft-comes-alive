@@ -1,7 +1,8 @@
 # MCA dialogue editorial inventory
 
-Generated from the current worktree on 2026-11-11. The resource and placeholder checks are mechanical.
-Candidate flags indicate where a writer should look; they are not findings. Editorial status stays pending until a full contextual reading and playtest.
+The event table and translation counts below are from the 2026-11-11 snapshot. The branch now has 89 event files. The two added fatigue refusals are `ambient/root/busy.json` and `ambient/root/goaway.json`.
+
+The static checks flag paths worth reading. A path stays under review until someone reads it in context and plays it in game.
 
 **Events:** 87. Families: ambient 42, gameplay 3, location 2, personal 25, relationship 8, social 7.
 **English packs:** 10. **English entries:** 5650.
@@ -11,8 +12,7 @@ Candidate flags indicate where a writer should look; they are not findings. Edit
 **Authored social voice coverage:** 28 keys × 9 personality packs; **missing overrides:** 0.
 **Story adventure choices:** 3 checked; **advancement-gated choices:** 0; **missing evidence-based outcome bonuses:** 0.
 
-Each English key is listed in [dialogue-review-inventory.tsv](dialogue-review-inventory.tsv), including potential dynamic or legacy keys not visible in direct event references. An unreferenced key is not necessarily unused.
-Review text against the [conversation writing guide](dialogue-conversation-writing.md), retaining the gameplay conditions and actual player choices.
+The [English key inventory](dialogue-review-inventory.tsv) includes dynamically resolved and legacy keys. Check both lookup paths before removing a key with no direct event reference. Use the [conversation writing guide](dialogue-conversation-writing.md) when reviewing the flagged paths.
 
 ## Event paths and triage
 
@@ -106,39 +106,17 @@ Review text against the [conversation writing guide](dialogue-conversation-writi
 | `social/rumors.json` | ask | 4 | 0 | lore | review_pending |
 | `social/story.json` | ask | 29 | 17 | - | edited_under_review |
 
-## Machine-audit findings
+## What the static audit covered
 
-All graph and translation checks are static. The directly referenced English keys and personality overrides were checked for existence and positional arguments. Dynamic lookups, context-dependent eligibility and spoken meaning still need human review.
-
-### Missing targets (0)
-- None found
-
-### Unreachable nodes (0)
-- None found
-
-### Non-completing sinks (0)
-- None found
-
-### Missing English references (0)
-- None found
-
-### Duplicate JSON keys (0)
-- None found
-
-### Missing required translation arguments (0)
-- None found
-
+The audit checked graph links, directly referenced English keys, duplicate JSON keys and positional arguments in personality overrides. Dynamic lookups, eligibility in a live world and the meaning of the spoken lines require separate review.
 
 ## Editorial review method
 
-Review each event as a complete player/villager exchange. Follow all choices, confirm the next line responds to the chosen meaning, validate age, relationship, biome and completed-history context, then review all visible English variants. Retain natural existing text. Use Humanizer 4.0 only as a prose-editing lens.
+Read each path as a player and villager exchange. Check that the next line answers the chosen reply and fits the speaker’s age, relationship, biome and recorded history. Then review all English variants the player can see. Use Humanizer 4.0 for awkward prose and keep lines that already read naturally.
 
-Open questions and flags are potential work, not automatically errors. Many legacy keys are resolved dynamically and must not be deleted because they lack a direct event reference.
+## Findings from the initial review
 
-## Confirmed findings (initial focused review)
-
-- Social First previously ended after each introduction response. Follow-up choices are being authored.
-- Social First, Chat, Joke, Story and Local Area have authored follow-up choices; the First endings and follow-up questions in all five have nine distinct personality variants.
-- Social Chat's ordinary questions no longer apply random negative-heart outcomes; the village-doubt responses now answer the villager's uncertainty rather than an unrelated player-history question.
+- Social First gained follow-up choices after the introduction. Chat, Joke, Story and Local Area also have follow-up choices. The First endings and the follow-up questions in all five have nine distinct personality variants.
+- Social Chat’s ordinary questions no longer apply random negative-heart outcomes. The village-doubt responses now address the villager’s uncertainty.
 - Nether, Dragon and Wither stories remain selectable without advancements; matching achievements increase the weight of positive villager reactions, while skeptical replies remain possible.
 - The remaining 5,000-plus variants and 24 question-ending candidates have not undergone a complete in-game editorial acceptance review.

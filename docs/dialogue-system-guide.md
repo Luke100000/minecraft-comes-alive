@@ -1,6 +1,6 @@
 # DialogueEvent developer guide
 
-This guide covers the Java implementation of MCA's DialogueEvent system on Minecraft 1.21.1: server ownership, selection, session lifecycle, networking and addon extensions. For event JSON, use the [authoring reference](dialogue-authoring.md). For your first datapack, use the [beginner tutorial](dialogue-datapack-guide.md).
+MCA’s DialogueEvent engine runs on the Minecraft 1.21.1 server. It owns eligibility, choices, session state and rewards. Use the [authoring reference](dialogue-authoring.md) for event JSON and the [beginner tutorial](dialogue-datapack-guide.md) to set up a pack.
 
 ## Architecture
 
@@ -12,12 +12,12 @@ This guide covers the Java implementation of MCA's DialogueEvent system on Minec
 | `DialogueEngine` | Offers, priorities, weighted selection, node progression, pending actions, session lifecycle and commits |
 | `DialogueSession` | Transient node/line position, accepted choices, resolved outcomes, effects, status and offer tokens |
 | `DialogueEventHistory` | Saved per-player/villager/event completion history, latest choices and cooldown deadlines |
-| `DialogueAction` | Built-in hearts, mood, memory and command effects |
+| `DialogueAction` | Built-in hearts, mood, memory, command and slap effects |
 | `DialogueAsyncResolver` | Typed async node lookups, the built-in structure locator and registered Java addon providers |
 | `RecentVillagerEvents` | Villager-owned gameplay timestamps used in recent-life-event conditions |
 | `InteractScreen` and `ClientHandlerImpl.DialoguePresentation` | Menu rendering and client-only timed text reveal |
 
-The owners live in `common/src/main/java/net/conczin/mca/`. `MCA.startServer` creates one engine for the running server. Fabric (`MCAFabric`) and NeoForge (`CommonNeoForge`) register the same `DialogueEvents.INSTANCE` reload listener and server lifecycle hooks. The engine runs on the server thread; the client never decides event eligibility, allowed choices or rewards.
+The owners live in `common/src/main/java/net/conczin/mca/`. `MCA.startServer` creates one engine for the running server. Fabric (`MCAFabric`) and NeoForge (`CommonNeoForge`) register the same `DialogueEvents.INSTANCE` reload listener and server lifecycle hooks. The engine runs on the server thread. The client displays the server’s offers and sends back player input.
 
 ## 1. Loading and validating events
 
@@ -31,15 +31,17 @@ The `DialogueEvent` decoder rejects unknown fields, invalid conditions, bad grap
 | --- | --- |
 | `highlighted` | Highest-priority eligible event receives a featured marker; other eligible highlighted events remain selectable in their topic section |
 | `ask` | Selectable entry in its topic section |
-| `ambient` | Candidate behind `What's on your mind?` within Conversations |
+| `ambient` | Candidate for **Hear what's on their mind** or **Hear a different thought** within Conversations |
 
-`presentation.mode` determines how an event is offered; `presentation.topic` determines the section of the Talk menu for a directly selectable event. `InteractScreen` groups topics into five expandable sections: Conversations (`small_talk`, `location`, `game`), Relationships (`relationship`), Personal stories (`personal`, `life_event`, `introduction`), Practical matters (`service`) and Other topics (missing or unrecognized topics). Ambient conversations are selected separately inside Conversations; `ambient` is a mode, not a topic. Highlighted and Ask events require `presentation.prompt`; every mode requires `presentation.resume_prompt` (which can use `%1$s` for the villager name).
+`presentation.mode` determines how the player selects an event. `InteractScreen` maps `presentation.topic` to **Conversations** (`small_talk`, `location`, `game`), **Relationships** (`relationship`), **Personal Stories** (`personal`, `life_event`, `introduction`), **Practical Matters** (`service`) or **Other Topics** (missing or unrecognized topics). Ambient events have their own row in Conversations. Highlighted and Ask events require `presentation.prompt`; every mode requires `presentation.resume_prompt` (which can use `%1$s` for the villager name).
 
-The Kai-style Talk overlay keeps the villager visible between two independent panels: an upper-right parchment bubble for the villager's name and current dialogue, and a bottom-centred dark panel for topic sections or player replies. A single server-selected highlighted event gets the starred top row, outside the collapsible sections; any other offered events remain in their sections. Sections start collapsed and can be opened without contacting the server. Previous/Next under the speech only reread accepted lines; Return to current exits review. Replies and Continue/Finish stay in the choices panel and are disabled during review. The small ≡ control moves speech between the upper-right corner and directly above the fixed choices panel for the current client session. Speech above choices uses a separate, matching-width frame without a pointer. The parchment and menu scroll independently, with menu height held steady during scrollbar gestures. Scrollbar visibility follows settled overflow so expansion cannot flash a temporary scrollbar. The footer retains Q Back/Topics and Esc Close. The frames are small nine-sliced textures in `assets/mca/textures/gui/dialogue/`, generated by `tools/generate-dialogue-skin.py`. Their sizes and panel geometry adapt to the scaled client screen without changing the server's offer or session rules.
+The speech panel starts in the upper right. The ≡ control moves it above the reply panel, where it uses a matching-width frame without a pointer. The panels scroll independently. Menu height stays fixed during scrollbar gestures, and the scrollbar follows the settled overflow. The footer uses Q for the previous menu and Esc to close. The nine-sliced frames live in `assets/mca/textures/gui/dialogue/` and come from `tools/generate-dialogue-skin.py`.
 
-Highlighted and Ask events are ordered by descending `priority`, then ID. At most **64** direct event options are transmitted per menu. For ambient selection, only the highest eligible priority tier participates; the engine selects among events in that tier by `weight` when the player clicks the ambient option. Weight does not let an ineligible event bypass prerequisites. The shipped `mca:ambient/baseline` has the lowest possible priority and a zero-second cooldown, preserving ordinary small talk.
+The first offered highlighted event gets the starred row above the sections. Other events stay in their sections. Expanding a section is local to the client. **Previous** and **Next** beneath the speech browse accepted lines. **Return to current** restores the live view. Reply, Continue and Finish actions are disabled while reviewing history.
 
-Expanding a section scrolls its heading to the top of the list, bounded by the available scroll range. Q and Esc are centred with their labels in the two footer halves, using softly stepped keycaps. The featured row uses a larger gold Minecraft-font star and the same content width as the other rows.
+Highlighted and Ask events are ordered by descending `priority`, then ID. At most **64** direct event options are transmitted per menu. For ambient selection, only the highest eligible priority tier participates; the engine selects among events in that tier by `weight` when the player clicks the ambient option. Requirements and positive effective weights determine which ambient events enter the draw. The shipped `mca:ambient/baseline` has the lowest possible priority and a zero-second cooldown, preserving ordinary small talk.
+
+Expanding a section scrolls its heading to the top of the list, bounded by the available scroll range. The featured row has the same content width as the other rows.
 
 ## 3. Node graphs, replies and random branches
 
@@ -51,9 +53,8 @@ Each node is local to one event. A visible node has exactly one `line` string or
 | `choices` | Show eligible player replies after the final line |
 | `complete: true` | Successful terminal; normally commit when acknowledged, or immediately for a slap-ending reply |
 | `end: true` | End the run without committing a completion |
-| `outcomes` | Automatically choose another node without displaying this routing node |
 
-The UI reveals one passage at a time. `Next` advances between passages or nodes. Choices become clickable after the final passage has finished revealing. An ordinary terminal displays **Finish & return to topics**, returning to the topic list and committing a `complete: true` run. If the selected reply leads directly to a single-line completed slap reaction, the server commits the run and closes the entire interaction immediately. The terminal line is delivered in localized chat after the delayed slap, with no final acknowledgement. For line-authoring rules, see [nodes and passages](dialogue-authoring.md#nodes-passages-and-routing).
+The client reveals one passage at a time. **Continue** advances between passages or nodes. Choices become clickable once the final passage is visible. An ordinary terminal displays **Finish & return to topics**, returning to the topic list and committing a `complete: true` run. If the selected reply leads directly to a single-line completed slap reaction, the server commits the run and closes the entire interaction immediately. The terminal line is delivered in localized chat after the delayed slap, with no final acknowledgement. For line-authoring rules, see [nodes and passages](dialogue-authoring.md#nodes-passages-and-routing).
 
 `silent: true` is an optional visible-node flag. In the client, it runs the text through `villager.transformMessage` instead of the ordinary `villager.sendChatMessage` path. The default is `false`.
 
@@ -66,9 +67,9 @@ Each choice accepts:
 
 A visible node can offer at most **32** choices. A direct choice requires `next`; an outcome-based choice cannot also have direct `next` or direct `actions`. Both node targets and choice targets must exist, and graphs cannot have cycles.
 
-Outcome selection runs in order: (1) remove outcomes with unmet requirements, (2) retain only those in the highest eligible `priority` tier, (3) pick among that tier using positive `weight`. A reply with no eligible outcomes is hidden, and its eligibility is rechecked when the player chooses it. The selected outcome is retained on pause/resume. See [authoring outcomes](dialogue-authoring.md#choices-and-weighted-outcomes) for the JSON format.
+The server filters outcomes by requirements and positive effective weight, keeps the highest eligible `priority` tier and draws within that tier. A reply with no eligible outcome stays hidden. The server rechecks eligibility when the player chooses a reply and retains the selected outcome through a pause. See [authoring outcomes](dialogue-authoring.md#choices-and-weighted-outcomes) for the JSON format.
 
-For routing before any text, define a node with `outcomes` and no `line`/`lines`. An automatic routing node must include at least one unconditional outcome so a destination remains possible. A reachable `end: true` node in a `once` or `cooldown` event must explicitly set `retryable: true`. Use `complete: true` for successful endings.
+For routing before any text, define an automatic node with `outcomes` and no `line`/`lines`. An automatic routing node must include at least one unconditional outcome so a destination remains possible. A reachable `end: true` node in a `once` or `cooldown` event must explicitly set `retryable: true`. Use `complete: true` for successful endings.
 
 An async visible node may add `resolve` to obtain a result before revealing its line. Version 1 requires **one authored `line`**, never `lines` or automatic `outcomes`, and still requires one normal continuation (`next`, `choices`, `complete` or `end`). `resolve` contains a registered namespaced `type`, a required nonblank `failure_line`, an optional `pending_line` defaulting to `gui.dialogue.searching` and provider-specific fields validated by that provider's codec. Success uses the node's authored `line` unless the resolver supplies a validated translation-key override. A missing result, exception or timeout uses `failure_line` without arguments. Both paths resolve via `villager.getTranslatable(player, key, args...)`, preserving the implicit player name at `%1$s` and the first explicit result argument at `%2$s`. The usual dialogue-type, gender, personality, profession and numbered language variants still apply, provided the corresponding client resource pack has those translations.
 
@@ -76,7 +77,7 @@ An async visible node may add `resolve` to obtain a result before revealing its 
 
 Event, choice and outcome requirements are typed `DialogueCondition` codecs evaluated against the server state. An array is logical AND. See the [authoring condition reference](dialogue-authoring.md#requirements) for available types and fields.
 
-Recent-event timestamps are recorded by gameplay producers, not by the dialogue engine. The [authoring reference](dialogue-authoring.md#requirements) lists registered IDs.
+Gameplay code records recent-event timestamps at the actual transition. The [authoring reference](dialogue-authoring.md#requirements) lists registered IDs.
 
 Condition evaluation has three states: match, no match, or unavailable. Missing registered content, such as an absent addon event, is unavailable even inside `mca:not`. A history requirement must reference an event whose history policy is `story`; it cannot target scheduling-only ambient chatter. The reload loader validates references to existing events and choices; missing optional addon references remain unavailable at runtime.
 
@@ -91,8 +92,6 @@ Actions are permitted on a direct choice or a selected outcome. An event or node
 | `mca:remember` | Nonblank `id`, optional `var: "player"`, optional positive integer `time` in ticks | Records villager long-term memory, optionally scoped to this player or timed |
 | `mca:command` | Nonblank `command` | Delegates to a supported existing villager interaction command |
 | `mca:slap` | Positive finite numeric `amount` (damage points) | Villager swings an empty hand when available and damages the player using vanilla mob-attack attribution |
-
-Examples:
 
 ```json
 { "type": "mca:hearts", "amount": 5 }
@@ -160,9 +159,11 @@ Interact with MCA villager -> normal interaction screen
 
 `DialogueEngine` retains one active or paused session per player, plus one menu offer. Each session carries the bound player and villager IDs, resource generation, session ID, current node and passage index, offered choices, accepted choice IDs, selected outcomes, pending effects, and token. The server rejects unoffered event IDs, stale or replayed tokens, unavailable choices, and invalid interactions. It checks that the bound villager is alive, available, in range, awake, and not trading or panicking.
 
-Closing the screen or moving out of range pauses an unfinished run for **2,400 overworld game ticks**. The player can reopen Talk with the same villager and explicitly select the topic-specific continuation. Browsing the menu does not resume or extend the pause. Starting a different valid event abandons it. Paused sessions do not survive logout, server stop, resource reload, permanent villager removal, or the pause deadline. A datapack reload increments `DialogueEvents.generation()` and invalidates stale sessions/offers.
+Closing the screen or moving out of range pauses an unfinished run for **2,400 overworld game ticks**. The player can reopen Talk with the same villager and explicitly select the topic-specific continuation. Browsing the menu does not resume or extend the pause. Starting a different valid event abandons it. A non-destructive villager unload suspends the active session. Permanent villager removal discards it. Logout, server stop, resource reload and the pause deadline also discard paused sessions. A datapack reload increments `DialogueEvents.generation()` and invalidates stale sessions/offers.
 
-The server sends complete text Components for each passage. `ClientHandlerImpl.DialoguePresentation` reveals one Unicode grapheme every **40 ms**, without per-character packets. While a regular passage reveals, the reply panel shows one disabled grey row with three subtly bouncing square dots. A **genuinely server-confirmed pending resolver** shows that same row plus a localized pending sentence and indeterminate bar in the parchment. Once ready, the bar disappears and the result reveals normally. Actual choices, `Next` or ordinary **Finish & return to topics** become available together after reveal. There is no artificial minimum wait, percentage, or async bar for ordinary typing. Currently, setting Minecraft's **Panorama Speed** to zero disables these animations and leaves a static strip; there is no separate MCA reduced-motion toggle. History browsing must not re-enable live replies, and scrolling, parchment placement, footer and HUD clearance remain as before. Early clicks cannot skip or queue progress. Presentation timing never grants completion or rewards; the slap-ending exception is a server-owned choice transition.
+The server sends a complete text Component per passage. `ClientHandlerImpl.DialoguePresentation` reveals one grapheme every 40 ms. Clicking the speech viewport reveals the remainder immediately. The player advances separately with **Continue** or chooses a reply after reveal.
+
+During reveal or while waiting for the server, the reply panel shows a disabled row with three animated squares. A pending resolver also displays a localized status line and an indeterminate bar in the speech panel. The bar goes away when the result arrives and the result reveals as a normal passage. Setting Minecraft’s **Panorama Speed** to zero makes the squares and progress strip static.
 
 ### Pending tickets, completion and cancellation
 
@@ -229,7 +230,7 @@ The optional button `command` is independent of its display identifier. Existing
 
 ### Register a generic async node resolver
 
-`DialogueAsyncResolver.register(ResourceLocation id, Codec<T> codec, DialogueAsyncResolver.Provider<T> provider)` registers a namespaced type during **common mod initialization before the dialogue datapack reload**. The registry and decoder live in shared MCA code for Fabric and NeoForge. An addon must supply and install its Java implementation on the server for the configured type to exist. The following is **illustrative addon code** for `landmarkaddon:landmark_note`, not an existing MCA provider. It matches the [complete addon event and resource-pack example](dialogue-datapack-guide.md#9-resolve-a-dialogue-line-with-an-addon-or-a-structure-search).
+`DialogueAsyncResolver.register(ResourceLocation id, Codec<T> codec, DialogueAsyncResolver.Provider<T> provider)` registers a namespaced type during **common mod initialization before the dialogue datapack reload**. The registry and decoder live in shared MCA code for Fabric and NeoForge. An addon must supply and install its Java implementation on the server for the configured type to exist. This example registers `landmarkaddon:landmark_note` for the [complete addon event and resource-pack example](dialogue-datapack-guide.md#9-resolve-a-dialogue-line-with-an-addon-or-a-structure-search).
 
 ```java
 DialogueAsyncResolver.register(
@@ -290,6 +291,8 @@ For a conversation that ends unexpectedly, distinguish a deliberate `end` termin
 
 For async content, verify the addon has registered its resolver before `/reload`, the `resolve` object matches its codec, and the player has enabled the corresponding client resource pack. Unknown resolver IDs, malformed `failure_line`, unsupported `lines`/`outcomes`, conflicting `pool`/`structure` and extra fields are reload errors. For a valid but unsuccessful `mca:structure_location` search, check `Config.structuresInRumors`, registered structure IDs and the 600-tick deadline. A missing or failed lookup resolves to the localized failure line. If a translation key is visible, inspect the precise client locale and MCA's numbered `dialogue.location.<structurePath>/N` or `dialogue.location.forgot/N` variants, then refresh client resources with F3+T. A typing-only three-dot row is expected without an async bar.
 
-The async integration smoke matrix should cover immediate and delayed successful results, misses and timeouts, provider exception/cancellation, repeated clicks, pause and explicit Resume, player logout/death, switch to another villager, `/reload` during search, server shutdown, stale token/session or cross-villager callbacks, and simultaneous players. Verify the parchment result contains coordinates when found, **no dialogue lookup result is sent to vanilla chat**, and rewards/history commit once only at the supported completion point. Exercise normal and reduced-motion reveal, empty choice sets, Finish, both parchment placements and small GUI scales. Test both **Fabric and NeoForge**, including dedicated-server class loading and a real client screen. This is a verification checklist for the P4/P2 implementation owners, not evidence that those tests have run.
+Test immediate and delayed results, misses, timeouts, provider errors and cancellation. While a lookup is pending, try repeated clicks, pause and Resume, switching villagers, logout, death, `/reload` and server shutdown. Include two players and check that an old callback cannot update a different session or villager.
 
-For content examples, see [DialogueEvent authoring](dialogue-authoring.md). The [design specification](superpowers/specs/2026-10-06-dialogue-event-conversation-system-design.md) records earlier decisions; the rules here reflect the implemented 1.21.1 code. Real-client and multiplayer testing on both loaders is still required for release confidence; automated server tests alone cannot verify UI and network behavior.
+Verify that found coordinates appear in the speech panel and that successful completion commits rewards and history once. Check dedicated-server startup and a real client on Fabric and NeoForge. On the client, cover both speech positions, small GUI scales, the normal and reduced-motion indicators, empty choice sets and the final Finish action.
+
+For content examples, see [DialogueEvent authoring](dialogue-authoring.md). For content review, use the [conversation writing guide](dialogue-conversation-writing.md).

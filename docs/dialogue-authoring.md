@@ -1,10 +1,10 @@
 # DialogueEvent authoring guide
 
-Write MCA conversations as namespaced datapack `DialogueEvent` resources. Each event defines when it is available and what happens during the conversation. You don't need Java to add dialogue.
+A namespaced `DialogueEvent` defines when a conversation appears, which replies the player can choose and what happens when it ends.
 
 New to datapacks? Start with the [step-by-step tutorial](dialogue-datapack-guide.md). Implementing new conditions or actions in Java? See the [developer guide](dialogue-system-guide.md).
 
-Place resources under:
+Put event definitions in the world’s datapack and translations in a client resource pack.
 
 ```text
 data/<namespace>/dialogue_events/<path>.json
@@ -15,23 +15,22 @@ For example, `data/example_addon/dialogue_events/personal/storm_memory.json` has
 the event ID `example_addon:personal/storm_memory`. Keep that full namespaced ID
 stable once another story or saved history can refer to it.
 
-## Mental model
+## How Talk offers events
 
-The initial trigger is `talk`. When the player opens Talk, the server evaluates
-eligible events for that player and villager, applies completion/cooldown/history
-rules, and presents them according to their presentation mode. A paused
-conversation is offered separately as its authored continuation.
+The initial trigger is `talk`. When the player opens Talk, the server checks requirements and repeat rules for
+that player and villager. The client groups the offered events by mode and topic.
+A paused conversation has its own continuation row.
 
 ```text
 Talk
   -> paused continuation, if one exists for this pair
   -> evaluate new DialogueEvents
   -> Conversations: small_talk, location, game
-     -> What's on your mind? (ambient mode, selected separately)
+     -> Hear what's on their mind / Hear a different thought (ambient)
   -> Relationships: relationship
-  -> Personal stories: personal, life_event, introduction
-  -> Practical matters: service
-  -> Other topics: missing or addon topic names
+  -> Personal Stories: personal, life_event, introduction
+  -> Practical Matters: service
+  -> Other Topics: missing or unrecognized topic names
   -> Back to interaction
 ```
 
@@ -101,15 +100,14 @@ path.
 
 ## Presentation modes
 
-Use the smallest mode that matches the importance of the conversation:
+Choose a mode according to where the player should find the conversation.
 
 - `highlighted` is for the most important currently relevant story. The highest
   priority highlighted event gets the highlighted slot; additional highlighted
   events remain selectable in their semantic section rather than disappearing.
 - `ask` is a directly selectable event under the section named by its `topic`.
-- `ambient` participates in the `What's on your mind?` pool. Only the highest
-  eligible ambient priority tier is considered, then positive `weight` chooses
-  within that tier.
+- `ambient` joins the weighted small-talk pool. The server draws from the
+  highest eligible priority tier using positive effective weights.
 
 `prompt` is required for `highlighted` and `ask`. Ambient events do not need a
 new-topic prompt. Every event must provide `resume_prompt`, including ambient
@@ -117,12 +115,14 @@ events, because a paused run needs a specific way back into that exact
 conversation.
 
 `presentation.mode` controls how an event is offered. `presentation.topic` controls its Talk menu section (for directly selectable events). Known topics
-map to Conversations (`small_talk`, `location`, `game`), Relationships
-(`relationship`), Personal stories (`personal`, `life_event`, `introduction`),
-or Practical matters (`service`). Missing, blank, overlong, or unrecognized
-topics are safely offered in **Other topics**, rather than silently hidden.
-Sections can be expanded/collapsed without starting an event. Highlighted
-events are marked inside their corresponding section.
+map to **Conversations** (`small_talk`, `location`, `game`), **Relationships**
+(`relationship`), **Personal Stories** (`personal`, `life_event`, `introduction`),
+or **Practical Matters** (`service`). Missing, blank, overlong or unrecognized
+topics go to **Other Topics**.
+The first highlighted event has a starred row above the sections. Remaining
+highlighted events appear in their topic sections. In **Conversations**, the
+ambient row reads **Hear what's on their mind**, or **Hear a different thought**
+when Talk already shows a preview.
 
 ## Continuation labels and `%1$s`
 
@@ -136,8 +136,7 @@ display name as `%1$s` to the `resume_prompt` translation.
 }
 ```
 
-The name is optional in the prose. A more natural topic-specific label is better
-than forcing `%1$s` into every continuation:
+Leave the name out when the topic makes the continuation clear.
 
 ```json
 {
@@ -145,14 +144,14 @@ than forcing `%1$s` into every continuation:
 }
 ```
 
-Resume wording belongs in the Talk menu only. Do not insert an extra villager line
-merely to announce that a conversation resumed.
+Talk displays the continuation with the **Continue** prefix. Resuming returns to
+the saved passage.
 
 ## Nodes, passages, and routing
 
-Each event owns a node graph. `start` is a local node ID, not a global resource
-ID. Node IDs are internal graph structure and may be reorganized; choice IDs are
-the durable story API.
+`start` names a node in the same event file. You can reorganize node IDs and
+update their incoming links. Keep choice IDs stable when other events refer to
+them as story history.
 
 A visible node has exactly one of `line` or `lines`, plus exactly one continuation
 shape: `choices`, `next`, `complete`, or `end`.
@@ -184,9 +183,8 @@ Use `lines` for ordered consecutive villager passages:
 }
 ```
 
-Those keys are a sequence. MCA's existing `/1`, `/2`, and similar localization
-suffixes are pooled alternative phrasings, not ordered passages. Do not use pooled
-suffixes when you mean "say A, then B".
+MCA shows these passages in array order. Numbered localization suffixes such as
+`/1` and `/2` supply alternate wording for an individual passage.
 
 ### Automatic routing nodes
 
@@ -269,7 +267,8 @@ A direct choice may have `requirements`, optional `actions`, and one `next`:
 }
 ```
 
-Choice IDs must be unique across the entire event. Use semantic stable IDs such as
+A node can contain up to 32 choices. Choice IDs can be up to 96 characters and
+must be unique across the event. Use stable IDs such as
 `comfort`, `ask_why`, or `defend_village`, especially when a later event may refer
 to them. Avoid generic IDs such as `yes` or `no` when they would become ambiguous
 story history.
@@ -340,10 +339,9 @@ a reachable non-completing end must explicitly opt into `retryable: true`:
 }
 ```
 
-Choosing Topics/Q, backing out or closing the screen is **not** completion.
-It pauses the active run without awarding pending effects. If the pause
-expires or the run is otherwise invalidated, unfinished choices and pending effects
-are discarded.
+Pressing Q for Topics, backing out or closing the screen pauses the active run.
+The server holds unfinished choices and pending effects until you resume. It
+discards them when the pause expires or the session becomes invalid.
 
 ### Built-in actions
 
@@ -380,9 +378,9 @@ actually intends an additional mood delta.
 
 ## Requirements
 
-Event, choice, and outcome requirements are deterministic hard gates. An array is
-implicit AND. Use separate events for alternatives until authored content proves a
-need for a general boolean-expression format.
+Every requirement in an array must match. Put shared eligibility on the event
+and checks for individual branches on their choices or outcomes. Separate events
+can express alternate sets of requirements.
 
 Common examples:
 
@@ -456,8 +454,9 @@ currently infected villager. A healthy villager never matches, even with
 
 `village_has_building` means the village contains that building type.
 `in_building` means this villager is actually inside that building context. Use
-the latter for lines such as hospital/prison conversations that depend on the
-speaker's current location.
+the latter for the Infirmary and Prison topics. `mca:building_assignment`
+checks the villager’s saved home or job-site position. Treat either position
+check as evidence of location only.
 
 ### Biome selectors and ordered outcomes
 
@@ -610,20 +609,18 @@ Seconds are the datapack authoring unit; the engine normalizes them to ticks wit
 completion. The random interval is rolled once at completion, not every time Talk
 opens.
 
-For the current reference stories and small talk, author `seconds: 5`. That is a
-story scheduling rule: five seconds is 100 ticks at 20 TPS and applies only to this
-player/villager/event tuple.
+The examples on this page use a five-second cooldown for quick testing (100 ticks
+at 20 TPS). The shipped personality library uses longer ranges.
 
-Do not confuse that cooldown with the fixed **2400-tick pause window**. The pause
-window is an engine/session lifecycle rule (roughly two minutes at 20 TPS), is not
-authored in event JSON, and starts when an unfinished conversation is suspended.
-It does not consume the event's repeat cooldown.
+An unfinished conversation gets a separate 2,400-tick pause window when the
+server suspends it. Only a successful completion starts the event’s repeat
+cooldown for that player, villager and event.
 
 ## Personality writing guide
 
-Personality is a condition and a writing influence, not an owner of a separate
-conversation list. Prefer a broadly useful event with a personality requirement or
-personality-specific route when the subject genuinely depends on personality.
+Use a personality requirement when only some villagers should offer the topic.
+Use a personality-specific route when the topic is broadly available and the
+speaker’s personality changes how it unfolds.
 
 For each personality, writers may define consistent creative tendencies in their
 content notes, such as:
@@ -634,10 +631,8 @@ content notes, such as:
 - conversational tone, pacing, humor, optimism, bluntness, anxiety, curiosity, or
   other recurring voice traits.
 
-These are writing guides, not a new gameplay preference registry. Do not invent a
-hardcoded favorite-weather/favorite-mob system merely to make dialogue prose
-consistent. When a preference needs to control eligibility, express the actual
-supported condition directly in that event.
+Keep these preferences in the writing notes. If the event depends on actual
+weather or another gameplay fact, check that fact with an existing condition.
 
 Consistency should not become sameness. A gloomy villager can still enjoy a sunny
 day; a grumpy villager can be kind in a serious situation. Treat exceptions as
@@ -789,12 +784,11 @@ content should still validate that all authored keys resolve.
 
 ## What the player sees
 
-The client receives complete localized lines from the server and reveals text at
-one Unicode-safe grapheme every **40 ms**. This is presentation only: there is no
-network packet per character, no instant-reveal control, and clicking during reveal
-does not skip, accelerate, advance, or queue an advance.
+The server sends each complete passage. The client reveals one grapheme every
+40 ms. Click inside the speech panel to reveal the rest of the current passage
+immediately.
 
-For a multi-line node, `Next` appears after the current passage is fully revealed and advances to the next passage. Replies appear after the final passage. Ordinary terminals show **Finish & return to topics** and return the player to the topic list. The server commits history, cooldown and pending effects only for a `complete: true` terminal; `end: true` closes without completion. The slap-ending exception completes and closes the interaction on the provoking reply, with the final localized line delivered in chat after the delayed hit.
+**Continue** appears after reveal and advances to the next passage or node. Replies appear after the final passage. Ordinary terminals show **Finish & return to topics** and return the player to the topic list. The server commits history, cooldown and pending effects only for a `complete: true` terminal; `end: true` closes without completion. The slap-ending exception completes and closes the interaction on the provoking reply, with the final localized line delivered in chat after the delayed hit.
 
 ## Author checklist
 
@@ -813,7 +807,7 @@ Before submitting an event, check that:
 - repeatable stories use `history: "story"`; disposable small talk can use
   cooldown + `history: "scheduling"`;
 - the personality library uses ranged cooldowns (`min_seconds`/`max_seconds`):
-  300–900 seconds for main stories and 60–180 seconds for everyday entries;
+  300 to 900 seconds for main stories and 60 to 180 seconds for everyday entries;
   legacy social examples and test showcases may still use `seconds: 5`;
 - the 2400-tick pause deadline is not copied into event cooldown data;
 - gameplay facts such as cure, revival, mourning, attack, hospital/prison context,
@@ -832,8 +826,7 @@ unconditional fallback. Its choices lead to distinct, acknowledged endings.
 conditional `mca:age_group` route, retaining an ordinary fallback.
 
 Two ordinary `ambient/personality_friendly_*.json` conversations share priority
-`0` with the existing greetings and root chatter, rather than hiding those
-conversations behind a higher-priority tier. `personal/personality_anxious_followup.json`
+`0` with the existing greetings and root chatter, so they enter the same draw. `personal/personality_anxious_followup.json`
 demonstrates a separate selectable conversation which requires both a completed
 story and the recorded `make_plan` player choice. A story abandoned before its
 final acknowledgement cannot unlock this follow-up.
