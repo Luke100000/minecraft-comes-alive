@@ -1,7 +1,7 @@
 # 7.8.0-beta.2
 
 ## Highlights
-
+* Old eyes are back!
 * MCA's villager and player models now use Minecraft's standard player model. This should improve compatibility with other mods, especially ones that change player models or animations.
 * Added slim arms for villagers and players, including support for HD skins.
 * Improved layout and spacing in the Villager Editor, with a searchable gallery for eyes, skins, hair and clothing.
@@ -12,22 +12,18 @@
 ## Villager and player appearance
 
 * Choose wide or slim arms for villagers and your own character in the Villager Editor. Server owners can set `slimVillagerSpawnChance` to control how often villagers spawn with slim arms.
-* Updated clothing, hair, hats, armour and body shapes for the new models.
-* Slim skins and clothing load in the background, including HD textures from the Immersive Library.
+* Brought back the old eyes
 * Villager children can inherit their parents' eye colours. You can also adjust eye height in the editor.
-* Some older custom eye packs may need an update. If a texture is missing, MCA shows default eyes until the artwork is available again.
 * Removed ParCool from the default player renderer blacklist. Players with existing configurations may need to remove it manually.
 * Enable `allowEveryoneToAddContentGlobally` to let players add new clothing and hairstyles to the server's library. Editing or removing existing entries still requires permission.
-* Reduced repeated download requests for missing Immersive Library content. MCA also handles server errors better.
-* MCA handles invalid skin, clothing and hairstyle IDs more safely when rendering or exporting appearances.
 
 ## Buildings and Blueprint
 
-* The Blueprint Map has clearer terrain contours and more natural grass and tree colours. New shading makes treetops, roofs and changes in ground height easier to tell apart.
+* The Blueprint Map has clearer terrain contours and more natural grass and shows actual tree colours. New shading makes treetops, roofs and changes in ground height easier to tell apart.
 
 ## Tombstones
 
-* Right-click a tombstone with an empty hand to write on it. This works on empty graves too and respects building permissions.
+* Right-click a tombstone with an empty hand to write on it. This works on empty graves too.
 * Breaking an occupied tombstone normally drops a bone containing the villager's soul. Right-click an empty tombstone with the bone to bury the villager again. Its inscription is carried over if the new grave has no custom text.
 * If the tombstone itself drops, such as with Silk Touch, it retains its inscription and the villager's remains. Empty graves no longer drop bones.
 
@@ -49,7 +45,7 @@
 * Fixed MCA failing to save its configuration when the config folder was missing.
 
 ## Performance
-
+* Improved client performance.
 * Reduced unnecessary work during villager ticks, pathfinding, fishing and indoor room checks.
 * Reduced network updates during tombstone resurrection and cut unnecessary work on server ticks.
 
