@@ -21,16 +21,14 @@ import java.util.function.Function;
 
 public class HairStyleList extends SimpleJsonResourceReloadListener {
     public static final ResourceLocation ID = MCA.locate("skins/hair_styles");
-    private static HairStyleList INSTANCE;
     public final HashMap<String, HairStyle> styles = new HashMap<>();
 
     public HairStyleList() {
         super(Resources.GSON, ID.getPath());
-        INSTANCE = this;
     }
 
     public static HairStyleList getInstance() {
-        return INSTANCE;
+        return MCA.getServer().map(ServerAppearanceCatalog::current).map(ServerAppearanceCatalog::hairStyles).orElse(null);
     }
 
     @Override

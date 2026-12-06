@@ -23,6 +23,7 @@
     "MixinMoveToTargetSink",
     "MixinPlayer",
     "MixinProtoChunk",
+    "MixinReloadableServerResources",
     "MixinScreenHandler",
     "MixinServerGamePacketListenerImpl",
     "MixinServerWorld",

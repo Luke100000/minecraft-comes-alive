@@ -4,7 +4,9 @@ import net.conczin.mca.ClientProxy;
 import net.conczin.mca.MCA;
 import net.conczin.mca.network.HandleablePayload;
 import net.conczin.mca.network.Network;
-import net.conczin.mca.resources.*;
+import net.conczin.mca.resources.ClothingList;
+import net.conczin.mca.resources.EyeDefinition;
+import net.conczin.mca.resources.ServerAppearanceCatalog;
 import net.conczin.mca.resources.data.skin.*;
 import net.conczin.mca.server.world.data.CustomClothingManager;
 import net.minecraft.network.FriendlyByteBuf;
@@ -44,25 +46,19 @@ public record AppearanceCatalogSync(
     );
 
     public static AppearanceCatalogSync current(MinecraftServer server) {
-        ClothingList clothingList = ClothingList.getInstance();
-        BodySkinList bodySkinList = BodySkinList.getInstance();
-        LayeredHairList layeredHairList = LayeredHairList.getInstance();
-        EyeCatalog eyeCatalog = EyeCatalog.forResources(server.getResourceManager());
+        ServerAppearanceCatalog catalog = ServerAppearanceCatalog.current(server);
 
         HashMap<String, Clothing> clothing = ClothingList.effectiveClothing(
-                clothingList == null ? Map.of() : clothingList.clothing,
+                catalog.clothing().clothing,
                 CustomClothingManager.getClothing(server).getEntries()
         );
 
         HashMap<String, Hair> hair = copy(CustomClothingManager.getHair(server).getEntries());
-        HairStyleList hairStyleList = HairStyleList.getInstance();
-        HashMap<String, HairStyle> hairStyles = hairStyleList == null
-                ? new HashMap<>()
-                : hairStyleList.getAllStyles(hair);
+        HashMap<String, HairStyle> hairStyles = catalog.hairStyles().getAllStyles(hair);
 
-        HashMap<String, BodySkin> bodySkins = copy(bodySkinList == null ? Map.of() : bodySkinList.skins);
-        HashMap<String, LayeredHair> layeredHair = copy(layeredHairList == null ? Map.of() : layeredHairList.hair);
-        HashMap<ResourceLocation, EyeDefinition> eyes = copy(eyeCatalog.effectiveDefinitions());
+        HashMap<String, BodySkin> bodySkins = copy(catalog.bodySkins().skins);
+        HashMap<String, LayeredHair> layeredHair = copy(catalog.layeredHair().hair);
+        HashMap<ResourceLocation, EyeDefinition> eyes = copy(catalog.eyes().effectiveDefinitions());
 
         return new AppearanceCatalogSync(clothing, bodySkins, layeredHair, hairStyles, hair, eyes);
     }

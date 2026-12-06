@@ -4,6 +4,7 @@ import net.conczin.mca.Config;
 import net.conczin.mca.entity.VillagerLike;
 import net.conczin.mca.entity.ai.relationship.Gender;
 import net.conczin.mca.resources.EyeCatalog;
+import net.conczin.mca.resources.ServerAppearanceCatalog;
 import net.conczin.mca.resources.EyeStyles;
 import net.conczin.mca.util.network.datasync.CDataManager;
 import net.conczin.mca.util.network.datasync.CDataParameter;
@@ -236,7 +237,7 @@ public class Genetics implements Iterable<Genetics.Gene> {
                 ? (mother == null ? EyeStyles.DEFAULT : mother.entity.getEyeTexture())
                 : (father == null ? EyeStyles.DEFAULT : father.entity.getEyeTexture());
         if (entity.asEntity().level() instanceof ServerLevel level) {
-            inheritedEye = EyeCatalog.forResources(level.getServer().getResourceManager()).resolve(inheritedEye, getGender());
+            inheritedEye = ServerAppearanceCatalog.current(level.getServer()).eyes().resolve(inheritedEye, getGender());
         }
         entity.setEyeTexture(inheritedEye);
         if (!entity.asEntity().level().isClientSide) {

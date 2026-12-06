@@ -1,5 +1,8 @@
 package net.conczin.mca;
 
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.packs.resources.PreparableReloadListener;
+
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -20,5 +23,9 @@ public class PlatformHelper {
 
     public String getModVersion() {
         return "unknown";
+    }
+
+    public PreparableReloadListener identifyReloadListener(ResourceLocation id, PreparableReloadListener listener) {
+        return listener;
     }
 }

@@ -22,16 +22,14 @@ import java.util.Map;
 
 public class ClothingList extends SimpleJsonResourceReloadListener {
     public static final ResourceLocation ID = MCA.locate("skins/clothing");
-    private static ClothingList INSTANCE;
     public final HashMap<String, Clothing> clothing = new HashMap<>();
 
     public ClothingList() {
         super(Resources.GSON, ID.getPath());
-        INSTANCE = this;
     }
 
     public static ClothingList getInstance() {
-        return INSTANCE;
+        return MCA.getServer().map(ServerAppearanceCatalog::current).map(ServerAppearanceCatalog::clothing).orElse(null);
     }
 
     @Override

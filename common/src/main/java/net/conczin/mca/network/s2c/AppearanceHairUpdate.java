@@ -5,6 +5,7 @@ import net.conczin.mca.MCA;
 import net.conczin.mca.network.HandleablePayload;
 import net.conczin.mca.network.Network;
 import net.conczin.mca.resources.HairStyleList;
+import net.conczin.mca.resources.ServerAppearanceCatalog;
 import net.conczin.mca.resources.data.skin.Hair;
 import net.conczin.mca.resources.data.skin.HairStyle;
 import net.conczin.mca.server.world.data.CustomClothingManager;
@@ -29,8 +30,7 @@ public record AppearanceHairUpdate(String identifier, Optional<Hair> customHair,
 
     public static AppearanceHairUpdate current(MinecraftServer server, String identifier) {
         Hair custom = CustomClothingManager.getHair(server).getEntries().get(identifier);
-        HairStyleList list = HairStyleList.getInstance();
-        HairStyle explicit = list == null ? null : list.styles.get(identifier);
+        HairStyle explicit = ServerAppearanceCatalog.current(server).hairStyles().get(identifier);
         return new AppearanceHairUpdate(identifier, Optional.ofNullable(custom),
                 Optional.ofNullable(HairStyleList.resolveEffectiveStyle(custom, explicit)));
     }

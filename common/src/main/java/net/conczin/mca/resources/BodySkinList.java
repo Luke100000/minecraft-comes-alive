@@ -15,16 +15,14 @@ import java.util.Map;
 
 public class BodySkinList extends SimpleJsonResourceReloadListener {
     public static final ResourceLocation ID = MCA.locate("skins/body");
-    private static BodySkinList INSTANCE;
     public final HashMap<String, BodySkin> skins = new HashMap<>();
 
     public BodySkinList() {
         super(Resources.GSON, ID.getPath());
-        INSTANCE = this;
     }
 
     public static BodySkinList getInstance() {
-        return INSTANCE;
+        return MCA.getServer().map(ServerAppearanceCatalog::current).map(ServerAppearanceCatalog::bodySkins).orElse(null);
     }
 
     @Override

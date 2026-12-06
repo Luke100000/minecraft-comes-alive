@@ -1,5 +1,9 @@
 classTweaker v1 named
 
+# Read appearance data from the server's accepted datapack reload bundle.
+accessible class net/minecraft/server/MinecraftServer$ReloadableResources
+accessible field net/minecraft/server/MinecraftServer resources Lnet/minecraft/server/MinecraftServer$ReloadableResources;
+
 # Identify the texture sampled by each entity draw so skin tint stays texture-specific.
 accessible class net/minecraft/client/renderer/RenderType$CompositeRenderType
 accessible class net/minecraft/client/renderer/RenderType$CompositeState
