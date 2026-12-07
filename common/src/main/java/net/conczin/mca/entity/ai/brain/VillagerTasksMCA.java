@@ -409,6 +409,8 @@ public class VillagerTasksMCA {
                 Pair.of(2, SetWalkTargetAwayFrom.entity(MemoryModuleType.NEAREST_HOSTILE, f, 6, false)),
                 Pair.of(2, SetWalkTargetAwayFrom.entity(MemoryModuleType.HURT_BY_ENTITY, f, 6, false)),
                 Pair.of(3, VillageBoundRandomStroll.create(f, 2, 2)),
+                // Fall back to omni-directional safe-ground escape when the narrow village-biased stroll cannot clear a local hazard.
+                Pair.of(4, RandomStroll.stroll(f, 6, 4)),
                 getMinimalLookBehavior()
         );
     }
@@ -769,6 +771,8 @@ public class VillagerTasksMCA {
                 Pair.of(1, SetWalkTargetAwayFrom.entity(MemoryModuleType.NEAREST_HOSTILE, f, 6, false)),
                 Pair.of(1, SetWalkTargetAwayFrom.entity(MemoryModuleType.HURT_BY_ENTITY, f, 6, false)),
                 Pair.of(3, VillageBoundRandomStroll.create(f, 2, 2)),
+                // Fall back to omni-directional safe-ground escape when the narrow village-biased stroll cannot clear a local hazard.
+                Pair.of(4, RandomStroll.stroll(f, 6, 4)),
                 getMinimalLookBehavior()
         );
     }
