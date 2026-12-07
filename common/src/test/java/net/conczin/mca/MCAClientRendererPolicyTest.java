@@ -123,10 +123,10 @@ class MCAClientRendererPolicyTest {
         assertFalse(MCAClient.isVillagerRendererAllowed());
 
         blacklist.put(installedMod, "left_arm");
-        assertFalse(MCAClient.renderArms(playerId, "left_arm"));
-        assertTrue(MCAClient.renderArms(playerId, "right_arm"));
+        assertFalse(MCAClient.isArmRendererAllowed("left_arm"));
+        assertTrue(MCAClient.isArmRendererAllowed("right_arm"));
         blacklist.put(installedMod, "arms");
-        assertFalse(MCAClient.renderArms(playerId, "right_arm"));
+        assertFalse(MCAClient.isArmRendererAllowed("right_arm"));
 
         blacklist.put(installedMod, "color_blind_shader");
         assertFalse(MCAClient.areShadersAllowed("color_blind_shader"));

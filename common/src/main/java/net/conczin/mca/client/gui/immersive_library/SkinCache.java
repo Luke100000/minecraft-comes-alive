@@ -303,7 +303,7 @@ public class SkinCache {
     }
 
     @Nullable
-    private static NativeImage copyRegisteredImage(Minecraft client, ResourceLocation source) {
+    public static NativeImage copyRegisteredImage(Minecraft client, ResourceLocation source) {
         if (!client.isSameThread()) {
             throw new IllegalStateException("Library texture snapshots must be taken on the client thread");
         }

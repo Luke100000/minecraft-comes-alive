@@ -791,13 +791,8 @@ public final class Config extends CommonConfig {
     public boolean enableVillagerPlayerModel = true;
 
     /**
-     * Uses a baked vanilla skin for the local player's MCA body and clothing.
-     */
-    public boolean useBakedPlayerSkin = false;
-
-    /**
      * Paints the local player's eyes into the baked skin so other renderers can animate them.
-     * Requires useBakedPlayerSkin. Rainbow eyes still use MCA's animated layer.
+     * In this mode, rainbow eyes use their underlying dye or genetic colours.
      */
     public boolean bakePlayerFace = false;
 

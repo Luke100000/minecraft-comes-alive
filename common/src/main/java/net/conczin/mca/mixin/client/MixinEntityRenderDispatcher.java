@@ -25,13 +25,14 @@ public abstract class MixinEntityRenderDispatcher {
     @Shadow
     private Map<PlayerSkin.Model, EntityRenderer<? extends Player>> playerRenderers;
 
-    // Renderer caches can replace the lookup while still returning a registered player renderer.
+    // Live compatibility draws publish the account skin, so select their MCA width here.
+    // Apply the correction only to vanilla renderers, including results from renderer caches.
     @ModifyReturnValue(
             method = "getRenderer(Lnet/minecraft/world/entity/Entity;)Lnet/minecraft/client/renderer/entity/EntityRenderer;",
             at = @At("RETURN")
     )
     private EntityRenderer<?> mca$selectPlayerRenderer(EntityRenderer<?> original, Entity entity) {
-        if (original == null || !(entity instanceof AbstractClientPlayer player)) {
+        if (!(entity instanceof AbstractClientPlayer player) || !DynamicSkinCache.usesLivePlayerSkin(player)) {
             return original;
         }
 
@@ -48,8 +49,7 @@ public abstract class MixinEntityRenderDispatcher {
         if (villager == null) {
             return original;
         }
-        var baked = DynamicSkinCache.getBakedPlayerSkin(player);
-        PlayerSkin.Model model = baked == null ? DynamicSkinCache.getPlayerModel(originalModel, villager) : baked.model();
+        PlayerSkin.Model model = DynamicSkinCache.getPlayerModel(originalModel, villager);
         EntityRenderer<?> selected = playerRenderers.get(model);
         return selected != null ? selected : original;
     }

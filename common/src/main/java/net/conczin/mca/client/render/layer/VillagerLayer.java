@@ -4,11 +4,12 @@ import com.google.common.collect.Maps;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import net.conczin.mca.MCA;
-import net.conczin.mca.MCAClient;
+import net.conczin.mca.client.render.DynamicSkinCache;
 import net.conczin.mca.client.model.VillagerOverlayModel;
 import net.minecraft.ResourceLocationException;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.model.PlayerModel;
+import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.entity.LivingEntityRenderer;
@@ -17,7 +18,6 @@ import net.minecraft.client.renderer.entity.layers.RenderLayer;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.FastColor;
 import net.minecraft.world.entity.LivingEntity;
-import net.minecraft.world.entity.player.Player;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.Map;
@@ -57,7 +57,8 @@ public abstract class VillagerLayer<T extends LivingEntity> extends RenderLayer<
 
     @Override
     public void render(PoseStack transform, MultiBufferSource provider, int light, T villager, float limbAngle, float limbDistance, float tickDelta, float animationProgress, float headYaw, float headPitch) {
-        if (villager instanceof Player && !MCAClient.useVillagerRenderer(villager.getUUID())) {
+        if (villager instanceof AbstractClientPlayer player
+                && !DynamicSkinCache.usesBakedPlayerSkin(player) && !DynamicSkinCache.usesLivePlayerSkin(player)) {
             return;
         }
 

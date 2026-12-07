@@ -8,6 +8,7 @@ import net.conczin.mca.client.render.DynamicSkinCache;
 import net.conczin.mca.entity.VillagerLike;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.model.PlayerModel;
+import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.client.model.geom.ModelPart;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
@@ -59,10 +60,8 @@ public final class MorphologyLayer<T extends LivingEntity> extends RenderLayer<T
 
         PlayerModel<T> parent = getParentModel();
         ResourceLocation texture = getTextureLocation(entity);
-        boolean villagerSkin = entity instanceof VillagerLike<?>
-                || villager.getPlayerModel() == VillagerLike.PlayerModel.VILLAGER;
-        morphology.apply(villager, parent.jacket.visible
-                && (!villagerSkin || DynamicSkinCache.isBakedPlayerSkin(texture)));
+        boolean playerWear = entity instanceof AbstractClientPlayer player && !DynamicSkinCache.usesLivePlayerSkin(player);
+        morphology.apply(villager, playerWear && parent.jacket.visible);
 
         Minecraft minecraft = Minecraft.getInstance();
         boolean visible = !entity.isInvisible();

@@ -230,49 +230,70 @@ public class SkinExporter {
     }
 
     private static void composite(NativeImage base, NativeImage overlay, int tintColor) {
-        int width = Math.min(base.getWidth(), overlay.getWidth());
-        int height = Math.min(base.getHeight(), overlay.getHeight());
+        int sourceScale = EyeTextureLayers.skinScale(overlay);
+        int targetScale = EyeTextureLayers.skinScale(base);
+        boolean scaled = sourceScale > 0 && targetScale > 0 && sourceScale != targetScale;
+        int width = scaled ? base.getWidth() : Math.min(base.getWidth(), overlay.getWidth());
+        int height = scaled ? base.getHeight() : Math.min(base.getHeight(), overlay.getHeight());
         for (int x = 0; x < width; x++) {
+            int sourceX = scaled ? x * sourceScale / targetScale : x;
             for (int y = 0; y < height; y++) {
-                compositePixel(base, x, y, overlay.getPixelRGBA(x, y), tintColor);
+                int sourceY = scaled ? y * sourceScale / targetScale : y;
+                compositePixel(base, x, y, overlay.getPixelRGBA(sourceX, sourceY), tintColor);
             }
         }
     }
 
     public static @Nullable NativeImage createBakedPlayerSkin(ResourceLocation skinId, @Nullable ResourceLocation clothesId,
                                                                int skinColor, boolean slim, @Nullable FacePaint facePaint) {
-        try (NativeImage skin = loadTexture(skinId);
-             NativeImage clothes = clothesId == null ? null : loadTexture(clothesId);
+        try (NativeImage skin = loadBakeTexture(skinId);
+             NativeImage clothes = clothesId == null ? null : loadBakeTexture(clothesId);
              NativeImage face = facePaint == null ? null : loadTexture(facePaint.texture())) {
-            if (!isVanillaSkinSize(skin) || (clothesId != null && !isVanillaSkinSize(clothes))
-                    || (facePaint != null && face == null)) {
-                return null;
+            return (clothesId != null && clothes == null) || (facePaint != null && face == null)
+                    ? null : bakePlayerSkin(skin, clothes, skinColor, slim, face, facePaint);
+        }
+    }
+
+    static @Nullable NativeImage bakePlayerSkin(@Nullable NativeImage skin, @Nullable NativeImage clothes,
+                                                  int skinColor, boolean slim, @Nullable NativeImage face,
+                                                  @Nullable FacePaint facePaint) {
+        if (skin == null || EyeTextureLayers.skinScale(skin) == 0
+                || (clothes != null && EyeTextureLayers.skinScale(clothes) == 0)
+                || (facePaint != null && (face == null || EyeTextureLayers.skinScale(face) == 0))) {
+            return null;
+        }
+        int size = skin.getWidth();
+        if (clothes != null) {
+            size = Math.max(size, clothes.getWidth());
+        }
+        if (face != null) {
+            size = Math.max(size, face.getWidth());
+        }
+        NativeImage result = new NativeImage(size, size, true);
+        boolean complete = false;
+        try {
+            composite(result, skin, skinColor);
+            if (facePaint != null) {
+                paintFace(result, face, facePaint);
             }
-            NativeImage result = new NativeImage(64, 64, true);
-            boolean complete = false;
-            try {
-                composite(result, skin, skinColor);
-                if (facePaint != null) {
-                    paintFace(result, face, facePaint);
-                }
-                if (clothes != null) {
-                    composite(result, clothes, 0xFFFFFFFF);
-                }
-                if (slim) {
-                    SkinPorter.convertDefaultToSlim(result);
-                }
-                complete = true;
-                return result;
-            } finally {
-                if (!complete) {
-                    result.close();
-                }
+            if (clothes != null) {
+                composite(result, clothes, 0xFFFFFFFF);
+            }
+            if (slim) {
+                SkinPorter.convertDefaultToSlim(result);
+            }
+            complete = true;
+            return result;
+        } finally {
+            if (!complete) {
+                result.close();
             }
         }
     }
 
-    private static boolean isVanillaSkinSize(@Nullable NativeImage image) {
-        return image != null && image.getWidth() == 64 && image.getHeight() == 64;
+    private static @Nullable NativeImage loadBakeTexture(ResourceLocation id) {
+        return SkinCache.isLibraryIdentifier(id.toString())
+                ? SkinCache.copyRegisteredImage(Minecraft.getInstance(), id) : loadTexture(id);
     }
 
     public static void compositeFace(NativeImage base, ResourceLocation faceId, VillagerLike<?> villager) {
@@ -281,29 +302,37 @@ public class SkinExporter {
         }
         try (NativeImage face = loadTexture(faceId)) {
             if (face != null) {
-                paintFace(base, face, getFacePaint(faceId, villager));
+                paintFace(base, face, getFacePaint(faceId, villager, false));
             }
         }
     }
 
-    public static FacePaint getFacePaint(VillagerLike<?> villager) {
-        return getFacePaint(getFace(villager), villager);
+    public static FacePaint getStaticFacePaint(VillagerLike<?> villager) {
+        return getFacePaint(getFace(villager), villager, true);
     }
 
-    private static FacePaint getFacePaint(ResourceLocation texture, VillagerLike<?> villager) {
+    private static FacePaint getFacePaint(ResourceLocation texture, VillagerLike<?> villager, boolean staticColors) {
         EyeDefinition definition = ClientAppearanceCatalog.eyeDefinition(texture);
-        return getFacePaint(texture, definition, villager, EyeTextureLayers.effectiveHeight(texture, definition, villager));
+        int height = EyeTextureLayers.effectiveHeight(texture, definition, villager);
+        return getFacePaint(texture, definition, villager, height, staticColors);
     }
 
     private static FacePaint getFacePaint(ResourceLocation texture, @Nullable EyeDefinition definition,
-                                          VillagerLike<?> villager, int height) {
+                                         VillagerLike<?> villager, int height, boolean staticColors) {
         if (definition == null) {
             return new FacePaint(texture, height, null, null);
         }
-        EyeDefinition.Tones right = EyeTextureLayers.resolveTones(definition, villager, false, 0.0F);
+        EyeDefinition.Tones right = resolveFaceTones(definition, villager, false, staticColors);
         EyeDefinition.Tones left = villager.getTraits().hasTrait(Traits.HETEROCHROMIA)
-                ? EyeTextureLayers.resolveTones(definition, villager, true, 0.0F) : right;
+                ? resolveFaceTones(definition, villager, true, staticColors) : right;
         return new FacePaint(texture, height, right, left);
+    }
+
+    private static EyeDefinition.Tones resolveFaceTones(EyeDefinition definition, VillagerLike<?> villager,
+                                                         boolean left, boolean staticColors) {
+        int color = staticColors ? EyeTextureLayers.getStaticEyeColor(villager, left)
+                : EyeTextureLayers.getBaseEyeColor(villager, left, 0.0F);
+        return EyeTextureLayers.resolveTones(definition, color, villager.getGenetics().getGene(Genetics.EYE_BRIGHTNESS));
     }
 
     public record FacePaint(ResourceLocation texture, int height, @Nullable EyeDefinition.Tones right,
@@ -311,7 +340,7 @@ public class SkinExporter {
     }
 
     static void compositeFace(NativeImage base, NativeImage face, EyeDefinition definition, VillagerLike<?> villager, int height) {
-        paintFace(base, face, getFacePaint(definition.id(), definition, villager, height));
+        paintFace(base, face, getFacePaint(definition.id(), definition, villager, height, false));
     }
 
     private static void paintFace(NativeImage base, NativeImage face, FacePaint paint) {

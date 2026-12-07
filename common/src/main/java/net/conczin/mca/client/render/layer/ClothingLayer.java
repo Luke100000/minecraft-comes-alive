@@ -30,7 +30,7 @@ public class ClothingLayer<T extends LivingEntity> extends VillagerLayer<T> {
 
     @Override
     public void render(PoseStack transform, MultiBufferSource provider, int light, T villager, float limbAngle, float limbDistance, float tickDelta, float animationProgress, float headYaw, float headPitch) {
-        if (villager instanceof AbstractClientPlayer player && DynamicSkinCache.usesBakedPlayerSkin(player)) {
+        if (villager instanceof AbstractClientPlayer player && !DynamicSkinCache.usesLivePlayerSkin(player)) {
             return;
         }
         if (renderer instanceof VillagerLikeEntityMCARenderer<?> villagerRenderer

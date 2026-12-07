@@ -3,7 +3,9 @@ package net.conczin.mca.client.gui.immersive_library;
 import com.mojang.blaze3d.platform.NativeImage;
 import net.conczin.mca.Config;
 import net.conczin.mca.FamilyTreeTestSupport;
+import net.conczin.mca.MCA;
 import net.conczin.mca.MCAClient;
+import net.conczin.mca.PlatformHelper;
 import net.conczin.mca.entity.VillagerEntityMCA;
 import net.conczin.mca.client.gui.SkinLibraryScreen;
 import net.conczin.mca.client.render.DynamicSkinCache;
@@ -51,7 +53,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class SkinCacheVersionTest {
     @ParameterizedTest
     @ValueSource(ints = {64, 128, 256})
-    void receivingSlimPlayerDataPreparesSkinAndClothingBeforeRendering(int size) throws Exception {
+    void receivingSlimPlayerDataPreparesLiveModelSkinAndClothingBeforeRendering(int size) throws Exception {
         FamilyTreeTestSupport.bootstrapMinecraft();
         int skinId = uniqueTestId();
         int clothingId = uniqueTestId();
@@ -64,9 +66,16 @@ class SkinCacheVersionTest {
         Config config = Config.getInstance();
         boolean previousEnabled = config.enableVillagerPlayerModel;
         Map<String, String> previousBlacklist = config.playerRendererBlacklist;
+        PlatformHelper previousPlatform = MCA.platformHelper;
         try {
             config.enableVillagerPlayerModel = true;
             config.playerRendererBlacklist = Map.of();
+            MCA.platformHelper = new PlatformHelper() {
+                @Override
+                protected boolean isModLoadedUncached(String modId) {
+                    return modId.equals("cpm");
+                }
+            };
             SkinCache.writeAtomic(SkinCache.CACHE_DIR.resolve(skinId + ".png"), createSolidPng(0xFF123456, size));
             SkinCache.writeAtomic(SkinCache.CACHE_DIR.resolve(clothingId + ".png"), createSolidPng(0xFFABCDEF, size));
             SkinCache.cachedVersions.put(skinId, 1);
@@ -138,6 +147,7 @@ class SkinCacheVersionTest {
             field(Minecraft.class, "instance").set(null, formerMinecraft);
             config.enableVillagerPlayerModel = previousEnabled;
             config.playerRendererBlacklist = previousBlacklist;
+            MCA.platformHelper = previousPlatform;
             textureManager.close();
             cleanup(skinId);
             cleanup(clothingId);

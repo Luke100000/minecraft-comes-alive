@@ -111,10 +111,6 @@ public class MCAClient {
         return getOrRequestPlayerData(uuid).filter(data -> data.getPlayerModel() == VillagerLike.PlayerModel.VILLAGER);
     }
 
-    public static boolean renderArms(UUID uuid, String key) {
-        return useVillagerRenderer(uuid) && isArmRendererAllowed(key);
-    }
-
     public static boolean isArmRendererAllowed(String key) {
         return !isRendererBlocked("arms", key);
     }
@@ -132,8 +128,8 @@ public class MCAClient {
 
     public static void addPlayerData(UUID uuid, VillagerEntityMCA villager) {
         playerData.put(uuid, villager);
-
-        if (isPlayerRendererAllowed() && villager.getPlayerModel() == VillagerLike.PlayerModel.VILLAGER) {
+        if (MCA.platformHelper.isModLoaded("cpm") && isPlayerRendererAllowed()
+                && villager.getPlayerModel() == VillagerLike.PlayerModel.VILLAGER) {
             DynamicSkinCache.preloadPlayerTextures(villager);
         }
 

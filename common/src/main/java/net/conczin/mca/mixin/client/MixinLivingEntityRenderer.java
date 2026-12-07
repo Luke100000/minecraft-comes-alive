@@ -58,8 +58,7 @@ public abstract class MixinLivingEntityRenderer {
 
         MCAModelMorphology.applyHeadScale(playerModel.head, playerModel.hat, villager.getVillagerDimensions().getHead());
 
-        if (villager.getPlayerModel() == VillagerLike.PlayerModel.VILLAGER
-                && !DynamicSkinCache.usesBakedPlayerSkin(player)) {
+        if (DynamicSkinCache.usesLivePlayerSkin(player)) {
             playerModel.jacket.visible = false;
             playerModel.leftSleeve.visible = false;
             playerModel.rightSleeve.visible = false;
