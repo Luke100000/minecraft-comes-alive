@@ -1,7 +1,6 @@
 package net.conczin.mca.client.render;
 
 import com.mojang.blaze3d.vertex.VertexConsumer;
-import net.conczin.mca.MCAClient;
 import net.conczin.mca.client.resources.VillagerAppearance;
 import net.conczin.mca.entity.VillagerLike;
 import net.minecraft.client.player.AbstractClientPlayer;
@@ -35,8 +34,7 @@ public final class SkinTintBuffers implements MultiBufferSource {
             buffers = tinted.delegate;
         }
         VillagerLike<?> villager = entity instanceof VillagerLike<?> data ? data
-                : entity instanceof AbstractClientPlayer player && DynamicSkinCache.usesLivePlayerSkin(player)
-                ? MCAClient.getRenderedVillagerPlayerData(player.getUUID()).orElse(null) : null;
+                : entity instanceof AbstractClientPlayer player ? DynamicSkinCache.getLivePlayerAppearance(player) : null;
         if (villager == null) {
             return buffers;
         }

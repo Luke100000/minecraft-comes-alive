@@ -53,15 +53,16 @@ public class FaceLayer<T extends LivingEntity> extends VillagerLayer<T> {
     }
 
     @Override
-    public void renderFinal(PoseStack transform, MultiBufferSource provider, int light, T villager, float tickDelta, Visibility visibility) {
-        if (villager instanceof AbstractClientPlayer player && DynamicSkinCache.hasBakedPlayerFace(player)) {
+    protected void renderFinal(PoseStack transform, MultiBufferSource provider, int light, T villager, float tickDelta, Visibility visibility) {
+        if (villager instanceof AbstractClientPlayer && DynamicSkinCache.hasBakedPlayerFace(getTextureLocation(villager))) {
             return;
         }
         int overlay = LivingEntityRenderer.getOverlayCoords(villager, 0);
-        ResourceLocation skin = getSkin(villager);
+        VillagerLike<?> appearance = MCAClient.resolveVillager(villager);
+        ResourceLocation skin = EyeTextureLayers.resolveTexture(appearance);
         EyeDefinition definition = ClientAppearanceCatalog.eyeDefinition(skin);
-        int height = EyeTextureLayers.effectiveHeight(skin, definition, getVillager(villager));
-        if (isBlinking(villager)) {
+        int height = EyeTextureLayers.effectiveHeight(skin, definition, appearance);
+        if (isBlinking(villager, appearance)) {
             ResourceLocation blink = getBlinkSkin(height);
             if (canUse(blink)) {
                 renderModel(transform, provider, light, OPAQUE_WHITE, blink, overlay, visibility);
@@ -74,14 +75,13 @@ public class FaceLayer<T extends LivingEntity> extends VillagerLayer<T> {
                 renderModel(transform, provider, light, OPAQUE_WHITE, skin, overlay, visibility);
             } else {
                 EyeLayerTextures layers = getOrGenerateEyeLayers(skin, height);
-                renderEyes(transform, provider, light, villager, tickDelta, visibility, overlay, definition, layers);
+                renderEyes(transform, provider, light, appearance, tickDelta, visibility, overlay, definition, layers);
             }
         }
 
     }
 
-    private void renderEyes(PoseStack transform, MultiBufferSource provider, int light, T villager, float tickDelta, Visibility visibility, int overlay, EyeDefinition definition, EyeLayerTextures layers) {
-        VillagerLike<?> villagerLike = getVillager(villager);
+    private void renderEyes(PoseStack transform, MultiBufferSource provider, int light, VillagerLike<?> villagerLike, float tickDelta, Visibility visibility, int overlay, EyeDefinition definition, EyeLayerTextures layers) {
         boolean heterochromia = villagerLike.getTraits().hasTrait(Traits.HETEROCHROMIA);
         if (heterochromia) {
             renderTones(transform, provider, light, visibility, overlay, layers, EyeTextureLayers.resolveTones(definition, villagerLike, true, tickDelta), EyeTextureLayers.Side.LEFT);
@@ -102,11 +102,6 @@ public class FaceLayer<T extends LivingEntity> extends VillagerLayer<T> {
         if (texture != null) {
             renderModel(transform, provider, light, color, texture, overlay, visibility);
         }
-    }
-
-    @Override
-    public ResourceLocation getSkin(T villager) {
-        return EyeTextureLayers.resolveTexture(getVillager(villager));
     }
 
     private ResourceLocation getBlinkSkin(int height) {
@@ -242,13 +237,9 @@ public class FaceLayer<T extends LivingEntity> extends VillagerLayer<T> {
         return ResourceLocation.fromNamespaceAndPath(MCA.MOD_ID, "dynamic/eye/" + variant + side.name().toLowerCase(Locale.ROOT) + "/" + material + "/" + original.getNamespace() + "/" + original.getPath());
     }
 
-    private boolean isBlinking(T villager) {
-        int time = villager.tickCount / 2 + (int) (getVillager(villager).getGenetics().getGene(Genetics.HEMOGLOBIN) * 65536);
+    private boolean isBlinking(T villager, VillagerLike<?> appearance) {
+        int time = villager.tickCount / 2 + (int) (appearance.getGenetics().getGene(Genetics.HEMOGLOBIN) * 65536);
         return time % 50 == 1 || time % 57 == 1 || villager.isSleeping() || villager.isDeadOrDying();
-    }
-
-    private VillagerLike<?> getVillager(T villager) {
-        return MCAClient.resolveVillager(villager);
     }
 
     private record EyeLayerKey(ResourceLocation id, int height) {

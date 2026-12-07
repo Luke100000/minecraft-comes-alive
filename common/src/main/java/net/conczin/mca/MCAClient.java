@@ -100,10 +100,6 @@ public class MCAClient {
         return getOrRequestPlayerData(uuid).filter(data -> data.getPlayerModel() != VillagerLike.PlayerModel.VANILLA);
     }
 
-    public static boolean useVillagerRenderer(UUID uuid) {
-        return getRenderedVillagerPlayerData(uuid).isPresent();
-    }
-
     public static Optional<VillagerLike<?>> getRenderedVillagerPlayerData(UUID uuid) {
         if (!isPlayerRendererAllowed()) {
             return Optional.empty();

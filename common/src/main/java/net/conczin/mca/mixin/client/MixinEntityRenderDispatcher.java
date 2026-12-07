@@ -4,7 +4,6 @@ import com.llamalad7.mixinextras.injector.ModifyReturnValue;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.mojang.blaze3d.vertex.PoseStack;
-import net.conczin.mca.MCAClient;
 import net.conczin.mca.client.render.DynamicSkinCache;
 import net.conczin.mca.client.render.SkinTintBuffers;
 import net.minecraft.client.player.AbstractClientPlayer;
@@ -32,7 +31,7 @@ public abstract class MixinEntityRenderDispatcher {
             at = @At("RETURN")
     )
     private EntityRenderer<?> mca$selectPlayerRenderer(EntityRenderer<?> original, Entity entity) {
-        if (!(entity instanceof AbstractClientPlayer player) || !DynamicSkinCache.usesLivePlayerSkin(player)) {
+        if (!(entity instanceof AbstractClientPlayer player)) {
             return original;
         }
 
@@ -45,7 +44,7 @@ public abstract class MixinEntityRenderDispatcher {
             return original;
         }
 
-        var villager = MCAClient.getRenderedVillagerPlayerData(player.getUUID()).orElse(null);
+        var villager = DynamicSkinCache.getLivePlayerAppearance(player);
         if (villager == null) {
             return original;
         }

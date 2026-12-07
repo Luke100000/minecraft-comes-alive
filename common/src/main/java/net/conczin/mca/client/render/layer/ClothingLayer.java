@@ -8,6 +8,7 @@ import net.conczin.mca.client.render.VillagerLikeEntityMCARenderer;
 import net.minecraft.client.model.PlayerModel;
 import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.client.renderer.MultiBufferSource;
+import net.minecraft.client.renderer.entity.LivingEntityRenderer;
 import net.minecraft.client.renderer.entity.RenderLayerParent;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.LivingEntity;
@@ -46,7 +47,12 @@ public class ClothingLayer<T extends LivingEntity> extends VillagerLayer<T> {
     }
 
     @Override
-    public ResourceLocation getSkin(T villager) {
-        return DynamicSkinCache.getClothingTexture(MCAClient.resolveVillager(villager), variant, slimTexture);
+    protected void renderFinal(PoseStack transform, MultiBufferSource provider, int light, T villager,
+                               float tickDelta, Visibility visibility) {
+        ResourceLocation clothes = DynamicSkinCache.getClothingTexture(MCAClient.resolveVillager(villager), variant, slimTexture);
+        if (canUse(clothes)) {
+            int overlay = LivingEntityRenderer.getOverlayCoords(villager, 0);
+            renderModel(transform, provider, light, 0xFFFFFFFF, clothes, overlay, visibility);
+        }
     }
 }

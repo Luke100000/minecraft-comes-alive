@@ -132,10 +132,7 @@ public abstract class MixinPlayerRenderer extends LivingEntityRenderer<AbstractC
             at = @At("RETURN")
     )
     private ResourceLocation mca$useVillagerSkin(ResourceLocation original, AbstractClientPlayer player) {
-        if (!DynamicSkinCache.usesLivePlayerSkin(player)) {
-            return original;
-        }
-        var villager = MCAClient.getRenderedVillagerPlayerData(player.getUUID()).orElse(null);
+        var villager = DynamicSkinCache.getLivePlayerAppearance(player);
         if (villager == null) {
             return original;
         }

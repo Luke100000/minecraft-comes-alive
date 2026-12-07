@@ -5,6 +5,7 @@ import net.conczin.mca.client.gui.immersive_library.SkinCache;
 import net.conczin.mca.entity.VillagerLike;
 import net.conczin.mca.entity.ai.Genetics;
 import net.conczin.mca.entity.ai.Traits;
+import net.conczin.mca.resources.data.skin.LayeredHair;
 import net.minecraft.client.Minecraft;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.FastColor;
@@ -12,6 +13,8 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.animal.Sheep;
 import net.minecraft.world.item.DyeColor;
 import org.jetbrains.annotations.Nullable;
+
+import java.util.function.Consumer;
 
 public final class VillagerAppearance {
     private static final int RAINBOW_COLOR_TICKS = 25;
@@ -76,6 +79,28 @@ public final class VillagerAppearance {
                 villager.getGenetics().getGene(Genetics.PHEOMELANIN) * albinism,
                 0
         );
+    }
+
+    public static void forEachHairLayer(VillagerLike<?> villager, Consumer<String> layer) {
+        boolean hasLayers = false;
+        for (LayeredHair.Category category : LayeredHair.Category.RENDER_ORDER) {
+            String identifier = villager.getLayeredHair(category);
+            if (!MCA.isBlankString(identifier)) {
+                hasLayers = true;
+                layer.accept(identifier);
+            }
+        }
+        if (!hasLayers) {
+            String legacyHair = villager.getHair();
+            if (!MCA.isBlankString(legacyHair)) {
+                layer.accept(legacyHair);
+            }
+        }
+    }
+
+    public static @Nullable String hairOverlayIdentifier(String identifier) {
+        return SkinCache.isLibraryIdentifier(identifier) || !identifier.endsWith(".png")
+                ? null : identifier.replace(".png", "_overlay.png");
     }
 
     static int rainbowColor(Entity entity, int offset, float tickDelta) {

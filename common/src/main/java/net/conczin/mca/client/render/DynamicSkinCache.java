@@ -229,7 +229,12 @@ public final class DynamicSkinCache {
     }
 
     public static boolean usesLivePlayerSkin(AbstractClientPlayer player) {
-        return requiresLivePlayerSkin(player, Minecraft.getInstance()) && MCAClient.useVillagerRenderer(player.getUUID());
+        return getLivePlayerAppearance(player) != null;
+    }
+
+    public static @Nullable VillagerLike<?> getLivePlayerAppearance(AbstractClientPlayer player) {
+        return requiresLivePlayerSkin(player, Minecraft.getInstance())
+                ? MCAClient.getRenderedVillagerPlayerData(player.getUUID()).orElse(null) : null;
     }
 
     private static boolean requiresLivePlayerSkin(AbstractClientPlayer player, Minecraft client) {
@@ -238,17 +243,17 @@ public final class DynamicSkinCache {
                 && (!MCAClient.isArmRendererAllowed("left_arm") || !MCAClient.isArmRendererAllowed("right_arm")));
     }
 
-    public static boolean hasBakedPlayerFace(AbstractClientPlayer player) {
-        ResourceLocation texture = player.getSkin().texture();
+    public static boolean hasBakedPlayerFace(ResourceLocation texture) {
         return texture.getNamespace().equals(MCA.MOD_ID) && texture.getPath().startsWith(BAKED_PLAYER_FACE_PATH);
     }
 
     private static Optional<PlayerBodySkin> bakePlayerBody(PlayerBodyKey key) {
-        NativeImage image = SkinExporter.createBakedPlayerSkin(key.skin(), key.clothes(), key.tint(), key.slim(), key.face());
-        if (image == null) {
+        var baked = SkinExporter.createBakedPlayerSkin(key.skin(), key.clothes(), key.tint(), key.slim(), key.face());
+        if (baked == null) {
             return Optional.empty();
         }
-        String path = key.face() == null ? BAKED_PLAYER_SKIN_PATH : BAKED_PLAYER_FACE_PATH;
+        NativeImage image = baked.pixels();
+        String path = baked.hasFace() ? BAKED_PLAYER_FACE_PATH : BAKED_PLAYER_SKIN_PATH;
         ResourceLocation id = MCA.locate(path + UUID.randomUUID());
         DynamicTexture texture = null;
         boolean registered = false;

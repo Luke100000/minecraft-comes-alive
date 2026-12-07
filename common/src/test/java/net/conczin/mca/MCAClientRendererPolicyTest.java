@@ -75,7 +75,7 @@ class MCAClientRendererPolicyTest {
 
     @Test
     void rendererLookupDoesNotRepeatTheCompatibilityScanInsideTheDataLookup() {
-        assertTrue(MCAClient.useVillagerRenderer(playerId));
+        assertTrue(MCAClient.getRenderedVillagerPlayerData(playerId).isPresent());
         assertEquals(1, blacklist.scans);
 
         blacklist.scans = 0;
@@ -85,13 +85,13 @@ class MCAClientRendererPolicyTest {
 
     @Test
     void rendererChecksRespectLiveConfigurationAndPlayerModelChanges() {
-        assertTrue(MCAClient.useVillagerRenderer(playerId));
+        assertTrue(MCAClient.getRenderedVillagerPlayerData(playerId).isPresent());
         Config.getInstance().enableVillagerPlayerModel = false;
-        assertFalse(MCAClient.useVillagerRenderer(playerId));
+        assertTrue(MCAClient.getRenderedVillagerPlayerData(playerId).isEmpty());
 
         Config.getInstance().enableVillagerPlayerModel = true;
         playerData.put(playerId, playerData(VillagerLike.PlayerModel.VANILLA));
-        assertFalse(MCAClient.useVillagerRenderer(playerId));
+        assertTrue(MCAClient.getRenderedVillagerPlayerData(playerId).isEmpty());
         assertFalse(MCAClient.useGeneticsRenderer(playerId));
     }
 
@@ -111,11 +111,11 @@ class MCAClientRendererPolicyTest {
     @Test
     void blacklistCategoriesAndInPlaceEditsRemainLive() {
         blacklist.put(installedMod, "block_player");
-        assertFalse(MCAClient.useVillagerRenderer(playerId));
+        assertTrue(MCAClient.getRenderedVillagerPlayerData(playerId).isEmpty());
         assertTrue(MCAClient.isVillagerRendererAllowed());
 
         blacklist.put(installedMod, "block_villager");
-        assertTrue(MCAClient.useVillagerRenderer(playerId));
+        assertTrue(MCAClient.getRenderedVillagerPlayerData(playerId).isPresent());
         assertFalse(MCAClient.isVillagerRendererAllowed());
 
         blacklist.put(installedMod, "all");
