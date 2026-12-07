@@ -388,7 +388,7 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
             if (candidate == null) {
                 continue;
             }
-            if (requiresGroundJumpFromFlowingWater(origin, candidate)) {
+            if (requiresGroundJumpFromFlowingWater(origin, candidate) || dropsThroughScaffoldFrame(origin, candidate)) {
                 continue;
             }
 
@@ -443,6 +443,22 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
             nodes[index] = null;
         }
         return writeIndex;
+    }
+
+    private boolean dropsThroughScaffoldFrame(Node origin, Node destination) {
+        if (destination.y >= origin.y
+                || isClimbable(origin.x, origin.y, origin.z)
+                || isClimbable(destination.x, destination.y, destination.z)) {
+            return false;
+        }
+        // Ground movement cannot drop through the bottom plate of a suspended scaffold in the landing column.
+        for (int y = origin.y; y > destination.y; y--) {
+            BlockState state = this.currentContext.getBlockState(this.collisionPos.set(destination.x, y, destination.z));
+            if (state.is(Blocks.SCAFFOLDING) && state.getValue(ScaffoldingBlock.BOTTOM)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private boolean requiresGroundJumpFromFlowingWater(Node origin, Node candidate) {
