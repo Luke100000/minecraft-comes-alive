@@ -1337,6 +1337,44 @@ public final class NavigationPhysicalSafetyGameTests {
         });
     }
 
+    @GameTest(batch = "mca_suspended_scaffold_frame", templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 120)
+    public static void villagerLeavesSuspendedScaffoldFrameForGroundStand(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        BlockPos base = helper.absolutePos(new BlockPos(16, 1, 16));
+        GameTestTerrain.prepareFlatArea(helper, base, 5, 10);
+
+        BlockState column = Blocks.SCAFFOLDING.defaultBlockState()
+                .setValue(ScaffoldingBlock.DISTANCE, 0).setValue(ScaffoldingBlock.BOTTOM, false);
+        for (BlockPos cell : BlockPos.betweenClosed(base.offset(-2, 0, -1), base.offset(-1, 3, 0))) {
+            level.setBlockAndUpdate(cell, column);
+        }
+        BlockPos arm = base.above(2);
+        for (int offset = 0; offset <= 2; offset++) {
+            level.setBlockAndUpdate(arm.east(offset), column.setValue(ScaffoldingBlock.DISTANCE, offset + 1)
+                    .setValue(ScaffoldingBlock.BOTTOM, true));
+        }
+        for (BlockPos cell : BlockPos.betweenClosed(base.offset(-2, 0, 1), base.offset(2, 1, 1))) {
+            level.setBlockAndUpdate(cell, Blocks.DIRT.defaultBlockState());
+        }
+
+        BlockPos destination = base.east();
+        VillagerEntityMCA villager = spawnScaffoldingTraveler(level, arm);
+        villager.setPos(arm.getX() + 0.5D, arm.getY() + 0.125D, arm.getZ() + 0.54D);
+        helper.runAfterDelay(3, () -> {
+            helper.assertTrue(villager.onClimbable() && level.getBlockState(arm).is(Blocks.SCAFFOLDING),
+                    "The villager must start inside the lower frame of the stable arm");
+            Path path = villager.getNavigation().createPath(Set.of(destination), 0);
+            helper.assertTrue(path != null && path.canReach() && path.getEndNode().asBlockPos().equals(destination),
+                    "The scaffold frame must have an exact route to the ground");
+            helper.assertTrue(villager.getNavigation().moveTo(path, 0.55D), "The return path must start");
+            helper.succeedWhen(() -> helper.assertTrue(villager.onGround()
+                            && villager.blockPosition().equals(destination),
+                    "The villager stalled inside the scaffold frame at " + villager.position()
+                            + "; route=" + describePath(path) + "; nextIndex=" + path.getNextNodeIndex()));
+        });
+    }
+
     @GameTest(batch = "mca_scaffolding_standalone", templateNamespace = "mca",
             template = "gametest/isolated_ai_arena", timeoutTicks = 300)
     public static void villagerClimbsStandaloneScaffoldingColumnTopAndDescendsDirectly(GameTestHelper helper) {
