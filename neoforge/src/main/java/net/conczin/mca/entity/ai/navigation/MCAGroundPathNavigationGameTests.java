@@ -377,14 +377,14 @@ public final class MCAGroundPathNavigationGameTests {
         helper.succeed();
     }
 
-    @GameTest(templateNamespace = "minecraft", template = "bastion/blocks/air", timeoutTicks = 120)
+    @GameTest(batch = "mca_scaffolding_horizontal", templateNamespace = "minecraft", template = "bastion/blocks/air", timeoutTicks = 120)
     public static void horizontalPathWalksThroughScaffolding(GameTestHelper helper) {
         BlockPos start = helper.absolutePos(new BlockPos(4, 1, 4));
         BlockPos target = start.east(6);
         prepareFlatPath(helper, start, target);
         for (int offset = 2; offset <= 4; offset++) {
-            helper.getLevel().setBlock(start.east(offset), Blocks.SCAFFOLDING.defaultBlockState(), 3);
-            helper.getLevel().setBlock(start.east(offset).above(), Blocks.SCAFFOLDING.defaultBlockState(), 3);
+            helper.getLevel().setBlock(start.east(offset), stableScaffolding(), 3);
+            helper.getLevel().setBlock(start.east(offset).above(), stableScaffolding(), 3);
         }
 
         VillagerEntityMCA villager = VillagerFactory.newVillager(helper.getLevel())
@@ -399,10 +399,21 @@ public final class MCAGroundPathNavigationGameTests {
         helper.assertTrue(villager.getNavigation().moveTo(path, 0.5D),
                 "scaffolding path could not start");
 
+        boolean[] enteredScaffolding = {false};
+        helper.onEachTick(() -> enteredScaffolding[0] |= villager.getInBlockState().is(Blocks.SCAFFOLDING));
+
         helper.succeedWhen(() -> {
+            Path activePath = villager.getNavigation().getPath();
             helper.assertTrue(villager.blockPosition().equals(target),
-                    "villager did not walk through scaffolding; pos=" + villager.blockPosition()
-                            + "; path=" + summarizePath(villager.getNavigation().getPath()));
+                    "villager did not walk through scaffolding; pos=" + villager.position()
+                            + "; movement=" + villager.getDeltaMovement() + "; age=" + villager.getAge()
+                            + "; size=" + villager.getBbWidth() + "x" + villager.getBbHeight()
+                            + "; grounded=" + villager.onGround() + "; horizontalCollision=" + villager.horizontalCollision
+                            + "; path=" + summarizePath(villager.getNavigation().getPath())
+                            + "; next=" + (activePath == null || activePath.isDone() ? "none" : activePath.getNextNodePos())
+                            + "; in=" + villager.getInBlockState()
+                            + "; above=" + helper.getLevel().getBlockState(villager.blockPosition().above()));
+            helper.assertTrue(enteredScaffolding[0], "villager reached the target by bypassing the scaffolding");
             villager.discard();
         });
     }
