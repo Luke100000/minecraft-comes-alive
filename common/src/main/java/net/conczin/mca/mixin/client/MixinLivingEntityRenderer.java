@@ -4,6 +4,7 @@ import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import net.conczin.mca.MCAClient;
 import net.conczin.mca.client.model.MCAModelMorphology;
+import net.conczin.mca.client.render.DynamicSkinCache;
 import net.conczin.mca.entity.VillagerLike;
 import net.conczin.mca.entity.ai.relationship.AgeState;
 import net.minecraft.client.model.EntityModel;
@@ -57,7 +58,8 @@ public abstract class MixinLivingEntityRenderer {
 
         MCAModelMorphology.applyHeadScale(playerModel.head, playerModel.hat, villager.getVillagerDimensions().getHead());
 
-        if (villager.getPlayerModel() == VillagerLike.PlayerModel.VILLAGER) {
+        if (villager.getPlayerModel() == VillagerLike.PlayerModel.VILLAGER
+                && !DynamicSkinCache.usesBakedPlayerSkin(player)) {
             playerModel.jacket.visible = false;
             playerModel.leftSleeve.visible = false;
             playerModel.rightSleeve.visible = false;

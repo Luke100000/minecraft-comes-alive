@@ -4,6 +4,7 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import net.conczin.mca.MCAClient;
 import net.conczin.mca.client.model.BreastMorphologyModel;
+import net.conczin.mca.client.render.DynamicSkinCache;
 import net.conczin.mca.entity.VillagerLike;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.model.PlayerModel;
@@ -57,11 +58,12 @@ public final class MorphologyLayer<T extends LivingEntity> extends RenderLayer<T
         }
 
         PlayerModel<T> parent = getParentModel();
+        ResourceLocation texture = getTextureLocation(entity);
         boolean villagerSkin = entity instanceof VillagerLike<?>
                 || villager.getPlayerModel() == VillagerLike.PlayerModel.VILLAGER;
-        morphology.apply(villager, !villagerSkin && parent.jacket.visible);
+        morphology.apply(villager, parent.jacket.visible
+                && (!villagerSkin || DynamicSkinCache.isBakedPlayerSkin(texture)));
 
-        ResourceLocation texture = getTextureLocation(entity);
         Minecraft minecraft = Minecraft.getInstance();
         boolean visible = !entity.isInvisible();
         boolean translucent = !visible && minecraft.player != null && !entity.isInvisibleTo(minecraft.player);

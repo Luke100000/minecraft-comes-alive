@@ -1,7 +1,6 @@
 package net.conczin.mca.mixin.client;
 
 import com.llamalad7.mixinextras.injector.ModifyReturnValue;
-import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.mojang.blaze3d.vertex.PoseStack;
@@ -10,12 +9,12 @@ import net.conczin.mca.MCAClient;
 import net.conczin.mca.client.model.MCAModelLayers;
 import net.conczin.mca.client.model.VillagerOverlayModel;
 import net.conczin.mca.client.render.DynamicSkinCache;
-import net.conczin.mca.client.render.SkinTintBuffers;
 import net.conczin.mca.client.render.layer.ClothingLayer;
 import net.conczin.mca.client.render.layer.FaceLayer;
 import net.conczin.mca.client.render.layer.HairLayer;
 import net.conczin.mca.client.render.layer.MorphologyLayer;
 import net.conczin.mca.client.render.layer.VillagerLayer;
+import net.conczin.mca.client.resources.SkinExporter;
 import net.conczin.mca.entity.ai.relationship.AgeState;
 import net.minecraft.client.model.PlayerModel;
 import net.minecraft.client.model.geom.ModelLayerLocation;
@@ -144,6 +143,9 @@ public abstract class MixinPlayerRenderer extends LivingEntityRenderer<AbstractC
             at = @At("RETURN")
     )
     private ResourceLocation mca$useVillagerSkin(ResourceLocation original, AbstractClientPlayer player) {
+        if (DynamicSkinCache.isBakedPlayerSkin(original)) {
+            return original;
+        }
         var villager = MCAClient.getRenderedVillagerPlayerData(player.getUUID()).orElse(null);
         if (villager == null) {
             return original;
@@ -156,20 +158,6 @@ public abstract class MixinPlayerRenderer extends LivingEntityRenderer<AbstractC
         return player.getSkin().model() == model ? original
                 : ResourceLocation.withDefaultNamespace(mca$slim
                         ? "textures/entity/player/slim/steve.png" : "textures/entity/player/wide/steve.png");
-    }
-
-    @WrapMethod(method = "renderRightHand")
-    private void mca$tintRightHand(PoseStack matrices, MultiBufferSource buffers, int light,
-                                   AbstractClientPlayer player, Operation<Void> original) {
-        original.call(matrices, MCAClient.renderArms(player.getUUID(), "right_arm")
-                ? SkinTintBuffers.forEntity(buffers, player) : buffers, light, player);
-    }
-
-    @WrapMethod(method = "renderLeftHand")
-    private void mca$tintLeftHand(PoseStack matrices, MultiBufferSource buffers, int light,
-                                  AbstractClientPlayer player, Operation<Void> original) {
-        original.call(matrices, MCAClient.renderArms(player.getUUID(), "left_arm")
-                ? SkinTintBuffers.forEntity(buffers, player) : buffers, light, player);
     }
 
     @Inject(method = "scale(Lnet/minecraft/client/player/AbstractClientPlayer;Lcom/mojang/blaze3d/vertex/PoseStack;F)V", at = @At("TAIL"))
@@ -202,7 +190,8 @@ public abstract class MixinPlayerRenderer extends LivingEntityRenderer<AbstractC
             CallbackInfo ci
     ) {
         boolean right = arm == model.rightArm;
-        if (!MCAClient.renderArms(player.getUUID(), right ? "right_arm" : "left_arm")) {
+        if (DynamicSkinCache.usesBakedPlayerSkin(player)
+                || !MCAClient.renderArms(player.getUUID(), right ? "right_arm" : "left_arm")) {
             return;
         }
 
@@ -213,8 +202,14 @@ public abstract class MixinPlayerRenderer extends LivingEntityRenderer<AbstractC
         if (!VillagerLayer.canUse(skin)) {
             return;
         }
+        var villager = MCAClient.getRenderedVillagerPlayerData(player.getUUID()).orElse(null);
+        if (villager == null) {
+            return;
+        }
+        ResourceLocation mcaSkin = DynamicSkinCache.getSkinTexture(villager, mca$slim);
+        int skinColor = skin.equals(mcaSkin) ? SkinExporter.getSkinColor(villager) | 0xFF000000 : 0xFFFFFFFF;
         arm.visible = true;
-        mca$renderArmPart(matrices, buffers, light, RenderType.entitySolid(skin), 0xFFFFFFFF, arm);
+        mca$renderArmPart(matrices, buffers, light, RenderType.entitySolid(skin), skinColor, arm);
 
         ResourceLocation clothing = mca$clothingLayer.getSkin(player);
         if (mca$clothingLayer.canUse(clothing)) {

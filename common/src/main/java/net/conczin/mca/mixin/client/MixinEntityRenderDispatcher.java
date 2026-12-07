@@ -48,7 +48,8 @@ public abstract class MixinEntityRenderDispatcher {
         if (villager == null) {
             return original;
         }
-        PlayerSkin.Model model = DynamicSkinCache.getPlayerModel(originalModel, villager);
+        var baked = DynamicSkinCache.getBakedPlayerSkin(player);
+        PlayerSkin.Model model = baked == null ? DynamicSkinCache.getPlayerModel(originalModel, villager) : baked.model();
         EntityRenderer<?> selected = playerRenderers.get(model);
         return selected != null ? selected : original;
     }

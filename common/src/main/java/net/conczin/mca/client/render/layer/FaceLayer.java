@@ -5,6 +5,7 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import net.conczin.mca.MCA;
 import net.conczin.mca.MCAClient;
 import net.conczin.mca.client.model.VillagerOverlayModel;
+import net.conczin.mca.client.render.DynamicSkinCache;
 import net.conczin.mca.client.resources.ClientAppearanceCatalog;
 import net.conczin.mca.client.resources.EyeTextureLayers;
 import net.conczin.mca.entity.VillagerLike;
@@ -12,6 +13,7 @@ import net.conczin.mca.entity.ai.Genetics;
 import net.conczin.mca.entity.ai.Traits;
 import net.conczin.mca.resources.EyeDefinition;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.client.model.PlayerModel;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.entity.LivingEntityRenderer;
@@ -52,6 +54,9 @@ public class FaceLayer<T extends LivingEntity> extends VillagerLayer<T> {
 
     @Override
     public void renderFinal(PoseStack transform, MultiBufferSource provider, int light, T villager, float tickDelta, Visibility visibility) {
+        if (villager instanceof AbstractClientPlayer player && DynamicSkinCache.hasBakedPlayerFace(player)) {
+            return;
+        }
         int overlay = LivingEntityRenderer.getOverlayCoords(villager, 0);
         ResourceLocation skin = getSkin(villager);
         EyeDefinition definition = ClientAppearanceCatalog.eyeDefinition(skin);

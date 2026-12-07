@@ -112,7 +112,11 @@ public class MCAClient {
     }
 
     public static boolean renderArms(UUID uuid, String key) {
-        return useVillagerRenderer(uuid) && !isRendererBlocked("arms", key);
+        return useVillagerRenderer(uuid) && isArmRendererAllowed(key);
+    }
+
+    public static boolean isArmRendererAllowed(String key) {
+        return !isRendererBlocked("arms", key);
     }
 
     public static void tickClient(Minecraft client) {

@@ -6,6 +6,7 @@ import net.conczin.mca.client.model.VillagerOverlayModel;
 import net.conczin.mca.client.render.DynamicSkinCache;
 import net.conczin.mca.client.render.VillagerLikeEntityMCARenderer;
 import net.minecraft.client.model.PlayerModel;
+import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.entity.RenderLayerParent;
 import net.minecraft.resources.ResourceLocation;
@@ -29,6 +30,9 @@ public class ClothingLayer<T extends LivingEntity> extends VillagerLayer<T> {
 
     @Override
     public void render(PoseStack transform, MultiBufferSource provider, int light, T villager, float limbAngle, float limbDistance, float tickDelta, float animationProgress, float headYaw, float headPitch) {
+        if (villager instanceof AbstractClientPlayer player && DynamicSkinCache.usesBakedPlayerSkin(player)) {
+            return;
+        }
         if (renderer instanceof VillagerLikeEntityMCARenderer<?> villagerRenderer
                 && villagerRenderer.isUsingSlimModel() != slimTexture) {
             return;
