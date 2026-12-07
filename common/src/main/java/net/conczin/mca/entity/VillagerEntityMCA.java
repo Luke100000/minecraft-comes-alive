@@ -155,10 +155,11 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
         inventory.addListener(this::onInvChange);
         this.moveControl = new MCAMoveControl(this);
         genetics.setGender(gender);
-        this.setPathfindingMalus(PathType.WATER_BORDER, 16.0F);
+        this.setPathfindingMalus(PathType.WATER_BORDER, 8.0F);
         this.setPathfindingMalus(PathType.TRAPDOOR, 8.0F);
         this.setPathfindingMalus(PathType.DANGER_TRAPDOOR, 8.0F);
         this.setPathfindingMalus(PathType.WATER, 16.0F);
+        this.setPathfindingMalus(PathType.DAMAGE_FIRE, 24.0F);
         refreshDimensions();
     }
 
