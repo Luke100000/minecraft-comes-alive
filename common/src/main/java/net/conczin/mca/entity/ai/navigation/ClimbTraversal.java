@@ -206,17 +206,15 @@ final class ClimbTraversal {
         if (climbableNodeIndex + 1 < path.getNodeCount()) {
             Node followingNode = path.getNode(climbableNodeIndex + 1);
             int direction = Integer.compare(followingNode.y, climbableNode.y);
-            if (direction != 0) {
+            // The first exit can be horizontal even when a later segment descends.
+            if (direction != 0 || climbableNodeIndex == 0) {
                 return direction;
             }
         }
 
         if (climbableNodeIndex > 0) {
             Node previousNode = path.getNode(climbableNodeIndex - 1);
-            int direction = Integer.compare(climbableNode.y, previousNode.y);
-            if (direction != 0) {
-                return direction;
-            }
+            return Integer.compare(climbableNode.y, previousNode.y);
         }
 
         return Integer.compare(path.getTarget().getY(), climbableNode.y);
