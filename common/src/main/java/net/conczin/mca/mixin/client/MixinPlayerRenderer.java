@@ -146,6 +146,21 @@ public abstract class MixinPlayerRenderer extends LivingEntityRenderer<AbstractC
                         ? "textures/entity/player/slim/steve.png" : "textures/entity/player/wide/steve.png");
     }
 
+    @Inject(method = "setModelProperties", at = @At("TAIL"))
+    private void mca$showBakedOutfit(AbstractClientPlayer player, CallbackInfo ci) {
+        if (player.isSpectator() || !DynamicSkinCache.usesBakedPlayerSkin(player)) {
+            return;
+        }
+
+        // A baked MCA outfit can put entire sleeves on the vanilla outer layer.
+        PlayerModel<AbstractClientPlayer> playerModel = getModel();
+        playerModel.jacket.visible = true;
+        playerModel.leftSleeve.visible = true;
+        playerModel.rightSleeve.visible = true;
+        playerModel.leftPants.visible = true;
+        playerModel.rightPants.visible = true;
+    }
+
     @Inject(method = "scale(Lnet/minecraft/client/player/AbstractClientPlayer;Lcom/mojang/blaze3d/vertex/PoseStack;F)V", at = @At("TAIL"))
     private void mca$injectScale(AbstractClientPlayer player, PoseStack matrices, float tickDelta, CallbackInfo ci) {
         var villager = MCAClient.getRenderedGeneticsPlayerData(player.getUUID()).orElse(null);

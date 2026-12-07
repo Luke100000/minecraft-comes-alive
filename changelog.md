@@ -1,8 +1,16 @@
 # 7.8.0-beta.6
 
+## Player appearance
+* Provide feedback if you see any weird changes.
+* MCA outfits are now part of your player skin, so more mods, including Punchy, can show them. Minecraft keeps the full MCA outfit visible even if you turned off jacket, sleeve or trouser layers in Skin Customization.
+* In `config/mca.json`, leave `bakePlayerFace` off for MCA blinking and animated rainbow eyes. Turn it on if you want a mod like Punchy Expressions to animate your eyes instead. Without an eye animator, baked eyes stay open and use their saved colours.
+* Simplified how MCA renders player models and previews. Fixed your character moving rapidly in the background while previewing the Player or Vanilla model in the Villager Editor with certain mods.
+
+## Villagers
+
 * Fixed missing hair and eyes on villager map icons.
-* Villagers can step sideways out of suspended scaffolding and avoid planning drops through its bottom frame.
-* Panicking villagers can look for escape routes in more directions when hazards block their way, such as in magma pits.
+* Villagers can step sideways off hanging scaffolding and avoid trying to drop through the bottom frame.
+* Panicking villagers look in more directions for a way out when they're stuck somewhere dangerous, such as a magma pit.
 * Villagers are more willing to follow paths along the water's edge and less likely to cross fire or magma.
 
 # 7.8.0-beta.5

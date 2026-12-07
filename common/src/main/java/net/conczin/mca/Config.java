@@ -791,8 +791,9 @@ public final class Config extends CommonConfig {
     public boolean enableVillagerPlayerModel = true;
 
     /**
-     * Paints the local player's eyes into the baked skin so other renderers can animate them.
-     * In this mode, rainbow eyes use their underlying dye or genetic colours.
+     * False keeps MCA blinking and animated rainbow eye colours.
+     * True paints open eyes into the local player's MCA skin for mods such as Punchy Expressions.
+     * Baked eyes use their saved dye or genetic colours and stay open without an eye animator.
      */
     public boolean bakePlayerFace = false;
 
