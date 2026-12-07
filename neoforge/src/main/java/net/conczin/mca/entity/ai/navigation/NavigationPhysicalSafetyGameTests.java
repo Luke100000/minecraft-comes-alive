@@ -13,6 +13,7 @@ import net.conczin.mca.gametest.GameTestTerrain;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.GlobalPos;
+import net.minecraft.core.SectionPos;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.gametest.framework.AfterBatch;
 import net.minecraft.gametest.framework.GameTest;
@@ -22,9 +23,12 @@ import net.minecraft.world.entity.MobSpawnType;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.npc.Villager;
 import net.minecraft.world.entity.ai.behavior.Behavior;
+import net.minecraft.world.entity.ai.behavior.BehaviorUtils;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.ai.memory.MemoryModuleType;
 import net.minecraft.world.entity.ai.memory.WalkTarget;
+import net.minecraft.world.entity.ai.village.poi.PoiTypes;
+import net.minecraft.world.entity.schedule.Activity;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.PathNavigationRegion;
 import net.minecraft.world.level.ChunkPos;
@@ -1334,6 +1338,88 @@ public final class NavigationPhysicalSafetyGameTests {
                 villager.discard();
                 helper.succeed();
             }
+        });
+    }
+
+    @GameTest(batch = "mca_magma_panic_escape", templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 90)
+    public static void villagerPanickingOnMagmaPitEscapesToSafeGround(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        BlockPos base = helper.absolutePos(new BlockPos(16, 1, 16));
+        GameTestTerrain.prepareFlatArea(helper, base, 8, 10);
+
+        for (BlockPos cell : BlockPos.betweenClosed(base.offset(0, -1, 0), base.offset(1, -1, 1))) {
+            level.setBlockAndUpdate(cell, Blocks.MAGMA_BLOCK.defaultBlockState());
+        }
+        for (int dz = -1; dz <= 1; dz++) {
+            level.setBlockAndUpdate(base.offset(-1, 0, dz), Blocks.DEEPSLATE_BRICK_STAIRS.defaultBlockState()
+                    .setValue(BlockStateProperties.HORIZONTAL_FACING, Direction.WEST));
+            level.setBlockAndUpdate(base.offset(2, 0, dz), Blocks.DEEPSLATE_BRICK_STAIRS.defaultBlockState()
+                    .setValue(BlockStateProperties.HORIZONTAL_FACING, Direction.EAST));
+        }
+        for (int dx = 0; dx <= 1; dx++) {
+            level.setBlockAndUpdate(base.offset(dx, 0, -1), Blocks.DEEPSLATE_BRICK_SLAB.defaultBlockState()
+                    .setValue(BlockStateProperties.SLAB_TYPE, SlabType.BOTTOM));
+        }
+        for (int dx = -1; dx <= 2; dx++) {
+            level.setBlockAndUpdate(base.offset(dx, -1, 2), Blocks.COBBLED_DEEPSLATE.defaultBlockState());
+            level.setBlockAndUpdate(base.offset(dx, 3, 1), Blocks.COBBLED_DEEPSLATE.defaultBlockState());
+            level.setBlockAndUpdate(base.offset(dx, 3, 2), Blocks.COBBLED_DEEPSLATE.defaultBlockState());
+        }
+        for (int dx = -2; dx <= 2; dx++) {
+            level.setBlockAndUpdate(base.offset(dx, 0, -2), Blocks.WATER.defaultBlockState());
+        }
+        for (int dz = -1; dz <= 0; dz++) {
+            level.setBlockAndUpdate(base.offset(-2, 0, dz), Blocks.WATER.defaultBlockState());
+        }
+        for (int dy = 0; dy <= 2; dy++) {
+            level.setBlockAndUpdate(base.offset(-2, dy, 1), Blocks.COBBLED_DEEPSLATE.defaultBlockState());
+            level.setBlockAndUpdate(base.offset(-2, dy, 2), Blocks.COBBLED_DEEPSLATE.defaultBlockState());
+        }
+        BlockPos villagePoi = base.offset(-32, 0, -32);
+        level.setBlockAndUpdate(villagePoi, Blocks.BELL.defaultBlockState());
+        var meetingPoi = level.registryAccess().registryOrThrow(Registries.POINT_OF_INTEREST_TYPE)
+                .getHolderOrThrow(PoiTypes.MEETING);
+        level.getPoiManager().add(villagePoi, meetingPoi);
+        level.getPoiManager().take(holder -> holder.is(PoiTypes.MEETING), (holder, pos) -> pos.equals(villagePoi), villagePoi, 1);
+        helper.assertFalse(level.isVillage(base), "Forge pit must be outside the immediate village section");
+        helper.assertTrue(!BehaviorUtils.findSectionClosestToVillage(level, SectionPos.of(base), 2).equals(SectionPos.of(base)),
+                "Village POI two sections north-west must bias VillageBoundRandomStroll toward the water/stairs side");
+
+        VillagerEntityMCA villager = VillagerFactory.newVillager(level)
+                .withAge(0)
+                .withGender(Gender.MALE)
+                .withPosition(base.getX() + 0.99D, base.getY(), base.getZ() + 0.53D)
+                .spawn(MobSpawnType.COMMAND);
+        boolean[] enteredPanic = {false};
+        long[] leftMagmaTick = {-1L};
+        helper.onEachTick(() -> {
+            if (villager.getBrain().isActive(Activity.PANIC)) {
+                enteredPanic[0] = true;
+            }
+            if (enteredPanic[0] && leftMagmaTick[0] < 0L
+                    && !level.getBlockState(villager.blockPosition().below()).is(Blocks.MAGMA_BLOCK)) {
+                leftMagmaTick[0] = helper.getTick();
+            }
+        });
+        helper.succeedWhen(() -> {
+            BlockState support = level.getBlockState(villager.blockPosition().below());
+            helper.assertTrue(enteredPanic[0],
+                    "Villager must first enter PANIC from magma damage at " + villager.position());
+            helper.assertTrue(villager.isAlive()
+                            && villager.onGround()
+                            && !support.is(Blocks.MAGMA_BLOCK)
+                            && leftMagmaTick[0] >= 0L && leftMagmaTick[0] <= 30L
+                            && !villager.getBrain().isActive(Activity.PANIC),
+                    "Panicking villager stayed on magma too long at " + villager.position()
+                            + "; tick=" + helper.getTick()
+                            + "; leftMagmaTick=" + leftMagmaTick[0]
+                            + "; health=" + villager.getHealth()
+                            + "; panic=" + villager.getBrain().isActive(Activity.PANIC)
+                            + "; walkTarget=" + villager.getBrain().getMemoryInternal(MemoryModuleType.WALK_TARGET)
+                            + "; support=" + support);
+            villager.discard();
+            level.setBlockAndUpdate(villagePoi, Blocks.AIR.defaultBlockState());
         });
     }
 
