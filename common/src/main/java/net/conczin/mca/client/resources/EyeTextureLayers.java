@@ -13,9 +13,6 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.FastColor;
 import net.minecraft.util.Mth;
-import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.animal.Sheep;
-import net.minecraft.world.item.DyeColor;
 
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -51,19 +48,10 @@ public final class EyeTextureLayers {
             return getStaticEyeColor(villager, left);
         }
 
-        int colorCount = DyeColor.values().length;
         int offset = left && villager.getTraits().hasTrait(Traits.HETEROCHROMIA)
-                ? (25 * colorCount) / 2
+                ? VillagerAppearance.RAINBOW_HALF_CYCLE_TICKS
                 : 0;
-        Entity entity = villager.asEntity();
-        int ticks = Math.abs(entity.tickCount) + offset;
-        int first = (ticks / 25 + entity.getId()) % colorCount;
-        float mix = ((float)(ticks % 25) + tickDelta) / 25.0F;
-        return FastColor.ARGB32.lerp(
-                mix,
-                Sheep.getColor(DyeColor.byId(first)),
-                Sheep.getColor(DyeColor.byId((first + 1) % colorCount))
-        );
+        return VillagerAppearance.rainbowColor(villager.asEntity(), offset, tickDelta);
     }
 
     private static int getGeneticEyeColor(VillagerLike<?> villager, boolean shifted) {

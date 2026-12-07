@@ -936,7 +936,7 @@ public class VillagerEditorScreen extends Screen implements AppearanceCatalogUpd
                     int libraryWidth = spaciousGallery ? navigation.library().right() - navigation.library().left() : 64;
                     int libraryY = spaciousGallery ? y + navigation.library().top() : y;
                     addRenderableWidget(new ButtonWidget(libraryX, libraryY, libraryWidth, 20, Component.translatable("gui.button.library"), b -> {
-                        Minecraft.getInstance().setScreen(new SkinLibraryScreen(this, villagerVisualization));
+                        Minecraft.getInstance().setScreen(new SkinLibraryScreen(this));
                     }));
                 }
                 addSelectionGenderFilterWidgets(spaciousGallery ? galleryLayout.filterY() : y);

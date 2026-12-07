@@ -26,13 +26,13 @@ class SkinExporterTest {
     @Test
     void malformedStoredSkinFallsBackToGenetics() {
         assertEquals(ResourceLocation.parse("mca:skins/skin/female/2.png"),
-                SkinExporter.getSkin(villagerWithSkin("not a resource identifier")));
+                VillagerAppearance.skinTexture(villagerWithSkin("not a resource identifier")));
     }
 
     @Test
     void validCustomSkinIsPreserved() {
         assertEquals(ResourceLocation.parse("example:skins/custom.png"),
-                SkinExporter.getSkin(villagerWithSkin("example:skins/custom.png")));
+                VillagerAppearance.skinTexture(villagerWithSkin("example:skins/custom.png")));
     }
 
     private static VillagerLike<?> villagerWithSkin(String skin) {

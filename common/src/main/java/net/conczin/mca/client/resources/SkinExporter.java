@@ -14,9 +14,6 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
-import net.minecraft.util.FastColor;
-import net.minecraft.world.entity.animal.Sheep;
-import net.minecraft.world.item.DyeColor;
 import org.jetbrains.annotations.Nullable;
 
 import java.io.File;
@@ -77,9 +74,9 @@ public class SkinExporter {
         NativeImage base = new NativeImage(64, 64, true);
         boolean completed = false;
         try {
-            composite(base, getSkin(villager), getSkinColor(villager));
-            compositeFace(base, getFace(villager), villager);
-            composite(base, getClothes(villager, clothesVariant), 0xFFFFFFFF);
+            composite(base, VillagerAppearance.skinTexture(villager), VillagerAppearance.skinColor(villager));
+            compositeFace(base, EyeTextureLayers.resolveTexture(villager), villager);
+            composite(base, VillagerAppearance.clothingTexture(villager.getClothes(), clothesVariant), 0xFFFFFFFF);
             compositeHair(base, villager);
             completed = true;
             return base;
@@ -88,75 +85,6 @@ public class SkinExporter {
                 base.close();
             }
         }
-    }
-
-    public static ResourceLocation getSkin(VillagerLike<?> villager) {
-        if (!MCA.isBlankString(villager.getSkin())) {
-            ResourceLocation skin = ResourceLocation.tryParse(villager.getSkin());
-            if (skin != null) {
-                return skin;
-            }
-        }
-        int skin = (int) Math.min(4, Math.max(0, villager.getGenetics().getGene(Genetics.SKIN) * 5));
-        return ResourceLocation.fromNamespaceAndPath("mca", "skins/skin/" + villager.getGenetics().getGender().getDataName() + "/" + skin + ".png");
-    }
-
-    public static int getSkinColor(VillagerLike<?> villager) {
-        int skinDye = villager.getSkinDye();
-        if (skinDye != 0xFF000000) {
-            return skinDye;
-        }
-        float albinism = villager.getTraits().hasTrait(Traits.ALBINISM) ? 0.1f : 1.0f;
-        return ColorPalette.SKIN.getColor(
-                villager.getGenetics().getGene(Genetics.MELANIN) * albinism,
-                villager.getGenetics().getGene(Genetics.HEMOGLOBIN) * albinism,
-                villager.getInfectionProgress()
-        );
-    }
-
-    public static ResourceLocation getFace(VillagerLike<?> villager) {
-        return EyeTextureLayers.resolveTexture(villager);
-    }
-
-    public static ResourceLocation getClothes(VillagerLike<?> villager) {
-        return getClothes(villager, "normal");
-    }
-
-    public static ResourceLocation getClothes(VillagerLike<?> villager, String variant) {
-        String identifier = villager.getClothes();
-        if (MCA.isBlankString(identifier)) {
-            return null;
-        }
-        if (SkinCache.isLibraryIdentifier(identifier)) {
-            return SkinCache.resolveTextureIdentifier(identifier);
-        }
-        ResourceLocation id = ResourceLocation.tryParse(identifier);
-        if (id == null) {
-            return null;
-        }
-        ResourceLocation variantId = ResourceLocation.fromNamespaceAndPath(id.getNamespace(), id.getPath().replace("normal", variant));
-        return Minecraft.getInstance().getResourceManager().getResource(variantId).isPresent() ? variantId : id;
-    }
-
-    public static int getHairColor(VillagerLike<?> villager) {
-        if (villager.getTraits().hasTrait(Traits.RAINBOW)) {
-            return getRainbow(villager, 0);
-        }
-
-        int hairDye = villager.getHairDye();
-        if (hairDye != 0xFF000000) {
-            return hairDye;
-        }
-        float albinism = villager.getTraits().hasTrait(Traits.ALBINISM) ? 0.1f : 1.0f;
-        return ColorPalette.HAIR.getColor(
-                villager.getGenetics().getGene(Genetics.EUMELANIN) * albinism,
-                villager.getGenetics().getGene(Genetics.PHEOMELANIN) * albinism,
-                0
-        );
-    }
-
-    private static ResourceLocation getLibraryOrResourceIdentifier(String identifier) {
-        return SkinCache.resolveTextureIdentifier(identifier);
     }
 
     private static ResourceLocation getOverlayIdentifier(String identifier) {
@@ -172,7 +100,7 @@ public class SkinExporter {
     }
 
     private static void compositeHair(NativeImage base, VillagerLike<?> villager) {
-        int hairColor = getHairColor(villager);
+        int hairColor = VillagerAppearance.hairColor(villager, villager.asEntity(), 0.0F);
         boolean renderedLayeredHair = false;
         for (LayeredHair.Category category : LayeredHair.Category.RENDER_ORDER) {
             String identifier = villager.getLayeredHair(category);
@@ -189,7 +117,7 @@ public class SkinExporter {
     }
 
     private static void compositeHairLayer(NativeImage base, String identifier, int hairColor) {
-        composite(base, getLibraryOrResourceIdentifier(identifier), hairColor);
+        composite(base, SkinCache.resolveTextureIdentifier(identifier), hairColor);
         composite(base, getOverlayIdentifier(identifier), 0xFFFFFFFF);
     }
 
@@ -308,7 +236,7 @@ public class SkinExporter {
     }
 
     public static FacePaint getStaticFacePaint(VillagerLike<?> villager) {
-        return getFacePaint(getFace(villager), villager, true);
+        return getFacePaint(EyeTextureLayers.resolveTexture(villager), villager, true);
     }
 
     private static FacePaint getFacePaint(ResourceLocation texture, VillagerLike<?> villager, boolean staticColors) {
@@ -387,16 +315,6 @@ public class SkinExporter {
             case PRIMARY -> tones.primary();
             case HIGHLIGHT -> tones.highlight();
         };
-    }
-
-    private static int getRainbow(VillagerLike<?> villager, int offset) {
-        int ticks = Math.abs(villager.asEntity().tickCount) + offset;
-        int block = ticks / 25 + villager.asEntity().getId();
-        int count = DyeColor.values().length;
-        int first = block % count;
-        int second = (block + 1) % count;
-        float mix = (float) (ticks % 25) / 25.0F;
-        return FastColor.ARGB32.lerp(mix, Sheep.getColor(DyeColor.byId(first)), Sheep.getColor(DyeColor.byId(second)));
     }
 
     public static void compositePixel(NativeImage base, int x, int y, int overPixel, int tintColor) {

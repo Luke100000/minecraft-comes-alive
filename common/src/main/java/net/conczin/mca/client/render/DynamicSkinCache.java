@@ -7,6 +7,7 @@ import net.conczin.mca.MCAClient;
 import net.conczin.mca.client.gui.immersive_library.SkinCache;
 import net.conczin.mca.client.render.layer.VillagerLayer;
 import net.conczin.mca.client.resources.SkinExporter;
+import net.conczin.mca.client.resources.VillagerAppearance;
 import net.conczin.mca.entity.VillagerLike;
 import net.conczin.mca.entity.ZombieVillagerEntityMCA;
 import net.conczin.mca.entity.ai.Genetics;
@@ -202,7 +203,7 @@ public final class DynamicSkinCache {
         }
         SkinExporter.FacePaint face = Config.getInstance().bakePlayerFace && player == client.player
                 ? SkinExporter.getStaticFacePaint(villager) : null;
-        PlayerBodyKey key = new PlayerBodyKey(skin, clothes, SkinExporter.getSkinColor(villager), villager.isSlim(), face);
+        PlayerBodyKey key = new PlayerBodyKey(skin, clothes, VillagerAppearance.skinColor(villager), villager.isSlim(), face);
         var baked = PLAYER_BODY_CACHE.get(key);
         if (baked == null) {
             baked = bakePlayerBody(key);
@@ -279,7 +280,7 @@ public final class DynamicSkinCache {
 
     /** The wide skin must be ready before it can be used as a render texture. */
     public static ResourceLocation getSkinTexture(VillagerLike<?> villager, boolean slim) {
-        ResourceLocation source = SkinExporter.getSkin(villager);
+        ResourceLocation source = VillagerAppearance.skinTexture(villager);
         if (SkinCache.isLibraryIdentifier(source.toString())) {
             source = SkinCache.resolveTextureIdentifier(source.toString());
         }
@@ -296,9 +297,9 @@ public final class DynamicSkinCache {
             return null;
         }
         ResourceLocation source = SkinCache.isLibraryIdentifier(identifier)
-                ? SkinExporter.getClothes(villager, selectedVariant)
+                ? VillagerAppearance.clothingTexture(identifier, selectedVariant)
                 : VillagerLayer.cached("clothes:" + identifier + ":" + selectedVariant,
-                        ignored -> SkinExporter.getClothes(villager, selectedVariant));
+                        ignored -> VillagerAppearance.clothingTexture(identifier, selectedVariant));
         return slim ? getOrCreateSlimTexture(source) : source;
     }
 
