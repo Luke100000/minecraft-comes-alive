@@ -1,3 +1,7 @@
+# Unreleased
+
+* Fixed missing hair and eyes on villager map icons.
+
 # 7.8.0-beta.5
 
 * Fixed a startup crash with BadOptimizations' entity renderer cache enabled.

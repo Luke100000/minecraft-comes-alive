@@ -1,6 +1,7 @@
 package net.conczin.mca.client.model;
 
 import net.conczin.mca.Config;
+import net.conczin.mca.entity.VillagerEntityMCA;
 import net.minecraft.SharedConstants;
 import net.minecraft.client.model.PlayerModel;
 import net.minecraft.client.model.geom.ModelPart;
@@ -155,6 +156,19 @@ class VillagerOverlayModelTest {
             assertEquals(parent.head.xScale, clothing.head.xScale);
             assertEquals(parent.body.zRot, clothing.body.zRot);
             assertEquals(parent.rightArm.xRot, clothing.rightArm.xRot);
+        }
+    }
+
+    @Test
+    void layerMeshesCanBeCapturedWithTheBaseVillagerModel() {
+        for (boolean slim : new boolean[]{false, true}) {
+            var base = new VillagerPlayerModel<VillagerEntityMCA>(LayerDefinition.create(
+                    PlayerModel.createMesh(CubeDeformation.NONE, slim), 64, 64).bakeRoot(), slim);
+            var layer = new VillagerOverlayModel<VillagerEntityMCA>(LayerDefinition.create(
+                    MCAModelGeometry.overlayData(CubeDeformation.NONE, slim), 64, 64).bakeRoot(), slim);
+
+            assertTrue(base.getClass().isInstance(layer),
+                    "Model-based captures of MCA villagers must accept their appearance layers");
         }
     }
 

@@ -16,6 +16,7 @@ import net.minecraft.client.model.PlayerModel;
 import net.minecraft.client.model.geom.ModelLayerLocation;
 import net.minecraft.client.model.geom.ModelPart;
 import net.minecraft.client.renderer.MultiBufferSource;
+import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.entity.EntityRendererProvider;
 import net.minecraft.client.renderer.entity.HumanoidMobRenderer;
 import net.minecraft.client.renderer.entity.layers.HumanoidArmorLayer;
@@ -25,6 +26,7 @@ import net.minecraft.world.entity.EntityAttachment;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.phys.Vec3;
+import org.jetbrains.annotations.Nullable;
 import org.joml.Matrix4f;
 
 public abstract class VillagerLikeEntityMCARenderer<T extends Mob & VillagerLike<T>> extends HumanoidMobRenderer<T, PlayerModel<T>> {
@@ -139,8 +141,27 @@ public abstract class VillagerLikeEntityMCARenderer<T extends Mob & VillagerLike
     }
 
     @Override
-    public ResourceLocation getTextureLocation(T mobEntity) {
-        ResourceLocation skin = DynamicSkinCache.getSkinTexture(mobEntity, isUsingSlimModel());
+    public ResourceLocation getTextureLocation(T villager) {
+        // Consumers of the renderer's public texture need the assembled appearance.
+        return DynamicSkinCache.getOrCreateStitchedSkin(villager);
+    }
+
+    @Nullable
+    @Override
+    protected RenderType getRenderType(T villager, boolean showBody, boolean translucent, boolean showOutline) {
+        // Match vanilla's render type selection using the base texture for the first pass.
+        ResourceLocation skin = getBaseTexture(villager);
+        if (translucent) {
+            return RenderType.itemEntityTranslucentCull(skin);
+        }
+        if (showBody) {
+            return model.renderType(skin);
+        }
+        return showOutline ? RenderType.outline(skin) : null;
+    }
+
+    private ResourceLocation getBaseTexture(T villager) {
+        ResourceLocation skin = DynamicSkinCache.getSkinTexture(villager, isUsingSlimModel());
         return skin != null ? skin : MCA.locate("skins/empty.png");
     }
 

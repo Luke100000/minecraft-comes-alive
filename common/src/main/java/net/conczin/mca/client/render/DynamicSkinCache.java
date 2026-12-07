@@ -14,6 +14,7 @@ import net.conczin.mca.util.MaxSizeHashMap;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.texture.AbstractTexture;
 import net.minecraft.client.renderer.texture.DynamicTexture;
+import net.minecraft.client.resources.DefaultPlayerSkin;
 import net.minecraft.client.resources.PlayerSkin;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.Entity;
@@ -27,7 +28,6 @@ import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
 public final class DynamicSkinCache {
-    private static final ResourceLocation STEVE = ResourceLocation.parse("textures/entity/steve.png");
     private static final ResourceLocation EMPTY_LIBRARY_TEXTURE = MCA.locate("skins/empty.png");
 
     private static final Set<SkinKey> INCOMPLETE_CACHE = new HashSet<>();
@@ -254,8 +254,9 @@ public final class DynamicSkinCache {
     }
 
     public static ResourceLocation getOrCreateStitchedSkin(Entity entity) {
-        if (!(entity instanceof VillagerLike<?> villager)) {
-            return STEVE;
+        Minecraft client = Minecraft.getInstance();
+        if (client == null || !client.isSameThread() || !(entity instanceof VillagerLike<?> villager)) {
+            return DefaultPlayerSkin.getDefaultTexture();
         }
 
         SkinKey key = SkinKey.from(entity, villager);
@@ -323,7 +324,7 @@ public final class DynamicSkinCache {
             return id;
         } catch (Exception exception) {
             MCA.LOGGER.error("Failed to generate dynamic MCA skin texture", exception);
-            return STEVE;
+            return DefaultPlayerSkin.getDefaultTexture();
         }
     }
 
