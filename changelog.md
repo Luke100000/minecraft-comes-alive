@@ -1,6 +1,9 @@
-# Unreleased
+# 7.8.0-beta.6
 
 * Fixed missing hair and eyes on villager map icons.
+* Villagers can step sideways out of suspended scaffolding and avoid planning drops through its bottom frame.
+* Panicking villagers can look for escape routes in more directions when hazards block their way, such as in magma pits.
+* Villagers are more willing to follow paths along the water's edge and less likely to cross fire or magma.
 
 # 7.8.0-beta.5
 
