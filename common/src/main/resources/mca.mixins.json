@@ -51,7 +51,6 @@
     "client.MixinModel",
     "client.MixinPlayerRenderer",
     "client.MixinRenderTypes",
-    "client.MixinFirstPersonArmSubmit",
     "client.MixinSkinTintSubmit",
     "client.MixinDeferredPlayerPoseSubmit",
     "client.MixinSkinTintModelRenderer",

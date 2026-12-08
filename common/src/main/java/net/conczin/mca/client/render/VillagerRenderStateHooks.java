@@ -30,7 +30,7 @@ public final class VillagerRenderStateHooks {
                 : VillagerLike.PlayerModel.VANILLA;
 
         if (Minecraft.getInstance().screen instanceof VillagerEditorScreen editor && editor.hasVillagerData()
-                && editor.isEditingPlayer(player.getUUID()) && MCAClient.isPlayerRendererAllowed()) {
+                && editor.isPlayerPreview(player) && MCAClient.isPlayerRendererAllowed()) {
             visualsSource = editor.getVillager();
             playerModel = editor.getSelectedPlayerModel();
         }

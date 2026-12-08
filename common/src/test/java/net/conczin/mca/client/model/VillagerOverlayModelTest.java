@@ -169,6 +169,19 @@ class VillagerOverlayModelTest {
     }
 
     @Test
+    void layerMeshesCanBeCapturedWithTheBaseVillagerModel() {
+        for (boolean slim : new boolean[]{false, true}) {
+            var base = new VillagerPlayerModel(LayerDefinition.create(
+                    PlayerModel.createMesh(CubeDeformation.NONE, slim), 64, 64).bakeRoot(), slim);
+            var layer = new VillagerOverlayModel(LayerDefinition.create(
+                    MCAModelGeometry.overlayData(CubeDeformation.NONE, slim), 64, 64).bakeRoot(), slim);
+
+            assertTrue(base.getClass().isInstance(layer),
+                    "Model-based captures of MCA villagers must accept their appearance layers");
+        }
+    }
+
+    @Test
     void hairUsesItsRegisteredDilationWithoutRuntimeProjectionOffsets() throws Exception {
         for (float dilation : new float[]{
                 MCALayerDefinitions.VILLAGER_HAIR_DILATION,

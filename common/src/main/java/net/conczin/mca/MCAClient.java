@@ -95,10 +95,6 @@ public class MCAClient {
         return getOrRequestPlayerData(uuid).filter(data -> data.getPlayerModel() != VillagerLike.PlayerModel.VANILLA);
     }
 
-    public static boolean useVillagerRenderer(UUID uuid) {
-        return getRenderedVillagerPlayerData(uuid).isPresent();
-    }
-
     public static Optional<VillagerLike<?>> getRenderedVillagerPlayerData(UUID uuid) {
         if (!isPlayerRendererAllowed()) {
             return Optional.empty();
@@ -108,18 +104,6 @@ public class MCAClient {
 
     public static Optional<VillagerLike<?>> getGeneticsRendererData(UUID uuid) {
         return getPlayerData(uuid).filter(data -> data.getPlayerModel() != VillagerLike.PlayerModel.VANILLA);
-    }
-
-    public static Optional<VillagerLike<?>> getVillagerRendererData(UUID uuid) {
-        return getPlayerData(uuid).filter(data -> data.getPlayerModel() == VillagerLike.PlayerModel.VILLAGER);
-    }
-
-    public static boolean renderArms(UUID uuid, String key) {
-        return useVillagerRenderer(uuid) && isArmRendererAllowed(key);
-    }
-
-    public static boolean isArmRendererAllowed(String key) {
-        return !isRendererBlocked("arms", key);
     }
 
     public static void tickClient(Minecraft client) {
@@ -135,10 +119,6 @@ public class MCAClient {
 
     public static void addPlayerData(UUID uuid, VillagerEntityMCA villager) {
         playerData.put(uuid, villager);
-
-        if (isPlayerRendererAllowed() && villager.getPlayerModel() == VillagerLike.PlayerModel.VILLAGER) {
-            DynamicSkinCache.preloadPlayerTextures(villager);
-        }
 
         Minecraft client = Minecraft.getInstance();
         if (client.level != null) {

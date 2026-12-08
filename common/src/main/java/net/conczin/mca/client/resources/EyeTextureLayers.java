@@ -62,6 +62,12 @@ public final class EyeTextureLayers {
                 traits.hasTrait(Traits.RAINBOW_EYES), villager.getGenetics().getGene(Genetics.EYE_BRIGHTNESS));
     }
 
+    public static Appearance captureStatic(VillagerLike<?> villager) {
+        Appearance eyes = capture(villager);
+        return new Appearance(eyes.texture(), eyes.definition(), eyes.height(), eyes.rightColor(), eyes.leftColor(),
+                eyes.heterochromia(), false, eyes.brightness());
+    }
+
     public record Appearance(Identifier texture, EyeDefinition definition, int height,
                              int rightColor, int leftColor, boolean heterochromia,
                              boolean rainbow, float brightness) {

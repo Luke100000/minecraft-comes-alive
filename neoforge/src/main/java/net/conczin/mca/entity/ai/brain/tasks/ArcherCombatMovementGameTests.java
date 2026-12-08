@@ -1955,6 +1955,11 @@ public final class ArcherCombatMovementGameTests {
         helper.succeed();
     }
 
+    @AfterBatch(batch = "mca_archer_kite_group_escape")
+    public static void cleanupKiteGroupEscapeBatch(ServerLevel level) {
+        cleanupTestEntities();
+    }
+
     @GameTest(batch = "mca_archer_kite_group_fallback", templateNamespace = "minecraft", template = "bastion/blocks/air", timeoutTicks = 120)
     public static void kiteDoesNotUseEmergencyFallbackThatClosesOnAnotherThreat(GameTestHelper helper) {
         cleanupTestEntities();

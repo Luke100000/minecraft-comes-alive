@@ -38,6 +38,13 @@ import net.minecraft.client.gui.components.ImageButton;
 import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.components.WidgetSprites;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.client.player.RemotePlayer;
+import net.minecraft.client.resources.DefaultPlayerSkin;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.entity.player.PlayerSkin;
+import net.minecraft.world.entity.player.PlayerModelPart;
+import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.client.renderer.RenderPipelines;
@@ -985,7 +992,7 @@ public class VillagerEditorScreen extends Screen implements AppearanceCatalogUpd
                     int libraryWidth = spaciousGallery ? navigation.library().right() - navigation.library().left() : 64;
                     int libraryY = spaciousGallery ? y + navigation.library().top() : y;
                     addRenderableWidget(new ButtonWidget(libraryX, libraryY, libraryWidth, 20, Component.translatable("gui.button.library"), b -> {
-                        Minecraft.getInstance().setScreen(new SkinLibraryScreen(this, villagerVisualization));
+                        Minecraft.getInstance().setScreen(new SkinLibraryScreen(this));
                     }));
                 }
                 addSelectionGenderFilterWidgets(spaciousGallery ? galleryLayout.filterY() : y);
@@ -2273,8 +2280,8 @@ public class VillagerEditorScreen extends Screen implements AppearanceCatalogUpd
         return true;
     }
 
-    public boolean isEditingPlayer(UUID uuid) {
-        return villagerUUID.equals(playerUUID) && playerUUID.equals(uuid);
+    public boolean isPlayerPreview(Player player) {
+        return player == playerPreview;
     }
 
     public boolean hasVillagerData() {
@@ -2349,11 +2356,7 @@ public class VillagerEditorScreen extends Screen implements AppearanceCatalogUpd
                 context.centeredText(font, Component.translatable("gui.mca.presets.preview"), 0, 0, 0xAAFFFFFF);
                 matrices.popMatrix();
             } else {
-                if (villagerUUID.equals(playerUUID) && shouldUsePlayerModel() && Minecraft.getInstance().player != null) {
-                    extractEntityPreview(context, x, y - 57, x + DATA_WIDTH, y + 95, 55, 0, mouseX, mouseY, delta, Minecraft.getInstance().player);
-                } else {
-                    extractEntityPreview(context, x, y - 57, x + DATA_WIDTH, y + 95, 55, 0, mouseX, mouseY, delta, villager);
-                }
+                extractEntityPreview(context, x, y - 57, x + DATA_WIDTH, y + 95, 55, 0, mouseX, mouseY, delta, getMainPreviewEntity());
 
                 // hint for confused people
                 if (shouldPrintPlayerHint() && villagerUUID.equals(playerUUID) && getSelectedPlayerModel() != VillagerLike.PlayerModel.VILLAGER) {
@@ -3016,5 +3019,43 @@ public class VillagerEditorScreen extends Screen implements AppearanceCatalogUpd
 
     public VillagerEntityMCA getVillager() {
         return villager;
+    }
+
+    private PlayerPreview playerPreview;
+
+    private LivingEntity getMainPreviewEntity() {
+        LocalPlayer player = Minecraft.getInstance().player;
+        if (player == null || !villagerUUID.equals(playerUUID) || !shouldUsePlayerModel()) {
+            return villager;
+        }
+        if (playerPreview == null) {
+            // The inventory renderer and animation mods may keep pose state for the rendered entity.
+            playerPreview = new PlayerPreview(player);
+        }
+        return playerPreview;
+    }
+
+    private static final class PlayerPreview extends RemotePlayer {
+        private PlayerPreview(LocalPlayer player) {
+            super((net.minecraft.client.multiplayer.ClientLevel) player.level(), player.getGameProfile());
+            byte skinParts = 0;
+            for (PlayerModelPart part : PlayerModelPart.values()) {
+                if (player.isModelPartShown(part)) {
+                    skinParts |= part.getMask();
+                }
+            }
+            getEntityData().set(DATA_PLAYER_MODE_CUSTOMISATION, skinParts);
+            setMainArm(player.getMainArm());
+            for (EquipmentSlot slot : EquipmentSlot.values()) {
+                setItemSlot(slot, player.getItemBySlot(slot).copy());
+            }
+        }
+
+        @Override
+        public PlayerSkin getSkin() {
+            // Player and Vanilla previews use the account skin even while a mode change is syncing.
+            var playerInfo = getPlayerInfo();
+            return playerInfo == null ? DefaultPlayerSkin.get(getUUID()) : playerInfo.getSkin();
+        }
     }
 }
