@@ -2,17 +2,16 @@
 
 ## Player appearance
 * Provide feedback if you see any weird changes.
-* In Villager mode, the MCA outfit becomes part of your player skin so mods like Punchy can see it. Minecraft's own renderer uses that outfit for your body and hands even if another mod supplies a different skin. Select Player or Vanilla in the Villager Editor to use your regular skin.
-* Minecraft keeps your full MCA outfit visible even if you turned off jacket, sleeve or trouser layers in Skin Customization.
-* If you use Punchy Expressions with Villager mode, set `bakePlayerFace` to `true` in `config/mca.json` to let Punchy animate your eyes. Your eyes keep their chosen colours, and MCA's rainbow effect stops cycling. Without a mod to animate them, your eyes stay open. Leave the setting at `false` for MCA's usual blinking and rainbow eyes.
+* In Villager mode, the MCA outfit becomes part of your player skin so mods like Punchy can see it..
+* Select Player or Vanilla in the Villager Editor to use your regular skin.
+* If you use Punchy Expressions with Villager mode, set `bakePlayerFace` to `true` in `config/mca.json` to let Punchy animate your eyes. Without a mod to animate them, your eyes stay open. Leave the setting at `false` for MCA's usual eye semantics.
 * Simplified how MCA renders player models and previews. Fixed your character moving rapidly in the background while previewing the Player or Vanilla model in the Villager Editor with certain mods.
 
 ## Villagers
-
 * Fixed missing hair and eyes on villager map icons.
 * Villagers can step sideways off hanging scaffolding and avoid trying to drop through the bottom frame.
 * Panicking villagers look in more directions for a way out when they're stuck somewhere dangerous, such as a magma pit.
-* Villagers are more willing to follow paths along the water's edge and less likely to cross fire or magma.
+* Villagers are more willing to follow paths along the water's edge and less likely to cross fire and tuned some pathfinding maluses.
 
 # 7.8.0-beta.5
 
