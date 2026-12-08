@@ -132,15 +132,12 @@ class ThirdPersonPoseSubmissionTest {
         PlayerModel skin = new PlayerModel(new ModelPart(List.of(drawAnimation), children), false);
         VillagerOverlayModel clothing = new VillagerOverlayModel(LayerDefinition.create(
                 MCAModelGeometry.overlayData(new CubeDeformation(0.0625F), false), 64, 64).bakeRoot(), false);
-        ClothingLayer layer = new ClothingLayer(() -> skin, clothing, "normal") {
-            @Override
-            public Identifier getSkin(VillagerVisuals visuals) {
-                return clothingTexture;
-            }
-        };
-        AvatarRenderState state = new AvatarRenderState();
+        // Supply an already resolved texture for the headless fixture.
+        VillagerLayer.cached("clothes:" + clothingTexture + ":normal", ignored -> clothingTexture);
+        ClothingLayer layer = new ClothingLayer(() -> skin, clothing, "normal");
+        AvatarRenderState state = new VillagerRenderState();
         VillagerStateHolder.require(state).mca$setVillagerRenderData(new VillagerRenderData(
-                VillagerLike.PlayerModel.VILLAGER, visuals()));
+                VillagerLike.PlayerModel.VILLAGER, visuals(clothingTexture)));
         state.ageInTicks = 20.25F;
         if (outlineOnly) {
             state.isInvisible = true;
@@ -196,13 +193,13 @@ class ThirdPersonPoseSubmissionTest {
                 submit.lightCoords(), submit.overlayCoords(), submit.tintedColor()));
     }
 
-    private static VillagerVisuals visuals() {
+    private static VillagerVisuals visuals(Identifier clothingTexture) {
         var eyes = new EyeTextureLayers.Appearance(EyeStyles.DEFAULT, null, 0, -1, -1, false, false, 1.0F);
         return new VillagerVisuals("male", false, false, 0,
                 new VillagerVisuals.Dimensions(1, 1, 1, 1), 1, 1,
                 false, false, false,
                 0, 0, 0, 0, 0, eyes,
                 "", "", "", "", "", "", -1, -1,
-                "", 0, 20, 1, false, false, false, false);
+                clothingTexture.toString(), 0, 20, 1, false, false, false, false);
     }
 }
