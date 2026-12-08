@@ -7,7 +7,6 @@ import net.conczin.mca.client.render.RainbowColor;
 import net.conczin.mca.client.render.VillagerVisuals;
 import net.conczin.mca.entity.VillagerEntityMCA;
 import net.conczin.mca.resources.EyeDefinition;
-import net.conczin.mca.resources.data.skin.LayeredHair;
 import net.conczin.mca.entity.VillagerLike;
 import net.conczin.mca.entity.ai.Genetics;
 import net.minecraft.ChatFormatting;
@@ -16,6 +15,8 @@ import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.util.ARGB;
+import org.jspecify.annotations.Nullable;
+
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
@@ -84,13 +85,13 @@ public class SkinExporter {
             addLayer(layers, getFace(visuals), 0xFFFFFFFF, true);
             addLayer(layers, getClothes(visuals, variant), 0xFFFFFFFF, false);
             int hairColor = getHairColor(visuals);
-            for (LayeredHair.Category category : LayeredHair.Category.RENDER_ORDER) {
-                String identifier = visuals.layeredHair(category);
-                if (!MCA.isBlankString(identifier)) {
-                    addLayer(layers, getLibraryOrResourceIdentifier(identifier), hairColor, false);
-                    addLayer(layers, getOverlayIdentifier(identifier), 0xFFFFFFFF, false);
+            VillagerAppearance.forEachHairLayer(visuals, identifier -> {
+                addLayer(layers, getLibraryOrResourceIdentifier(identifier), hairColor, false);
+                String overlay = VillagerAppearance.hairOverlayIdentifier(identifier);
+                if (overlay != null) {
+                    addLayer(layers, Identifier.tryParse(overlay), 0xFFFFFFFF, false);
                 }
-            }
+            });
 
             int size = 64;
             for (SkinLayer layer : layers) {
@@ -239,6 +240,60 @@ public class SkinExporter {
         );
     }
 
+    public static @Nullable BakedPlayerImage createBakedPlayerSkin(Identifier skinId, @Nullable Identifier clothesId,
+                                                                    int skinColor, boolean slim, EyeTextureLayers.@Nullable Appearance facePaint) {
+        try (NativeImage skin = loadBakeTexture(skinId);
+             NativeImage clothes = clothesId == null ? null : loadBakeTexture(clothesId);
+             NativeImage face = facePaint == null ? null : loadTexture(facePaint.texture())) {
+            return clothesId != null && clothes == null ? null : bakePlayerSkin(skin, clothes, skinColor, slim, face, facePaint);
+        }
+    }
+
+    static @Nullable BakedPlayerImage bakePlayerSkin(@Nullable NativeImage skin, @Nullable NativeImage clothes,
+                                                      int skinColor, boolean slim, @Nullable NativeImage face,
+                                                      EyeTextureLayers.@Nullable Appearance facePaint) {
+        if (skin == null || EyeTextureLayers.skinScale(skin) == 0
+                || (clothes != null && EyeTextureLayers.skinScale(clothes) == 0)) {
+            return null;
+        }
+        boolean hasFace = facePaint != null && face != null && EyeTextureLayers.skinScale(face) > 0;
+        int size = skin.getWidth();
+        if (clothes != null) {
+            size = Math.max(size, clothes.getWidth());
+        }
+        if (hasFace) {
+            size = Math.max(size, face.getWidth());
+        }
+        NativeImage result = new NativeImage(size, size, true);
+        boolean complete = false;
+        try {
+            composite(result, skin, skinColor);
+            if (hasFace) {
+                compositeFace(result, face, facePaint, 0.0F);
+            }
+            if (clothes != null) {
+                composite(result, clothes, 0xFFFFFFFF);
+            }
+            if (slim) {
+                SkinPorter.convertDefaultToSlim(result);
+            }
+            complete = true;
+            return new BakedPlayerImage(result, hasFace);
+        } finally {
+            if (!complete) {
+                result.close();
+            }
+        }
+    }
+
+    public record BakedPlayerImage(NativeImage pixels, boolean hasFace) {
+    }
+
+    private static @Nullable NativeImage loadBakeTexture(Identifier id) {
+        return SkinCache.isLibraryIdentifier(id.toString())
+                ? SkinCache.copyRegisteredImage(id) : loadTexture(id);
+    }
+
     public static NativeImage loadTexture(Identifier id) {
         if (id.getNamespace().equals("immersive_library")) {
             Identifier registered = SkinCache.resolveTextureIdentifier(id.toString());
@@ -260,18 +315,6 @@ public class SkinExporter {
 
     public static Identifier getLibraryOrResourceIdentifier(String identifier) {
         return SkinCache.resolveTextureIdentifier(identifier);
-    }
-
-    private static Identifier getOverlayIdentifier(String identifier) {
-        if (SkinCache.isLibraryIdentifier(identifier) || !identifier.endsWith(".png")) {
-            return null;
-        }
-        Identifier id = Identifier.tryParse(identifier);
-        if (id == null) {
-            return null;
-        }
-        Identifier overlay = Identifier.fromNamespaceAndPath(id.getNamespace(), id.getPath().replace(".png", "_overlay.png"));
-        return Minecraft.getInstance().getResourceManager().getResource(overlay).isPresent() ? overlay : null;
     }
 
     private static void compositeFace(NativeImage base, NativeImage face, VillagerVisuals visuals) {

@@ -199,10 +199,10 @@ public class SkinLibraryScreen extends Screen implements AppearanceCatalogUpdate
     }
 
     public SkinLibraryScreen() {
-        this(null, null);
+        this(null);
     }
 
-    public SkinLibraryScreen(VillagerEditorScreen screen, VillagerEntityMCA villagerVisualization) {
+    public SkinLibraryScreen(VillagerEditorScreen screen) {
         super(Component.translatable("gui.skin_library.title"));
 
         this.previousScreen = screen;
@@ -214,14 +214,11 @@ public class SkinLibraryScreen extends Screen implements AppearanceCatalogUpdate
             filterClothing = true;
         }
 
-        if (villagerVisualization != null) {
-            this.villagerVisualization.load(TagValueInput.create(ProblemReporter.DISCARDING, this.villagerVisualization.registryAccess(), saveEntityData(villagerVisualization)));
-        } else {
-            assert Minecraft.getInstance().player != null;
-            VillagerLike<?> villagerLike = MCAClient.resolveVillager(Minecraft.getInstance().player);
-            if (villagerLike instanceof VillagerEntityMCA villager) {
-                this.villagerVisualization.load(TagValueInput.create(ProblemReporter.DISCARDING, this.villagerVisualization.registryAccess(), saveEntityData(villager)));
-            }
+        VillagerLike<?> appearance = screen != null ? screen.getVillager()
+                : MCAClient.resolveVillager(Objects.requireNonNull(Minecraft.getInstance().player));
+        if (appearance instanceof VillagerEntityMCA villager) {
+            villagerVisualization.load(TagValueInput.create(ProblemReporter.DISCARDING,
+                    villagerVisualization.registryAccess(), saveEntityData(villager)));
         }
         basePreviewData = saveEntityData(this.villagerVisualization);
     }

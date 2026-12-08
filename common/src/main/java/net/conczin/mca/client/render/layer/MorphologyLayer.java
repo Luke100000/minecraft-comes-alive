@@ -2,6 +2,8 @@ package net.conczin.mca.client.render.layer;
 
 import com.mojang.blaze3d.vertex.PoseStack;
 import net.conczin.mca.client.model.BreastMorphologyModel;
+import net.conczin.mca.client.render.VillagerLikeEntityMCARenderer;
+import net.conczin.mca.client.render.VillagerRenderState;
 import net.conczin.mca.client.render.VillagerStateHolder;
 import net.conczin.mca.client.render.VillagerVisuals;
 import net.minecraft.client.model.geom.ModelPart;
@@ -33,8 +35,10 @@ public final class MorphologyLayer extends RenderLayer<AvatarRenderState, Player
         }
         PlayerModel parent = getParentModel();
         VillagerVisuals visuals = VillagerVisuals.require(state);
-        var modelState = morphology.capture(parent, state, visuals, !holder.mca$isVillagerRendererActive() && parent.jacket.visible);
-        Identifier texture = renderer.getTextureLocation(state);
+        var modelState = morphology.capture(parent, state, visuals, !(state instanceof VillagerRenderState) && parent.jacket.visible);
+        Identifier texture = renderer instanceof VillagerLikeEntityMCARenderer<?> villager
+                ? villager.getBaseTexture(state)
+                : renderer.getTextureLocation(state);
 
         boolean translucent = state.isInvisible && !state.isInvisibleToPlayer;
         RenderType layer;

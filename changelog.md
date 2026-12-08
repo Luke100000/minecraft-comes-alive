@@ -14,6 +14,9 @@
 * New configurations no longer blacklist ParCool from MCA's player renderer. Existing configurations may still contain the entry.
 * Eye choices are available in newly created worlds. Connected players receive updated appearance choices after a successful server datapack reload.
 * Server owners can enable `allowEveryoneToAddContentGlobally` to let players contribute new clothing and hairstyles. Replacing or removing existing entries still requires permission.
+* In Villager mode, Minecraft draws your MCA outfit as part of your player skin, so other mods can read it. Your full outfit stays visible even if jacket, sleeve or trouser layers are off in Skin Customization. Select Player or Vanilla in the Villager Editor to use your regular skin.
+* Fixed your character shaking in the background while previewing Player or Vanilla mode with certain animation mods.
+* If you use Punchy Expressions with Villager mode, set `bakePlayerFace` to `true` in `config/mca.json` to let Punchy animate your eyes. Your eyes keep their chosen colours, and MCA's rainbow effect stops cycling. Without a mod to animate them, your eyes stay open. Leave the setting at `false` for MCA's usual blinking and rainbow eyes.
 
 ## Villagers and gameplay
 
