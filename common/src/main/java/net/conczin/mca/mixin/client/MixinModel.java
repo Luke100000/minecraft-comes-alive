@@ -38,12 +38,5 @@ public abstract class MixinModel {
 
         PlayerModel model = (PlayerModel) (Object) this;
         MCAModelMorphology.applyHeadScale(model.head, model.hat, visuals.dimensions().getHead());
-        if (holder.mca$isVillagerRendererActive()) {
-            model.jacket.visible = false;
-            model.leftSleeve.visible = false;
-            model.rightSleeve.visible = false;
-            model.leftPants.visible = false;
-            model.rightPants.visible = false;
-        }
     }
 }

@@ -1,3 +1,7 @@
+# 8.2.0-beta.5
+
+* Bug fixes
+
 # 8.2.0-beta.4
 
 * Bug fixes
