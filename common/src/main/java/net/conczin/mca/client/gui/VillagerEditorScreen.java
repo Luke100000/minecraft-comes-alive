@@ -3031,7 +3031,7 @@ public class VillagerEditorScreen extends Screen implements AppearanceCatalogUpd
         if (player == null || !villagerUUID.equals(playerUUID) || !shouldUsePlayerModel()) {
             return villager;
         }
-        if (playerPreview == null) {
+        if (playerPreview == null || playerPreview.source != player) {
             // The inventory renderer and animation mods may keep pose state for the rendered entity.
             playerPreview = new PlayerPreview(player);
         }
@@ -3039,8 +3039,12 @@ public class VillagerEditorScreen extends Screen implements AppearanceCatalogUpd
     }
 
     private static final class PlayerPreview extends RemotePlayer {
+        private final LocalPlayer source;
+
         private PlayerPreview(LocalPlayer player) {
             super((net.minecraft.client.multiplayer.ClientLevel) player.level(), player.getGameProfile());
+            source = player;
+            PreviewEntities.assignRenderId(this);
             byte skinParts = 0;
             for (PlayerModelPart part : PlayerModelPart.values()) {
                 if (player.isModelPartShown(part)) {
