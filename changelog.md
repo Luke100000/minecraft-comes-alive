@@ -1,6 +1,8 @@
 # 7.8.0-beta.7
 
-* Bug fixes
+* Fixed an item duplication exploit involving villager trades.
+* Fixed villagers getting stuck after falling into water.
+* Improved skin cache cleanup when leaving a world or server.
 
 # 7.8.0-beta.6
 

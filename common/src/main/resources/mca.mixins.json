@@ -28,6 +28,7 @@
     "MixinServerGamePacketListenerImpl",
     "MixinServerWorld",
     "MixinSetWalkTargetFromBlockMemory",
+    "MixinShowTradesToPlayer",
     "MixinSleepInBed",
     "MixinSynchedEntityData",
     "MixinTranslatableContents",
