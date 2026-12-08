@@ -100,11 +100,6 @@ public final class ClientNeoForge extends ClientProxyAbstractImpl {
     }
 
     @SubscribeEvent
-    public static void onClientDisconnected(ClientPlayerNetworkEvent.LoggingOut event) {
-        MCAClient.onLogout();
-    }
-
-    @SubscribeEvent
     public static void onClientTick(ClientTickEvent.Pre event) {
         MCAClient.tickClient(Minecraft.getInstance());
     }

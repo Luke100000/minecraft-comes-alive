@@ -56,6 +56,13 @@ class PreviewEntityAnimationTest {
         PreviewEntities.assignRenderId(replacement);
         assertTrue(first.getId() < 0 && replacement.getId() < 0);
         assertNotEquals(first.getId(), replacement.getId());
+        RemotePlayer sameId = detachedPlayer();
+        sameId.setId(first.getId());
+        PreviewEntityAnimation.withPreviewTime(sameId, () -> {
+            assertNotNull(PreviewEntityAnimation.getActiveGameTimeDeltaTicks());
+            return null;
+        });
+        first.setId(101);
         PreviewEntityAnimation.withPreviewTime(first, () -> {
             assertNull(PreviewEntityAnimation.getActiveGameTimeDeltaTicks());
             return null;

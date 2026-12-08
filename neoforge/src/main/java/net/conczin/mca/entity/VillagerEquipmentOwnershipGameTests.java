@@ -10,6 +10,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.util.ProblemReporter;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.entity.ConversionParams;
 import net.minecraft.world.entity.EntitySpawnReason;
@@ -17,10 +18,17 @@ import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.ai.behavior.ShowTradesToPlayer;
+import net.minecraft.world.entity.ai.memory.MemoryModuleType;
 import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.trading.ItemCost;
+import net.minecraft.world.item.trading.MerchantOffer;
+import net.minecraft.world.item.trading.MerchantOffers;
+import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.storage.TagValueInput;
 import net.minecraft.world.level.storage.TagValueOutput;
 import net.minecraft.world.phys.Vec3;
@@ -33,6 +41,53 @@ import java.util.UUID;
 @PrefixGameTestTemplate(false)
 public final class VillagerEquipmentOwnershipGameTests {
     private VillagerEquipmentOwnershipGameTests() {
+    }
+
+    @GameTest(templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void tradeDisplayDoesNotCreateOwnedItems(GameTestHelper helper) {
+        VillagerEntityMCA villager = spawn(helper);
+        Player player = helper.makeMockPlayer(GameType.SURVIVAL);
+        player.snapTo(villager.getX() + 2.0D, villager.getY(), villager.getZ());
+        try {
+            villager.getInventory().clearContent();
+            villager.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.IRON_SWORD));
+            MerchantOffers offers = new MerchantOffers();
+            offers.add(new MerchantOffer(new ItemCost(Items.EMERALD, 1), new ItemStack(Items.BOW), 12, 1, 0.05F));
+            offers.add(new MerchantOffer(new ItemCost(Items.EMERALD, 1), new ItemStack(Items.CROSSBOW), 12, 1, 0.05F));
+            offers.add(new MerchantOffer(new ItemCost(Items.PAPER, 1), new ItemStack(Items.EMERALD), 12, 1, 0.05F));
+            villager.setOffers(offers);
+            player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.EMERALD));
+            villager.getBrain().setMemory(MemoryModuleType.INTERACTION_TARGET, player);
+
+            var level = helper.getLevel();
+            long start = level.getGameTime();
+            ShowTradesToPlayer display = new ShowTradesToPlayer(400, 1600);
+            helper.assertTrue(display.tryStart(level, villager, start), "trade display did not start");
+            display.tickOrStop(level, villager, start + 1);
+            helper.assertTrue(villager.getMainHandItem().is(Items.BOW), "first offer was not displayed");
+            for (int tick = 2; tick <= 40; tick++) {
+                display.tickOrStop(level, villager, start + tick);
+            }
+            helper.assertTrue(villager.getMainHandItem().is(Items.CROSSBOW), "trade display did not cycle to the second offer");
+            player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.PAPER));
+            display.tickOrStop(level, villager, start + 41);
+            helper.assertTrue(villager.getMainHandItem().is(Items.EMERALD), "changed payment item did not update trade display");
+            display.doStop(level, villager, start + 42);
+
+            SimpleContainer inventory = villager.getInventory();
+            helper.assertTrue(inventory.countItem(Items.BOW) == 0
+                            && inventory.countItem(Items.CROSSBOW) == 0
+                            && inventory.countItem(Items.EMERALD) == 0,
+                    "trade display materialized offer copies in the villager inventory");
+            helper.assertTrue(inventory.countItem(Items.IRON_SWORD) == 1,
+                    "trade display lost or duplicated genuine displaced equipment");
+            helper.assertTrue(villager.getMainHandItem().isEmpty(), "stopped display left an item in the villager's hand");
+            helper.assertTrue(offers.stream().allMatch(offer -> offer.getUses() == 0), "display consumed a trade");
+        } finally {
+            player.discard();
+            villager.discard();
+        }
+        helper.succeed();
     }
 
     @GameTest(templateNamespace = "minecraft", template = "bastion/blocks/air")

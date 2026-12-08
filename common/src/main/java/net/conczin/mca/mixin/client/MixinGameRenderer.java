@@ -38,6 +38,12 @@ public abstract class MixinGameRenderer {
     @Unique
     private SerializablePair<String, Identifier> mca$currentShader;
 
+    // Vanilla resets world-owned render resources on the client thread.
+    @Inject(method = "resetData", at = @At("TAIL"))
+    private void mca$resetClientSession(CallbackInfo ci) {
+        MCAClient.onLogout();
+    }
+
     @Inject(method = "extract(Lnet/minecraft/client/DeltaTracker;Z)V", at = @At("HEAD"))
     private void mca$beginTextureFrame(DeltaTracker deltaTracker, boolean advanceGameTime, CallbackInfo ci) {
         GeneratedTextures.beginFrame();

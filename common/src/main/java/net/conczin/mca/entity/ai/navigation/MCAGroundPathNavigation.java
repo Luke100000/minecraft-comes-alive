@@ -784,6 +784,10 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
 
     @Override
     public void recomputePath() {
+        recomputePath(false);
+    }
+
+    private void recomputePath(boolean immediately) {
         if (!canUpdatePath()) {
             this.hasDelayedRecomputation = true;
             return;
@@ -791,7 +795,15 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
         Path previous = this.path;
         this.recomputingPath = true;
         try {
-            super.recomputePath();
+            if (immediately && this.targetPos != null) {
+                // An invalidated route with no Brain producer cannot wait for a retry.
+                this.path = null;
+                this.path = this.createPath(this.targetPos, this.reachRange);
+                this.timeLastRecompute = this.level.getGameTime();
+                this.hasDelayedRecomputation = false;
+            } else {
+                super.recomputePath();
+            }
         } finally {
             this.recomputingPath = false;
         }
@@ -1501,7 +1513,7 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
             return;
         }
 
-        resynchronizeGroundedPathAfterFall();
+        resynchronizePathAfterFall();
         if (this.path == null || this.path.isDone()) {
             return;
         }
@@ -1591,19 +1603,29 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
                 >= MIN_SLOW_WAYPOINT_PROGRESS;
     }
 
-    private void resynchronizeGroundedPathAfterFall() {
+    private void resynchronizePathAfterFall() {
         Path path = this.path;
         if (path == null
                 || path.isDone()
-                || !this.mob.onGround()
                 || this.mob.onClimbable()
                 || this.climbTraversal.ownsMovement(path, this.tick)) {
             return;
         }
 
-        int currentIndex = path.getNextNodeIndex();
         BlockPos feet = this.mob.blockPosition();
         BlockPos next = path.getNextNodePos();
+        if (!this.mob.onGround()) {
+            // Once support disappears, a walking waypoint above this water column cannot be reached vertically.
+            if (this.mob.isInWater() && this.canFloat()
+                    && next.getX() == feet.getX() && next.getZ() == feet.getZ()
+                    && this.level.getFluidState(feet).is(FluidTags.WATER)
+                    && next.getY() > getSurfaceY()) {
+                replanAfterFall(path);
+            }
+            return;
+        }
+
+        int currentIndex = path.getNextNodeIndex();
         int verticalGap = next.getY() - feet.getY();
         if (currentIndex == 0 && next.equals(feet.above())
                 && next.getY() - this.mob.getY() >= 1.0D && !this.mob.isInLiquid()) {
@@ -1642,7 +1664,7 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
 
     private void replanAfterFall(Path path) {
         if (path.getTarget().equals(this.getTargetPos())) {
-            this.recomputePath();
+            this.recomputePath(admittedWalkTarget == null);
         }
         if (this.path != path) {
             return;
