@@ -1,6 +1,9 @@
 # 8.2.0-beta.5
 
-* Bug fixes
+* Fixed an item duplication exploit involving villager trades.
+* Fixed villagers getting stuck after falling into water.
+* Improved skin cache cleanup when leaving a world or server.
+* Fixed missing outer clothing layers on players using Villager mode.
 
 # 8.2.0-beta.4
 

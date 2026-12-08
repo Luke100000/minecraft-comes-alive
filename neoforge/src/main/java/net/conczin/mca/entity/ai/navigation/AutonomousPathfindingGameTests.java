@@ -29,6 +29,7 @@ import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.ai.Brain;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.ai.behavior.DoNothing;
+import net.minecraft.world.entity.ai.behavior.Swim;
 import net.minecraft.world.entity.ai.memory.MemoryModuleType;
 import net.minecraft.world.entity.schedule.Activity;
 import net.minecraft.world.level.ChunkPos;
@@ -84,6 +85,8 @@ public final class AutonomousPathfindingGameTests {
     private static final String LONG_CORRIDOR_BATCH = "mca_autonomous_long_corridor";
     private static final String BED_CORRIDOR_BATCH = "mca_autonomous_bedside_long_corridor";
     private static final String FLOWING_WATER_BATCH = "mca_autonomous_flowing_water";
+    private static final String WATER_FALL_BATCH = "mca_autonomous_water_fall";
+    private static final String QUEUED_WATER_FALL_BATCH = "mca_admitted_bridge_route_after_fall";
     private static final String SHELF_HOME_BATCH = "mca_autonomous_shelf_home";
     private static final String SHELF_FULL_BRAIN_BATCH = "mca_shelf_home_full_brain";
     private static final String SHELF_NIGHT_BATCH = "mca_shelf_home_night";
@@ -371,7 +374,7 @@ public final class AutonomousPathfindingGameTests {
         @SuppressWarnings("unchecked")
         Brain<VillagerEntityMCA> brain = (Brain<VillagerEntityMCA>) (Brain<?>) villager.getBrain();
         GameTestBrain.addActivity(brain, Activity.CORE, 0,
-                ImmutableList.of(new net.minecraft.world.entity.ai.behavior.Swim<VillagerEntityMCA>(0.8F)));
+                ImmutableList.of(new Swim<>(0.8F)));
         helper.runAfterDelay(20L, () -> {
             helper.assertTrue(villager.isInWater() && !villager.onGround()
                             && level.getBlockState(start).getValue(BlockStateProperties.LEVEL) == 4
@@ -393,6 +396,122 @@ public final class AutonomousPathfindingGameTests {
                         + ",path=" + villager.getNavigation().getPath());
             }
         });
+    }
+
+    @GameTest(batch = WATER_FALL_BATCH, templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 240)
+    public static void villagerResumesRouteAfterBridgeBlockBreaks(GameTestHelper helper) {
+        verifyBridgeRouteAfterFall(helper, false);
+    }
+
+    @GameTest(batch = QUEUED_WATER_FALL_BATCH, templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 240)
+    public static void villagerRecoversQueuedRouteAfterFallingIntoWater(GameTestHelper helper) {
+        verifyBridgeRouteAfterFall(helper, true);
+    }
+
+    private static void verifyBridgeRouteAfterFall(GameTestHelper helper, boolean queued) {
+        ServerLevel level = helper.getLevel();
+        BlockPos water = helper.absolutePos(new BlockPos(8, 2, 8));
+        BlockPos bridge = water.above(3);
+        BlockPos start = bridge.above();
+        BlockPos bank = water.east(2).above();
+        BlockPos destination = bank.east(2);
+        helper.assertTrue(level.isPositionEntityTicking(start) && level.isPositionEntityTicking(destination),
+                "The bridge and bank must be in entity-ticking chunks");
+        rememberBlocks(level, water.west().north().below(), water.east(5).south());
+        rememberBlocks(level, water.west().north().above(3), water.east(5).south());
+        for (int x = -1; x <= 5; x++) {
+            for (int y = -2; y <= 5; y++) {
+                BlockPos cell = water.offset(x, y, 0);
+                level.setBlockAndUpdate(cell.north(), Blocks.STONE.defaultBlockState());
+                level.setBlockAndUpdate(cell.south(), Blocks.STONE.defaultBlockState());
+                BlockState state = Blocks.AIR.defaultBlockState();
+                if (x == -1 || x == 5 || y <= -2 || (x >= 2 && y <= 0)) {
+                    state = Blocks.STONE.defaultBlockState();
+                } else if (x < 2 && y <= 0) {
+                    state = Blocks.WATER.defaultBlockState();
+                }
+                level.setBlockAndUpdate(cell, state);
+            }
+        }
+        level.setBlockAndUpdate(bridge, Blocks.OAK_PLANKS.defaultBlockState());
+        level.setBlockAndUpdate(bridge.east(), Blocks.OAK_PLANKS.defaultBlockState());
+
+        VillagerEntityMCA villager = spawnAutonomousVillager(helper, start, destination, 0.55F, false);
+        @SuppressWarnings("unchecked")
+        Brain<VillagerEntityMCA> brain = (Brain<VillagerEntityMCA>) (Brain<?>) villager.getBrain();
+        GameTestBrain.addActivity(brain, Activity.CORE, 0, ImmutableList.of(new Swim<>(0.8F)));
+        var navigation = villager.getNavigation();
+        Path queuedPath;
+        if (queued) {
+            // Hold the path computed on the bridge until the villager is in the water.
+            villager.getBrain().eraseMemory(MemoryModuleType.HOME);
+            queuedPath = navigation.createPath(destination, 0);
+            helper.assertTrue(queuedPath != null && queuedPath.canReach(), "The bridge must have a reachable route");
+            helper.runAfterDelay(2, () -> {
+                helper.assertTrue(villager.onGround() && villager.blockPosition().equals(start),
+                        "The villager must be standing on the bridge before it breaks");
+                level.destroyBlock(bridge, false);
+            });
+        } else {
+            queuedPath = null;
+        }
+        boolean[] brokeBridge = {queued};
+        boolean[] enteredWater = {false};
+        long[] waterEntryTick = {-1L};
+        Vec3[] previous = {villager.position()};
+        StairSpinDiagnostics spin = new StairSpinDiagnostics();
+        helper.onEachTick(() -> {
+            Path path = navigation.getPath();
+            if (!brokeBridge[0] && path != null && path.canReach()) {
+                helper.assertTrue(villager.onGround() && villager.blockPosition().equals(start),
+                        "The route must start while the villager is standing on the bridge");
+                level.destroyBlock(bridge, false);
+                brokeBridge[0] = true;
+            }
+
+            helper.assertTrue(villager.position().distanceTo(previous[0]) < 1.0D,
+                    "The villager must reach the bank using native movement");
+            previous[0] = villager.position();
+            if (!enteredWater[0] && villager.isInWater()) {
+                enteredWater[0] = true;
+                waterEntryTick[0] = helper.getTick();
+                if (queuedPath != null) {
+                    helper.assertTrue(navigation.moveTo(queuedPath, 0.55D),
+                            "The route planned from the intact bridge must be admitted after the fall");
+                }
+            }
+            if (queuedPath != null && enteredWater[0] && helper.getTick() == waterEntryTick[0] + 4L) {
+                helper.assertTrue(path != null && !path.isDone() && path.getNextNodePos().getY() <= bank.getY(),
+                        "Swimming navigation is still steering toward the former bridge: next="
+                                + (path == null || path.isDone() ? null : path.getNextNodePos())
+                                + ", pos=" + villager.position() + ", yaw=" + villager.getYRot());
+            }
+            assertNoWaterSpin(helper, villager, spin);
+            if (enteredWater[0] && villager.onGround() && !villager.isInWater()
+                    && villager.blockPosition().equals(destination)) {
+                helper.succeed();
+            } else if (helper.getTick() >= 220) {
+                helper.assertTrue(brokeBridge[0], "The intact bridge must have a reachable route to the bank");
+                helper.assertTrue(enteredWater[0], "The broken bridge must drop the villager into water");
+                helper.fail("Villager did not resume its route after falling into water: pos=" + villager.position()
+                        + ", air=" + villager.getAirSupply() + ", next=" + (path == null || path.isDone()
+                        ? null : path.getNextNodePos()) + ", target=" + navigation.getTargetPos());
+            }
+        });
+    }
+
+    private static void assertNoWaterSpin(GameTestHelper helper, VillagerEntityMCA villager,
+                                          StairSpinDiagnostics diagnostics) {
+        var spin = diagnostics.sample(helper.getTick(), villager.isInWater(), villager.getX(), villager.getZ(),
+                villager.getYRot(), villager.yBodyRot);
+        if (spin != null) {
+            var path = villager.getNavigation().getPath();
+            helper.fail("Villager spun after entering water: " + spin + ", pos=" + villager.position()
+                    + ", velocity=" + villager.getDeltaMovement()
+                    + ", next=" + (path == null || path.isDone() ? null : path.getNextNodePos()));
+        }
     }
 
     @GameTest(batch = DETOUR_BATCH, templateNamespace = "minecraft",
@@ -1477,6 +1596,16 @@ public final class AutonomousPathfindingGameTests {
 
     @AfterBatch(batch = FLOWING_WATER_BATCH)
     public static void cleanupFlowingWater(ServerLevel level) {
+        cleanup(level);
+    }
+
+    @AfterBatch(batch = WATER_FALL_BATCH)
+    public static void cleanupWaterFall(ServerLevel level) {
+        cleanup(level);
+    }
+
+    @AfterBatch(batch = QUEUED_WATER_FALL_BATCH)
+    public static void cleanupQueuedBridgeRoute(ServerLevel level) {
         cleanup(level);
     }
 
