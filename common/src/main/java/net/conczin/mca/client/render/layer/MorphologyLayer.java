@@ -4,7 +4,6 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import net.conczin.mca.MCAClient;
 import net.conczin.mca.client.model.BreastMorphologyModel;
-import net.conczin.mca.client.render.DynamicSkinCache;
 import net.conczin.mca.entity.VillagerLike;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.model.PlayerModel;
@@ -60,8 +59,7 @@ public final class MorphologyLayer<T extends LivingEntity> extends RenderLayer<T
 
         PlayerModel<T> parent = getParentModel();
         ResourceLocation texture = getTextureLocation(entity);
-        boolean playerWear = entity instanceof AbstractClientPlayer player && !DynamicSkinCache.usesLivePlayerSkin(player);
-        morphology.apply(villager, playerWear && parent.jacket.visible);
+        morphology.apply(villager, entity instanceof AbstractClientPlayer && parent.jacket.visible);
 
         Minecraft minecraft = Minecraft.getInstance();
         boolean visible = !entity.isInvisible();

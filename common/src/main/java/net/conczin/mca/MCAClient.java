@@ -2,7 +2,6 @@ package net.conczin.mca;
 
 import net.conczin.mca.client.gui.BlueprintScreen;
 import net.conczin.mca.client.gui.SkinLibraryScreen;
-import net.conczin.mca.client.render.DynamicSkinCache;
 import net.conczin.mca.client.resources.ClientAppearanceCatalog;
 import net.conczin.mca.client.tts.SpeechManager;
 import net.conczin.mca.entity.PlayerDimensions;
@@ -107,10 +106,6 @@ public class MCAClient {
         return getOrRequestPlayerData(uuid).filter(data -> data.getPlayerModel() == VillagerLike.PlayerModel.VILLAGER);
     }
 
-    public static boolean isArmRendererAllowed(String key) {
-        return !isRendererBlocked("arms", key);
-    }
-
     public static void tickClient(Minecraft client) {
         BlueprintScreen.maintainSessionState(client);
         destinyManager.tick(client);
@@ -124,10 +119,6 @@ public class MCAClient {
 
     public static void addPlayerData(UUID uuid, VillagerEntityMCA villager) {
         playerData.put(uuid, villager);
-        if (MCA.platformHelper.isModLoaded("cpm") && isPlayerRendererAllowed()
-                && villager.getPlayerModel() == VillagerLike.PlayerModel.VILLAGER) {
-            DynamicSkinCache.preloadPlayerTextures(villager);
-        }
 
         Minecraft client = Minecraft.getInstance();
         if (client.level != null) {

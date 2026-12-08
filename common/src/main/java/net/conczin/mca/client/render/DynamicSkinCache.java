@@ -188,9 +188,6 @@ public final class DynamicSkinCache {
         if (client == null || client.level == null || !client.isSameThread() || player.level() != client.level) {
             return null;
         }
-        if (requiresLivePlayerSkin(player, client)) {
-            return null;
-        }
         VillagerLike<?> villager = MCAClient.getRenderedVillagerPlayerData(player.getUUID()).orElse(null);
         if (villager == null) {
             return null;
@@ -218,29 +215,6 @@ public final class DynamicSkinCache {
             }
         }
         return baked.orElse(null);
-    }
-
-    public static boolean isBakedPlayerSkin(ResourceLocation texture) {
-        return texture.getNamespace().equals(MCA.MOD_ID) && texture.getPath().startsWith(BAKED_PLAYER_SKIN_PATH);
-    }
-
-    public static boolean usesBakedPlayerSkin(AbstractClientPlayer player) {
-        return isBakedPlayerSkin(player.getSkin().texture());
-    }
-
-    public static boolean usesLivePlayerSkin(AbstractClientPlayer player) {
-        return getLivePlayerAppearance(player) != null;
-    }
-
-    public static @Nullable VillagerLike<?> getLivePlayerAppearance(AbstractClientPlayer player) {
-        return requiresLivePlayerSkin(player, Minecraft.getInstance())
-                ? MCAClient.getRenderedVillagerPlayerData(player.getUUID()).orElse(null) : null;
-    }
-
-    private static boolean requiresLivePlayerSkin(AbstractClientPlayer player, Minecraft client) {
-        // Keep the account skin available to hand renderers and CPM's atlas.
-        return MCA.platformHelper.isModLoaded("cpm") || (player == client.player
-                && (!MCAClient.isArmRendererAllowed("left_arm") || !MCAClient.isArmRendererAllowed("right_arm")));
     }
 
     public static boolean hasBakedPlayerFace(ResourceLocation texture) {
@@ -323,21 +297,6 @@ public final class DynamicSkinCache {
         ResourceLocation skin = getSkinTexture(villager, true);
         String variant = villager instanceof ZombieVillagerEntityMCA ? "zombie" : "normal";
         return isSlimClothingReady(villager, variant) && skin != null;
-    }
-
-    public static PlayerSkin.Model getPlayerModel(PlayerSkin.Model original, VillagerLike<?> villager) {
-        if (isSlimVillagerReady(villager)) {
-            return PlayerSkin.Model.SLIM;
-        }
-        return getSkinTexture(villager, false) != null ? PlayerSkin.Model.WIDE : original;
-    }
-
-    public static void preloadPlayerTextures(VillagerLike<?> villager) {
-        boolean slim = villager.isSlim();
-        getSkinTexture(villager, slim);
-        if (slim) {
-            getClothingTexture(villager, "normal", true);
-        }
     }
 
     private static void finishSlimTexture(ResourceLocation source, Object request, NativeImage image) {

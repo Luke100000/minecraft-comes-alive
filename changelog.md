@@ -2,8 +2,9 @@
 
 ## Player appearance
 * Provide feedback if you see any weird changes.
-* MCA outfits are now part of your player skin, so more mods, including Punchy, can show them. Minecraft keeps the full MCA outfit visible even if you turned off jacket, sleeve or trouser layers in Skin Customization.
-* In `config/mca.json`, leave `bakePlayerFace` off for MCA blinking and animated rainbow eyes. Turn it on if you want a mod like Punchy Expressions to animate your eyes instead. Without an eye animator, baked eyes stay open and use their saved colours.
+* In Villager mode, the MCA outfit becomes part of your player skin so mods like Punchy can see it. Minecraft's own renderer uses that outfit for your body and hands even if another mod supplies a different skin. Select Player or Vanilla in the Villager Editor to use your regular skin.
+* Minecraft keeps your full MCA outfit visible even if you turned off jacket, sleeve or trouser layers in Skin Customization.
+* In Villager mode, leave `bakePlayerFace` off for MCA blinking and animated rainbow eyes. Turn it on if you want a mod like Punchy Expressions to animate your eyes. Without an eye animator, baked eyes stay open and use their saved colours.
 * Simplified how MCA renders player models and previews. Fixed your character moving rapidly in the background while previewing the Player or Vanilla model in the Villager Editor with certain mods.
 
 ## Villagers

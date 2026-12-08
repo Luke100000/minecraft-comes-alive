@@ -24,8 +24,7 @@ public abstract class MixinEntityRenderDispatcher {
     @Shadow
     private Map<PlayerSkin.Model, EntityRenderer<? extends Player>> playerRenderers;
 
-    // Live compatibility draws publish the account skin, so select their MCA width here.
-    // Apply the correction only to vanilla renderers, including results from renderer caches.
+    // Keep the vanilla model width matched to the MCA texture, including renderer cache hits.
     @ModifyReturnValue(
             method = "getRenderer(Lnet/minecraft/world/entity/Entity;)Lnet/minecraft/client/renderer/entity/EntityRenderer;",
             at = @At("RETURN")
@@ -35,22 +34,14 @@ public abstract class MixinEntityRenderDispatcher {
             return original;
         }
 
-        PlayerSkin.Model originalModel;
-        if (original == playerRenderers.get(PlayerSkin.Model.SLIM)) {
-            originalModel = PlayerSkin.Model.SLIM;
-        } else if (original == playerRenderers.get(PlayerSkin.Model.WIDE)) {
-            originalModel = PlayerSkin.Model.WIDE;
-        } else {
+        if (original != playerRenderers.get(PlayerSkin.Model.SLIM)
+                && original != playerRenderers.get(PlayerSkin.Model.WIDE)) {
             return original;
         }
 
-        var villager = DynamicSkinCache.getLivePlayerAppearance(player);
-        if (villager == null) {
-            return original;
-        }
-        PlayerSkin.Model model = DynamicSkinCache.getPlayerModel(originalModel, villager);
-        EntityRenderer<?> selected = playerRenderers.get(model);
-        return selected != null ? selected : original;
+        var baked = DynamicSkinCache.getBakedPlayerSkin(player);
+        EntityRenderer<?> selected = baked == null ? null : playerRenderers.get(baked.model());
+        return selected == null ? original : selected;
     }
 
     @WrapOperation(method = "render", at = @At(value = "INVOKE",

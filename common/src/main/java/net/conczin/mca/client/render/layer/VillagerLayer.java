@@ -43,8 +43,7 @@ public abstract class VillagerLayer<T extends LivingEntity> extends RenderLayer<
 
     @Override
     public void render(PoseStack transform, MultiBufferSource provider, int light, T villager, float limbAngle, float limbDistance, float tickDelta, float animationProgress, float headYaw, float headPitch) {
-        if (villager instanceof AbstractClientPlayer player
-                && !DynamicSkinCache.usesBakedPlayerSkin(player) && !DynamicSkinCache.usesLivePlayerSkin(player)) {
+        if (villager instanceof AbstractClientPlayer player && DynamicSkinCache.getBakedPlayerSkin(player) == null) {
             return;
         }
 

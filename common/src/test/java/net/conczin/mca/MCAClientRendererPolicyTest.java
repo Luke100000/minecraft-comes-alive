@@ -90,6 +90,13 @@ class MCAClientRendererPolicyTest {
         assertTrue(MCAClient.getRenderedVillagerPlayerData(playerId).isEmpty());
 
         Config.getInstance().enableVillagerPlayerModel = true;
+        blacklist.put(installedMod, "arms");
+        assertTrue(MCAClient.getRenderedVillagerPlayerData(playerId).isPresent());
+
+        playerData.put(playerId, playerData(VillagerLike.PlayerModel.PLAYER));
+        assertTrue(MCAClient.getRenderedVillagerPlayerData(playerId).isEmpty());
+        assertTrue(MCAClient.useGeneticsRenderer(playerId));
+
         playerData.put(playerId, playerData(VillagerLike.PlayerModel.VANILLA));
         assertTrue(MCAClient.getRenderedVillagerPlayerData(playerId).isEmpty());
         assertFalse(MCAClient.useGeneticsRenderer(playerId));
@@ -121,12 +128,6 @@ class MCAClientRendererPolicyTest {
         blacklist.put(installedMod, "all");
         assertFalse(MCAClient.isPlayerRendererAllowed());
         assertFalse(MCAClient.isVillagerRendererAllowed());
-
-        blacklist.put(installedMod, "left_arm");
-        assertFalse(MCAClient.isArmRendererAllowed("left_arm"));
-        assertTrue(MCAClient.isArmRendererAllowed("right_arm"));
-        blacklist.put(installedMod, "arms");
-        assertFalse(MCAClient.isArmRendererAllowed("right_arm"));
 
         blacklist.put(installedMod, "color_blind_shader");
         assertFalse(MCAClient.areShadersAllowed("color_blind_shader"));
