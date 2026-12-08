@@ -5,6 +5,7 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import net.conczin.mca.MCA;
 import net.conczin.mca.client.model.VillagerOverlayModel;
 import net.conczin.mca.client.resources.EyeTextureLayers;
+import net.conczin.mca.client.render.DynamicSkinCache;
 import net.conczin.mca.client.render.GeneratedTextures;
 import net.conczin.mca.client.render.VillagerVisuals;
 import net.conczin.mca.resources.EyeDefinition;
@@ -48,6 +49,9 @@ public class FaceLayer extends VillagerLayer {
     @Override
     protected void renderFinal(PoseStack poseStack, SubmitNodeCollector collector, int light, AvatarRenderState state,
                                AvatarRenderState modelState, VillagerVisuals visuals, float tickDelta, Visibility visibility) {
+        if (state.skin != null && DynamicSkinCache.hasBakedPlayerFace(state.skin.body().texturePath())) {
+            return;
+        }
         int overlay = LivingEntityRenderer.getOverlayCoords(state, 0.0F);
         EyeTextureLayers.Appearance eyes = visuals.eyes();
         Identifier skin = eyes.texture();
@@ -92,11 +96,6 @@ public class FaceLayer extends VillagerLayer {
         if (texture != null) {
             renderModel(poseStack, collector, light, state, modelState, color, texture, overlay, visibility);
         }
-    }
-
-    @Override
-    public Identifier getSkin(VillagerVisuals visuals) {
-        return visuals.eyes().texture();
     }
 
     private Identifier getBlinkSkin(int height) {

@@ -2,18 +2,34 @@ package net.conczin.mca.client.model;
 
 import net.conczin.mca.client.render.VillagerRenderState;
 import net.conczin.mca.client.render.VillagerVisuals;
+import net.minecraft.client.model.AnimationUtils;
 import net.minecraft.client.model.geom.ModelPart;
+import net.minecraft.util.Mth;
+import net.minecraft.world.item.SwingAnimationType;
 import net.minecraft.client.model.player.PlayerModel;
 import net.minecraft.client.renderer.entity.state.AvatarRenderState;
 
 public class VillagerPlayerModel extends PlayerModel {
+    private final boolean overlay;
+
     public VillagerPlayerModel(ModelPart root, boolean slim) {
+        this(root, slim, false);
+    }
+
+    protected VillagerPlayerModel(ModelPart root, boolean slim, boolean overlay) {
         super(root, slim);
-        hidePlayerWears();
+        this.overlay = overlay;
+        if (!overlay) {
+            hidePlayerWears();
+        }
     }
 
     @Override
     public void setupAnim(AvatarRenderState state) {
+        if (overlay) {
+            super.setupAnim(state);
+            return;
+        }
         VillagerVisuals visuals = VillagerVisuals.require(state);
         float walkPosition = state.walkAnimationPos;
         float walkSpeed = state.walkAnimationSpeed;
@@ -49,8 +65,26 @@ public class VillagerPlayerModel extends PlayerModel {
             rightArm.xRot = -armRaise;
             rightArm.zRot = sideways;
         }
+        if (visuals.zombie()) {
+            animateZombieArms(state);
+        }
         MCAModelMorphology.applyHeadScale(head, hat, visuals.dimensions().getHead());
         hidePlayerWears();
+    }
+
+    private void animateZombieArms(AvatarRenderState state) {
+        if (state.swingAnimationType != SwingAnimationType.STAB) {
+            float attackY = Mth.sin(state.attackTime * (float) Math.PI);
+            float attackX = Mth.sin((1F - (1F - state.attackTime) * (1F - state.attackTime)) * (float) Math.PI);
+            float armDrop = (float) -Math.PI / 2.25F + attackY * 1.2F - attackX * 0.4F;
+            rightArm.zRot = 0F;
+            rightArm.yRot = -(0.1F - attackY * 0.6F);
+            rightArm.xRot = armDrop;
+            leftArm.zRot = 0F;
+            leftArm.yRot = 0.1F - attackY * 0.6F;
+            leftArm.xRot = armDrop;
+        }
+        AnimationUtils.bobArms(rightArm, leftArm, state.ageInTicks);
     }
 
     private void hidePlayerWears() {

@@ -106,6 +106,23 @@ public abstract class VillagerLikeEntityMCARenderer<T extends Mob & VillagerLike
 
     @Override
     public Identifier getTextureLocation(AvatarRenderState state) {
+        return DynamicSkinCache.getOrCreateStitchedSkin(VillagerVisuals.require(state));
+    }
+
+    @Override
+    protected net.minecraft.client.renderer.rendertype.RenderType getRenderType(AvatarRenderState state,
+            boolean showBody, boolean translucent, boolean glowing) {
+        Identifier skin = getBaseTexture(state);
+        if (translucent) {
+            return net.minecraft.client.renderer.rendertype.RenderTypes.entityTranslucentCullItemTarget(skin);
+        }
+        if (showBody) {
+            return model.renderType(skin);
+        }
+        return glowing ? net.minecraft.client.renderer.rendertype.RenderTypes.outline(skin) : null;
+    }
+
+    public Identifier getBaseTexture(AvatarRenderState state) {
         Identifier skin = DynamicSkinCache.getSkinTexture(VillagerVisuals.require(state), ((VillagerRenderState) state).slim);
         return skin != null ? skin : MCA.locate("skins/empty.png");
     }

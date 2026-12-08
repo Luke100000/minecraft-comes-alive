@@ -6,7 +6,6 @@ import com.llamalad7.mixinextras.sugar.Local;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import net.conczin.mca.client.render.DeferredPlayerPose;
-import net.conczin.mca.client.render.FirstPersonArmRender;
 import net.conczin.mca.client.render.SkinTintBuffers;
 import net.minecraft.client.model.Model;
 import net.minecraft.client.renderer.feature.ModelFeatureRenderer;
@@ -22,7 +21,6 @@ abstract class MixinSkinTintModelRenderer {
                                         int light, int overlay, int color, Operation<Void> original,
                                         @Local(argsOnly = true) ModelFeatureRenderer.Submit<?> submit) {
         DeferredPlayerPose.render(submit, () -> SkinTintBuffers.withRenderedTint(submit, submit.renderType(),
-                () -> FirstPersonArmRender.render(submit, model.root(),
-                        () -> original.call(model, pose, vertices, light, overlay, color))));
+                () -> original.call(model, pose, vertices, light, overlay, color)));
     }
 }

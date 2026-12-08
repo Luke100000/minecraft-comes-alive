@@ -1,9 +1,7 @@
 package net.conczin.mca.client.gui.immersive_library;
 
 import com.mojang.blaze3d.platform.NativeImage;
-import net.conczin.mca.Config;
 import net.conczin.mca.FamilyTreeTestSupport;
-import net.conczin.mca.MCAClient;
 import net.conczin.mca.entity.VillagerEntityMCA;
 import net.conczin.mca.client.gui.SkinLibraryScreen;
 import net.conczin.mca.client.render.DynamicSkinCache;
@@ -20,7 +18,6 @@ import net.minecraft.client.renderer.rendertype.RenderTypes;
 import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.client.renderer.texture.TextureManager;
 import net.minecraft.resources.Identifier;
-import net.minecraft.world.entity.player.PlayerModelType;
 import net.minecraft.util.thread.BlockableEventLoop;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -47,7 +44,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Queue;
 import java.util.Set;
-import java.util.UUID;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
@@ -130,22 +126,16 @@ class SkinCacheVersionTest {
 
     @ParameterizedTest
     @ValueSource(ints = {64, 128, 256})
-    void receivingSlimPlayerDataPreparesSkinAndClothingBeforeRendering(int size) throws Exception {
+    void slimVillagerRenderingRequiresBothPreparedTextures(int size) throws Exception {
         FamilyTreeTestSupport.bootstrapMinecraft();
         int skinId = uniqueTestId();
         int clothingId = uniqueTestId();
         Identifier skin = Identifier.fromNamespaceAndPath("immersive_library", Integer.toString(skinId));
         Identifier clothing = Identifier.fromNamespaceAndPath("immersive_library", Integer.toString(clothingId));
-        UUID player = UUID.randomUUID();
         Minecraft formerMinecraft = (Minecraft) field(Minecraft.class, "instance").get(null);
         Queue<Runnable> clientTasks = new ConcurrentLinkedQueue<>();
         TextureManager textureManager = new TestTextureManager();
-        Config config = Config.getInstance();
-        boolean previousEnabled = config.enableVillagerPlayerModel;
-        Map<String, String> previousBlacklist = config.playerRendererBlacklist;
         try {
-            config.enableVillagerPlayerModel = true;
-            config.playerRendererBlacklist = Map.of();
             SkinCache.writeAtomic(SkinCache.CACHE_DIR.resolve(skinId + ".png"), createSolidPng(0xFF123456, size));
             SkinCache.writeAtomic(SkinCache.CACHE_DIR.resolve(clothingId + ".png"), createSolidPng(0xFFABCDEF, size));
             SkinCache.cachedVersions.put(skinId, 1);
@@ -166,22 +156,21 @@ class SkinCacheVersionTest {
             appearance.clothing = clothing.toString();
             appearance.skinDye = 0xFF804020;
 
-            MCAClient.addPlayerData(player, appearance);
+            assertFalse(DynamicSkinCache.isSlimVillagerReady(appearance));
 
             long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
             while (clientTasks.size() < 2 && System.nanoTime() < deadline) {
                 Thread.sleep(10);
             }
-            assertEquals(2, clientTasks.size(), "Player data arrival must prepare both textures before any render request");
+            assertEquals(2, clientTasks.size(), "A slim villager needs both textures");
             clientTasks.remove().run();
-            PlayerModelType pendingModel = DynamicSkinCache.getPlayerModel(PlayerModelType.SLIM, appearance);
+            assertFalse(DynamicSkinCache.isSlimVillagerReady(appearance),
+                    "Registering only one slim texture must leave the villager using wide geometry");
             assertEquals(skin, DynamicSkinCache.getSkinTexture(appearance, false),
                     "The wide source is immediately usable without preparing another texture");
             drain(clientTasks);
-            assertEquals(PlayerModelType.WIDE, pendingModel,
-                    "Registering only one slim texture must not switch the player model");
-            assertEquals(PlayerModelType.SLIM, DynamicSkinCache.getPlayerModel(PlayerModelType.WIDE, appearance),
-                    "Both registered slim textures allow the model to switch");
+            assertTrue(DynamicSkinCache.isSlimVillagerReady(appearance),
+                    "Both registered slim textures allow the villager to switch");
             Identifier preparedSkin = DynamicSkinCache.getSkinTexture(appearance, true);
             Identifier preparedClothing = DynamicSkinCache.getOrCreateSlimTexture(clothing);
             assertNotEquals(skin, preparedSkin);
@@ -194,29 +183,22 @@ class SkinCacheVersionTest {
                     "Slim preparation must preserve source colors for live render tinting");
             assertEquals(0xFFABCDEF, clothingTexture.getPixels().getPixel(0, 0));
 
-            assertTrue(DynamicSkinCache.isSlimVillagerReady(appearance));
             appearance.skinDye = 0xFF112233;
             assertEquals(preparedSkin, DynamicSkinCache.getSkinTexture(appearance, true),
                     "Changing skin color must not require a new texture");
-            assertEquals(PlayerModelType.SLIM, DynamicSkinCache.getPlayerModel(PlayerModelType.WIDE, appearance));
+            assertTrue(DynamicSkinCache.isSlimVillagerReady(appearance));
             assertTrue(clientTasks.isEmpty(), "A color change must not schedule texture preparation");
 
             DynamicSkinCache.invalidateSourceTexture(clothing);
-            PlayerModelType invalidatedModel = DynamicSkinCache.getPlayerModel(PlayerModelType.WIDE, appearance);
-            boolean invalidatedVillagerReady = DynamicSkinCache.isSlimVillagerReady(appearance);
+            assertFalse(DynamicSkinCache.isSlimVillagerReady(appearance),
+                    "Invalidated clothing must use matching wide geometry");
             awaitAndDrainClientTasks(clientTasks);
-            assertEquals(PlayerModelType.WIDE, invalidatedModel, "Invalidated clothing must use matching wide geometry");
-            assertFalse(invalidatedVillagerReady);
-            assertEquals(PlayerModelType.SLIM, DynamicSkinCache.getPlayerModel(PlayerModelType.WIDE, appearance));
             assertTrue(DynamicSkinCache.isSlimVillagerReady(appearance));
         } finally {
             drain(clientTasks);
             DynamicSkinCache.invalidateSourceTexture(skin);
             DynamicSkinCache.invalidateSourceTexture(clothing);
-            ((Map<?, ?>) field(MCAClient.class, "playerData").get(null)).remove(player);
             field(Minecraft.class, "instance").set(null, formerMinecraft);
-            config.enableVillagerPlayerModel = previousEnabled;
-            config.playerRendererBlacklist = previousBlacklist;
             textureManager.close();
             cleanup(skinId);
             cleanup(clothingId);

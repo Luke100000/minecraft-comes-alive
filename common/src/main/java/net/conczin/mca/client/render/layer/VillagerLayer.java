@@ -4,7 +4,9 @@ import com.google.common.collect.Maps;
 import com.mojang.blaze3d.vertex.PoseStack;
 import net.conczin.mca.MCA;
 import net.conczin.mca.client.model.VillagerOverlayModel;
+import net.conczin.mca.client.render.DynamicSkinCache;
 import net.conczin.mca.client.render.GeneratedTextures;
+import net.conczin.mca.client.render.VillagerRenderState;
 import net.conczin.mca.client.render.VillagerStateHolder;
 import net.conczin.mca.client.render.VillagerVisuals;
 import net.minecraft.IdentifierException;
@@ -22,7 +24,6 @@ import net.minecraft.util.ARGB;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.Map;
-import java.util.Objects;
 import java.util.function.Function;
 
 public abstract class VillagerLayer extends RenderLayer<AvatarRenderState, PlayerModel> {
@@ -38,18 +39,6 @@ public abstract class VillagerLayer extends RenderLayer<AvatarRenderState, Playe
     public VillagerLayer(RenderLayerParent<AvatarRenderState, PlayerModel> renderer, VillagerOverlayModel model) {
         super(renderer);
         this.model = model;
-    }
-
-    @Nullable
-    public abstract Identifier getSkin(VillagerVisuals visuals);
-
-    @Nullable
-    protected Identifier getOverlay(VillagerVisuals visuals) {
-        return null;
-    }
-
-    public int getColor(VillagerVisuals visuals, float tickDelta) {
-        return 0xFFFFFFFF;
     }
 
     protected boolean isTranslucent() {
@@ -68,6 +57,10 @@ public abstract class VillagerLayer extends RenderLayer<AvatarRenderState, Playe
             return;
         }
 
+        if (!(state instanceof VillagerRenderState)
+                && (state.skin == null || !DynamicSkinCache.isBakedPlayerTexture(state.skin.body().texturePath()))) {
+            return;
+        }
         VillagerVisuals visuals = VillagerVisuals.require(state);
         AvatarRenderState modelState = captureModel(state, visuals);
         Visibility visibility = Visibility.of(state);
@@ -81,19 +74,8 @@ public abstract class VillagerLayer extends RenderLayer<AvatarRenderState, Playe
         }
     }
 
-    protected void renderFinal(PoseStack poseStack, SubmitNodeCollector collector, int light, AvatarRenderState state,
-                               AvatarRenderState modelState, VillagerVisuals visuals, float tickDelta, Visibility visibility) {
-        int overlayCoords = LivingEntityRenderer.getOverlayCoords(state, 0.0F);
-        Identifier skin = getSkin(visuals);
-        if (canUse(skin)) {
-            renderModel(poseStack, collector, light, state, modelState, getColor(visuals, tickDelta), skin, overlayCoords, visibility);
-        }
-        Identifier overlay = getOverlay(visuals);
-        if (!Objects.equals(skin, overlay) && canUse(overlay)) {
-            renderModel(poseStack, collector, light, state, modelState, 0xFFFFFFFF, overlay, overlayCoords, visibility);
-        }
-    }
-
+    protected abstract void renderFinal(PoseStack poseStack, SubmitNodeCollector collector, int light, AvatarRenderState state,
+                                        AvatarRenderState modelState, VillagerVisuals visuals, float tickDelta, Visibility visibility);
     protected void renderModel(PoseStack poseStack, SubmitNodeCollector collector, int light, AvatarRenderState state,
                                AvatarRenderState modelState, int color, Identifier texture, int overlay, Visibility visibility) {
         RenderType layer;

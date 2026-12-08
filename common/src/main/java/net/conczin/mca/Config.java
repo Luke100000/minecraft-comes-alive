@@ -791,6 +791,13 @@ public final class Config extends CommonConfig {
     public boolean enableVillagerPlayerModel = true;
 
     /**
+     * False keeps MCA blinking and animated rainbow eye colours.
+     * True paints open eyes into the local player's Villager-mode skin for mods such as Punchy Expressions.
+     * Baked eyes use their saved dye or genetic colours and stay open without an eye animator.
+     */
+    public boolean bakePlayerFace = false;
+
+    /**
      * Forces the player model to look like a villager.
      */
     public boolean forceVillagerPlayerModel = false;
@@ -906,17 +913,13 @@ public final class Config extends CommonConfig {
 
     /**
      * Player renderer elements that can be disabled for certain mods.
-     * Supported values: arms, left_arm, right_arm, all, block_player, block_villager
+     * Renderer blocks: all, block_player, block_villager.
+     * Shader blocks: shaders, or a shader key.
      */
     public Map<String, String> playerRendererBlacklist = Map.of(
-            "morph", "arms",
-            "firstpersonmod", "arms",
-            "firstperson", "arms",
             "epicfight", "all",
             "mowziesmobs", "all",
             "cpm", "all",
-            "walkers", "arms",
-            "remorphed", "arms",
             "mobends", "all"
     );
 

@@ -8,14 +8,14 @@ import net.minecraft.client.model.player.PlayerModel;
 import net.minecraft.client.renderer.entity.state.AvatarRenderState;
 import org.jspecify.annotations.Nullable;
 
-public final class VillagerOverlayModel extends PlayerModel {
+public final class VillagerOverlayModel extends VillagerPlayerModel {
     private final ModelPart breastTransform;
     private final ModelPart breasts;
     private final ModelPart breastsWear;
     private boolean wearsHidden;
 
     public VillagerOverlayModel(ModelPart root, boolean slim) {
-        super(root, slim);
+        super(root, slim, true);
         breastTransform = body.getChild(MCAModelGeometry.BREAST_TRANSFORM);
         breasts = breastTransform.getChild(MCAModelGeometry.BREASTS);
         breastsWear = breastTransform.getChild(MCAModelGeometry.BREASTPLATE);

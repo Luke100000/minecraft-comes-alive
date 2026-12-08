@@ -8,6 +8,7 @@ import net.conczin.mca.client.gui.PreviewEntityAnimation;
 import net.conczin.mca.client.render.DeferredPlayerPose;
 import net.conczin.mca.client.render.HumanoidModelPose;
 import net.conczin.mca.client.render.SkinTintBuffers;
+import net.conczin.mca.client.render.VillagerRenderState;
 import net.conczin.mca.client.render.VillagerStateHolder;
 import net.minecraft.client.model.EntityModel;
 import net.minecraft.client.model.HumanoidModel;
@@ -57,7 +58,7 @@ public abstract class MixinLivingEntityRenderer {
                               CameraRenderState camera, Operation<Void> original) {
         if (state instanceof VillagerStateHolder holder) {
             holder.mca$setDeferredPlayerPose(null);
-            if (holder.mca$isVillagerRendererActive()) {
+            if (state instanceof VillagerRenderState && holder.mca$isVillagerRendererActive()) {
                 collector = SkinTintBuffers.forVisuals(collector, holder.mca$getVisuals());
             }
         }
