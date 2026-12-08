@@ -83,9 +83,6 @@ public final class MCAFabricClient extends ClientProxyAbstractImpl implements Cl
         ClientPlayConnectionEvents.JOIN.register((handler, sender, server) ->
                 MCAClient.onLogin()
         );
-        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) ->
-                MCAClient.onLogout()
-        );
 
         BlockRenderLayerMap.INSTANCE.putBlock(BlocksMCA.INFERNAL_FLAME, RenderType.cutout());
 

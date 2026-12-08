@@ -1,3 +1,7 @@
+# 7.8.0-beta.7
+
+* Bug fixes
+
 # 7.8.0-beta.6
 
 ## Player appearance

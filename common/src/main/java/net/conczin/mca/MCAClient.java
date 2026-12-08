@@ -2,6 +2,7 @@ package net.conczin.mca;
 
 import net.conczin.mca.client.gui.BlueprintScreen;
 import net.conczin.mca.client.gui.SkinLibraryScreen;
+import net.conczin.mca.client.render.DynamicSkinCache;
 import net.conczin.mca.client.resources.ClientAppearanceCatalog;
 import net.conczin.mca.client.tts.SpeechManager;
 import net.conczin.mca.entity.PlayerDimensions;
@@ -45,6 +46,7 @@ public class MCAClient {
         playerDataRequests.clear();
         fallbackVillager = null;
         ClientAppearanceCatalog.clear();
+        DynamicSkinCache.clear();
     }
 
     public static Optional<VillagerLike<?>> getPlayerData(UUID uuid) {
