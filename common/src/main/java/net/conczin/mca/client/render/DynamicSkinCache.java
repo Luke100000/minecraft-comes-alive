@@ -194,7 +194,8 @@ public final class DynamicSkinCache {
     /** Composes the outfit once per ready appearance for use by vanilla and other skin consumers. */
     public static @Nullable PlayerBodySkin getBakedPlayerSkin(AbstractClientPlayer player) {
         Minecraft client = Minecraft.getInstance();
-        if (client == null || client.level == null || !client.isSameThread() || player.level() != client.level || client.level.getEntity(player.getId()) != player) {
+        if (client == null || client.level == null || !client.isSameThread() || player.level() != client.level
+                || client.level.getEntity(player.getUUID()) != player) {
             return null;
         }
         VillagerLike<?> villager = MCAClient.getRenderedVillagerPlayerData(player.getUUID()).orElse(null);
@@ -209,7 +210,9 @@ public final class DynamicSkinCache {
         }
         EyeTextureLayers.Appearance face = Config.getInstance().bakePlayerFace && player == client.player
                 ? EyeTextureLayers.captureStatic(villager) : null;
-        PlayerBodyKey key = new PlayerBodyKey(skin, clothes, SkinExporter.getSkinColor(VillagerVisuals.capture(villager)), villager.isSlim(), face);
+        // The synchronized appearance record is detached. Use the tracked player for render identity.
+        int skinColor = SkinExporter.getSkinColor(VillagerVisuals.capture(villager, player));
+        PlayerBodyKey key = new PlayerBodyKey(skin, clothes, skinColor, villager.isSlim(), face);
         var baked = PLAYER_BODY_CACHE.get(key);
         if (baked == null) {
             baked = bakePlayerBody(key);

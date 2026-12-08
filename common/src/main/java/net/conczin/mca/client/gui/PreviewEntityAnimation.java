@@ -1,10 +1,10 @@
 package net.conczin.mca.client.gui;
 
+import com.google.common.collect.MapMaker;
 import net.minecraft.world.entity.LivingEntity;
 import org.jspecify.annotations.Nullable;
 
 import java.util.Map;
-import java.util.WeakHashMap;
 import java.util.function.Supplier;
 
 /**
@@ -21,7 +21,8 @@ public final class PreviewEntityAnimation {
     private static final int TICK_WRAP = 27_720;
     private static final int INITIALIZATION_TICK = 8;
     private static final float INITIALIZATION_DELTA_TICKS = 20.0F;
-    private static final Map<LivingEntity, Long> START_NANOS = new WeakHashMap<>();
+    // Detached previews may not have a vanilla entity ID. Weak keys compare by identity.
+    private static final Map<LivingEntity, Long> START_NANOS = new MapMaker().weakKeys().makeMap();
     private static final ThreadLocal<State> ACTIVE_STATE = new ThreadLocal<>();
 
     private PreviewEntityAnimation() {
