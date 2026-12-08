@@ -21,7 +21,7 @@ public final class PreviewEntityAnimation {
     private static final int TICK_WRAP = 27_720;
     private static final int INITIALIZATION_TICK = 8;
     private static final float INITIALIZATION_DELTA_TICKS = 20.0F;
-    // Detached previews may not have a vanilla entity ID. Weak keys compare by identity.
+    // Detached previews own their clocks even before an ID is assigned or when it changes.
     private static final Map<LivingEntity, Long> START_NANOS = new MapMaker().weakKeys().makeMap();
     private static final ThreadLocal<State> ACTIVE_STATE = new ThreadLocal<>();
 

@@ -27,6 +27,7 @@
     "MixinServerGamePacketListenerImpl",
     "MixinServerPlayer",
     "MixinServerPlayerGameMode",
+    "MixinShowTradesToPlayer",
     "MixinSleepInBed",
     "MixinValidateNearbyPoi",
     "MixinServerWorld",
