@@ -441,9 +441,14 @@ public final class AutonomousPathfindingGameTests {
             villager.getBrain().eraseMemory(MemoryModuleType.HOME);
             queuedPath = navigation.createPath(destination, 0);
             helper.assertTrue(queuedPath != null && queuedPath.canReach(), "The bridge must have a reachable route");
-            helper.runAfterDelay(2, () -> {
+            helper.runAfterDelay(Math.max(2L, 21L - level.getGameTime()), () -> {
                 helper.assertTrue(villager.onGround() && villager.blockPosition().equals(start),
                         "The villager must be standing on the bridge before it breaks");
+                // Exercise the normal recomputation cooldown when the queued route is admitted.
+                navigation.recomputePath();
+                helper.assertTrue(navigation.getPath() != null && navigation.getPath() != queuedPath,
+                        "The intact bridge must permit a fresh navigation recomputation");
+                navigation.stop();
                 level.destroyBlock(bridge, false);
             });
         } else {

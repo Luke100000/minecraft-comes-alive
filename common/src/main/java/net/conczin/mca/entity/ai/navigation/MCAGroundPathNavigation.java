@@ -768,6 +768,10 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
 
     @Override
     public void recomputePath() {
+        recomputePath(false);
+    }
+
+    private void recomputePath(boolean immediately) {
         if (!canUpdatePath()) {
             this.hasDelayedRecomputation = true;
             return;
@@ -775,7 +779,15 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
         Path previous = this.path;
         this.recomputingPath = true;
         try {
-            super.recomputePath();
+            if (immediately && this.targetPos != null) {
+                // An invalidated route with no Brain producer cannot wait for a retry.
+                this.path = null;
+                this.path = this.createPath(this.targetPos, this.reachRange);
+                this.timeLastRecompute = this.level.getGameTime();
+                this.hasDelayedRecomputation = false;
+            } else {
+                super.recomputePath();
+            }
         } finally {
             this.recomputingPath = false;
         }
@@ -1609,7 +1621,7 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
 
     private void replanAfterFall(Path path) {
         if (path.getTarget().equals(this.getTargetPos())) {
-            this.recomputePath();
+            this.recomputePath(admittedWalkTarget == null);
         }
         if (this.path != path) {
             return;
