@@ -20,6 +20,9 @@ accessible method net/minecraft/world/entity/Entity collide (Lnet/minecraft/worl
 # Reuse vanilla's live partial-collision transition guard for raised navigation starts.
 accessible method net/minecraft/world/level/pathfinder/WalkNodeEvaluator canReachWithoutCollision (Lnet/minecraft/world/level/pathfinder/Node;)Z
 
+# Preserve the native evaluation position for projected path-type queries that bypass the live cache.
+accessible field net/minecraft/world/level/pathfinder/PathfindingContext mutablePos Lnet/minecraft/core/BlockPos$MutableBlockPos;
+
 # Bound collision-surface start normalization by vanilla's native jump reach.
 accessible method net/minecraft/world/level/pathfinder/WalkNodeEvaluator getMobJumpHeight ()D
 

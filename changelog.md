@@ -1,8 +1,12 @@
 # 7.8.0-beta.7
 
-* Fixed an item duplication exploit involving villager trades.
-* Fixed villagers getting stuck after falling into water.
-* Improved skin cache cleanup when leaving a world or server.
+* Fixed an item duplication exploit involving villager trade previews.
+* Fixed villagers getting stuck after falling into water, including when a bridge breaks beneath them.
+* Fixed villagers attempting to climb into lava at head height.
+* Villagers can descend through open trapdoors onto scaffolding more reliably.
+* Reduced unnecessary work during villager pathfinding, including route previews used by building addons.
+* Fixed incorrect hazard checks in route previews on NeoForge.
+* MCA now clears cached skin textures when you leave a world or server.
 
 # 7.8.0-beta.6
 
