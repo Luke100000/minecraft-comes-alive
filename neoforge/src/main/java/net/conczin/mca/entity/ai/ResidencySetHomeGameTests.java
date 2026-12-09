@@ -26,6 +26,7 @@ import net.minecraft.world.entity.ai.memory.MemoryModuleType;
 import net.minecraft.world.entity.ai.memory.WalkTarget;
 import net.minecraft.world.entity.ai.village.poi.PoiManager;
 import net.minecraft.world.entity.ai.village.poi.PoiTypes;
+import net.minecraft.world.entity.raid.Raid;
 import net.minecraft.world.entity.schedule.Activity;
 import net.minecraft.world.entity.schedule.Schedule;
 import net.minecraft.world.entity.schedule.ScheduleBuilder;
@@ -136,7 +137,7 @@ public final class ResidencySetHomeGameTests {
         helper.succeed();
     }
 
-    @GameTest(templateNamespace = "minecraft", template = "bastion/blocks/air")
+    @GameTest(batch = "mca_home_reassignment_isolated", templateNamespace = "mca", template = "gametest/isolated_ai_arena")
     public static void failedReassignmentPreservesExistingForcedHome(GameTestHelper helper) {
         placeFloor(helper, 1, 16, 1, 5);
         BlockPos oldFoot = helper.absolutePos(new BlockPos(3, 1, 3));
@@ -576,6 +577,88 @@ public final class ResidencySetHomeGameTests {
 
         helper.assertTrue(registry.getPage(0, 1).equals(List.of(expected)),
                 "civil registry did not record the original death message: " + registry.getPage(0, 1));
+        helper.succeed();
+    }
+
+    @GameTest(batch = "mca_raid_defeat", templateNamespace = "mca", template = "gametest/isolated_ai_arena")
+    public static void raidDefeatReleasesHomeClaimMadeBeforeVillageRegistration(GameTestHelper helper) {
+        placeFloor(helper, 1, 10, 2, 9);
+        ServerLevel level = helper.getLevel();
+        VillageManager manager = VillageManager.get(level);
+        BlockPos foot = helper.absolutePos(new BlockPos(7, 1, 5));
+        BlockPos head = placeBed(helper, foot, Direction.EAST);
+        helper.assertTrue(manager.findNearestVillage(head, Village.BORDER_MARGIN).isEmpty(),
+                "fixture bed must initially be outside a registered MCA village");
+
+        VillagerEntityMCA villager = spawnVillager(helper, helper.absolutePos(new BlockPos(2, 1, 5)));
+        helper.assertTrue(villager.getResidency().trySetHome(level, foot), "villager did not claim its bed");
+        helper.assertTrue(level.isVillage(head), "claimed bed did not establish a vanilla village");
+
+        // Register the village after the villager has already claimed its bed.
+        BlockPos bell = helper.absolutePos(new BlockPos(4, 1, 5));
+        level.setBlock(bell, Blocks.BELL.defaultBlockState(), 3);
+        helper.assertTrue(manager.processBuilding(bell) == Building.validationResult.SUCCESS,
+                "fixture bell did not create an MCA village");
+        Village village = manager.findNearestVillage(head, Village.BORDER_MARGIN).orElseThrow();
+        helper.assertTrue(!village.ownsResidentHome(villager.getUUID(), head),
+                "fixture unexpectedly reconciled the villager's existing HOME claim");
+
+        // Resume an ordinary raid between waves, so defeat is evaluated by the vanilla raid tick.
+        CompoundTag raidState = new Raid(1, level, head).save(new CompoundTag());
+        raidState.putBoolean("Started", true);
+        raidState.putInt("GroupsSpawned", 1);
+        Raid raid = new Raid(level, raidState);
+
+        try {
+            villager.setHealth(0.0F);
+            villager.die(level.damageSources().generic());
+            raid.tick();
+            helper.assertTrue(raid.isLoss(), "raid did not end in defeat after its last resident died; HOME free tickets: "
+                    + level.getPoiManager().getFreeTickets(head));
+            helper.assertTrue(level.getPoiManager().getFreeTickets(head) == 1,
+                    "dead villager retained its HOME ticket");
+        } finally {
+            raid.stop();
+            villager.discard();
+            manager.removeVillage(village.getId());
+        }
+        helper.succeed();
+    }
+
+    @GameTest(batch = "mca_home_boundary_release", templateNamespace = "mca", template = "gametest/isolated_ai_arena")
+    public static void nearerVillageCannotReleaseUnloadedResidentsHome(GameTestHelper helper) {
+        prepareClaimVillage(helper);
+        placeFloor(helper, 49, 56, 2, 8);
+        ServerLevel level = helper.getLevel();
+        VillageManager manager = VillageManager.get(level);
+        BlockPos foot = helper.absolutePos(new BlockPos(51, 1, 5));
+        BlockPos head = placeBed(helper, foot, Direction.EAST);
+        Village originalVillage = manager.findNearestVillage(head, Village.BORDER_MARGIN).orElseThrow();
+        VillagerEntityMCA owner = spawnVillager(helper, helper.absolutePos(new BlockPos(49, 1, 5)));
+        helper.assertTrue(owner.getResidency().trySetHome(level, foot), "owner failed to claim HOME");
+        helper.assertTrue(originalVillage.ownsResidentHome(owner.getUUID(), head), "owner's claim was not indexed");
+        owner.discard();
+
+        BlockPos bell = helper.absolutePos(new BlockPos(94, 1, 5));
+        level.setBlock(bell.below(), Blocks.STONE.defaultBlockState(), 3);
+        level.setBlock(bell, Blocks.BELL.defaultBlockState(), 3);
+        helper.assertTrue(manager.processBuilding(bell) == Building.validationResult.SUCCESS,
+                "fixture bell did not create a second village");
+        Village nearerVillage = manager.findNearestVillage(head, Village.BORDER_MARGIN).orElseThrow();
+        helper.assertTrue(nearerVillage.getId() != originalVillage.getId(), "second village is not nearer the bed");
+        helper.assertTrue(originalVillage.ownsResidentHome(owner.getUUID(), head), "unloaded owner lost its claim");
+
+        VillagerEntityMCA stale = spawnVillager(helper, head.north(3));
+        try {
+            stale.getBrain().setMemory(MemoryModuleType.HOME, GlobalPos.of(level.dimension(), head));
+            stale.releasePoi(MemoryModuleType.HOME);
+            helper.assertTrue(level.getPoiManager().getFreeTickets(head) == 0,
+                    "nearer village allowed release of an unloaded resident's bed");
+        } finally {
+            stale.discard();
+            manager.removeVillage(originalVillage.getId());
+            manager.removeVillage(nearerVillage.getId());
+        }
         helper.succeed();
     }
 
