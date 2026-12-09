@@ -5,6 +5,8 @@ import net.conczin.mca.registry.ProfessionsMCA;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.MobSpawnType;
@@ -12,6 +14,8 @@ import net.minecraft.world.entity.ai.goal.target.DefendVillageTargetGoal;
 import net.minecraft.world.entity.ai.memory.MemoryModuleType;
 import net.minecraft.world.entity.animal.IronGolem;
 import net.minecraft.world.entity.npc.VillagerProfession;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.common.util.FakePlayer;
@@ -23,6 +27,38 @@ import java.util.UUID;
 @PrefixGameTestTemplate(false)
 public final class VillageDefenseGameTests {
     private VillageDefenseGameTests() {
+    }
+
+    @GameTest(batch = "mca_guard_target_interaction", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void guardAllowsShieldUseByCombatTarget(GameTestHelper helper) {
+        VillagerEntityMCA guard = spawnVillager(helper, new BlockPos(2, 2, 2), ProfessionsMCA.GUARD);
+        var attacker = helper.makeMockPlayer(GameType.SURVIVAL);
+        var bystander = helper.makeMockPlayer(GameType.SURVIVAL);
+        try {
+            attacker.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.IRON_SWORD));
+            attacker.setItemInHand(InteractionHand.OFF_HAND, new ItemStack(Items.SHIELD));
+            guard.getBrain().setMemory(MemoryModuleType.ATTACK_TARGET, attacker);
+
+            for (InteractionHand hand : InteractionHand.values()) {
+                helper.assertTrue(guard.interactAt(attacker, Vec3.ZERO, hand) == InteractionResult.PASS,
+                        "Combat target's hitbox interaction prevented item use for " + hand);
+                helper.assertTrue(attacker.interactOn(guard, hand) == InteractionResult.PASS,
+                        "Combat target's regular interaction prevented item use for " + hand);
+            }
+            helper.assertTrue(guard.getInteractions().getInteractingPlayer().isEmpty(),
+                    "Guard started a conversation with its combat target");
+            helper.assertTrue(guard.interactAt(bystander, Vec3.ZERO, InteractionHand.MAIN_HAND).consumesAction(),
+                    "Guard rejected a player it was not targeting");
+
+            guard.getBrain().eraseMemory(MemoryModuleType.ATTACK_TARGET);
+            helper.assertTrue(guard.interactAt(attacker, Vec3.ZERO, InteractionHand.MAIN_HAND).consumesAction(),
+                    "Guard rejected interaction after combat ended");
+        } finally {
+            guard.discard();
+            attacker.discard();
+            bystander.discard();
+        }
+        helper.succeed();
     }
 
     @GameTest(batch = "mca_golem_defends_villager", templateNamespace = "minecraft", template = "bastion/blocks/air")

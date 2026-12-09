@@ -1,6 +1,8 @@
 # 7.8.0-beta.7
 
 * Fixed an item duplication exploit involving villager trade previews.
+* Fixed hostile villagers opening dialogue instead of letting you raise your shield.
+* Prevented villager spawn difficulty checks from blocking on unfinished chunks during world pregeneration.
 * Fixed villagers getting stuck after falling into water, including when a bridge breaks beneath them.
 * Improved villager pathfinding and performance.
 * Fixed pathfinding issues affecting building addons on NeoForge.
