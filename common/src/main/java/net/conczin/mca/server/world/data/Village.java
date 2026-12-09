@@ -1476,6 +1476,10 @@ public class Village implements Iterable<Building> {
         return Objects.equals(residentHomes.get(resident), position.asLong());
     }
 
+    public boolean hasResidentHomeAssignment(BlockPos position) {
+        return residentHomes.containsValue(position.asLong());
+    }
+
     boolean repairDuplicateResidentHomes() {
         return ResidentHomeAssignments.deduplicate(residentHomes) > 0;
     }

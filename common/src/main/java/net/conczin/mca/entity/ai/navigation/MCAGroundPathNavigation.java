@@ -1501,6 +1501,10 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
             }
             BlockPos next = this.path.getNextNodePos();
             Vec3 standing = getStandingPosition(next, this.path.getNextEntityPos(this.mob));
+            if (needsSupportedDiagonalTakeoff(nextIndex, next, standing)) {
+                this.doStuckDetection(position);
+                return;
+            }
             if (standing.y > next.getY() + PathNodeGeometry.FLOOR_EPSILON) {
                 // Raw node Y is not the feet height on a passable partial surface.
                 // Use the same physical pose as movement instead of first accepting
@@ -1519,6 +1523,31 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
             return;
         }
         this.doStuckDetection(position);
+    }
+
+    private boolean needsSupportedDiagonalTakeoff(int index, BlockPos next, Vec3 standing) {
+        if (index + 1 >= this.path.getNodeCount() || this.mob.isInLiquid()) return false;
+        BlockPos following = this.path.getNodePos(index + 1);
+        if (following.getY() <= next.getY() || following.getX() == next.getX()
+                || following.getZ() == next.getZ()) return false;
+
+        BlockPos support = next.below();
+        if (this.level.isEmptyBlock(next)
+                && this.level.getBlockState(support).isCollisionShapeFullBlock(this.level, support)) return false;
+        Vec3 landing = getStandingPosition(following, this.path.getEntityPosAtNode(this.mob, index + 1));
+        if (landing.y - standing.y <= this.mob.maxUpStep()) return false;
+
+        // A partial tread can tolerate the body at an edge from which it will fall before jumping.
+        // Keep walking towards this waypoint until the body can approach the jump on its footing.
+        AABB body = this.mob.getBoundingBox();
+        if (body.minY < standing.y - PathNodeGeometry.FLOOR_EPSILON) return true;
+        double dx = landing.x - this.mob.getX();
+        double dz = landing.z - this.mob.getZ();
+        double rangeSqr = Math.max(1.0F, this.mob.getBbWidth());
+        double distanceSqr = dx * dx + dz * dz;
+        if (distanceSqr <= rangeSqr) return false;
+        double approach = 1.0D - Math.sqrt(rangeSqr / distanceSqr);
+        return !PathNodeGeometry.hasStandingSupport(this.level, this.mob, body.move(dx * approach, 0.0D, dz * approach));
     }
 
     private boolean hasUnreachedFinalTarget() {
