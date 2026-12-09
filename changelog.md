@@ -2,6 +2,7 @@
 
 * Fixed an item duplication exploit involving villager trade previews.
 * Fixed hostile villagers opening dialogue instead of letting you raise your shield.
+* Fixed raids sometimes continuing after all villagers had been killed.
 * Prevented villager spawn difficulty checks from blocking on unfinished chunks during world pregeneration.
 * Fixed villagers getting stuck after falling into water, including when a bridge breaks beneath them.
 * Improved villager pathfinding and performance.
