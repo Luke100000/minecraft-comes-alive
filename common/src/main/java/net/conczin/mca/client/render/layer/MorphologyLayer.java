@@ -7,6 +7,7 @@ import net.conczin.mca.client.model.BreastMorphologyModel;
 import net.conczin.mca.entity.VillagerLike;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.model.PlayerModel;
+import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.client.model.geom.ModelPart;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
@@ -57,11 +58,9 @@ public final class MorphologyLayer<T extends LivingEntity> extends RenderLayer<T
         }
 
         PlayerModel<T> parent = getParentModel();
-        boolean villagerSkin = entity instanceof VillagerLike<?>
-                || villager.getPlayerModel() == VillagerLike.PlayerModel.VILLAGER;
-        morphology.apply(villager, !villagerSkin && parent.jacket.visible);
-
         ResourceLocation texture = getTextureLocation(entity);
+        morphology.apply(villager, entity instanceof AbstractClientPlayer && parent.jacket.visible);
+
         Minecraft minecraft = Minecraft.getInstance();
         boolean visible = !entity.isInvisible();
         boolean translucent = !visible && minecraft.player != null && !entity.isInvisibleTo(minecraft.player);

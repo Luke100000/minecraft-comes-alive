@@ -172,9 +172,12 @@ public final class CommonNeoForge {
     @SubscribeEvent
     public static void onDatapackSync(OnDatapackSyncEvent event) {
         if (event.getPlayer() == null) {
-            DestinyLocationResolver.refreshCachedDestinations(event.getPlayerList().getServer(), Config.SERVER);
+            var server = event.getPlayerList().getServer();
+            DestinyLocationResolver.refreshCachedDestinations(server, Config.SERVER);
+            AppearanceCatalogSync.sendToAll(server);
+        } else {
+            AppearanceCatalogSync.send(event.getPlayer());
         }
-        event.getRelevantPlayers().forEach(AppearanceCatalogSync::send);
     }
 
     @SubscribeEvent
@@ -247,7 +250,7 @@ public final class CommonNeoForge {
 
     @SubscribeEvent
     public static void registerNetwork(final RegisterPayloadHandlersEvent event) {
-        MessagesMCA.register(new NeoForgeRegistrar(event.registrar("3")));
+        MessagesMCA.register(new NeoForgeRegistrar(event.registrar("4")));
         NeoForgeConfigSync.registerPayloads(event.registrar("1"));
         Network.registerSender(PacketDistributor::sendToPlayer);
         Network.registerClientSender(PacketDistributor::sendToServer);

@@ -151,10 +151,10 @@ public class SkinLibraryScreen extends Screen implements AppearanceCatalogUpdate
     private int lastPixelMouseY;
 
     public SkinLibraryScreen() {
-        this(null, null);
+        this(null);
     }
 
-    public SkinLibraryScreen(VillagerEditorScreen screen, VillagerEntityMCA villagerVisualization) {
+    public SkinLibraryScreen(VillagerEditorScreen screen) {
         super(Component.translatable("gui.skin_library.title"));
 
         this.previousScreen = screen;
@@ -166,16 +166,17 @@ public class SkinLibraryScreen extends Screen implements AppearanceCatalogUpdate
             filterClothing = true;
         }
 
-        if (villagerVisualization != null) {
-            this.villagerVisualization.readAdditionalSaveData(saveEntityData(villagerVisualization));
+        VillagerLike<?> appearance;
+        if (screen != null) {
+            appearance = screen.getVillager();
         } else {
             assert Minecraft.getInstance().player != null;
-            VillagerLike<?> villagerLike = MCAClient.resolveVillager(Minecraft.getInstance().player);
-            if (villagerLike instanceof VillagerEntityMCA villager) {
-                this.villagerVisualization.readAdditionalSaveData(saveEntityData(villager));
-            }
+            appearance = MCAClient.resolveVillager(Minecraft.getInstance().player);
         }
-        basePreviewData = saveEntityData(this.villagerVisualization);
+        if (appearance instanceof VillagerEntityMCA villager) {
+            villagerVisualization.readAdditionalSaveData(saveEntityData(villager));
+        }
+        basePreviewData = saveEntityData(villagerVisualization);
     }
 
     private static CompoundTag saveEntityData(VillagerEntityMCA entity) {

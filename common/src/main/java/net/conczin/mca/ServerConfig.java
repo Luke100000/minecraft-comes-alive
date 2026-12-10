@@ -795,9 +795,9 @@ public final class ServerConfig {
                 .defineInRange("villagerProcreationChancePerMinute", 0.05, 0.0, 1.0);
         bountyHunterInterval = builder
 
-                .comment("Interval (in ticks) at which bounty hunters attack the player if reputation is low.")
+                .comment("Interval in ticks between bounty hunter rolls. Set to 0 to disable hunters, or use 10 to 100000000.")
                 .translation("mca.configuration.bountyHunterInterval")
-                .defineInRange("bountyHunterInterval", 48000, 10, 100000000);
+                .defineOptionalInterval("bountyHunterInterval", 48000, 10, 100000000);
         bountyHunterHearts = builder
 
                 .comment("Negative heart threshold for bounty hunter attacks.")

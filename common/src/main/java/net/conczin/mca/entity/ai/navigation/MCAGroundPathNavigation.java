@@ -68,6 +68,8 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
     private static final int FALL_RESYNC_LOOKAHEAD = 2;
     private static final int FALL_RESYNC_HORIZONTAL_DISTANCE = 2;
     private static final int FALL_RESYNC_MIN_VERTICAL_DROP = 2;
+    private static final int VANILLA_STUCK_CHECK_INTERVAL = 100;
+    private static final double MIN_SLOW_WAYPOINT_PROGRESS = 0.25D;
     private static final long FAILED_EXTENDED_RETRY_TICKS = 100L;
     private static final long MAX_FAILED_EXTENDED_RETRY_TICKS = 800L;
     private static final double FAILED_EXTENDED_RETRY_MOVE_DISTANCE_SQR = 16.0D;
@@ -318,7 +320,7 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
                     : new ProjectedPathNavigationRegion(this.level, min, max, proposedStates);
             Path result = this.pathFinder.findPath(region, this.mob, targets, pathLength, reachRange,
                     this.maxVisitedNodesMultiplier);
-            return result == null ? null : new ProbePath(result, reachRange);
+            return result == null || result instanceof ProbePath ? result : new ProbePath(result, reachRange);
         } finally {
             profiler.pop();
         }
@@ -368,7 +370,9 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
                     PathRequestDiagnostics.recordSearch(mob, System.nanoTime() - startedNanos,
                             maxPathLength > getOrdinaryPathLength(mob), evaluator.expandedNodes());
                 }
-                return trimUnsupportedPartialClimb(result, region, mob, evaluator);
+                result = trimUnsupportedPartialClimb(result, region, mob, evaluator);
+                // A normal search result can also be queued while the caller searches for another destination.
+                return result == null ? null : new ProbePath(result, reachRange);
             }
         };
     }
@@ -720,9 +724,11 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
             return false;
         }
         if (path instanceof ProbePath probe) {
+            if (previous != this.path || !probe.getTarget().equals(this.targetPos) || this.reachRange != probe.reachRange()) {
+                this.resetStuckTimeout();
+            }
             this.targetPos = probe.getTarget();
             this.reachRange = probe.reachRange();
-            this.resetStuckTimeout();
         }
         continueSharedPathStep(previous);
         return true;
@@ -740,12 +746,26 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
         }
     }
 
+    private boolean ownsPath(@Nullable Path candidate) {
+        return candidate != null && (candidate == admittedBrainPath || candidate == this.path);
+    }
+
+    /** A rejected sink can clear its attempted PATH, unless another command now owns that same path. */
+    public void retireSupersededSink(WalkTarget command, @Nullable Path sinkPath) {
+        if (retractWalkTarget(command) || sinkPath == null) return;
+        if (admittedWalkTarget != null && ownsPath(sinkPath)) return;
+        var brain = this.mob.getBrain();
+        if (brain.getMemoryInternal(MemoryModuleType.PATH).orElse(null) == sinkPath) {
+            brain.eraseMemory(MemoryModuleType.PATH);
+        }
+    }
+
     public boolean retractWalkTarget(WalkTarget command) {
         if (admittedWalkTarget != command) {
             return false;
         }
         Path rememberedPath = this.mob.getBrain().getMemoryInternal(MemoryModuleType.PATH).orElse(null);
-        if (rememberedPath != null && (rememberedPath == admittedBrainPath || rememberedPath == this.path)) {
+        if (ownsPath(rememberedPath)) {
             this.mob.getBrain().eraseMemory(MemoryModuleType.PATH);
         }
         forgetAdmittedWalkTarget(command);
@@ -766,6 +786,10 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
 
     @Override
     public void recomputePath() {
+        recomputePath(false);
+    }
+
+    private void recomputePath(boolean immediately) {
         if (!canUpdatePath()) {
             this.hasDelayedRecomputation = true;
             return;
@@ -773,7 +797,15 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
         Path previous = this.path;
         this.recomputingPath = true;
         try {
-            super.recomputePath();
+            if (immediately && this.targetPos != null) {
+                // An invalidated route with no Brain producer cannot wait for a retry.
+                this.path = null;
+                this.path = this.createPath(this.targetPos, this.reachRange);
+                this.timeLastRecompute = this.level.getGameTime();
+                this.hasDelayedRecomputation = false;
+            } else {
+                super.recomputePath();
+            }
         } finally {
             this.recomputingPath = false;
         }
@@ -1058,7 +1090,7 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
             Path rememberedPath = this.mob.getBrain().getMemoryInternal(MemoryModuleType.PATH).orElse(null);
             // PATH also locks out other MoveToTargetSink behaviors until the
             // running sink stops. Retain exact retired ownership for retraction.
-            if (rememberedPath != null && (rememberedPath == admittedBrainPath || rememberedPath == this.path)) {
+            if (ownsPath(rememberedPath)) {
                 admittedBrainPath = rememberedPath;
             } else {
                 forgetAdmittedWalkTarget(admittedWalkTarget);
@@ -1456,7 +1488,7 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
             return;
         }
 
-        resynchronizeGroundedPathAfterFall();
+        resynchronizePathAfterFall();
         if (this.path == null || this.path.isDone()) {
             return;
         }
@@ -1487,6 +1519,10 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
             }
             BlockPos next = this.path.getNextNodePos();
             Vec3 standing = getStandingPosition(next, this.path.getNextEntityPos(this.mob));
+            if (needsSupportedDiagonalTakeoff(nextIndex, next, standing)) {
+                this.doStuckDetection(position);
+                return;
+            }
             if (standing.y > next.getY() + PathNodeGeometry.FLOOR_EPSILON) {
                 // Raw node Y is not the feet height on a passable partial surface.
                 // Use the same physical pose as movement instead of first accepting
@@ -1505,6 +1541,31 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
             return;
         }
         this.doStuckDetection(position);
+    }
+
+    private boolean needsSupportedDiagonalTakeoff(int index, BlockPos next, Vec3 standing) {
+        if (index + 1 >= this.path.getNodeCount() || this.mob.isInLiquid()) return false;
+        BlockPos following = this.path.getNodePos(index + 1);
+        if (following.getY() <= next.getY() || following.getX() == next.getX()
+                || following.getZ() == next.getZ()) return false;
+
+        BlockPos support = next.below();
+        if (this.level.isEmptyBlock(next)
+                && this.level.getBlockState(support).isCollisionShapeFullBlock(this.level, support)) return false;
+        Vec3 landing = getStandingPosition(following, this.path.getEntityPosAtNode(this.mob, index + 1));
+        if (landing.y - standing.y <= this.mob.maxUpStep()) return false;
+
+        // A partial tread can tolerate the body at an edge from which it will fall before jumping.
+        // Keep walking towards this waypoint until the body can approach the jump on its footing.
+        AABB body = this.mob.getBoundingBox();
+        if (body.minY < standing.y - PathNodeGeometry.FLOOR_EPSILON) return true;
+        double dx = landing.x - this.mob.getX();
+        double dz = landing.z - this.mob.getZ();
+        double rangeSqr = Math.max(1.0F, this.mob.getBbWidth());
+        double distanceSqr = dx * dx + dz * dz;
+        if (distanceSqr <= rangeSqr) return false;
+        double approach = 1.0D - Math.sqrt(rangeSqr / distanceSqr);
+        return !PathNodeGeometry.hasStandingSupport(this.level, this.mob, body.move(dx * approach, 0.0D, dz * approach));
     }
 
     private boolean hasUnreachedFinalTarget() {
@@ -1526,23 +1587,50 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
                 // Keep vanilla's separate physical-progress check and stalled-node limit.
                 this.timeoutTimer = 0L;
             }
+            if (hasMadeSlowWaypointProgress(this.path, position)) {
+                // Cobwebs and other terrain can reduce actual movement below vanilla's
+                // speed-based threshold. Count real approach on this sample and keep the node timeout.
+                this.lastStuckCheck = this.tick;
+                this.lastStuckCheckPos = position;
+            }
         }
         super.doStuckDetection(position);
     }
 
-    private void resynchronizeGroundedPathAfterFall() {
+    private boolean hasMadeSlowWaypointProgress(Path path, Vec3 position) {
+        if (this.tick - this.lastStuckCheck <= VANILLA_STUCK_CHECK_INTERVAL
+                || this.isStuck() || !this.mob.onGround()) {
+            return false;
+        }
+        Vec3 waypoint = getStandingPosition(path.getNextNodePos(), path.getNextEntityPos(this.mob));
+        return this.lastStuckCheckPos.distanceTo(waypoint) - position.distanceTo(waypoint)
+                >= MIN_SLOW_WAYPOINT_PROGRESS;
+    }
+
+    private void resynchronizePathAfterFall() {
         Path path = this.path;
         if (path == null
                 || path.isDone()
-                || !this.mob.onGround()
                 || this.mob.onClimbable()
                 || this.climbTraversal.ownsMovement(path, this.tick)) {
             return;
         }
 
-        int currentIndex = path.getNextNodeIndex();
         BlockPos feet = this.mob.blockPosition();
         BlockPos next = path.getNextNodePos();
+        if (!this.mob.onGround()) {
+            // Once support disappears, a walking waypoint above this water column cannot be reached vertically.
+            if (this.mob.isInWater() && this.canFloat()
+                    && next.getX() == feet.getX() && next.getZ() == feet.getZ()
+                    && this.level.getFluidState(feet).is(FluidTags.WATER)) {
+                int surfaceY = getSurfaceY();
+                // In deep water the bounded scan returns feet Y, not a proven surface.
+                if (surfaceY > feet.getY() && next.getY() > surfaceY) replanAfterFall(path);
+            }
+            return;
+        }
+
+        int currentIndex = path.getNextNodeIndex();
         int verticalGap = next.getY() - feet.getY();
         if (currentIndex == 0 && next.equals(feet.above())
                 && next.getY() - this.mob.getY() >= 1.0D && !this.mob.isInLiquid()) {
@@ -1581,7 +1669,7 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
 
     private void replanAfterFall(Path path) {
         if (path.getTarget().equals(this.getTargetPos())) {
-            this.recomputePath();
+            this.recomputePath(admittedWalkTarget == null);
         }
         if (this.path != path) {
             return;

@@ -6,14 +6,14 @@ import net.minecraft.client.model.PlayerModel;
 import net.minecraft.client.model.geom.ModelPart;
 import net.minecraft.world.entity.LivingEntity;
 
-public final class VillagerOverlayModel<T extends LivingEntity> extends PlayerModel<T> {
+public final class VillagerOverlayModel<T extends LivingEntity> extends VillagerPlayerModel<T> {
     private final ModelPart breastTransform;
     private final ModelPart breasts;
     private final ModelPart breastsWear;
     private boolean wearsHidden;
 
     public VillagerOverlayModel(ModelPart root, boolean slim) {
-        super(root, slim);
+        super(root, slim, true);
         breastTransform = body.getChild(MCAModelGeometry.BREAST_TRANSFORM);
         breasts = breastTransform.getChild(MCAModelGeometry.BREASTS);
         breastsWear = breastTransform.getChild(MCAModelGeometry.BREASTPLATE);

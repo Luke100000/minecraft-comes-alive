@@ -4,40 +4,51 @@ import net.conczin.mca.MCA;
 import net.conczin.mca.network.HandleablePayload;
 import net.conczin.mca.network.Network;
 import net.conczin.mca.network.s2c.CivilRegistryResponse;
+import net.conczin.mca.server.world.data.CivilRegistryManager;
 import net.conczin.mca.server.world.data.PlayerSaveData;
-import net.conczin.mca.server.world.data.Village;
 import net.conczin.mca.server.world.data.VillageManager;
 import net.minecraft.network.FriendlyByteBuf;
-import net.minecraft.network.chat.Component;
+import net.conczin.mca.network.s2c.CivilRegistryResponse.JournalId;
 import net.minecraft.network.codec.ByteBufCodecs;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
-import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
-
 import java.util.List;
+import java.util.Optional;
 
-public record CivilRegistryPageRequest(int index, int from, int to) implements HandleablePayload {
-    public static final CustomPacketPayload.Type<CivilRegistryPageRequest> TYPE = new CustomPacketPayload.Type<>(MCA.locate("civil_registry_page_request"));
+/** from counts source entries consumed; snapshotSize excludes entries prepended since this book opened. */
+public record CivilRegistryPageRequest(int index, int from, int snapshotSize, Optional<JournalId> journal) implements HandleablePayload {
+    public static final CustomPacketPayload.Type<CivilRegistryPageRequest> TYPE = new Type<>(MCA.locate("civil_registry_page_request_v3"));
     public static final StreamCodec<FriendlyByteBuf, CivilRegistryPageRequest> STREAM_CODEC = StreamCodec.composite(
-            ByteBufCodecs.INT, CivilRegistryPageRequest::index,
-            ByteBufCodecs.INT, CivilRegistryPageRequest::from,
-            ByteBufCodecs.INT, CivilRegistryPageRequest::to,
-            CivilRegistryPageRequest::new
-    );
+            ByteBufCodecs.INT, CivilRegistryPageRequest::index, ByteBufCodecs.INT, CivilRegistryPageRequest::from,
+            ByteBufCodecs.INT, CivilRegistryPageRequest::snapshotSize,
+            ByteBufCodecs.optional(JournalId.STREAM_CODEC), CivilRegistryPageRequest::journal, CivilRegistryPageRequest::new);
+
+    public CivilRegistryResponse read(JournalId source, CivilRegistryManager entries) {
+        int size = entries.entryCount();
+        int snapshot = snapshotSize == -1 && from == 0 ? size : snapshotSize;
+        if (from < 0 || snapshot < 0 || snapshot > size || from > snapshot) {
+            return new CivilRegistryResponse(index, 0, Optional.of(source), List.of());
+        }
+        int start = size - snapshot + from;
+        return new CivilRegistryResponse(index, snapshot, Optional.of(source),
+                entries.getPage(start, size));
+    }
 
     @Override
     public void handleServer(ServerPlayer player) {
-        PlayerSaveData.get(player).getLastSeenVillage(VillageManager.get((ServerLevel) player.level())).flatMap(Village::getCivilRegistry).ifPresentOrElse(c -> {
-            List<Component> page = c.getPage(from, to);
-            Network.sendToPlayer(CivilRegistryResponse.fromComponents(index, page), player);
-        }, () -> {
-            Network.sendToPlayer(CivilRegistryResponse.fromComponents(index, List.of(Component.translatable("civil_registry.empty"))), player);
-        });
+        var level = player.serverLevel();
+        boolean opening = from == 0 && snapshotSize == -1 && journal.isEmpty();
+        // Resolve only the player's current server-side village. A cursor never grants access to a village.
+        var result = PlayerSaveData.get(player).getLastSeenVillage(VillageManager.get(level)).flatMap(village -> {
+            var current = new JournalId(level.dimension().location(), village.getId());
+            if (!opening && (snapshotSize < 0 || from < 0 || from > snapshotSize || journal.filter(current::equals).isEmpty())) {
+                return Optional.empty();
+            }
+            return village.getCivilRegistry().map(entries -> read(current, entries));
+        }).orElseGet(() -> new CivilRegistryResponse(index, 0, Optional.empty(), List.of()));
+        Network.sendToPlayer(result, player);
     }
 
-    @Override
-    public CustomPacketPayload.Type<CivilRegistryPageRequest> type() {
-        return TYPE;
-    }
+    @Override public CustomPacketPayload.Type<CivilRegistryPageRequest> type() { return TYPE; }
 }

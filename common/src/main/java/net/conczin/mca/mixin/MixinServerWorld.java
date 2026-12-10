@@ -30,14 +30,9 @@ abstract class MixinServerWorld extends Level implements WorldGenLevel {
         super(writableLevelData, resourceKey, registryAccess, holder, supplier, bl, bl2, l, i);
     }
 
-    @Inject(method = "addEntity(Lnet/minecraft/world/entity/Entity;)Z",
-            at = @At("HEAD"),
-            cancellable = true
-    )
+    @Inject(method = "addEntity(Lnet/minecraft/world/entity/Entity;)Z", at = @At("HEAD"))
     private void onAddEntity(Entity entity, CallbackInfoReturnable<Boolean> info) {
-        if (SpawnQueue.getInstance().addVillager(entity)) {
-            info.setReturnValue(false);
-        }
+        SpawnQueue.getInstance().prepare(entity);
     }
 
     @WrapMethod(method = "sendBlockUpdated")

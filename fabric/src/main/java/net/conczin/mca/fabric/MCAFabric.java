@@ -148,6 +148,7 @@ public final class MCAFabric implements ModInitializer {
         ServerLifecycleEvents.END_DATA_PACK_RELOAD.register((server, resourceManager, success) -> {
             if (success) {
                 DestinyLocationResolver.refreshCachedDestinations(server, Config.SERVER);
+                AppearanceCatalogSync.sendToAll(server);
             }
         });
         ServerLifecycleEvents.SERVER_STOPPING.register(server -> {
@@ -159,7 +160,11 @@ public final class MCAFabric implements ModInitializer {
             FabricConfigBootstrap.stopWorld(server);
         });
         ServerTickEvents.END_WORLD_TICK.register(w -> VillageManager.get(w).tick());
-        ServerLifecycleEvents.SYNC_DATA_PACK_CONTENTS.register((player, joined) -> AppearanceCatalogSync.send(player));
+        ServerLifecycleEvents.SYNC_DATA_PACK_CONTENTS.register((player, joined) -> {
+            if (joined) {
+                AppearanceCatalogSync.send(player);
+            }
+        });
 
         ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> {
             FabricConfigSync.sendCurrent(handler.player);

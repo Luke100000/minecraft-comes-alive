@@ -34,6 +34,12 @@ public abstract class MixinGameRenderer {
     @Shadow
     public abstract void shutdownEffect();
 
+    // Vanilla resets world-owned render resources on the client thread.
+    @Inject(method = "resetData", at = @At("TAIL"))
+    private void mca$resetClientSession(CallbackInfo ci) {
+        MCAClient.clearConnectionState();
+    }
+
     @Inject(method = "tick", at = @At("TAIL"))
     public void mca$injectTick(CallbackInfo ci) {
         if (MCAClient.areShadersAllowed() && minecraft.cameraEntity != null) {

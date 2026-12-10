@@ -7,6 +7,8 @@ import net.conczin.mca.entity.ai.relationship.AgeState;
 import net.conczin.mca.entity.ai.relationship.Gender;
 import net.conczin.mca.registry.DataComponentsMCA;
 import net.conczin.mca.registry.ItemsMCA;
+import net.conczin.mca.item.BabyItem;
+import net.minecraft.nbt.CompoundTag;
 import net.conczin.mca.server.world.data.FamilyTree;
 import net.conczin.mca.server.world.data.FamilyTreeNode;
 import net.minecraft.core.BlockPos;
@@ -262,6 +264,35 @@ public final class VillagerChildSuffocationGameTests {
         VillagerEntityMCA placed = villagers.stream().filter(VillagerEntityMCA::isBaby).findFirst().orElse(null);
         helper.assertTrue(placed != null, "clear baby placement did not leave a young villager at the intended position");
         helper.assertTrue(!placed.isInWall(), "clear baby placement spawned the child suffocating");
+        helper.succeed();
+    }
+
+    @GameTest(batch = "mca_child_suffocation", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void successfulBabyItemBirthAddsOnlyTheRealChild(GameTestHelper helper) {
+        var level = helper.getLevel();
+        BlockPos feet = helper.absolutePos(new BlockPos(3, 1, 3));
+        level.setBlock(feet.below(), Blocks.STONE.defaultBlockState(), 3);
+        var mother = spawnAdult(helper, Gender.FEMALE, feet.west());
+        var father = spawnAdult(helper, Gender.MALE, feet.east());
+        Player player = helper.makeMockPlayer(GameType.SURVIVAL);
+        player.setPos(Vec3.atBottomCenterOf(feet));
+        ItemStack stack = BabyItem.createItem(mother, father, 13);
+        stack.set(DataComponents.CUSTOM_NAME, Component.literal("Baby Tree Test"));
+        stack.set(DataComponentsMCA.BABY_AGE, Config.SERVER.babyItemGrowUpTime.get());
+        player.setItemInHand(InteractionHand.MAIN_HAND, stack);
+        var tree = FamilyTree.get(level);
+        var before = tree.save(new CompoundTag(), level.registryAccess()).getAllKeys();
+        stack.getItem().use(level, player, InteractionHand.MAIN_HAND);
+        var babies = level.getEntitiesOfClass(VillagerEntityMCA.class, player.getBoundingBox().inflate(2), VillagerEntityMCA::isBaby);
+        helper.assertTrue(stack.isEmpty() && babies.size() == 1, "birth must consume one item and spawn exactly one child");
+        var child = babies.getFirst().getRelationships().getFamilyEntry();
+        helper.assertTrue(child.isParent(mother.getUUID()) && child.isParent(father.getUUID())
+                        && mother.getRelationships().getFamilyEntry().children().contains(child.id())
+                        && father.getRelationships().getFamilyEntry().children().contains(child.id()),
+                "birth must keep the two real parents and their reciprocal links");
+        var after = tree.save(new CompoundTag(), level.registryAccess()).getAllKeys();
+        helper.assertTrue(after.containsAll(before) && after.contains(child.id().toString()) && after.size() == before.size() + 1,
+                "successful baby item birth should add only the child; family tree grew by " + (after.size() - before.size()));
         helper.succeed();
     }
 

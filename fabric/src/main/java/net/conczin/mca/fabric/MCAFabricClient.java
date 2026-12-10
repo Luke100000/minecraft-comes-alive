@@ -48,7 +48,12 @@ public final class MCAFabricClient extends ClientProxyAbstractImpl implements Cl
         FabricConfigBootstrap.initializeClient();
         FabricConfigSync.initializeClient();
 
-        Network.registerClientSender(ClientPlayNetworking::send);
+        Network.registerClientSender(new Network.ClientSender() {
+            @Override public void sendToServer(net.conczin.mca.network.HandleablePayload payload) { ClientPlayNetworking.send(payload); }
+            @Override public boolean canSend(net.minecraft.network.protocol.common.custom.CustomPacketPayload.Type<?> type) {
+                return ClientPlayNetworking.canSend(type);
+            }
+        });
         MCALayerDefinitions.register((layer, supplier) ->
                 EntityModelLayerRegistry.registerModelLayer(layer, supplier::get));
 
@@ -91,10 +96,6 @@ public final class MCAFabricClient extends ClientProxyAbstractImpl implements Cl
         ClientPlayConnectionEvents.JOIN.register((handler, sender, server) ->
                 MCAClient.onLogin()
         );
-        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
-            Config.SERVER_SPEC.clearRemote(handler.getConnection());
-            MCAClient.clearConnectionState();
-        });
 
         BlockRenderLayerMap.INSTANCE.putBlock(BlocksMCA.INFERNAL_FLAME, RenderType.cutout());
 

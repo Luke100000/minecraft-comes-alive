@@ -35,6 +35,7 @@ import net.minecraft.nbt.NbtOps;
 import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.ComponentSerialization;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.damagesource.DamageSource;
@@ -57,7 +58,10 @@ public class PlayerSaveData extends SavedData implements EntityRelationship {
     private final ServerLevel world;
     private final UUID uuid;
     private final List<Letter> inbox = new LinkedList<>();
-    private Optional<Integer> lastSeenVillage = Optional.empty();
+    private record VillageRef(ResourceLocation dimension, int id) {}
+    @Nullable private VillageRef lastSeenVillage;
+    // Older records lack a dimension. Preserve their number without using it for membership.
+    @Nullable private Integer legacyLastSeenVillageId;
     private boolean entityDataSet;
     private boolean overrideVillageRequirements;
     private String chatAIPrompt = "";
@@ -76,7 +80,12 @@ public class PlayerSaveData extends SavedData implements EntityRelationship {
         this.world = world;
         this.uuid = uuid;
 
-        lastSeenVillage = nbt.contains("lastSeenVillage", Tag.TAG_INT) ? Optional.of(nbt.getInt("lastSeenVillage")) : Optional.empty();
+        if (nbt.contains("lastSeenVillage", Tag.TAG_INT)) legacyLastSeenVillageId = nbt.getInt("lastSeenVillage");
+        CompoundTag villageRef = nbt.getCompound("lastSeenVillageRef");
+        if (villageRef.contains("id", Tag.TAG_INT) && villageRef.contains("dimension", Tag.TAG_STRING)) {
+            ResourceLocation dimension = ResourceLocation.tryParse(villageRef.getString("dimension"));
+            if (dimension != null) lastSeenVillage = new VillageRef(dimension, villageRef.getInt("id"));
+        }
         entityDataSet = nbt.contains("entityDataSet") && nbt.getBoolean("entityDataSet");
         overrideVillageRequirements = nbt.contains("overrideVillageRequirements") && nbt.getBoolean("overrideVillageRequirements");
         chatAIPrompt = nbt.getString("chatAIPrompt");
@@ -272,7 +281,7 @@ public class PlayerSaveData extends SavedData implements EntityRelationship {
     }
 
     public void setLastSeenVillage(ServerPlayer self, Village oldVillage, @Nullable Village newVillage) {
-        lastSeenVillage = Optional.ofNullable(newVillage).map(Village::getId);
+        lastSeenVillage = newVillage == null ? null : new VillageRef(self.serverLevel().dimension().location(), newVillage.getId());
         setDirty();
 
         if (oldVillage != newVillage) {
@@ -286,11 +295,13 @@ public class PlayerSaveData extends SavedData implements EntityRelationship {
     }
 
     public Optional<Village> getLastSeenVillage(VillageManager manager) {
-        return lastSeenVillage.flatMap(manager::getOrEmpty);
+        return lastSeenVillage != null && lastSeenVillage.dimension().equals(manager.dimensionId())
+                ? manager.getOrEmpty(lastSeenVillage.id()) : Optional.empty();
     }
 
-    public Optional<Integer> getLastSeenVillageId() {
-        return lastSeenVillage;
+    public boolean lastSawVillage(ServerLevel level, int id) {
+        return lastSeenVillage != null && lastSeenVillage.id() == id
+                && lastSeenVillage.dimension().equals(level.dimension().location());
     }
 
     protected void onLeave(Player self, Village village) {
@@ -365,7 +376,13 @@ public class PlayerSaveData extends SavedData implements EntityRelationship {
     }
     @Override
     public CompoundTag save(CompoundTag nbt, HolderLookup.Provider provider) {
-        lastSeenVillage.ifPresent(id -> nbt.putInt("lastSeenVillage", id));
+        if (legacyLastSeenVillageId != null) nbt.putInt("lastSeenVillage", legacyLastSeenVillageId);
+        if (lastSeenVillage != null) {
+            CompoundTag villageRef = new CompoundTag();
+            villageRef.putString("dimension", lastSeenVillage.dimension().toString());
+            villageRef.putInt("id", lastSeenVillage.id());
+            nbt.put("lastSeenVillageRef", villageRef);
+        }
         McaDataFixers.stampCurrentVersion(entityData);
         nbt.put("entityData", entityData.copy());
         nbt.putBoolean("entityDataSet", entityDataSet);

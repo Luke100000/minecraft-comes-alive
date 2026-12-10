@@ -24,9 +24,9 @@ class ConfigDefaultMapUpgradeTest {
         try {
             assertEquals(Map.of("cpm", "arms"), Config.CLIENT.playerRendererBlacklist());
             assertTrue(Config.upgradeDefaultMaps(Config.CLIENT_SPEC));
-            assertEquals("arms", Config.CLIENT.playerRendererBlacklist().get("walkers"));
+            assertEquals("all", Config.CLIENT.playerRendererBlacklist().get("epicfight"));
             assertEquals("arms", Config.CLIENT.playerRendererBlacklist().get("cpm"));
-            assertTrue(document.<List<String>>get(blacklist.getPath()).contains("walkers=arms"));
+            assertTrue(document.<List<String>>get(blacklist.getPath()).contains("epicfight=all"));
 
             document.set(blacklist.getPath(), List.of("cpm=arms"));
             spec.resetCaches(net.neoforged.neoforge.common.ModConfigSpec.RestartType.GAME);
@@ -64,8 +64,8 @@ class ConfigDefaultMapUpgradeTest {
         assertEquals("minecraft:cleric", Config.decodeMap(
                 Config.SERVER.professionConversionsMap.getDefault(),
                 String.class, String.class, "professionConversionsMap").get("villagersplus:alchemist"));
-        assertEquals("arms", Config.decodeMap(
+        assertEquals("all", Config.decodeMap(
                 Config.CLIENT.playerRendererBlacklist.getDefault(),
-                String.class, String.class, "playerRendererBlacklist").get("walkers"));
+                String.class, String.class, "playerRendererBlacklist").get("epicfight"));
     }
 }

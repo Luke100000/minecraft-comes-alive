@@ -41,6 +41,7 @@ import net.minecraft.nbt.NbtOps;
 import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.syncher.EntityDataAccessor;
+import net.minecraft.network.syncher.EntityDataSerializers;
 import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
@@ -115,6 +116,8 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
     static final String CHAT_AI_PROMPT_KEY = "ChatAIPrompt";
     static final String NICKNAMES_KEY = "nicknames";
     private static final CDataManager<VillagerEntityMCA> DATA = createTrackedData(VillagerEntityMCA.class).build();
+    private static final EntityDataAccessor<Integer> COMBAT_PLAYER_TARGET_ID =
+            SynchedEntityData.defineId(VillagerEntityMCA.class, EntityDataSerializers.INT);
     private static final int RECALCULATE_DIMENSIONS_EVERY_N_TICKS = 100;
     private static final int PANIC_SCREAM_INTERVAL = 40;
     private static final Map<Level, Long> LAST_PANIC_SCREAM = new WeakHashMap<>();
@@ -157,10 +160,11 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
         inventory.addListener(this::onInvChange);
         this.moveControl = new MCAMoveControl(this);
         genetics.setGender(gender);
-        this.setPathfindingMalus(PathType.WATER_BORDER, 16.0F);
+        this.setPathfindingMalus(PathType.WATER_BORDER, 8.0F);
         this.setPathfindingMalus(PathType.TRAPDOOR, 8.0F);
         this.setPathfindingMalus(PathType.DANGER_TRAPDOOR, 8.0F);
         this.setPathfindingMalus(PathType.WATER, 16.0F);
+        this.setPathfindingMalus(PathType.DAMAGE_FIRE, 24.0F);
         refreshDimensions();
     }
 
@@ -266,6 +270,7 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
         super.defineSynchedData(builder);
 
         getTypeDataManager().register(builder);
+        builder.define(COMBAT_PLAYER_TARGET_ID, 0);
     }
 
     @Override
@@ -534,8 +539,16 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
                && stack.getItem() != ItemsMCA.POTION_OF_MASCULINITY;
     }
 
+    private boolean isCombatTarget(Player player) {
+        if (level().isClientSide) {
+            return getEntityData().get(COMBAT_PLAYER_TARGET_ID) == player.getId();
+        }
+        return getBrain().isMemoryValue(MemoryModuleType.ATTACK_TARGET, player);
+    }
+
     @Override
     public final InteractionResult interactAt(Player player, Vec3 pos, @NotNull InteractionHand hand) {
+        if (isCombatTarget(player)) return InteractionResult.PASS;
         // This allows hitbox interactions to be ignored if the player is carrying a child villager.
         if (getVehicle() != null && getVehicle().equals(player)) return InteractionResult.PASS;
 
@@ -564,6 +577,7 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
 
     @Override
     public InteractionResult mobInteract(Player player, InteractionHand hand) {
+        if (isCombatTarget(player)) return InteractionResult.PASS;
         // This allows hitbox interactions to be ignored if the player is carrying a child villager.
         if (getVehicle() != null && getVehicle().equals(player)) return InteractionResult.PASS;
 
@@ -1030,6 +1044,13 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
                 addParticlesAroundSelf(mood.getParticle());
             }
         } else {
+            // Brain memories are server-only, but the client must predict whether item use can proceed.
+            LivingEntity combatTarget = getBrain().getMemory(MemoryModuleType.ATTACK_TARGET).orElse(null);
+            int combatPlayerTargetId = combatTarget instanceof Player ? combatTarget.getId() : 0;
+            if (getEntityData().get(COMBAT_PLAYER_TARGET_ID) != combatPlayerTargetId) {
+                getEntityData().set(COMBAT_PLAYER_TARGET_ID, combatPlayerTargetId);
+            }
+
             // infection
             float infection = getInfectionProgress();
             if (infection > 0 && this.tickCount % 20 == 0) {

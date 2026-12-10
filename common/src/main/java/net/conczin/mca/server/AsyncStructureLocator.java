@@ -23,6 +23,7 @@ import net.minecraft.world.level.levelgen.structure.placement.RandomSpreadStruct
 import net.minecraft.world.level.levelgen.structure.placement.StructurePlacement;
 import org.jetbrains.annotations.Nullable;
 
+import java.lang.ref.WeakReference;
 import java.util.*;
 import java.util.concurrent.*;
 
@@ -37,8 +38,14 @@ public final class AsyncStructureLocator implements AutoCloseable {
     private final Semaphore concurrencyPermits = new Semaphore(MAX_CONCURRENT_SEARCHES);
     private final ConcurrentHashMap<SearchOwner, Request> requests = new ConcurrentHashMap<>();
     private volatile boolean closed;
+    @Nullable private RetiringWorker previousWorker;
 
     public AsyncStructureLocator(MinecraftServer server) {
+        this(server, null);
+    }
+
+    public AsyncStructureLocator(MinecraftServer server, @Nullable RetiringWorker previousWorker) {
+        this.previousWorker = previousWorker;
         this.server = Objects.requireNonNull(server, "server");
         this.executor = Executors.newThreadPerTaskExecutor(
                 Thread.ofVirtual().name("MCA-Structure-Locator-", 0).factory()
@@ -73,8 +80,9 @@ public final class AsyncStructureLocator implements AutoCloseable {
         if (closed) {
             return CompletableFuture.completedFuture(Optional.empty());
         }
-        if (requests.size() >= MAX_PENDING_SEARCHES) {
-            // Overflow is cancellation, not "structure not found": do not run gameplay callbacks.
+        if (previousWorker != null && previousWorker.isTerminated()) previousWorker = null;
+        if (previousWorker != null || requests.size() >= MAX_PENDING_SEARCHES) {
+            // Transient unavailability is cancellation, not a negative structure search.
             CompletableFuture<Optional<BlockPos>> rejected = new CompletableFuture<>();
             rejected.cancel(false);
             return rejected;
@@ -207,29 +215,39 @@ public final class AsyncStructureLocator implements AutoCloseable {
         }
     }
 
-    public boolean isTerminated() {
-        return executor.isTerminated();
+    public RetiringWorker retire() {
+        close();
+        return new RetiringWorker(server, executor);
     }
 
-    /** Called only from the loader's SERVER_STOPPED event, after live ticking has ended. */
-    public boolean finishStopping(MinecraftServer stoppedServer) {
-        if (server != stoppedServer) {
+    /** Termination barrier only: a later server never uses the former server's locator or owns its world. */
+    public static final class RetiringWorker {
+        private final WeakReference<MinecraftServer> owner;
+        private final ExecutorService executor;
+
+        private RetiringWorker(MinecraftServer owner, ExecutorService executor) {
+            this.owner = new WeakReference<>(owner);
+            this.executor = executor;
+        }
+
+        public boolean isTerminated() {
+            return executor.isTerminated();
+        }
+
+        /** Await this owner's STOPPED event only, after live ticking ends. */
+        public boolean finishStopping(MinecraftServer stoppedServer) {
+            if (isTerminated()) return true;
+            if (owner.get() != stoppedServer) return false;
+            try {
+                if (executor.awaitTermination(5, TimeUnit.SECONDS)) return true;
+                MCA.LOGGER.warn("Structure locator did not terminate after server shutdown; "
+                        + "structure lookups on the next server will be unavailable until this worker exits");
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                MCA.LOGGER.warn("Interrupted while awaiting structure locator shutdown", e);
+            }
             return false;
         }
-        if (!closed) {
-            close();
-        }
-        try {
-            if (executor.awaitTermination(5, TimeUnit.SECONDS)) {
-                return true;
-            }
-            MCA.LOGGER.warn("Structure locator did not terminate after server shutdown; "
-                    + "structure lookups on the next server will be unavailable until this worker exits");
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            MCA.LOGGER.warn("Interrupted while awaiting structure locator shutdown", e);
-        }
-        return false;
     }
 
     private void checkActive(Request request) {

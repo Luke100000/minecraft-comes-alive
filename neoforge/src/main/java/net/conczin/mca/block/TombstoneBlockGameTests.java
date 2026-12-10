@@ -57,6 +57,209 @@ public final class TombstoneBlockGameTests {
     private TombstoneBlockGameTests() {
     }
 
+    // Each arena is outside the spawn/test tickets and ten-chunk grave-search range of the others.
+    private static BlockPos burialBorder(GameTestHelper helper, int arena) {
+        var level = helper.getLevel();
+        BlockPos origin = helper.absolutePos(BlockPos.ZERO);
+        int x = (origin.getX() >> 4) + 48 + 24 * arena;
+        int z = (origin.getZ() >> 4) + 48;
+        level.getChunk(x, z);
+        return new BlockPos(x * 16 + 15, 245, z * 16 + 8);
+    }
+
+    private static void emptyGrave(ServerLevel level, BlockPos pos) {
+        level.setBlock(pos.below(), Blocks.STONE.defaultBlockState(), Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE);
+        level.setBlock(pos, BlocksMCA.CROSS_HEADSTONE.defaultBlockState(), Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE);
+    }
+
+    private static UUID bury(ServerLevel level, BlockPos death, boolean remembered) {
+        var villager = VillagerFactory.newVillager(level).withPosition(Vec3.atBottomCenterOf(death)).withName("Burial test").build();
+        if (remembered) {
+            FamilyTree.get(level).getOrCreate(UUID.randomUUID(), "Relative", villager.getGenetics().getGender())
+                    .assignParent(villager.getRelationships().getFamilyEntry());
+        }
+        villager.getRelationships().onDeath(level.damageSources().generic());
+        return villager.getUUID();
+    }
+
+    private static boolean graveChunkLoaded(ServerLevel level, BlockPos pos) {
+        return level.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4) != null;
+    }
+
+    @GameTest(batch = "mca_burial_loaded", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void bothLoadedGravesChooseClosestOnEitherSide(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var border = burialBorder(helper, 0);
+        var west = border.west(5);
+        var east = border.east(3);
+        emptyGrave(level, west);
+        emptyGrave(level, east);
+        var first = bury(level, border, false);
+        helper.assertTrue(GraveyardManager.getGlobal(level).getOccupiedGrave(first)
+                .filter(GlobalPos.of(level.dimension(), east)::equals).isPresent(), "nearer grave across the loaded boundary must win");
+        var other = border.east(9);
+        emptyGrave(level, other);
+        var second = bury(level, border.west(2), false);
+        helper.assertTrue(GraveyardManager.getGlobal(level).getOccupiedGrave(second)
+                .filter(GlobalPos.of(level.dimension(), west)::equals).isPresent(), "nearer grave in the current chunk must win");
+        helper.succeed();
+    }
+
+    @GameTest(batch = "mca_burial_loaded", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void indexedUnloadedGraveDoesNotDisplaceLoadedGrave(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var death = burialBorder(helper, 1);
+        var loaded = death.west(6);
+        var absent = death.east(1);
+        emptyGrave(level, loaded);
+        // A saved index may know the neighbor even when its terrain is not resident.
+        var index = GraveyardManager.get(level);
+        index.setTombstoneState(absent, GraveyardManager.TombstoneState.EMPTY);
+        helper.assertTrue(!graveChunkLoaded(level, absent), "fixture needs an absent neighboring FULL chunk");
+        var deceased = bury(level, death, false);
+        helper.assertTrue(!graveChunkLoaded(level, absent), "burial synchronously loaded the indexed neighbor");
+        helper.assertTrue(index.getOccupiedGrave(deceased).filter(GlobalPos.of(level.dimension(), loaded)::equals).isPresent(),
+                "the available grave must receive the villager");
+        helper.succeed();
+    }
+
+    @GameTest(batch = "mca_burial_loaded", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void rememberedBurialUsesLoadedMemorialSite(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var death = burialBorder(helper, 2).west();
+        var absent = death.east(2);
+        var memorial = death.offset(-2, -2, -2);
+        var index = GraveyardManager.get(level);
+        index.setTombstoneState(absent, GraveyardManager.TombstoneState.EMPTY);
+        level.setBlock(memorial.below(), Blocks.STONE.defaultBlockState(), Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE);
+        helper.assertTrue(!graveChunkLoaded(level, absent), "fixture needs an absent neighboring FULL chunk");
+        var deceased = bury(level, death, true);
+        helper.assertTrue(!graveChunkLoaded(level, absent), "memorial fallback loaded the indexed neighbor");
+        helper.assertTrue(index.getOccupiedGrave(deceased).filter(GlobalPos.of(level.dimension(), memorial)::equals).isPresent(),
+                "remembered villager must use the available local memorial site");
+        helper.succeed();
+    }
+
+    @GameTest(batch = "mca_burial_loaded", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void fillingLoadedEdgeGraveDoesNotNotifyAbsentChunk(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var grave = burialBorder(helper, 4);
+        emptyGrave(level, grave);
+        var absent = grave.east();
+        helper.assertTrue(!graveChunkLoaded(level, absent), "fixture setup unexpectedly loaded neighbor of edge grave");
+        var alternate = grave.west(6);
+        emptyGrave(level, alternate);
+        var deceased = bury(level, grave.west(), false);
+        helper.assertTrue(!graveChunkLoaded(level, absent), "filling a loaded edge grave woke its absent neighbor");
+        var index = GraveyardManager.getGlobal(level);
+        helper.assertTrue(index.getOccupiedGrave(deceased).filter(GlobalPos.of(level.dimension(), alternate)::equals).isPresent(),
+                "burial must use the safe alternate in the same chunk, without filling the unsafe edge grave");
+        level.getChunk(absent.getX() >> 4, absent.getZ() >> 4);
+        var afterNeighborLoads = bury(level, grave.west(), false);
+        helper.assertTrue(index.getOccupiedGrave(afterNeighborLoads).filter(GlobalPos.of(level.dimension(), grave)::equals).isPresent(),
+                "the same edge grave should become eligible when its neighbor loads");
+        helper.succeed();
+    }
+
+    @GameTest(batch = "mca_burial_loaded", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void nearBorderWithoutOutwardSignalCanStillBury(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var grave = burialBorder(helper, 5).west();
+        var absent = grave.east(2);
+        emptyGrave(level, grave);
+        level.setBlock(grave, BlocksMCA.CROSS_HEADSTONE.defaultBlockState()
+                .setValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.HORIZONTAL_FACING, Direction.NORTH),
+                Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE);
+        helper.assertTrue(!graveChunkLoaded(level, absent), "fixture needs the neighbor to be absent");
+        var deceased = bury(level, grave, false);
+        helper.assertTrue(!graveChunkLoaded(level, absent), "a north-facing grave sending no signal across the east edge woke that chunk");
+        helper.assertTrue(GraveyardManager.getGlobal(level).getOccupiedGrave(deceased)
+                .filter(GlobalPos.of(level.dimension(), grave)::equals).isPresent(), "safe grave one block inside the edge was wrongly deferred");
+        helper.succeed();
+    }
+
+    @GameTest(batch = "mca_burial_loaded", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void edgeConductorDoesNotWakeChunkTwoBlocksFromGrave(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var grave = burialBorder(helper, 6).west();
+        var absent = grave.east(2);
+        var alternate = grave.west(5);
+        emptyGrave(level, grave);
+        emptyGrave(level, alternate);
+        level.setBlock(grave.east(), Blocks.STONE.defaultBlockState(), Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE);
+        helper.assertTrue(!graveChunkLoaded(level, absent), "fixture needs the chunk beyond the conductor to be absent");
+        var deceased = bury(level, grave, false);
+        helper.assertTrue(!graveChunkLoaded(level, absent), "vanilla comparator update looked beyond the loaded conductor");
+        helper.assertTrue(GraveyardManager.getGlobal(level).getOccupiedGrave(deceased)
+                .filter(GlobalPos.of(level.dimension(), alternate)::equals).isPresent(), "safe alternate should be used");
+        helper.succeed();
+    }
+
+    @GameTest(batch = "mca_burial_loaded", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void staleEmptyIndexNeverHidesUsableGraveOrMemorial(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var border = burialBorder(helper, 7);
+        var occupied = border.west(6);
+        var available = occupied.west(4);
+        var index = GraveyardManager.get(level);
+        emptyGrave(level, occupied);
+        var original = bury(level, occupied, false);
+        var stone = (TombstoneBlock.Data) level.getBlockEntity(occupied);
+        helper.assertTrue(stone.getEntityUuid().filter(original::equals).isPresent(), "fixture failed to fill the original grave");
+        emptyGrave(level, available);
+        var absent = border.east();
+        index.setTombstoneState(absent, GraveyardManager.TombstoneState.EMPTY);
+        index.setTombstoneState(occupied, GraveyardManager.TombstoneState.EMPTY);
+        helper.assertTrue(!graveChunkLoaded(level, absent), "fixture must start with absent neighboring terrain");
+
+        var second = bury(level, occupied, false);
+        helper.assertTrue(stone.getEntityUuid().filter(original::equals).isPresent(), "the first burial was overwritten");
+        helper.assertTrue(index.getOccupiedGrave(second).filter(GlobalPos.of(level.dimension(), available)::equals).isPresent(),
+                "stale occupied grave prevented use of the actual nearest empty grave");
+        var death = occupied.north(3);
+        var memorial = death.offset(-2, -2, -2);
+        level.setBlock(memorial.below(), Blocks.STONE.defaultBlockState(), Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE);
+        var third = bury(level, death, true);
+        helper.assertTrue(index.getOccupiedGrave(third).filter(GlobalPos.of(level.dimension(), memorial)::equals).isPresent(),
+                "with only stale or unavailable graves, the usual memorial should still be placed");
+        helper.assertTrue(!graveChunkLoaded(level, absent), "examining occupancy loaded the absent terrain");
+        helper.succeed();
+    }
+
+    @GameTest(batch = "mca_burial_loaded", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void burialSelectionDoesNotUnpackDeferredTombstone(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var packed = burialBorder(helper, 8).west(6);
+        var alternate = packed.west(4);
+        emptyGrave(level, packed);
+        emptyGrave(level, alternate);
+        var chunk = level.getChunkSource().getChunkNow(packed.getX() >> 4, packed.getZ() >> 4);
+        var live = chunk.getBlockEntities().get(packed);
+        var saved = live.saveWithFullMetadata(level.registryAccess());
+        chunk.removeBlockEntity(packed);
+        chunk.setBlockEntityNbt(saved);
+        helper.assertTrue(!chunk.getBlockEntities().containsKey(packed) && saved.equals(chunk.getBlockEntityNbt(packed)),
+                "fixture needs an existing tombstone waiting to be unpacked");
+        var deceased = bury(level, packed, false);
+        helper.assertTrue(GraveyardManager.getGlobal(level).getOccupiedGrave(deceased)
+                .filter(GlobalPos.of(level.dimension(), alternate)::equals).isPresent(), "a live empty grave should win over an unverified block entity");
+        helper.assertTrue(!chunk.getBlockEntities().containsKey(packed) && saved.equals(chunk.getBlockEntityNbt(packed)),
+                "examining candidate occupancy unpacked or changed its saved block entity");
+        helper.succeed();
+    }
+
+    @GameTest(batch = "mca_burial_loaded", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void memorialSearchWithoutLoadedSupportDoesNotLoadNeighbor(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var death = burialBorder(helper, 3);
+        var absent = death.east();
+        helper.assertTrue(!graveChunkLoaded(level, absent), "fixture needs an absent neighboring FULL chunk");
+        var deceased = bury(level, death, true);
+        helper.assertTrue(!graveChunkLoaded(level, absent), "two-block memorial search loaded an absent neighbor");
+        helper.assertTrue(GraveyardManager.getGlobal(level).getOccupiedGrave(deceased).isEmpty(), "no supported local spot should mean no memorial");
+        helper.succeed();
+    }
+
     @GameTest(batch = "mca_tombstone_edit", templateNamespace = "minecraft", template = "bastion/blocks/air")
     public static void unsolicitedTombstoneEditCannotChangeText(GameTestHelper helper) {
         BlockPos grave = helper.absolutePos(new BlockPos(1, 1, 1));

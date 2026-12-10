@@ -94,7 +94,7 @@ class MCAClientRendererPolicyTest {
             }
         });
         try {
-            assertTrue(MCAClient.useVillagerRenderer(playerId));
+            assertTrue(MCAClient.getRenderedVillagerPlayerData(playerId).isPresent());
             assertEquals(1, reads.get());
 
             reads.set(0);
@@ -107,13 +107,20 @@ class MCAClientRendererPolicyTest {
 
     @Test
     void rendererChecksRespectLiveConfigurationAndPlayerModelChanges() {
-        assertTrue(MCAClient.useVillagerRenderer(playerId));
+        assertTrue(MCAClient.getRenderedVillagerPlayerData(playerId).isPresent());
         setEffective(ConfigScope.CLIENT, Config.CLIENT.enableVillagerPlayerModel, false);
-        assertFalse(MCAClient.useVillagerRenderer(playerId));
+        assertTrue(MCAClient.getRenderedVillagerPlayerData(playerId).isEmpty());
 
         setEffective(ConfigScope.CLIENT, Config.CLIENT.enableVillagerPlayerModel, true);
+        setBlacklistCategory("arms");
+        assertTrue(MCAClient.getRenderedVillagerPlayerData(playerId).isPresent());
+
+        playerData.put(playerId, playerData(VillagerLike.PlayerModel.PLAYER));
+        assertTrue(MCAClient.getRenderedVillagerPlayerData(playerId).isEmpty());
+        assertTrue(MCAClient.useGeneticsRenderer(playerId));
+
         playerData.put(playerId, playerData(VillagerLike.PlayerModel.VANILLA));
-        assertFalse(MCAClient.useVillagerRenderer(playerId));
+        assertTrue(MCAClient.getRenderedVillagerPlayerData(playerId).isEmpty());
         assertFalse(MCAClient.useGeneticsRenderer(playerId));
     }
 
@@ -132,22 +139,16 @@ class MCAClientRendererPolicyTest {
     @Test
     void blacklistCategoriesAndConfigurationEditsRemainLive() {
         setBlacklistCategory("block_player");
-        assertFalse(MCAClient.useVillagerRenderer(playerId));
+        assertFalse(MCAClient.getRenderedVillagerPlayerData(playerId).isPresent());
         assertTrue(MCAClient.isVillagerRendererAllowed());
 
         setBlacklistCategory("block_villager");
-        assertTrue(MCAClient.useVillagerRenderer(playerId));
+        assertTrue(MCAClient.getRenderedVillagerPlayerData(playerId).isPresent());
         assertFalse(MCAClient.isVillagerRendererAllowed());
 
         setBlacklistCategory("all");
         assertFalse(MCAClient.isPlayerRendererAllowed());
         assertFalse(MCAClient.isVillagerRendererAllowed());
-
-        setBlacklistCategory("left_arm");
-        assertFalse(MCAClient.renderArms(playerId, "left_arm"));
-        assertTrue(MCAClient.renderArms(playerId, "right_arm"));
-        setBlacklistCategory("arms");
-        assertFalse(MCAClient.renderArms(playerId, "right_arm"));
 
         setBlacklistCategory("color_blind_shader");
         assertFalse(MCAClient.areShadersAllowed("color_blind_shader"));

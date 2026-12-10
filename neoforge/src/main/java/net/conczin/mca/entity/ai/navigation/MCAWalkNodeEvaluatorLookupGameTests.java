@@ -1,19 +1,27 @@
 package net.conczin.mca.entity.ai.navigation;
 
 import net.conczin.mca.Config;
+import net.conczin.mca.MCA;
 import net.conczin.mca.entity.VillagerEntityMCA;
 import net.conczin.mca.entity.VillagerFactory;
 import net.conczin.mca.entity.ai.PathingBlockInteraction;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.MobSpawnType;
+import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.PathNavigationRegion;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.LadderBlock;
 import net.minecraft.world.level.block.LiquidBlock;
+import net.minecraft.world.level.block.ScaffoldingBlock;
 import net.minecraft.world.level.block.TrapDoorBlock;
+import net.minecraft.world.level.block.state.BlockBehaviour;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.pathfinder.Node;
 import net.minecraft.world.level.pathfinder.Path;
@@ -21,17 +29,76 @@ import net.minecraft.world.level.pathfinder.PathType;
 import net.minecraft.world.level.pathfinder.PathfindingContext;
 import net.minecraft.world.level.pathfinder.WalkNodeEvaluator;
 import net.minecraft.world.phys.Vec3;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
+import net.neoforged.neoforge.registries.RegisterEvent;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 import static net.conczin.mca.gametest.GameTestTerrain.prepareFlatArea;
 
 /** Guards the path-type classifier from repeating expensive terrain reads per candidate. */
 @PrefixGameTestTemplate(false)
+@EventBusSubscriber(modid = MCA.MOD_ID)
 public final class MCAWalkNodeEvaluatorLookupGameTests {
+    private static Block adjacentHazardProxy;
+
     private MCAWalkNodeEvaluatorLookupGameTests() {
+    }
+
+    @SubscribeEvent
+    public static void registerAdjacentHazardProxy(RegisterEvent event) {
+        if (event.getRegistryKey() != Registries.BLOCK || !Boolean.getBoolean("mca.gametest.enabled")) return;
+        event.register(Registries.BLOCK, MCA.locate("gametest_adjacent_hazard"), () -> {
+            adjacentHazardProxy = new Block(BlockBehaviour.Properties.of().noCollission().noOcclusion()) {
+                @Override
+                public PathType getAdjacentBlockPathType(BlockState state, BlockGetter level, BlockPos pos,
+                                                         Mob mob, PathType originalType) {
+                    return level.getBlockState(pos).is(this) ? PathType.DANGER_OTHER : null;
+                }
+            };
+            return adjacentHazardProxy;
+        });
+    }
+
+    @GameTest(templateNamespace = "minecraft", template = "bastion/blocks/air", timeoutTicks = 100)
+    public static void projectedPathRespectsAdjacentBlockHazards(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        BlockPos origin = helper.absolutePos(new BlockPos(8, 2, 8));
+        BlockPos target = origin.east(3);
+        BlockPos hazard = target.north();
+        prepareTransitionFloor(level, origin);
+        VillagerEntityMCA villager = VillagerFactory.newVillager(level).withAge(0)
+                .withPosition(Vec3.atBottomCenterOf(origin)).spawn(MobSpawnType.STRUCTURE);
+        villager.setNoAi(true);
+        villager.setOnGround(true);
+        villager.setPathfindingMalus(PathType.DANGER_OTHER, -1.0F);
+        MCAGroundPathNavigation navigation = (MCAGroundPathNavigation) villager.getNavigation();
+        Set<BlockPos> targets = Set.of(target);
+        try {
+            Path clear = navigation.createPathForPersistentIntent(targets, 0);
+            helper.assertTrue(clear != null && clear.canReach(), "clear target must be reachable");
+            Path projectedClear = navigation.probePathWithBlockStates(targets, Map.of(hazard, Blocks.AIR.defaultBlockState()));
+            helper.assertTrue(projectedClear != null && projectedClear.canReach(), "clear projected target must be reachable");
+            BlockState hazardState = adjacentHazardProxy.defaultBlockState();
+            Path projected = navigation.probePathWithBlockStates(targets, Map.of(hazard, hazardState));
+            helper.assertTrue(level.getBlockState(hazard).isAir(), "projected probe changed the live block");
+            Path stillClear = navigation.createPathForPersistentIntent(targets, 0);
+            helper.assertTrue(stillClear != null && stillClear.canReach(), "projected hazard leaked into the live cache");
+
+            level.setBlock(hazard, hazardState, 3);
+            Path materialized = navigation.createPathForPersistentIntent(targets, 0);
+            helper.assertTrue(materialized == null || !materialized.canReach(), "materialized adjacent hazard must block the target");
+            helper.assertTrue(projected == null || !projected.canReach(), "projected probe ignored the adjacent hazard");
+            helper.succeed();
+        } finally {
+            level.setBlock(hazard, Blocks.AIR.defaultBlockState(), 3);
+            villager.discard();
+        }
     }
 
     @GameTest(templateNamespace = "minecraft", template = "bastion/blocks/air", timeoutTicks = 100)
@@ -141,6 +208,81 @@ public final class MCAWalkNodeEvaluatorLookupGameTests {
                     "MCA turned pass-through scaffolding into a ground/climb surface: " + mcaType);
             helper.succeed();
         } finally {
+            villager.discard();
+        }
+    }
+
+    @GameTest(templateNamespace = "minecraft", template = "bastion/blocks/air", timeoutTicks = 100)
+    public static void ladderClimbRejectsLavaAtHeadHeight(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        BlockPos lower = helper.absolutePos(new BlockPos(8, 2, 8));
+        BlockPos upper = lower.above();
+        prepareTransitionFloor(level, lower);
+        for (BlockPos rung : List.of(lower, upper)) {
+            level.setBlock(rung.south(), Blocks.STONE.defaultBlockState(), 3);
+            level.setBlock(rung, Blocks.LADDER.defaultBlockState().setValue(LadderBlock.FACING, Direction.NORTH), 3);
+        }
+        VillagerEntityMCA villager = VillagerFactory.newVillager(level).withAge(0)
+                .withPosition(Vec3.atBottomCenterOf(lower)).spawn(MobSpawnType.STRUCTURE);
+        villager.setNoAi(true);
+        villager.setPathfindingMalus(PathType.LAVA, -1.0F);
+        PathNavigationRegion region = new PathNavigationRegion(level, lower.offset(-4, -3, -4),
+                upper.offset(4, 4, 4));
+        MCAWalkNodeEvaluator evaluator = new MCAWalkNodeEvaluator();
+        try {
+            evaluator.prepare(region, villager);
+            Node start = evaluator.getStart();
+            helper.assertTrue(start.asBlockPos().equals(lower), "ladder fixture must start on the lower rung");
+            helper.assertTrue(transitionNeighbors(evaluator, start).contains(upper), "clear upper rung must be reachable");
+            evaluator.done();
+
+            level.setBlock(upper.above(), Blocks.LAVA.defaultBlockState(), 3);
+            helper.assertTrue(level.getBlockState(upper.above()).is(Blocks.LAVA), "lava fixture was not placed");
+            evaluator.prepare(region, villager);
+            start = evaluator.getStart();
+            helper.assertTrue(start.asBlockPos().equals(lower), "lava must not change the lower start rung");
+            helper.assertTrue(!transitionNeighbors(evaluator, start).contains(upper), "climb edge placed the villager's head in lava");
+            helper.succeed();
+        } finally {
+            evaluator.done();
+            level.setBlock(upper.above(), Blocks.AIR.defaultBlockState(), 3);
+            villager.discard();
+        }
+    }
+
+    @GameTest(templateNamespace = "minecraft", template = "bastion/blocks/air", timeoutTicks = 100)
+    public static void classifiedTrapdoorKeepsDirectScaffoldingDescent(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        BlockPos scaffold = helper.absolutePos(new BlockPos(8, 2, 8));
+        BlockPos origin = scaffold.above();
+        prepareTransitionFloor(level, scaffold);
+        level.setBlock(scaffold, Blocks.SCAFFOLDING.defaultBlockState()
+                .setValue(ScaffoldingBlock.DISTANCE, 0).setValue(ScaffoldingBlock.BOTTOM, false), 3);
+        level.setBlock(origin, Blocks.OAK_TRAPDOOR.defaultBlockState()
+                .setValue(TrapDoorBlock.FACING, Direction.NORTH).setValue(TrapDoorBlock.OPEN, true), 3);
+        VillagerEntityMCA villager = VillagerFactory.newVillager(level).withAge(0)
+                .withPosition(Vec3.atBottomCenterOf(origin)).spawn(MobSpawnType.STRUCTURE);
+        villager.setNoAi(true);
+        DescendingCountingEvaluator evaluator = new DescendingCountingEvaluator();
+        PathNavigationRegion region = new PathNavigationRegion(level, scaffold.offset(-4, -3, -4),
+                origin.offset(4, 3, 4));
+        try {
+            evaluator.prepare(region, villager);
+            Node[] cold = new Node[32];
+            int coldCount = evaluator.addDescendingClimbableEntries(cold, 0, origin);
+            helper.assertTrue(coldCount == 1 && cold[0].asBlockPos().equals(scaffold),
+                    "clear trapdoor above grounded scaffolding must permit direct descent");
+            evaluator.done();
+
+            evaluator.prepare(region, villager);
+            helper.assertTrue(evaluator.classify(origin) == PathType.TRAPDOOR, "fixture must exercise the non-OPEN classification");
+            Node[] classified = new Node[32];
+            int count = evaluator.addDescendingClimbableEntries(classified, 0, origin);
+            helper.assertTrue(count == 1 && classified[0].asBlockPos().equals(scaffold),
+                    "classifying a trapdoor suppressed its valid direct scaffolding descent");
+            helper.succeed();
+        } finally {
+            evaluator.done();
             villager.discard();
         }
     }
@@ -490,6 +632,10 @@ public final class MCAWalkNodeEvaluatorLookupGameTests {
     }
 
     private static final class DescendingCountingEvaluator extends MCAWalkNodeEvaluator {
+        PathType classify(BlockPos pos) {
+            return getPathType(this.currentContext, pos.getX(), pos.getY(), pos.getZ());
+        }
+
         void installContext(PathfindingContext context) {
             this.currentContext = context;
         }

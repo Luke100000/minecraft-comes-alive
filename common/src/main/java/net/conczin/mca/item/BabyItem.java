@@ -272,8 +272,7 @@ public class BabyItem extends Item {
         }
 
         // Assign parents
-        child.getRelationships().getFamilyEntry().removeMother();
-        child.getRelationships().getFamilyEntry().removeFather();
+        child.getRelationships().getFamilyEntry().clearParentsAndDiscardPlaceholders();
 
         BabyParentsComponent parents = stack.get(DataComponentsMCA.BABY_PARENTS);
 

@@ -213,6 +213,12 @@ public final class ConfigSchema {
                             && (!(value instanceof Double number) || Double.isFinite(number)), false);
         }
 
+        /** A disabled timer is zero; enabled values must respect the minimum tick interval. */
+        public ConfigValue<Integer> defineOptionalInterval(String key, int defaultValue, int minimum, int maximum) {
+            return defineValidated(key, defaultValue, value -> value instanceof Integer ticks
+                    && (ticks == 0 || (ticks >= minimum && ticks <= maximum)), false);
+        }
+
         public ConfigValue<Integer> defineInRange(String key, int defaultValue, int minimum, int maximum) {
             this.minimum = minimum;
             this.maximum = maximum;

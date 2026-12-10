@@ -1,10 +1,8 @@
 package net.conczin.mca.client.render;
 
 import com.mojang.blaze3d.vertex.VertexConsumer;
-import net.conczin.mca.MCAClient;
-import net.conczin.mca.client.resources.SkinExporter;
+import net.conczin.mca.client.resources.VillagerAppearance;
 import net.conczin.mca.entity.VillagerLike;
-import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.resources.ResourceLocation;
@@ -34,14 +32,11 @@ public final class SkinTintBuffers implements MultiBufferSource {
         if (buffers instanceof SkinTintBuffers tinted) {
             buffers = tinted.delegate;
         }
-        VillagerLike<?> villager = entity instanceof VillagerLike<?> data ? data
-                : entity instanceof AbstractClientPlayer player
-                ? MCAClient.getRenderedVillagerPlayerData(player.getUUID()).orElse(null) : null;
-        if (villager == null) {
+        if (!(entity instanceof VillagerLike<?> villager)) {
             return buffers;
         }
         ResourceLocation wide = DynamicSkinCache.getSkinTexture(villager, false);
-        return wrap(buffers, wide, DynamicSkinCache.getReadySlimTexture(wide), SkinExporter.getSkinColor(villager));
+        return wrap(buffers, wide, DynamicSkinCache.getReadySlimTexture(wide), VillagerAppearance.skinColor(villager));
     }
 
     static MultiBufferSource wrap(MultiBufferSource buffers, ResourceLocation wide, ResourceLocation slim, int tint) {

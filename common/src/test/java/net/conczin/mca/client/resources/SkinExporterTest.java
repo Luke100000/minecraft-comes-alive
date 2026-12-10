@@ -1,5 +1,6 @@
 package net.conczin.mca.client.resources;
 
+import com.mojang.blaze3d.platform.NativeImage;
 import net.conczin.mca.FamilyTreeTestSupport;
 import net.conczin.mca.entity.VillagerLike;
 import net.conczin.mca.entity.ai.Genetics;
@@ -7,10 +8,15 @@ import net.conczin.mca.entity.ai.relationship.Gender;
 import net.minecraft.resources.ResourceLocation;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.lang.reflect.Proxy;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 class SkinExporterTest {
     @BeforeAll
@@ -21,13 +27,13 @@ class SkinExporterTest {
     @Test
     void malformedStoredSkinFallsBackToGenetics() {
         assertEquals(ResourceLocation.parse("mca:skins/skin/female/2.png"),
-                SkinExporter.getSkin(villagerWithSkin("not a resource identifier")));
+                VillagerAppearance.skinTexture(villagerWithSkin("not a resource identifier")));
     }
 
     @Test
     void validCustomSkinIsPreserved() {
         assertEquals(ResourceLocation.parse("example:skins/custom.png"),
-                SkinExporter.getSkin(villagerWithSkin("example:skins/custom.png")));
+                VillagerAppearance.skinTexture(villagerWithSkin("example:skins/custom.png")));
     }
 
     private static VillagerLike<?> villagerWithSkin(String skin) {
@@ -38,5 +44,60 @@ class SkinExporterTest {
                     case "getTrackedValue" -> args[0] == Genetics.SKIN.getParam() ? 0.5f : Gender.FEMALE;
                     default -> throw new UnsupportedOperationException(method.getName());
                 });
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void bakesHighResolutionClothesWithoutTintingTheirPixels(boolean slim) {
+        try (NativeImage skin = new NativeImage(64, 64, true);
+             NativeImage clothes = new NativeImage(128, 128, true)) {
+            skin.setPixelRGBA(8, 8, 0xFFFFFFFF);
+            clothes.setPixelRGBA(42, 74, 0xFF0060FF);
+            clothes.setPixelRGBA(94, 72, 0xFF403020);
+
+            var result = SkinExporter.bakePlayerSkin(skin, clothes, 0xFFFF8040, slim, null, null);
+            assertNotNull(result);
+            try (NativeImage baked = result.pixels()) {
+                assertEquals(128, baked.getWidth());
+                assertEquals(0xFF4080FF, baked.getPixelRGBA(17, 17));
+                assertEquals(0xFF0060FF, baked.getPixelRGBA(42, 74));
+                assertEquals(0xFF403020, baked.getPixelRGBA(slim ? 92 : 94, 72));
+            }
+        }
+    }
+
+    @Test
+    void acceptsANakedSkinAndRejectsMalformedSelectedClothes() {
+        try (NativeImage skin = new NativeImage(64, 64, true);
+             NativeImage invalid = new NativeImage(64, 32, true)) {
+            var result = SkinExporter.bakePlayerSkin(skin, null, 0xFFFFFFFF, false, null, null);
+            assertNotNull(result);
+            try (NativeImage bare = result.pixels()) {
+                assertEquals(64, bare.getWidth());
+            }
+            assertNull(SkinExporter.bakePlayerSkin(skin, invalid, 0xFFFFFFFF, false, null, null));
+            assertNull(SkinExporter.bakePlayerSkin(null, null, 0xFFFFFFFF, false, null, null));
+        }
+    }
+
+    @Test
+    void preservesBodyAndOutfitWhenOptionalFaceCannotBeBaked() {
+        var facePaint = new SkinExporter.FacePaint(ResourceLocation.withDefaultNamespace("face.png"), 0, null, null);
+        try (NativeImage skin = new NativeImage(64, 64, true);
+             NativeImage clothes = new NativeImage(64, 64, true);
+             NativeImage malformedFace = new NativeImage(64, 32, true)) {
+            skin.setPixelRGBA(8, 8, 0xFFFFFFFF);
+            clothes.setPixelRGBA(20, 36, 0xFF0060FF);
+
+            for (NativeImage face : new NativeImage[]{null, malformedFace}) {
+                var result = SkinExporter.bakePlayerSkin(skin, clothes, 0xFFFF8040, false, face, facePaint);
+                assertNotNull(result, "An unavailable face must not discard the baked appearance");
+                try (NativeImage baked = result.pixels()) {
+                    assertFalse(result.hasFace());
+                    assertEquals(0xFF4080FF, baked.getPixelRGBA(8, 8));
+                    assertEquals(0xFF0060FF, baked.getPixelRGBA(20, 36));
+                }
+            }
+        }
     }
 }

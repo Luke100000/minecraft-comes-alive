@@ -4,24 +4,22 @@ import com.google.common.collect.Maps;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import net.conczin.mca.MCA;
-import net.conczin.mca.MCAClient;
+import net.conczin.mca.client.render.DynamicSkinCache;
 import net.conczin.mca.client.model.VillagerOverlayModel;
 import net.minecraft.ResourceLocationException;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.model.PlayerModel;
+import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
-import net.minecraft.client.renderer.entity.LivingEntityRenderer;
 import net.minecraft.client.renderer.entity.RenderLayerParent;
 import net.minecraft.client.renderer.entity.layers.RenderLayer;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.FastColor;
 import net.minecraft.world.entity.LivingEntity;
-import net.minecraft.world.entity.player.Player;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.Map;
-import java.util.Objects;
 import java.util.function.Function;
 
 public abstract class VillagerLayer<T extends LivingEntity> extends RenderLayer<T, PlayerModel<T>> {
@@ -39,25 +37,13 @@ public abstract class VillagerLayer<T extends LivingEntity> extends RenderLayer<
         this.model = model;
     }
 
-    @Nullable
-    public abstract ResourceLocation getSkin(T villager);
-
-    @Nullable
-    protected ResourceLocation getOverlay(T villager) {
-        return null;
-    }
-
-    public int getColor(T villager, float tickDelta) {
-        return 0xFFFFFFFF;
-    }
-
     protected boolean isTranslucent() {
         return false;
     }
 
     @Override
     public void render(PoseStack transform, MultiBufferSource provider, int light, T villager, float limbAngle, float limbDistance, float tickDelta, float animationProgress, float headYaw, float headPitch) {
-        if (villager instanceof Player && !MCAClient.useVillagerRenderer(villager.getUUID())) {
+        if (villager instanceof AbstractClientPlayer player && DynamicSkinCache.getBakedPlayerSkin(player) == null) {
             return;
         }
 
@@ -76,20 +62,8 @@ public abstract class VillagerLayer<T extends LivingEntity> extends RenderLayer<
 
     protected abstract void configureModel(T villager);
 
-    public void renderFinal(PoseStack transform, MultiBufferSource provider, int light, T villager, float tickDelta, Visibility visibility) {
-        int tint = LivingEntityRenderer.getOverlayCoords(villager, 0);
-
-        ResourceLocation skin = getSkin(villager);
-        if (canUse(skin)) {
-            int color = getColor(villager, tickDelta);
-            renderModel(transform, provider, light, color, skin, tint, visibility);
-        }
-
-        ResourceLocation overlay = getOverlay(villager);
-        if (!Objects.equals(skin, overlay) && canUse(overlay)) {
-            renderModel(transform, provider, light, 0xFFFFFFFF, overlay, tint, visibility);
-        }
-    }
+    protected abstract void renderFinal(PoseStack transform, MultiBufferSource provider, int light, T villager,
+                                        float tickDelta, Visibility visibility);
 
     @Nullable
     protected RenderType getRenderLayer(ResourceLocation texture, Visibility visibility) {
@@ -113,8 +87,7 @@ public abstract class VillagerLayer<T extends LivingEntity> extends RenderLayer<
     /** Resource packs can add textures or replace variant textures after a reload. */
     public static void clearTextureCaches() {
         TEXTURE_CACHE.clear();
-        TEXTURE_EXIST_CACHE.clear();
-        TEXTURE_EXIST_CACHE.put(MCA.locate("temp"), true);
+        resetTextureExistenceCache();
     }
 
     public static boolean canUse(ResourceLocation texture) {
@@ -126,10 +99,6 @@ public abstract class VillagerLayer<T extends LivingEntity> extends RenderLayer<
                     || (s.getNamespace().equals(MCA.MOD_ID) && s.getPath().startsWith("dynamic/"))
                     || Minecraft.getInstance().getResourceManager().getResource(s).isPresent();
         });
-    }
-
-    public static void clearTextureExistenceCache() {
-        resetTextureExistenceCache();
     }
 
     private static void resetTextureExistenceCache() {

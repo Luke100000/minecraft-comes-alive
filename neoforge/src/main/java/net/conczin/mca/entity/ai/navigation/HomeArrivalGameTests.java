@@ -189,7 +189,12 @@ public final class HomeArrivalGameTests {
                         "guard slept without reaching the assigned bed through the entrance: " + describe(guard));
                 helper.succeed();
             } else if (helper.getTick() >= 850) {
+                var followedEntity = guard.getBrain().getMemory(MemoryModuleType.WALK_TARGET)
+                        .map(WalkTarget::getTarget).filter(EntityTracker.class::isInstance)
+                        .map(EntityTracker.class::cast).map(EntityTracker::getEntity);
                 helper.fail("small guard did not reach its physically accessible bed: " + describe(guard)
+                        + ", followedEntity=" + followedEntity + ", attack="
+                        + guard.getBrain().getMemory(MemoryModuleType.ATTACK_TARGET)
                         + ", approaches=" + BedApproachTarget.create(level, head).orElseThrow().getPathTargets(guard));
             }
         });

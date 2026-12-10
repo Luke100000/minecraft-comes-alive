@@ -9,6 +9,7 @@ import net.minecraft.server.level.FullChunkStatus;
 import net.minecraft.server.level.ServerChunkCache;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.TagKey;
+import net.minecraft.world.DifficultyInstance;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.MobSpawnType;
@@ -81,7 +82,13 @@ public interface WorldUtils {
 
     @SuppressWarnings("deprecation")
     static boolean trySpawnEntity(Level world, Mob entity, MobSpawnType reason) {
-        entity.finalizeSpawn((ServerLevelAccessor) world, world.getCurrentDifficultyAt(entity.blockPosition()), reason, null);
+        // A chunk can have a full-status ticket while its generation is still pending.
+        ChunkPos pos = new ChunkPos(entity.blockPosition());
+        LevelChunk chunk = world.getChunkSource().getChunkNow(pos.x, pos.z);
+        DifficultyInstance difficulty = new DifficultyInstance(world.getDifficulty(), world.getDayTime(),
+                chunk == null ? 0L : chunk.getInhabitedTime(),
+                chunk == null ? 0.0F : world.getMoonBrightness());
+        entity.finalizeSpawn((ServerLevelAccessor) world, difficulty, reason, null);
         return world.addFreshEntity(entity);
     }
 

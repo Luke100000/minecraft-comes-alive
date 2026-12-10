@@ -20,6 +20,7 @@ public final class ClientConfig {
     public final ConfigValue<String> immersiveLibraryUrl;
     public final ConfigValue<Boolean> enablePlayerShaders;
     public final ConfigValue<Boolean> enableVillagerPlayerModel;
+    public final ConfigValue<Boolean> bakePlayerFace;
     public final ConfigValue<Boolean> forceVillagerPlayerModel;
     public final ConfigValue<List<? extends String>> shaderLocationsMap;
     public final ConfigValue<List<? extends String>> playerRendererBlacklist;
@@ -122,6 +123,8 @@ public final class ClientConfig {
                 .translation("mca.configuration.enableVillagerPlayerModel")
                 .gameRestart()
                 .define("enableVillagerPlayerModel", true);
+        bakePlayerFace = builder.comment("Bake open eyes into the local Villager-mode skin for compatible eye animators.")
+                .translation("mca.configuration.bakePlayerFace").define("bakePlayerFace", false);
         forceVillagerPlayerModel = builder
 
                 .comment("Forces the player model to look like a villager.")
@@ -137,18 +140,13 @@ public final class ClientConfig {
     )), () -> "", value -> Config.isMapEntry(value, String.class, String.class));
         playerRendererBlacklist = builder
 
-                .comment("Player renderer elements that can be disabled for certain mods. Supported values: arms, left_arm, right_arm, all, block_player, block_villager")
+                .comment("Player renderer elements that can be disabled for certain mods. Renderer blocks: all, block_player, block_villager. Shader blocks: shaders or a shader key.")
                 .translation("mca.configuration.playerRendererBlacklist")
                 .gameRestart()
                 .defineListAllowEmpty("playerRendererBlacklist", Config.encodeMap(Map.of(
-            "morph", "arms",
-            "firstpersonmod", "arms",
-            "firstperson", "arms",
             "epicfight", "all",
             "mowziesmobs", "all",
             "cpm", "all",
-            "walkers", "arms",
-            "remorphed", "arms",
             "mobends", "all"
     )), () -> "", value -> Config.isMapEntry(value, String.class, String.class));
         defaultMapsVersion = builder

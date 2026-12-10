@@ -613,10 +613,7 @@ public class TombstoneBlock extends BaseEntityBlock implements SimpleWaterlogged
 
                 if (!level.isClientSide) {
                     GraveyardManager graveyardManager = GraveyardManager.get((ServerLevel) level);
-                    GraveyardManager globalGraveyardManager = GraveyardManager.getGlobal((ServerLevel) level);
-                    GlobalPos grave = GlobalPos.of(level.dimension(), worldPosition);
-                    previousUuid.ifPresent(uuid -> globalGraveyardManager.clearOccupiedGrave(uuid, grave));
-                    getEntityUuid().ifPresent(uuid -> globalGraveyardManager.setOccupiedGrave(uuid, grave));
+                    updateOccupiedGrave((ServerLevel) level, previousUuid);
                     graveyardManager.setTombstoneState(worldPosition,
                             hasEntity() ? GraveyardManager.TombstoneState.FILLED : GraveyardManager.TombstoneState.EMPTY
                     );
@@ -779,9 +776,18 @@ public class TombstoneBlock extends BaseEntityBlock implements SimpleWaterlogged
             text = readText(stack);
             computedText = null;
             if (hasLevel() && !level.isClientSide) {
-                GlobalPos grave = GlobalPos.of(level.dimension(), worldPosition);
-                getEntityUuid().ifPresent(uuid -> GraveyardManager.getGlobal((ServerLevel) level).setOccupiedGrave(uuid, grave));
+                updateOccupiedGrave((ServerLevel) level, Optional.empty());
             }
+        }
+
+        private void updateOccupiedGrave(ServerLevel level, Optional<UUID> previousUuid) {
+            GlobalPos grave = GlobalPos.of(level.dimension(), worldPosition);
+            GraveyardManager manager = GraveyardManager.getGlobal(level);
+            Optional<UUID> currentUuid = getEntityUuid();
+            if (!previousUuid.equals(currentUuid)) {
+                previousUuid.ifPresent(uuid -> manager.clearOccupiedGrave(uuid, grave));
+            }
+            currentUuid.ifPresent(uuid -> manager.setOccupiedGrave(uuid, grave));
         }
 
         public void prepareRemains(ItemStack stack) {

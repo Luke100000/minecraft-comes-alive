@@ -56,14 +56,6 @@ public abstract class MixinLivingEntityRenderer {
         original.call(model, entity, limbAngle, limbDistance, animationProgress, headYaw, headPitch);
 
         MCAModelMorphology.applyHeadScale(playerModel.head, playerModel.hat, villager.getVillagerDimensions().getHead());
-
-        if (villager.getPlayerModel() == VillagerLike.PlayerModel.VILLAGER) {
-            playerModel.jacket.visible = false;
-            playerModel.leftSleeve.visible = false;
-            playerModel.rightSleeve.visible = false;
-            playerModel.leftPants.visible = false;
-            playerModel.rightPants.visible = false;
-        }
     }
 
 }

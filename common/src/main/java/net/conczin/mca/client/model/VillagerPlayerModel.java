@@ -1,7 +1,9 @@
 package net.conczin.mca.client.model;
 
 import net.conczin.mca.entity.VillagerLike;
+import net.conczin.mca.entity.ZombieVillagerEntityMCA;
 import net.conczin.mca.entity.ai.relationship.AgeState;
+import net.minecraft.client.model.AnimationUtils;
 import net.minecraft.client.model.HumanoidModel;
 import net.minecraft.client.model.PlayerModel;
 import net.minecraft.client.model.geom.ModelPart;
@@ -13,21 +15,35 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.UseAnim;
 
-public class VillagerPlayerModel<T extends LivingEntity & VillagerLike<T>> extends PlayerModel<T> {
+public class VillagerPlayerModel<T extends LivingEntity> extends PlayerModel<T> {
+    private final boolean overlay;
+
     public VillagerPlayerModel(ModelPart root, boolean slim) {
+        this(root, slim, false);
+    }
+
+    protected VillagerPlayerModel(ModelPart root, boolean slim, boolean overlay) {
         super(root, slim);
-        hidePlayerWears();
+        this.overlay = overlay;
+        if (!overlay) {
+            hidePlayerWears();
+        }
     }
 
     @Override
     public void prepareMobModel(T entity, float limbAngle, float limbDistance, float tickDelta) {
+        if (overlay || !(entity instanceof VillagerLike<?> villager)) {
+            super.prepareMobModel(entity, limbAngle, limbDistance, tickDelta);
+            return;
+        }
+
         updateArmPoses(entity);
         super.prepareMobModel(entity, limbAngle, limbDistance, tickDelta);
         // MCA owns villager age proportions through VillagerDimensions. Keep vanilla's
         // AgeableListModel baby transform disabled for the base model and every layer
         // that copies render state from it.
         young = false;
-        riding |= entity.getAgeState() == AgeState.BABY;
+        riding |= villager.getAgeState() == AgeState.BABY;
     }
 
     private void updateArmPoses(T entity) {
@@ -73,31 +89,39 @@ public class VillagerPlayerModel<T extends LivingEntity & VillagerLike<T>> exten
 
     @Override
     public void setupAnim(
-            T villager,
+            T entity,
             float limbAngle,
             float limbDistance,
             float animationProgress,
             float headYaw,
             float headPitch
     ) {
-        if (villager.getAgeState() == AgeState.BABY && !villager.isPassenger()) {
+        if (overlay || !(entity instanceof VillagerLike<?> villager)) {
+            super.setupAnim(entity, limbAngle, limbDistance, animationProgress, headYaw, headPitch);
+            return;
+        }
+
+        if (villager.getAgeState() == AgeState.BABY && !entity.isPassenger()) {
             limbDistance = (float) Math.sin(animationProgress / 12F);
             limbAngle = (float) Math.cos(animationProgress / 9F) * 3;
             headYaw += (float) Math.sin(animationProgress / 2F);
         }
 
-        if (villager.isBaby()) {
+        if (entity.isBaby()) {
             limbAngle /= 3.0F;
         }
         limbAngle /= 0.2F + villager.getVisualVerticalScaleFactor();
 
-        super.setupAnim(villager, limbAngle, limbDistance, animationProgress, headYaw, headPitch);
+        super.setupAnim(entity, limbAngle, limbDistance, animationProgress, headYaw, headPitch);
         applyPanicAnimation(villager, animationProgress);
         MCAModelMorphology.applyHeadScale(head, hat, villager.getVillagerDimensions().getHead());
         hidePlayerWears();
+        if (entity instanceof ZombieVillagerEntityMCA) {
+            AnimationUtils.animateZombieArms(leftArm, rightArm, false, attackTime, animationProgress);
+        }
     }
 
-    private void applyPanicAnimation(T villager, float animationProgress) {
+    private void applyPanicAnimation(VillagerLike<?> villager, float animationProgress) {
         if (!villager.getVillagerBrain().isPanicking()) {
             return;
         }
@@ -125,7 +149,7 @@ public class VillagerPlayerModel<T extends LivingEntity & VillagerLike<T>> exten
     @Override
     public void setAllVisible(boolean visible) {
         super.setAllVisible(visible);
-        if (visible) {
+        if (visible && !overlay) {
             hidePlayerWears();
         }
     }

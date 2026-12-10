@@ -1,3 +1,56 @@
+# 7.8.1
+
+## Villagers
+* Fixed an item duplication bug/exploit in villager trade previews.
+* You can raise your shield near hostile villagers without opening dialogue.
+* Potentially fixed rare occasions where raids that kept going after the last villager died.
+* Villager spawning no longer stalls world pregeneration while waiting for unfinished chunks (eg fixes performance issues with Chunky).
+* Villagers navigate scaffolding more reliably. Fixed villagers getting stuck after falling into water.
+* Villagers no longer disappear if their chunk unloads before MCA finishes converting them.
+* Converted villagers free up their old workstations and meeting places. Repeating the conversion command no longer creates a duplicate.
+* The Villager Tracker shows a villager's last known dimension when they're in a different one.
+* MCA clears cached skin textures when you leave a world or server.
+
+## Families
+* Pending marriage proposals no longer carry over between saves. You can't accept one after either player marries someone else or the server disables player marriage.
+* Changing a spouse in the villager editor clears both former relationships. Clearing an old spouse entry no longer ends someone else's marriage.
+* Villagers are widowed when their spouse dies, even if the surviving villager isn't loaded or is in another dimension. Marking someone dead with `/mca-admin` also updates their spouse without marking single villagers as widowed.
+* Burials use the nearest empty grave they can fill without loading more chunks, even across a chunk border. An occupied grave no longer hides an empty one nearby.
+* Placing a baby no longer adds unrelated parents to the family tree.
+* `/mca procreate` tells both players if the requester has no room for the baby. A pending request no longer carries over to a new spouse.
+
+## Villages
+* Village journals now keep each dimension's history separate. When you upgrade an old world, MCA imports the shared journals into the Overworld once and leaves the original files untouched.
+* Civil registry books keep their formatting and use your game's language and other improvements.
+* Undelivered taxes survive a normal save and restart, even when the tax chest is full and fixed item stacking.
+* Improved Village membership and bounty check handling when the daylight cycle is off.
+* Changing one Blueprint setting no longer overwrites someone else's edits to another. If two players change the same setting, the last edit wins.
+
+## Admin commands
+* The villager conversion command now works from command blocks.
+* When several villages share a name, the delete command asks for the village ID.
+
+# 7.8.0-beta.6
+
+## Player appearance
+* Provide feedback if you see any weird changes.
+* In Villager mode, the MCA outfit becomes part of your player skin so mods like Punchy can see it..
+* Select Player or Vanilla in the Villager Editor to use your regular skin.
+* If you use Punchy Expressions with Villager mode, set `bakePlayerFace` to `true` in `config/mca.json` to let Punchy animate your eyes. Without a mod to animate them, your eyes stay open. Leave the setting at `false` for MCA's usual eye semantics.
+* Simplified how MCA renders player models and previews. Fixed your character moving rapidly in the background while previewing the Player or Vanilla model in the Villager Editor with certain mods.
+
+## Villagers
+* Fixed missing hair and eyes on villager map icons.
+* Villagers can step sideways off hanging scaffolding and avoid trying to drop through the bottom frame.
+* Panicking villagers look in more directions for a way out when they're stuck somewhere dangerous, such as a magma pit.
+* Villagers are more willing to follow paths along the water's edge and less likely to cross fire and tuned some pathfinding maluses.
+
+# 7.8.0-beta.5
+
+* Fixed a startup crash with BadOptimizations' entity renderer cache enabled.
+* Villagers can climb through closed wooden ladder hatches and use low exits when they have enough headroom, including under top slabs.
+* Fixed few pathfinding issues.
+
 # 7.8.0-beta.4
 
 * Fixed a crash when villagers opened or closed certain modded fence gates.
