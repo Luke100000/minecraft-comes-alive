@@ -755,15 +755,16 @@ public final class DialogueEngine {
 
     public void onVillagerLeave(VillagerEntityMCA villager) {
         Objects.requireNonNull(villager, "villager");
+        if (!(villager.level() instanceof ServerLevel level)) return;
         Entity.RemovalReason reason = villager.getRemovalReason();
         boolean destroyed = reason != null && reason.shouldDestroy();
-        MinecraftServer server = villager.level() instanceof ServerLevel level ? level.getServer() : null;
-        long gameTime = server == null ? 0L : server.overworld().getGameTime();
+        MinecraftServer server = level.getServer();
+        long gameTime = server.overworld().getGameTime();
         sessions.replaceAll((playerId, session) -> {
             if (!session.villagerId().equals(villager.getUUID())) {
                 return session;
             }
-            ServerPlayer player = server == null ? null : server.getPlayerList().getPlayer(playerId);
+            ServerPlayer player = server.getPlayerList().getPlayer(playerId);
             if (destroyed) {
                 invalidatePending(playerId);
                 if (player != null) {

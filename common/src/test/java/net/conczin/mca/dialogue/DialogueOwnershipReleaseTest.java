@@ -1,7 +1,12 @@
 package net.conczin.mca.dialogue;
 
 import com.google.gson.JsonParser;
+import net.conczin.mca.FamilyTreeTestSupport;
+import net.conczin.mca.entity.VillagerEntityMCA;
 import net.conczin.mca.resources.DialogueEvents;
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.world.entity.Entity;
+import sun.misc.Unsafe;
 import net.minecraft.resources.ResourceLocation;
 import org.junit.jupiter.api.Test;
 
@@ -54,6 +59,40 @@ class DialogueOwnershipReleaseTest {
         assertSame(active, sessions(engine).get(PLAYER));
         assertTrue(active.acceptsOffer(41L, 0L));
         assertSame(currentOffer, offers(engine).get(PLAYER));
+    }
+
+    @Test
+    void losingClientTrackingCannotRevokeTheServerConversation() throws Exception {
+        FamilyTreeTestSupport.bootstrapMinecraft();
+        // A tracking-end notification only consumes the local replica's identity and level.
+        Field allocator = Unsafe.class.getDeclaredField("theUnsafe");
+        allocator.setAccessible(true);
+        Unsafe unsafe = (Unsafe) allocator.get(null);
+        VillagerEntityMCA replica = (VillagerEntityMCA) unsafe.allocateInstance(VillagerEntityMCA.class);
+        replica.setUUID(VILLAGER);
+        Field level = Entity.class.getDeclaredField("level");
+        level.setAccessible(true);
+        level.set(replica, unsafe.allocateInstance(ClientLevel.class));
+
+        DialogueEngine engine = new DialogueEngine(new DialogueEvents());
+        DialogueSession active = DialogueSession.start(PLAYER, VILLAGER, SESSION, 0L, 41L, event());
+        sessions(engine).put(PLAYER, active);
+        DialogueEngine.DialogueOptions menu = offer(VILLAGER);
+        offers(engine).put(PLAYER, menu);
+        Field requests = DialogueEngine.class.getDeclaredField("pendingRequests");
+        requests.setAccessible(true);
+        DialoguePendingRequests pending = (DialoguePendingRequests) requests.get(engine);
+        var key = DialoguePendingRequests.Key.from(active);
+        var ticket = new DialoguePendingRequests.Ticket(key, UUID.randomUUID(), UUID.randomUUID(),
+                new DialogueAsyncResolver.StructureLocation(Optional.of("configured_rumors"), Optional.empty(),
+                        "searching", "forgot"), 200L);
+        pending.install(ticket);
+
+        engine.onVillagerLeave(replica);
+
+        assertSame(active, sessions(engine).get(PLAYER), "client tracking loss must not pause the server session");
+        assertSame(menu, offers(engine).get(PLAYER), "client tracking loss must not revoke the server offer");
+        assertEquals(Optional.of(ticket), pending.pendingFor(key), "the server lookup must remain in flight");
     }
 
     private static DialogueEngine.DialogueOptions offer(UUID villagerId) {

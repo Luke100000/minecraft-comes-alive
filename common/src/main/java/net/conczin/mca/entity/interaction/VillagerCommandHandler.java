@@ -221,6 +221,9 @@ public class VillagerCommandHandler extends EntityCommandHandler<VillagerEntityM
                 return DialogueCommandResult.accepted(true);
             }
             case "stay_in_village" -> {
+                if (entity.getProfession() != ProfessionsMCA.ADVENTURER) {
+                    return DialogueCommandResult.rejected(true);
+                }
                 entity.setProfession(VillagerProfession.NONE);
                 entity.setDespawnDelay(0);
                 return DialogueCommandResult.accepted(true);

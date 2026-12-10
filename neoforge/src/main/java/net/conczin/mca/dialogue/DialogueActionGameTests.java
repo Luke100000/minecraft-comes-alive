@@ -1009,6 +1009,52 @@ public final class DialogueActionGameTests {
     }
 
     @GameTest(batch = "mca_dialogue_actions", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void resumedStayCannotCancelPaidHire(GameTestHelper helper) {
+        Fixture fixture = fixture(helper);
+        fixture.villager().setProfession(ProfessionsMCA.ADVENTURER);
+        DialogueEvent event = commandStory(ResourceLocation.parse("mca:test/resumed_stay"), "stay_in_village");
+        DialogueEngine engine = engine(event);
+        startAndChoose(engine, fixture, event);
+        engine.pause(fixture.player());
+
+        FakePlayer hirer = new FakePlayer(helper.getLevel(), new GameProfile(UUID.randomUUID(), "competing-hirer"));
+        hirer.getInventory().add(new ItemStack(Items.EMERALD, 10));
+        helper.assertTrue(fixture.villager().getInteractions().executeBuiltin(hirer, "hire_long").accepted(),
+                "the competing seven-day hire must succeed");
+        DialogueEngine.DialogueOptions menu = engine.begin(fixture.player(), fixture.villager());
+        var resumed = engine.select(fixture.player(), menu.token(), DialogueEngine.DialogueSelection.RESUME, null)
+                .orElseThrow();
+        engine.advance(fixture.player(), resumed.offerToken());
+
+        helper.assertTrue(fixture.villager().getProfession() == ProfessionsMCA.MERCENARY
+                        && fixture.villager().getDespawnDelay() == 24000 * 7,
+                "resuming an old stay command must preserve the paid hire and its timer");
+        helper.assertTrue(!DialogueEventHistory.get(helper.getLevel()).completed(
+                        fixture.player().getUUID(), fixture.villager().getUUID(), event.id()),
+                "a stale stay command must not record a successful completion");
+        helper.succeed();
+    }
+
+    @GameTest(batch = "mca_dialogue_actions", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void currentAdventurerCanStillSettle(GameTestHelper helper) {
+        Fixture fixture = fixture(helper);
+        fixture.villager().setProfession(ProfessionsMCA.ADVENTURER);
+        fixture.villager().setDespawnDelay(4_000);
+        DialogueEvent event = commandStory(ResourceLocation.parse("mca:test/current_stay"), "stay_in_village");
+        DialogueEngine engine = engine(event);
+        var terminal = startAndChoose(engine, fixture, event);
+        engine.advance(fixture.player(), terminal.offerToken());
+
+        helper.assertTrue(fixture.villager().getProfession() == VillagerProfession.NONE
+                        && fixture.villager().getDespawnDelay() == 0,
+                "an adventurer who is still eligible must be able to stay");
+        helper.assertTrue(DialogueEventHistory.get(helper.getLevel()).completed(
+                        fixture.player().getUUID(), fixture.villager().getUUID(), event.id()),
+                "a valid stay command must record a successful completion");
+        helper.succeed();
+    }
+
+    @GameTest(batch = "mca_dialogue_actions", templateNamespace = "minecraft", template = "bastion/blocks/air")
     public static void competingHireRejectsChangedProfessionBeforeCharging(GameTestHelper helper) {
         Fixture fixture = fixture(helper);
         fixture.villager().setProfession(ProfessionsMCA.ADVENTURER);

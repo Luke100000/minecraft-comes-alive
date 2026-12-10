@@ -2,7 +2,6 @@ package net.conczin.mca.entity.ai.brain.tasks;
 
 import com.google.common.collect.ImmutableMap;
 import net.conczin.mca.entity.VillagerEntityMCA;
-import net.conczin.mca.entity.ai.RecentVillagerEvents;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.ai.behavior.Behavior;
 import net.minecraft.world.entity.raid.Raid;
@@ -12,19 +11,16 @@ import org.jetbrains.annotations.Nullable;
 public final class RecordRaidSurvivalTask extends Behavior<VillagerEntityMCA> {
     @Nullable
     private Raid currentRaid;
-    @Nullable
-    private Raid recordedRaid;
 
     public RecordRaidSurvivalTask() {
-        // A victory remains active for 600 ticks. Stay running beyond that window so this behavior
-        // cannot restart and refresh the timestamp for the same Raid instance.
+        // Stay running through the 600-tick victory window instead of searching every tick.
         super(ImmutableMap.of(), 1_200);
     }
 
     @Override
     protected boolean checkExtraStartConditions(ServerLevel level, VillagerEntityMCA villager) {
         Raid raid = level.getRaidAt(villager.blockPosition());
-        if (raid == null || raid == recordedRaid || !raid.isVictory()) {
+        if (raid == null || !raid.isVictory() || villager.getRecentVillagerEvents().hasSurvivedRaid(raid)) {
             return false;
         }
         currentRaid = raid;
@@ -33,11 +29,7 @@ public final class RecordRaidSurvivalTask extends Behavior<VillagerEntityMCA> {
 
     @Override
     protected void start(ServerLevel level, VillagerEntityMCA villager, long gameTime) {
-        recordedRaid = currentRaid;
-        villager.getRecentVillagerEvents().record(
-                RecentVillagerEvents.RAID_SURVIVED,
-                RecentVillagerEvents.gameTime(level)
-        );
+        villager.getRecentVillagerEvents().recordRaidVictory(currentRaid);
     }
 
     @Override

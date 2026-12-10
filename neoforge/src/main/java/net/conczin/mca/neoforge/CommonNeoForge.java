@@ -179,9 +179,9 @@ public final class CommonNeoForge {
     public static void onEntityLeave(EntityLeaveLevelEvent event) {
         if (event.getLevel() instanceof ServerLevel level && event.getEntity() instanceof Villager villager) {
             VillageManager.get(level).untrackVillager(villager);
-        }
-        if (event.getEntity() instanceof VillagerEntityMCA villager) {
-            MCA.getDialogueEngine().ifPresent(engine -> engine.onVillagerLeave(villager));
+            if (villager instanceof VillagerEntityMCA mcaVillager) {
+                MCA.getDialogueEngine().ifPresent(engine -> engine.onVillagerLeave(mcaVillager));
+            }
         }
     }
 

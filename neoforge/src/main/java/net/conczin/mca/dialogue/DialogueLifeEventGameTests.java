@@ -135,8 +135,41 @@ public final class DialogueLifeEventGameTests {
 
         task.doStop(helper.getLevel(), villager, now);
         helper.assertTrue(!task.tryStart(helper.getLevel(), villager, now + 1L),
-                "the same Raid instance must not refresh the recent-event timestamp");
-        helper.succeed();
+                "the original task must not restart for its recorded raid");
+        villager.setNoAi(true);
+        villager.refreshBrain(helper.getLevel());
+        helper.runAfterDelay(2, () -> {
+            long later = RecentVillagerEvents.gameTime(helper.getLevel());
+            helper.assertTrue(later > now, "the replacement task must observe a later tick");
+            RecordRaidSurvivalTask replacement = new RecordRaidSurvivalTask();
+            replacement.tryStart(helper.getLevel(), villager, later);
+            try {
+                helper.assertTrue(!villager.getRecentVillagerEvents().occurredWithin(
+                                RecentVillagerEvents.RAID_SURVIVED, later, 0L),
+                        "rebuilding the brain during the same victory must not refresh its timestamp");
+
+                VillagerEntityMCA restored = Objects.requireNonNull(EntitiesMCA.MALE_VILLAGER.create(helper.getLevel()));
+                restored.load(villager.saveWithoutId(new CompoundTag()));
+                new RecordRaidSurvivalTask().tryStart(helper.getLevel(), restored, later);
+                helper.assertTrue(restored.getRecentVillagerEvents().occurredWithin(RecentVillagerEvents.RAID_SURVIVED, now, 0L)
+                                && !restored.getRecentVillagerEvents().occurredWithin(RecentVillagerEvents.RAID_SURVIVED, later, 0L),
+                        "reloading the villager must preserve the original victory, not record it again");
+            } finally {
+                raid.stop();
+            }
+
+            Raid next = victoryRaid(helper, villager.blockPosition(), 9_002);
+            registerRaid(helper, next);
+            try {
+                replacement.tryStart(helper.getLevel(), villager, later);
+                helper.assertTrue(villager.getRecentVillagerEvents().occurredWithin(
+                                RecentVillagerEvents.RAID_SURVIVED, later, 0L),
+                        "a different victory must still record its own timestamp");
+            } finally {
+                next.stop();
+            }
+            helper.succeed();
+        });
     }
 
     private static VillagerEntityMCA spawnVillager(GameTestHelper helper, BlockPos relativePos) {

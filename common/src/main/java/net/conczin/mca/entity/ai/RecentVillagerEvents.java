@@ -2,9 +2,12 @@ package net.conczin.mca.entity.ai;
 
 import net.conczin.mca.MCA;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.Tag;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.entity.raid.Raid;
 import net.minecraft.world.level.Level;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -37,6 +40,19 @@ public final class RecentVillagerEvents {
     }
 
     private final Map<ResourceLocation, Long> occurrences = new HashMap<>();
+    @Nullable private ResourceLocation lastRaidDimension;
+    private int lastRaidId;
+
+    public boolean hasSurvivedRaid(Raid raid) {
+        return raid.getId() == lastRaidId && raid.getLevel().dimension().location().equals(lastRaidDimension);
+    }
+
+    public void recordRaidVictory(Raid raid) {
+        if (hasSurvivedRaid(raid)) return;
+        lastRaidId = raid.getId();
+        lastRaidDimension = raid.getLevel().dimension().location();
+        record(RAID_SURVIVED, gameTime(raid.getLevel()));
+    }
 
     public void record(ResourceLocation event, long gameTime) {
         Objects.requireNonNull(event, "event");
@@ -71,10 +87,22 @@ public final class RecentVillagerEvents {
             }
         });
         tag.put(NBT_KEY, events);
+        if (lastRaidDimension != null) {
+            CompoundTag raid = new CompoundTag();
+            raid.putString("Dimension", lastRaidDimension.toString());
+            raid.putInt("Id", lastRaidId);
+            tag.put("lastSurvivedRaid", raid);
+        } else {
+            tag.remove("lastSurvivedRaid");
+        }
     }
 
     public void readFromNbt(CompoundTag tag) {
         occurrences.clear();
+        CompoundTag raid = tag.getCompound("lastSurvivedRaid");
+        lastRaidDimension = raid.contains("Id", Tag.TAG_INT) && raid.contains("Dimension", Tag.TAG_STRING)
+                ? ResourceLocation.tryParse(raid.getString("Dimension")) : null;
+        lastRaidId = raid.getInt("Id");
         CompoundTag events = tag.getCompound(NBT_KEY);
         for (String key : events.getAllKeys()) {
             ResourceLocation event = ResourceLocation.tryParse(key);

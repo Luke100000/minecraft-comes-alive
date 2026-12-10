@@ -196,7 +196,7 @@ public sealed interface DialogueCondition permits DialogueCondition.Defined, Dia
                 return DataResult.success(new Not(child));
             }
             validateDefined(type, object);
-            return DataResult.success(new Defined(type, object.deepCopy()));
+            return DataResult.success(new Defined(type, object));
         } catch (RuntimeException exception) {
             return DataResult.error(() -> Objects.toString(exception.getMessage(), exception.getClass().getSimpleName()));
         }
@@ -208,7 +208,7 @@ public sealed interface DialogueCondition permits DialogueCondition.Defined, Dia
         }
         JsonObject object;
         if (condition instanceof Defined defined) {
-            object = defined.definition().deepCopy();
+            object = defined.definition();
         } else {
             object = new JsonObject();
             object.addProperty("type", condition.type().toString());
@@ -401,14 +401,14 @@ public sealed interface DialogueCondition permits DialogueCondition.Defined, Dia
     }
 
     private static Evaluation evaluatePersonality(Defined condition, DialogueContext context) {
-        Optional<Personality> personality = Personality.get(requiredNonblankString(condition.definition(), "value"));
+        Optional<Personality> personality = Personality.get(requiredNonblankString(condition.definition, "value"));
         return personality.map(value -> result(context.villager().getVillagerBrain().getPersonality() == value))
                 .orElse(Evaluation.UNAVAILABLE);
     }
 
     private static Evaluation evaluateMood(Defined condition, DialogueContext context) {
         return result(context.villager().getVillagerBrain().getMood().getName()
-                .equals(normalized(condition.definition(), "value")));
+                .equals(normalized(condition.definition, "value")));
     }
 
     private static Evaluation evaluateMourning(Defined condition, DialogueContext context) {
@@ -418,11 +418,11 @@ public sealed interface DialogueCondition permits DialogueCondition.Defined, Dia
 
     private static Evaluation evaluateHearts(Defined condition, DialogueContext context) {
         int hearts = context.villager().getVillagerBrain().getHeartsForPlayer(context.player());
-        return result(inIntRange(condition.definition(), hearts));
+        return result(inIntRange(condition.definition, hearts));
     }
 
     private static Evaluation evaluateRelationship(Defined condition, DialogueContext context) {
-        boolean matches = switch (normalized(condition.definition(), "value")) {
+        boolean matches = switch (normalized(condition.definition, "value")) {
             case "spouse" -> Relationship.IS_MARRIED.test(context.villager(), context.player());
             case "engaged" -> Relationship.IS_ENGAGED.test(context.villager(), context.player());
             case "promised" -> Relationship.IS_PROMISED.test(context.villager(), context.player());
@@ -435,7 +435,7 @@ public sealed interface DialogueCondition permits DialogueCondition.Defined, Dia
     }
 
     private static Evaluation evaluateFamily(Defined condition, DialogueContext context) {
-        boolean matches = switch (normalized(condition.definition(), "value")) {
+        boolean matches = switch (normalized(condition.definition, "value")) {
             case "family" -> Relationship.IS_FAMILY.test(context.villager(), context.player());
             case "relative" -> Relationship.IS_RELATIVE.test(context.villager(), context.player());
             case "parent" -> Relationship.IS_KID.test(context.villager(), context.player());
@@ -447,11 +447,11 @@ public sealed interface DialogueCondition permits DialogueCondition.Defined, Dia
     }
 
     private static Evaluation evaluateAgeGroup(Defined condition, DialogueContext context) {
-        return result(context.villager().getAgeState() == requiredEnum(condition.definition(), "value", AgeState.class));
+        return result(context.villager().getAgeState() == requiredEnum(condition.definition, "value", AgeState.class));
     }
 
     private static Evaluation evaluateProfession(Defined condition, DialogueContext context) {
-        ResourceLocation expected = requiredLocation(condition.definition(), "value");
+        ResourceLocation expected = requiredLocation(condition.definition, "value");
         var registered = BuiltInRegistries.VILLAGER_PROFESSION.getOptional(expected);
         if (registered.isPresent()) {
             return result(registered.orElseThrow() == context.villager().getProfession());
@@ -463,29 +463,29 @@ public sealed interface DialogueCondition permits DialogueCondition.Defined, Dia
     }
 
     private static Evaluation evaluateRank(Defined condition, DialogueContext context) {
-        Rank expected = requiredEnum(condition.definition(), "value", Rank.class);
+        Rank expected = requiredEnum(condition.definition, "value", Rank.class);
         return context.village()
                 .map(village -> result(Tasks.getRank(village, context.player()) == expected))
                 .orElse(Evaluation.NO_MATCH);
     }
 
     private static Evaluation evaluateTrait(Defined condition, DialogueContext context) {
-        Optional<Traits.Trait> trait = Traits.get(requiredNonblankString(condition.definition(), "value"));
+        Optional<Traits.Trait> trait = Traits.get(requiredNonblankString(condition.definition, "value"));
         return trait.map(value -> result(context.villager().getTraits().hasTrait(value)))
                 .orElse(Evaluation.UNAVAILABLE);
     }
 
     private static Evaluation evaluateHealth(Defined condition, DialogueContext context) {
-        return result(inDoubleRange(condition.definition(), context.villager().getHealth()));
+        return result(inDoubleRange(condition.definition, context.villager().getHealth()));
     }
 
     private static Evaluation evaluateInfected(Defined condition, DialogueContext context) {
         return result(context.villager().isInfected()
-                && inDoubleRange(condition.definition(), context.villager().getInfectionProgress()));
+                && inDoubleRange(condition.definition, context.villager().getInfectionProgress()));
     }
 
     private static Evaluation evaluateTime(Defined condition, DialogueContext context) {
-        JsonObject definition = condition.definition();
+        JsonObject definition = condition.definition;
         if (definition.has("value")) {
             String value = normalized(definition, "value");
             return result("day".equals(value) ? !context.level().isNight() : context.level().isNight());
@@ -494,7 +494,7 @@ public sealed interface DialogueCondition permits DialogueCondition.Defined, Dia
     }
 
     private static Evaluation evaluateWeather(Defined condition, DialogueContext context) {
-        return result(switch (normalized(condition.definition(), "value")) {
+        return result(switch (normalized(condition.definition, "value")) {
             case "clear" -> !context.level().isRaining();
             case "rain" -> context.level().isRaining() && !context.level().isThundering();
             case "thunder" -> context.level().isThundering();
@@ -503,7 +503,7 @@ public sealed interface DialogueCondition permits DialogueCondition.Defined, Dia
     }
 
     private static Evaluation evaluateBiome(Defined condition, DialogueContext context) {
-        JsonObject definition = condition.definition();
+        JsonObject definition = condition.definition;
         BlockPos position = context.villager().blockPosition();
         if ("home".equals(definition.has("scope") ? definition.get("scope").getAsString() : "current")) {
             Optional<Village> home = context.village();
@@ -533,20 +533,20 @@ public sealed interface DialogueCondition permits DialogueCondition.Defined, Dia
     }
 
     private static Evaluation evaluateAdvancement(Defined condition, DialogueContext context) {
-        ResourceLocation id = requiredLocation(condition.definition(), "value");
+        ResourceLocation id = requiredLocation(condition.definition, "value");
         AdvancementHolder advancement = Objects.requireNonNull(context.player().getServer()).getAdvancements().get(id);
         if (advancement == null) return Evaluation.UNAVAILABLE;
         return result(context.player().getAdvancements().getOrStartProgress(advancement).isDone());
     }
 
     private static Evaluation evaluateVillageHasBuilding(Defined condition, DialogueContext context) {
-        String type = requiredNonblankString(condition.definition(), "value");
+        String type = requiredNonblankString(condition.definition, "value");
         if (!isKnownBuildingType(type)) return Evaluation.UNAVAILABLE;
         return result(context.village().filter(village -> village.hasBuilding(type)).isPresent());
     }
 
     private static Evaluation evaluateInBuilding(Defined condition, DialogueContext context) {
-        String type = requiredNonblankString(condition.definition(), "value");
+        String type = requiredNonblankString(condition.definition, "value");
         if (!isKnownBuildingType(type)) return Evaluation.UNAVAILABLE;
         return result(VillageManager.get(context.level())
                 .findVillages(village -> village.isInBuildingOfType(context.villager().blockPosition(), type))
@@ -555,11 +555,11 @@ public sealed interface DialogueCondition permits DialogueCondition.Defined, Dia
 
     private static Evaluation evaluateGender(Defined condition, DialogueContext context) {
         return result(context.villager().getGenetics().getGender()
-                == requiredEnum(condition.definition(), "value", Gender.class));
+                == requiredEnum(condition.definition, "value", Gender.class));
     }
 
     private static Evaluation evaluatePregnancy(Defined condition, DialogueContext context) {
-        JsonObject definition = condition.definition();
+        JsonObject definition = condition.definition;
         var pregnancy = context.villager().getRelationships().getPregnancy();
         boolean expected = requiredBoolean(definition, "value");
         if (pregnancy.isPregnant() != expected) return Evaluation.NO_MATCH;
@@ -576,18 +576,18 @@ public sealed interface DialogueCondition permits DialogueCondition.Defined, Dia
     }
 
     private static Evaluation evaluateItem(Defined condition, DialogueContext context) {
-        ResourceLocation id = requiredLocation(condition.definition(), "value");
+        ResourceLocation id = requiredLocation(condition.definition, "value");
         Optional<Item> item = BuiltInRegistries.ITEM.getOptional(id);
-        return item.map(value -> result(inCountRange(condition.definition(), context.player().getInventory().countItem(value))))
+        return item.map(value -> result(inCountRange(condition.definition, context.player().getInventory().countItem(value))))
                 .orElse(Evaluation.UNAVAILABLE);
     }
 
     private static Evaluation evaluateTag(Defined condition, DialogueContext context) {
-        return evaluateInventoryTag(condition.definition(), requiredLocation(condition.definition(), "value"), context);
+        return evaluateInventoryTag(condition.definition, requiredLocation(condition.definition, "value"), context);
     }
 
     private static Evaluation evaluateInventory(Defined condition, DialogueContext context) {
-        JsonObject definition = condition.definition();
+        JsonObject definition = condition.definition;
         if (definition.has("item")) {
             ResourceLocation id = requiredLocation(definition, "item");
             Optional<Item> item = BuiltInRegistries.ITEM.getOptional(id);
@@ -605,14 +605,14 @@ public sealed interface DialogueCondition permits DialogueCondition.Defined, Dia
     }
 
     private static Evaluation evaluateMemory(Defined condition, DialogueContext context) {
-        JsonObject definition = condition.definition();
+        JsonObject definition = condition.definition;
         String id = LongTermMemory.parseId(definition, context.player());
         boolean present = !definition.has("present") || requiredBoolean(definition, "present");
         return result(context.villager().getLongTermMemory().hasMemory(id) == present);
     }
 
     private static Evaluation evaluateRecentEvent(Defined condition, DialogueContext context) {
-        JsonObject definition = condition.definition();
+        JsonObject definition = condition.definition;
         ResourceLocation event = requiredLocation(definition, "event");
         RecentVillagerEvents events = context.villager().getRecentVillagerEvents();
         if (!definition.has("within_ticks")) {
@@ -636,7 +636,7 @@ public sealed interface DialogueCondition permits DialogueCondition.Defined, Dia
     }
 
     private static Evaluation evaluateBuildingAssignment(Defined condition, DialogueContext context) {
-        JsonObject definition = condition.definition();
+        JsonObject definition = condition.definition;
         String type = requiredNonblankString(definition, "value");
         if (!isKnownBuildingType(type)) return Evaluation.UNAVAILABLE;
         String source = definition.has("source") ? normalized(definition, "source") : "home";
@@ -870,6 +870,7 @@ public sealed interface DialogueCondition permits DialogueCondition.Defined, Dia
             definition = definition.deepCopy();
         }
 
+        // Private built-in evaluators only read the owned field; callers and codecs get a copy.
         @Override
         public JsonObject definition() {
             return definition.deepCopy();

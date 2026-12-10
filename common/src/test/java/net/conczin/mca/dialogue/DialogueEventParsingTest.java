@@ -45,6 +45,20 @@ class DialogueEventParsingTest {
     }
 
     @Test
+    void builtInConditionOwnsItsDefinitionAcrossDecodeAccessAndEncode() {
+        JsonObject source = JsonParser.parseString("""
+                {"type":"mca:hearts","min":20}
+                """).getAsJsonObject();
+        var condition = (DialogueCondition.Defined) DialogueCondition.CODEC.parse(JsonOps.INSTANCE, source).getOrThrow();
+        source.addProperty("min", 5);
+        condition.definition().addProperty("min", 10);
+        JsonObject encoded = DialogueCondition.CODEC.encodeStart(JsonOps.INSTANCE, condition).getOrThrow().getAsJsonObject();
+        assertEquals(20, encoded.get("min").getAsInt());
+        encoded.addProperty("min", 15);
+        assertEquals(20, condition.definition().get("min").getAsInt());
+    }
+
+    @Test
     void eventFatigueMustBeFiniteNonnegativeAndAmbientOnly() {
         String base = """
                 {"trigger":"talk","presentation":{"mode":"ambient","resume_prompt":"r"},
