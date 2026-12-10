@@ -283,7 +283,7 @@ class DialogueEventHistoryTest {
     }
 
     @Test
-    void malformedRecordsAreIgnoredWithoutDiscardingValidRecords() {
+    void malformedRecordsPreserveTheEntireFileAndKeepValidRecordsReadable() {
         DialogueEventHistory history = new DialogueEventHistory();
         history.complete(
                 PLAYER_A,
@@ -306,10 +306,12 @@ class DialogueEventHistoryTest {
 
         assertTrue(loaded.completed(PLAYER_A, VILLAGER, STORY_ID));
         assertFalse(loaded.completed(PLAYER_B, VILLAGER, STORY_ID));
+        assertFalse(loaded.writable(), "Damaged tuples must not disappear on the next save");
+        assertEquals(saved, loaded.save(new CompoundTag(), null));
     }
 
     @Test
-    void malformedSchemaVersionLoadsEmptyCurrentState() {
+    void malformedSchemaVersionPreservesOriginalReadOnly() {
         CompoundTag saved = new CompoundTag();
         saved.putString("schema_version", "one");
         saved.put("records", new ListTag());
@@ -317,7 +319,8 @@ class DialogueEventHistoryTest {
         DialogueEventHistory loaded = new DialogueEventHistory(saved, null);
 
         assertFalse(loaded.completed(PLAYER_A, VILLAGER, STORY_ID));
-        assertEquals(1, loaded.save(new CompoundTag(), null).getInt("schema_version"));
+        assertFalse(loaded.writable());
+        assertEquals(saved, loaded.save(new CompoundTag(), null));
     }
 
     @Test

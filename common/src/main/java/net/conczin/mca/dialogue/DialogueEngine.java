@@ -298,7 +298,7 @@ public final class DialogueEngine {
             return false;
         }
         DialogueEvent.Node node = event.nodes().get(event.start());
-        if (node.lines().isEmpty() || node.outcomes().isPresent()) {
+        if (node.lines().isEmpty() || node.outcomes().isPresent() || node.resolve().isPresent()) {
             return false;
         }
         return node.lines().size() > 1 || node.next().isPresent()
@@ -309,6 +309,7 @@ public final class DialogueEngine {
     private static boolean terminalRefusal(DialogueEvent event) {
         DialogueEvent.Node start = event.nodes().get(event.start());
         return event.presentation().mode() == DialogueEvent.PresentationMode.AMBIENT
+                && start.resolve().isEmpty()
                 && start.closeInteraction() && start.complete() && start.lines().size() == 1;
     }
 
@@ -744,6 +745,21 @@ public final class DialogueEngine {
             sessions.put(playerId, suspendSession(session, overworldTime(player)));
         }
         return true;
+    }
+
+    /** Danger at one villager must not erase a conversation paused with someone else. */
+    public void endForVillager(ServerPlayer player, UUID villagerId) {
+        UUID playerId = player.getUUID();
+        DialogueSession session = sessions.get(playerId);
+        if (session != null && session.villagerId().equals(villagerId)) {
+            invalidatePending(playerId);
+            sessions.remove(playerId);
+        }
+        DialogueOptions menu = offers.get(playerId);
+        if (menu != null && menu.villagerId().equals(villagerId)) {
+            offers.remove(playerId);
+            beginMenus.remove(playerId);
+        }
     }
 
     public void end(ServerPlayer player) {

@@ -324,9 +324,13 @@ public class InteractScreen extends AbstractDynamicScreen {
         }
         if (dialogueMode && (keyChar == GLFW.GLFW_KEY_UP || keyChar == GLFW.GLFW_KEY_DOWN)) {
             int direction = keyChar == GLFW.GLFW_KEY_DOWN ? 1 : -1;
+            int previousIndex = dialogueKeyboardIndex;
             dialogueKeyboardIndex = DialogueMenuOrdering.nextFocus(dialogueKeyboardIndex, dialogueHits.size(), direction);
             if (dialogueKeyboardIndex >= 0) {
                 DialogueHit target = dialogueHits.get(dialogueKeyboardIndex);
+                if (dialogueKeyboardIndex != previousIndex) {
+                    minecraft.getNarrator().sayNow(target.label());
+                }
                 if (target.rowTop() >= 0) {
                     int previousOffset = dialogueScroller.offset();
                     dialogueScroller.ensureVisible(target.rowTop(), target.rowBottom());
@@ -1044,7 +1048,12 @@ public class InteractScreen extends AbstractDynamicScreen {
         drawDialogueText(context, label, textX, y + (h - dialoguePixels(font.lineHeight - 1)) / 2,
                 hovered || focused ? INK : enabled ? 0xFF68482F : 0xFF967A56, false);
         if (enabled) {
-            dialogueHits.add(new DialogueHit(x, y, x + w, y + h, click));
+            Component narration = switch (click.kind()) {
+                case PREVIOUS -> Component.translatable("gui.dialogue.previous");
+                case REVIEW_NEXT -> Component.translatable("gui.dialogue.next");
+                default -> label;
+            };
+            dialogueHits.add(new DialogueHit(x, y, x + w, y + h, click, narration));
         }
         return hovered;
     }
@@ -1071,13 +1080,17 @@ public class InteractScreen extends AbstractDynamicScreen {
         int choicesHeight = dialoguePixels(3);
         context.renderOutline(iconX, iconY + iconHeight - choicesHeight, iconWidth, choicesHeight, INK);
         dialogueHits.add(new DialogueHit(x, y, x + size, y + size,
-                new DialogueClick(DialogueClickKind.TOGGLE_POSITION, null, null, null)));
+                new DialogueClick(DialogueClickKind.TOGGLE_POSITION, null, null, null), positionLabel(docked)));
         return hovered ? new DialogueOverlayLayout.Rect(x, y, size, size) : null;
+    }
+
+    private static Component positionLabel(boolean docked) {
+        return Component.translatable(docked ? "gui.dialogue.position_corner" : "gui.dialogue.position_above");
     }
 
     private void showDialoguePositionTooltip(DialogueOverlayLayout.Rect bubble, DialogueOverlayLayout.Rect toggle,
                                              boolean docked) {
-        Component label = Component.translatable(docked ? "gui.dialogue.position_corner" : "gui.dialogue.position_above");
+        Component label = positionLabel(docked);
         List<FormattedCharSequence> lines = font.split(label, Math.max(1, width - 8));
         setTooltipForNextRenderPass(lines, (screenWidth, screenHeight, mouseX, mouseY, tooltipWidth, tooltipHeight) -> {
             int x = Math.max(4, Math.min(toggle.right() - tooltipWidth, screenWidth - tooltipWidth - 4));
@@ -1154,7 +1167,7 @@ public class InteractScreen extends AbstractDynamicScreen {
             int offset = dialogueScroller.offset();
             int rowTop = y - clipTop + offset;
             dialogueHits.add(new DialogueHit(left + 8, hitTop, left + panelWidth - 8, hitBottom,
-                    row.click(), rowTop, rowTop + rowHeight, offset));
+                    row.click(), row.text(), rowTop, rowTop + rowHeight, offset));
         }
         // Keep offscreen actions in keyboard order without drawing or mouse-hitting them.
         if (y >= clipBottom || y + rowHeight <= clipTop) {
@@ -1297,7 +1310,7 @@ public class InteractScreen extends AbstractDynamicScreen {
         drawDialogueText(context, label, keyX + keyWidth + gap, textY,
                 hover || focused ? GOLD : CREAM, true);
         context.disableScissor();
-        dialogueHits.add(new DialogueHit(x, y, x + w, y + h, row.click()));
+        dialogueHits.add(new DialogueHit(x, y, x + w, y + h, row.click(), label));
     }
 
     private boolean handleDialogueClick(DialogueClick click) {
@@ -1483,10 +1496,10 @@ public class InteractScreen extends AbstractDynamicScreen {
         }
     }
 
-    private record DialogueHit(int left, int top, int right, int bottom, DialogueClick click,
+    private record DialogueHit(int left, int top, int right, int bottom, DialogueClick click, Component label,
                                int rowTop, int rowBottom, int renderedOffset) {
-        private DialogueHit(int left, int top, int right, int bottom, DialogueClick click) {
-            this(left, top, right, bottom, click, -1, -1, 0); // Fixed controls do not scroll.
+        private DialogueHit(int left, int top, int right, int bottom, DialogueClick click, Component label) {
+            this(left, top, right, bottom, click, label, -1, -1, 0); // Fixed controls do not scroll.
         }
     }
 

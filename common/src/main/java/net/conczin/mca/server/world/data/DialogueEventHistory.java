@@ -2,7 +2,6 @@ package net.conczin.mca.server.world.data;
 
 import net.conczin.mca.MCA;
 import net.conczin.mca.dialogue.DialogueEvent;
-import net.conczin.mca.util.WorldUtils;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
@@ -13,11 +12,16 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.RandomSource;
 import net.minecraft.util.datafix.DataFixTypes;
 import net.minecraft.world.level.saveddata.SavedData;
+import net.minecraft.world.level.storage.DimensionDataStorage;
+import net.minecraft.world.level.storage.LevelResource;
 
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
-import java.util.HashSet;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -47,57 +51,53 @@ public final class DialogueEventHistory extends SavedData {
             .thenComparing(entry -> entry.getKey().event().toString());
 
     private final Map<Key, EventRecord> records = new LinkedHashMap<>();
-    private final CompoundTag preservedFutureData;
+    /** Non-null for protected input, which must never become dirty or replace its source file. */
+    private final CompoundTag protectedData;
 
     DialogueEventHistory() {
-        preservedFutureData = null;
+        this(null);
+    }
+
+    private DialogueEventHistory(CompoundTag protectedData) {
+        this.protectedData = protectedData;
     }
 
     DialogueEventHistory(CompoundTag nbt, HolderLookup.Provider provider) {
         Objects.requireNonNull(nbt, "nbt");
-
-        if (!nbt.contains(SCHEMA_VERSION_KEY, Tag.TAG_INT)) {
-            MCA.LOGGER.warn("Dialogue event history has no valid schema_version; loading empty schema {} data", SCHEMA_VERSION);
-            preservedFutureData = null;
-            return;
+        boolean supported = nbt.contains(SCHEMA_VERSION_KEY, Tag.TAG_INT)
+                && nbt.getInt(SCHEMA_VERSION_KEY) == SCHEMA_VERSION;
+        protectedData = supported && loadRecords(nbt) ? null : nbt.copy();
+        if (!writable()) {
+            MCA.LOGGER.error("Dialogue event history has an unsupported schema or malformed records. "
+                    + "Keeping it read-only; repair the original file offline before restarting.");
         }
-
-        int schemaVersion = nbt.getInt(SCHEMA_VERSION_KEY);
-        if (schemaVersion > SCHEMA_VERSION) {
-            preservedFutureData = nbt.copy();
-            MCA.LOGGER.warn(
-                    "Dialogue event history schema {} is newer than supported schema {}; preserving it read-only",
-                    schemaVersion,
-                    SCHEMA_VERSION);
-            return;
-        }
-
-        preservedFutureData = null;
-        if (schemaVersion != SCHEMA_VERSION) {
-            MCA.LOGGER.warn(
-                    "Unsupported dialogue event history schema {}; loading empty schema {} data",
-                    schemaVersion,
-                    SCHEMA_VERSION);
-            return;
-        }
-
-        loadRecords(nbt);
     }
 
     public static DialogueEventHistory get(ServerLevel level) {
         ServerLevel overworld = level.getServer().overworld();
-        // 1.21.1 DimensionDataStorage dereferences Factory.type() while reading an existing file.
+        return load(overworld.getDataStorage(), overworld.getServer().getWorldPath(LevelResource.ROOT).resolve("data"));
+    }
+
+    static DialogueEventHistory load(DimensionDataStorage storage, Path dataFolder) {
         // Command storage is the vanilla saved-data type for arbitrary persisted NBT payloads.
-        return WorldUtils.loadData(
-                overworld,
-                DialogueEventHistory::new,
-                ignored -> new DialogueEventHistory(),
-                DATA_ID,
-                DataFixTypes.SAVED_DATA_COMMAND_STORAGE);
+        return storage.computeIfAbsent(new SavedData.Factory<>(() -> {
+            Path file = dataFolder.resolve(DATA_ID + ".dat");
+            if (Files.notExists(file, LinkOption.NOFOLLOW_LINKS)) {
+                return new DialogueEventHistory();
+            }
+            // DimensionDataStorage also invokes the empty factory when an existing file cannot be decoded.
+            MCA.LOGGER.error("Cannot read {}. Dialogue event history is read-only until offline repair and restart.", file);
+            return new DialogueEventHistory(new CompoundTag());
+        }, DialogueEventHistory::new, DataFixTypes.SAVED_DATA_COMMAND_STORAGE), DATA_ID);
     }
 
     public boolean writable() {
-        return preservedFutureData == null;
+        return protectedData == null;
+    }
+
+    @Override
+    public void setDirty(boolean dirty) {
+        super.setDirty(dirty && writable());
     }
 
     public boolean completed(UUID player, UUID villager, ResourceLocation event) {
@@ -136,7 +136,7 @@ public final class DialogueEventHistory extends SavedData {
             RandomSource random
     ) {
         if (!writable()) {
-            throw new IllegalStateException("Cannot complete dialogue using unsupported future history schema");
+            throw new IllegalStateException("Cannot complete dialogue using protected history data");
         }
         Objects.requireNonNull(event, "event");
         Objects.requireNonNull(choices, "choices");
@@ -174,7 +174,7 @@ public final class DialogueEventHistory extends SavedData {
     }
 
     public void pruneExpiredScheduling(long gameTime) {
-        if (preservedFutureData != null) {
+        if (!writable()) {
             return;
         }
         if (gameTime < 0L) {
@@ -218,8 +218,8 @@ public final class DialogueEventHistory extends SavedData {
 
     @Override
     public CompoundTag save(CompoundTag nbt, HolderLookup.Provider provider) {
-        if (preservedFutureData != null) {
-            return preservedFutureData.copy();
+        if (!writable()) {
+            return protectedData.copy();
         }
 
         nbt.putInt(SCHEMA_VERSION_KEY, SCHEMA_VERSION);
@@ -232,34 +232,22 @@ public final class DialogueEventHistory extends SavedData {
         return nbt;
     }
 
-    private void loadRecords(CompoundTag nbt) {
-        if (!nbt.contains(RECORDS_KEY, Tag.TAG_LIST)) {
-            if (nbt.contains(RECORDS_KEY)) {
-                MCA.LOGGER.warn("Dialogue event history records field is not a list; ignoring it");
-            }
-            return;
+    private boolean loadRecords(CompoundTag nbt) {
+        if (!(nbt.get(RECORDS_KEY) instanceof ListTag savedRecords)
+                || savedRecords.getElementType() != Tag.TAG_END && savedRecords.getElementType() != Tag.TAG_COMPOUND) {
+            return false;
         }
-
-        ListTag savedRecords = (ListTag) nbt.get(RECORDS_KEY);
-        if (savedRecords.getElementType() != Tag.TAG_END && savedRecords.getElementType() != Tag.TAG_COMPOUND) {
-            MCA.LOGGER.warn("Dialogue event history records list does not contain compounds; ignoring it");
-            return;
-        }
+        boolean valid = true;
         for (int index = 0; index < savedRecords.size(); index++) {
-            Tag tag = savedRecords.get(index);
-            if (!(tag instanceof CompoundTag savedRecord)) {
-                MCA.LOGGER.warn("Ignoring malformed dialogue event history record {}: expected compound", index);
-                continue;
-            }
-
-            LoadedRecord loaded = loadRecord(savedRecord, index);
+            LoadedRecord loaded = loadRecord(savedRecords.getCompound(index), index);
             if (loaded == null) {
-                continue;
-            }
-            if (records.putIfAbsent(loaded.key(), loaded.record()) != null) {
-                MCA.LOGGER.warn("Ignoring duplicate dialogue event history tuple at record {} for {}", index, loaded.key());
+                valid = false;
+            } else if (records.putIfAbsent(loaded.key(), loaded.record()) != null) {
+                MCA.LOGGER.warn("Duplicate dialogue event history tuple at record {} for {}", index, loaded.key());
+                valid = false;
             }
         }
+        return valid;
     }
 
     private static LoadedRecord loadRecord(CompoundTag nbt, int index) {
@@ -289,15 +277,15 @@ public final class DialogueEventHistory extends SavedData {
         boolean hasLastCompletion = nbt.contains(LAST_COMPLETED_AT_KEY, Tag.TAG_LONG);
         boolean hasChoices = nbt.contains(CHOICES_KEY, Tag.TAG_LIST);
 
-        if (!hasCount) {
-            if (hasLastCompletion || hasChoices) {
+        if (!nbt.contains(COMPLETION_COUNT_KEY)) {
+            if (nbt.contains(LAST_COMPLETED_AT_KEY) || nbt.contains(CHOICES_KEY)) {
                 malformed(index, "scheduling-only record contains durable story fields");
                 return null;
             }
             return new LoadedRecord(key, EventRecord.scheduling(nextEligibleAt));
         }
 
-        if (!hasLastCompletion || !hasChoices) {
+        if (!hasCount || !hasLastCompletion || !hasChoices) {
             malformed(index, "story record is missing last_completed_at or choices");
             return null;
         }
@@ -420,7 +408,7 @@ public final class DialogueEventHistory extends SavedData {
     }
 
     private static void malformed(int index, String reason) {
-        MCA.LOGGER.warn("Ignoring malformed dialogue event history record {}: {}", index, reason);
+        MCA.LOGGER.warn("Cannot read dialogue event history record {}: {}", index, reason);
     }
 
     private record Key(UUID player, UUID villager, ResourceLocation event) {

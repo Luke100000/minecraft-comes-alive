@@ -796,6 +796,98 @@ public final class DialogueEngineGameTests {
     }
 
     @GameTest(batch = "mca_dialogue_engine", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void dangerousVillagerCloseKeepsOtherVillagersPausedStory(GameTestHelper helper) {
+        Fixture fixture = fixture(helper);
+        var player = fixture.player();
+        var first = fixture.villager();
+        var engine = MCA.getDialogueEngine().orElseThrow();
+        first.getInteractions().interactAt(player, Vec3.ZERO, InteractionHand.MAIN_HAND);
+        var menu = engine.begin(player, first);
+        var story = engine.select(player, menu.token(), DialogueEngine.DialogueSelection.AMBIENT, null).orElseThrow();
+        new InteractionCloseRequest(first.getUUID(), first.getInteractions().interactionId(),
+                story.sessionId(), story.offerToken()).handleServer(player);
+        VillagerEntityMCA second = villagerNear(helper, player, 1.0D);
+        second.getInteractions().interactAt(player, Vec3.ZERO, InteractionHand.MAIN_HAND);
+        var secondMenu = engine.begin(player, second);
+        second.remove(Entity.RemovalReason.KILLED);
+        helper.assertTrue(!offers(engine).containsKey(player.getUUID()), "The dead villager's menu must close");
+        helper.assertTrue(engine.select(player, secondMenu.token(), DialogueEngine.DialogueSelection.AMBIENT, null).isEmpty(),
+                "The old menu must no longer accept a choice");
+        first.getInteractions().interactAt(player, Vec3.ZERO, InteractionHand.MAIN_HAND);
+        var reopened = engine.begin(player, first);
+        helper.assertTrue(reopened.continuationSessionId().filter(story.sessionId()::equals).isPresent(),
+                "Closing a different villager on death must preserve the first villager's paused story");
+        engine.end(player);
+        helper.assertTrue(!offers(engine).containsKey(player.getUUID()) && !sessions(engine).containsKey(player.getUUID()),
+                "Player logout still ends all the player's dialogue");
+        helper.succeed();
+    }
+
+    @GameTest(batch = "mca_dialogue_engine", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void ambientLookupUsesRealSessionBeforeExposingContinue(GameTestHelper helper) {
+        var provider = ResourceLocation.parse("mca:ambient_lookup_gametest");
+        var calls = new AtomicInteger();
+        var completion = new CompletableFuture<DialogueAsyncResolver.Result>();
+        DialogueAsyncResolver.register(provider, Codec.STRING.fieldOf("sample").codec(), (sample, context, operationId) -> {
+            calls.incrementAndGet();
+            return completion;
+        });
+        var event = DialogueEvent.decode(ResourceLocation.parse("mca:test/ambient_lookup"), JsonParser.parseString("""
+                {"trigger":"talk","presentation":{"mode":"ambient","resume_prompt":"dialogue.test.resume"},
+                 "repeat":{"type":"always"},"start":"lookup","nodes":{
+                   "lookup":{"line":"dialogue.test.line","resolve":{"type":"mca:ambient_lookup_gametest",
+                             "sample":"hold","failure_line":"dialogue.location.forgot"},"next":"done"},
+                   "done":{"line":"dialogue.test.end","complete":true}}}
+                """).getAsJsonObject());
+        var fixture = presentFixture(helper);
+        var player = fixture.player();
+        fixture.villager().getInteractions().interactAt(player, Vec3.ZERO, InteractionHand.MAIN_HAND);
+        var engine = engine(event);
+        var menu = engine.begin(player, fixture.villager());
+        helper.assertTrue(menu.preview().isEmpty() && menu.ambientAvailable(),
+                "An unresolved ambient opener must not offer a placeholder line or a premature Continue button");
+        var view = engine.select(player, menu.token(), DialogueEngine.DialogueSelection.AMBIENT, null).orElseThrow();
+        engine.sendView(player, view);
+        engine.sendView(player, view);
+        var ticket = pendingRequests(engine).snapshot().getFirst();
+        helper.assertTrue(calls.get() == 1 && engine.advance(player, view.offerToken()).status()
+                        == DialogueEngine.TransitionStatus.REJECTED, "One lookup; no Continue while pending");
+        completion.complete(DialogueAsyncResolver.Result.missing());
+        helper.runAfterDelay(2, () -> {
+            var line = pendingRequests(engine).lineFor(ticket.key()).orElseThrow();
+            helper.assertTrue(line.getContents() instanceof TranslatableContents contents
+                            && contents.getKey().endsWith("dialogue.location.forgot"), "Must show the configured fallback line");
+            helper.assertTrue(engine.advance(player, view.offerToken()).view().isPresent() && calls.get() == 1,
+                    "Once resolved the selected topic advances without a second lookup");
+            helper.succeed();
+        });
+    }
+
+    @GameTest(batch = "mca_dialogue_engine", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void reopeningTopicsCannotExposeAnUnresolvedClosingAmbient(GameTestHelper helper) {
+        var provider = ResourceLocation.parse("mca:ambient_closing_lookup_gametest");
+        DialogueAsyncResolver.register(provider, Codec.STRING.fieldOf("sample").codec(),
+                (sample, context, operationId) -> new CompletableFuture<>());
+        var event = DialogueEvent.decode(ResourceLocation.parse("mca:test/closing_ambient_lookup"), JsonParser.parseString("""
+                {"trigger":"talk","presentation":{"mode":"ambient","resume_prompt":"dialogue.test.resume"},
+                 "repeat":{"type":"always"},"start":"lookup","nodes":{
+                   "lookup":{"line":"dialogue.test.line","resolve":{"type":"mca:ambient_closing_lookup_gametest",
+                             "sample":"hold","failure_line":"dialogue.location.forgot"},"complete":true,"close_interaction":true}}}
+                """).getAsJsonObject());
+        var fixture = presentFixture(helper);
+        var engine = engine(event);
+        var menu = engine.begin(fixture.player(), fixture.villager(), false);
+        var view = engine.select(fixture.player(), menu.token(), DialogueEngine.DialogueSelection.AMBIENT, null).orElseThrow();
+        engine.sendView(fixture.player(), view);
+        helper.assertTrue(pendingRequests(engine).snapshot().size() == 1, "The selected closing lookup must be pending");
+        var topics = engine.begin(fixture.player(), fixture.villager(), false);
+        helper.assertTrue(topics.preview().isEmpty(), "Reopening Topics must not convert the pending lookup into a raw refusal preview");
+        helper.assertTrue(topics.continuationSessionId().filter(view.sessionId()::equals).isPresent(),
+                "The pending topic follows the ordinary pause/resume path");
+        helper.succeed();
+    }
+
+    @GameTest(batch = "mca_dialogue_engine", templateNamespace = "minecraft", template = "bastion/blocks/air")
     public static void closeBeforeFreshTopicResponseReleasesOnlyItsOwner(GameTestHelper helper) {
         Fixture fixture = fixture(helper);
         var interactions = fixture.villager().getInteractions();
@@ -3278,7 +3370,8 @@ public final class DialogueEngineGameTests {
         helper.succeed();
     }
 
-    @GameTest(batch = "mca_dialogue_engine", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    // Restarting replaces MCA's process-wide engine; no other dialogue fixture may be using it.
+    @GameTest(batch = "mca_dialogue_server_restart", templateNamespace = "minecraft", template = "bastion/blocks/air")
     public static void serverStartReplacesTransientDialogueEngineState(GameTestHelper helper) {
         Fixture fixture = fixture(helper);
         DialogueEngine first = MCA.getDialogueEngine().orElseThrow();

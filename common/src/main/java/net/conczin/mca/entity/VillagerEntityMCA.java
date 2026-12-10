@@ -484,7 +484,7 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
                 .map(ServerPlayer.class::cast).ifPresent(player -> {
                     UUID id = getInteractions().interactionId();
                     if (terminal) {
-                        MCA.getDialogueEngine().ifPresent(engine -> engine.end(player));
+                        MCA.getDialogueEngine().ifPresent(engine -> engine.endForVillager(player, getUUID()));
                     }
                     getInteractions().stopInteracting(player, id);
                     Network.sendToPlayer(new OpenGuiRequest(OpenGuiRequest.Type.CLOSE, this, id), player);

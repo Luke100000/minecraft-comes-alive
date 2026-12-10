@@ -1,11 +1,18 @@
 package net.conczin.mca.server.world.data;
 
 import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import net.conczin.mca.dialogue.DialogueEvent;
 import net.conczin.mca.entity.ai.relationship.Gender;
 import net.conczin.mca.resources.data.skin.Clothing;
 import net.conczin.mca.resources.data.skin.Hair;
 import net.conczin.mca.resources.data.skin.SkinListEntry;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.NbtAccounter;
+import net.minecraft.nbt.NbtIo;
+import net.minecraft.nbt.Tag;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.util.RandomSource;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
@@ -19,12 +26,74 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
+import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.BiFunction;
 
 @PrefixGameTestTemplate(false)
 public final class SavedDataDiskRecoveryGameTests {
     private SavedDataDiskRecoveryGameTests() {
+    }
+
+    @GameTest(batch = "mca_saved_data_recovery", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void corruptDialogueHistorySurvivesAWorldSaveAndOfflineRepair(GameTestHelper helper) throws IOException {
+        var world = helper.getLevel();
+        Path folder = Files.createTempDirectory("mca-dialogue-history-recovery-");
+        Path file = folder.resolve("mca_dialogue_event_history.dat");
+        try {
+            var storage = new DimensionDataStorage(folder.toFile(), DataFixers.getDataFixer(), world.registryAccess());
+            DialogueEventHistory fresh = DialogueEventHistory.load(storage, folder);
+            helper.assertTrue(fresh.writable(), "A genuinely missing history file starts writable");
+            var story = DialogueEvent.decode(ResourceLocation.parse("mca:test/history_recovery"), JsonParser.parseString("""
+                    {"trigger":"talk","presentation":{"mode":"ask","prompt":"dialogue.prompt","resume_prompt":"dialogue.resume"},
+                     "repeat":{"type":"once"},"start":"done","nodes":{"done":{"line":"dialogue.done","complete":true}}}
+                    """).getAsJsonObject());
+            UUID originalPlayer = UUID.randomUUID();
+            UUID originalVillager = UUID.randomUUID();
+            var random = RandomSource.create(15L);
+            for (int i = 0; i < 512; i++) {
+                fresh.complete(i == 0 ? originalPlayer : UUID.randomUUID(), originalVillager, story,
+                        Set.of("agreed"), 20L + i, random);
+            }
+            storage.save();
+            IOUtilities.waitUntilIOWorkerComplete();
+            byte[] repaired = Files.readAllBytes(file);
+            byte[] broken = Arrays.copyOf(repaired, repaired.length / 2);
+            var malformed = NbtIo.readCompressed(file, NbtAccounter.unlimitedHeap());
+            malformed.getCompound("data").getList("records", Tag.TAG_COMPOUND)
+                    .getCompound(511).putString("completion_count", "invalid");
+            NbtIo.writeCompressed(malformed, file);
+            byte[] malformedBytes = Files.readAllBytes(file);
+            for (byte[] damagedBytes : List.of(broken, malformedBytes)) {
+                Files.write(file, damagedBytes);
+                var damagedStorage = new DimensionDataStorage(folder.toFile(), DataFixers.getDataFixer(), world.registryAccess());
+                var damaged = DialogueEventHistory.load(damagedStorage, folder);
+                helper.assertTrue(!damaged.writable(), "Unreadable bytes and malformed records must both be protected");
+                boolean blocked = false;
+                try {
+                    damaged.complete(originalPlayer, originalVillager, story, Set.of("changed"), 800L, random);
+                } catch (IllegalStateException expected) {
+                    blocked = true;
+                }
+                helper.assertTrue(blocked && !damaged.isDirty(), "Story completion must not mutate a protected history");
+                damaged.setDirty();
+                damagedStorage.save();
+                IOUtilities.waitUntilIOWorkerComplete();
+                helper.assertTrue(Arrays.equals(damagedBytes, Files.readAllBytes(file)),
+                        "An ordinary save must preserve the exact original bytes");
+            }
+
+            Files.write(file, repaired);
+            var repairedStorage = new DimensionDataStorage(folder.toFile(), DataFixers.getDataFixer(), world.registryAccess());
+            var recovered = DialogueEventHistory.load(repairedStorage, folder);
+            helper.assertTrue(recovered.writable() && recovered.chose(originalPlayer, originalVillager, story.id(), "agreed"),
+                    "A valid offline repair must restore normal writes and the original recorded choice");
+        } finally {
+            Files.deleteIfExists(file);
+            Files.deleteIfExists(folder);
+        }
+        helper.succeed();
     }
 
     @GameTest(batch = "mca_saved_data_recovery", templateNamespace = "minecraft", template = "bastion/blocks/air")

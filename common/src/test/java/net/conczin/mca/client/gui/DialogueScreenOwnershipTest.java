@@ -10,6 +10,7 @@ import net.conczin.mca.network.Network;
 import net.conczin.mca.network.c2s.InteractionDialogueSelectMessage;
 import net.conczin.mca.network.s2c.InteractionDialogueOptionsResponse;
 import net.conczin.mca.network.s2c.OpenGuiRequest;
+import net.minecraft.client.GameNarrator;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
@@ -62,7 +63,7 @@ class DialogueScreenOwnershipTest {
         try (var f = new ClientFixture()) {
             var options = IntStream.range(0, 4).mapToObj(i ->
                     new InteractionDialogueOptionsResponse.EventOption(InteractionDialogueOptionsResponse.Mode.ASK,
-                            ResourceLocation.parse("mca:keyboard_" + i), Component.literal("Topic " + i), "small_talk")).toList();
+                            ResourceLocation.parse("mca:keyboard_" + i), Component.translatableWithFallback("mca.test.topic_" + i, "Topic " + i), "small_talk")).toList();
             var presentation = f.handler.dialoguePresentation();
             presentation.beginRequest();
             assertTrue(presentation.acceptOptions(new InteractionDialogueOptionsResponse(88L, Optional.empty(), options, false)));
@@ -79,6 +80,9 @@ class DialogueScreenOwnershipTest {
             f.talk.drawDialogueRows(allocate(QuietGraphics.class), measured, 0, 120, 0, 40, 0L);
             for (int i = 0; i < topics.size(); i++) {
                 assertTrue(f.talk.keyPressed(GLFW.GLFW_KEY_DOWN, 0, 0));
+                // Redrawing MUST not repeat the last announcement.
+                ((List<?>)field(InteractScreen.class, "dialogueHits").get(f.talk)).clear();
+                f.talk.drawDialogueRows(allocate(QuietGraphics.class), measured, 0, 120, 0, 40, 0L);
             }
             assertTrue(f.talk.keyPressed(GLFW.GLFW_KEY_ENTER, 0, 0));
             assertEquals(1, f.sent.size());
@@ -86,6 +90,8 @@ class DialogueScreenOwnershipTest {
                     assertInstanceOf(InteractionDialogueSelectMessage.class, f.sent.getFirst()).eventId(),
                     "Down and Enter must select the fourth topic, although only two rows fit");
             assertEquals(40, scroller.offset(), "Keyboard focus must bring the whole selected row into view");
+            assertEquals(List.of("Topic 0", "Topic 1", "Topic 2", "Topic 3"), f.client.recording.spoken,
+                    "Each newly focused localized topic must reach vanilla narration exactly once before activation");
         }
     }
 
@@ -95,7 +101,15 @@ class DialogueScreenOwnershipTest {
         @Override public void renderOutline(int x, int y, int width, int height, int color) {}
     }
 
+    private static class RecordingNarrator extends GameNarrator {
+        List<String> spoken;
+        private RecordingNarrator() { super(null); }
+        @Override public void sayNow(String message) { spoken.add(message); }
+    }
+
     private static class RecordingClient extends Minecraft {
+        RecordingNarrator recording;
+        @Override public GameNarrator getNarrator() { return recording; }
         private RecordingClient() { super(null); }
         @Override public void setScreen(Screen next) { screen = next; }
     }
@@ -112,6 +126,8 @@ class DialogueScreenOwnershipTest {
         final InteractScreen talk;
 
         ClientFixture() throws Exception {
+            client.recording = allocate(RecordingNarrator.class);
+            client.recording.spoken = new ArrayList<>();
             client.player = allocate(LocalPlayer.class);
             client.level = allocate(ClientLevel.class);
             field(Minecraft.class, "instance").set(null, client);
@@ -122,6 +138,7 @@ class DialogueScreenOwnershipTest {
             Network.registerClientSender(sent::add);
             villager.setId(40);
             talk = new InteractScreen(villager, id);
+            field(Screen.class, "minecraft").set(talk, client);
         }
 
         @Override public void close() throws Exception {
