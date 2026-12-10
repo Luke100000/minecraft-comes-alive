@@ -1,5 +1,7 @@
 # 7.8.1
 
+* Recommended to backup your world before updating
+
 ## Villagers
 * Fixed an item duplication bug/exploit in villager trade previews.
 * You can raise your shield near hostile villagers without opening dialogue.
