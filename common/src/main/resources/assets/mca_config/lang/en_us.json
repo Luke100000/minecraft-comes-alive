@@ -315,7 +315,7 @@
   "mca.configuration.useSmarterDoorAI": "Use Smarter Door AI",
   "mca.configuration.useSmarterDoorAI.tooltip": "Enables smarter villager door AI, allowing them to open gates as well.",
   "mca.configuration.useSquidwardModels": "Use Squidward Models",
-  "mca.configuration.useSquidwardModels.tooltip": "Villagers use the vanilla \"Squidward\" (nose) model.",
+  "mca.configuration.useSquidwardModels.tooltip": "Use the vanilla villager model on this client. This setting only affects rendering.",
   "mca.configuration.useVanillaVoices": "Use Vanilla Voices",
   "mca.configuration.useVanillaVoices.tooltip": "Villagers use vanilla Minecraft voice sounds instead of MCA custom voices.",
   "mca.configuration.validTreeSources": "Valid Tree Sources",

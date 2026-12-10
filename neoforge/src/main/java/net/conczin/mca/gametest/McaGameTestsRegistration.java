@@ -1,5 +1,6 @@
 package net.conczin.mca.gametest;
 
+import net.conczin.mca.config.ServerPolicyGameTests;
 import net.conczin.mca.MCA;
 import net.conczin.mca.block.TombstoneBlockGameTests;
 import net.conczin.mca.item.ScytheEnchantmentGameTests;
@@ -115,6 +116,7 @@ public final class McaGameTestsRegistration {
             EyeGeneticsGameTests.class,
             ScytheEnchantmentGameTests.class,
             VillagerBedAlignmentGameTests.class,
+            ServerPolicyGameTests.class,
             VillagerCarryPositionGameTests.class,
             VillageDefenseGameTests.class,
             VillagerChildSuffocationGameTests.class,

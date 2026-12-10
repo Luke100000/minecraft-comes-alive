@@ -11,10 +11,12 @@ import net.minecraft.world.level.storage.LevelResource;
 /** Only this class is reached by the unconditional Fabric entrypoints. */
 public final class FabricConfigBootstrap {
     private static FabricTomlConfigBackend standalone;
+    private static MinecraftServer standaloneOwner;
     private static boolean fcp;
 
     private FabricConfigBootstrap() {}
 
+    /** Whether Fabric is using Forge Config API Port for local storage and editing. */
     public static boolean hasFcp() { return fcp; }
 
     public static void initialize() {
@@ -43,11 +45,15 @@ public final class FabricConfigBootstrap {
         else standalone.loadClient();
     }
 
-    public static void startWorld(MinecraftServer server) {
-        if (!fcp) standalone.startWorld(server.getWorldPath(LevelResource.ROOT).resolve("serverconfig"));
+    public static synchronized void startWorld(MinecraftServer server) {
+        if (standalone == null) return;
+        standalone.startWorld(server.getWorldPath(LevelResource.ROOT).resolve("serverconfig"));
+        standaloneOwner = server;
     }
 
-    public static void stopWorld() {
-        if (!fcp) standalone.stopWorld();
+    public static synchronized void stopWorld(MinecraftServer server) {
+        if (standaloneOwner != server) return;
+        standaloneOwner = null;
+        standalone.stopWorld();
     }
 }

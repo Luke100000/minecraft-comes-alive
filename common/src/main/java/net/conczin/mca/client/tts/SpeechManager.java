@@ -264,7 +264,7 @@ public class SpeechManager {
         if (client.level != null) {
             currentlyPlaying.entrySet().removeIf(entry -> !client.getSoundManager().isActive(entry.getValue()));
             long time = client.level.getGameTime();
-            if (Math.abs(time - lastHealthCheckTime) > 1200) {
+            if (!Config.SERVER_SPEC.isAwaitingRemote() && Math.abs(time - lastHealthCheckTime) > 1200) {
                 boolean enabled = Config.SERVER.villagerChatAIModel.get().equals("player2");
                 if ((firstRun.get() || enabled) && healthCheckInFlight.compareAndSet(false, true)) {
                     CompletableFuture.runAsync(() -> {

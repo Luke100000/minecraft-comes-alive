@@ -291,6 +291,34 @@ class FabricTomlConfigBackendTest {
     }
 
     @Test
+    void malformedClientFileOnlyBlocksMovesThatTargetIt() throws Exception {
+        Path dir = Files.createDirectories(root.resolve("config"));
+        Path common = dir.resolve(Config.COMMON_FILE_NAME);
+        Path server = dir.resolve(Config.SERVER_FILE_NAME);
+        Path client = dir.resolve(Config.CLIENT_FILE_NAME);
+        Files.writeString(common, "[tts]\nenableOnlineTTS = true\n");
+        Files.writeString(server, "babyItemGrowUpTime = 34600\n");
+        String malformed = "[broken TOML\n";
+        Files.writeString(client, malformed);
+
+        FabricLegacyTomlMigration.migrate(dir, true);
+        assertEquals(malformed, Files.readString(client));
+        assertTrue(Files.readString(server).contains("[villager_behavior]"));
+        assertTrue(Files.readString(server).contains("babyItemGrowUpTime = 34600"));
+
+        // The native loader can remove the old source path while the destination is blocked.
+        Files.writeString(common, "");
+        Files.writeString(client, "[tts]\nenableOnlineTTS = false\n");
+        FabricLegacyTomlMigration.migrate(dir, true);
+        assertTrue(Files.readString(client).contains("enableOnlineTTS = false"),
+                "a repaired canonical value takes precedence over a retained alias");
+        Files.writeString(client, "");
+        FabricLegacyTomlMigration.migrate(dir, true);
+        new FabricTomlConfigBackend(dir).loadClient();
+        assertTrue(Config.CLIENT.enableOnlineTTS.get());
+    }
+
+    @Test
     void immutableListValuesCanBeReusedWithoutLeakingMutableState() throws Exception {
         FabricTomlConfigBackend backend = new FabricTomlConfigBackend(root.resolve("config"));
         backend.loadGlobal();

@@ -15,8 +15,10 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.EnumSet;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 /** Offline, idempotent path migration before FCP's native tracker reads TOML files. */
 public final class FabricLegacyTomlMigration {
@@ -46,6 +48,7 @@ public final class FabricLegacyTomlMigration {
 
     private static void migrateFiles(Map<ConfigScope, Path> files) {
         Map<ConfigScope, CommentedConfig> documents = new EnumMap<>(ConfigScope.class);
+        EnumSet<ConfigScope> unreadable = EnumSet.noneOf(ConfigScope.class);
         List<LocatedValue> legacyValues = new ArrayList<>();
         for (var file : files.entrySet()) {
             if (!Files.isRegularFile(file.getValue())) continue;
@@ -56,9 +59,21 @@ public final class FabricLegacyTomlMigration {
             } catch (Exception ex) {
                 MCA.LOGGER.warn("Cannot migrate malformed MCA TOML {} (left unchanged; {})",
                         file.getValue(), ex.getClass().getSimpleName());
-                // Never modify any sibling file based on incomplete input.
-                return;
+                unreadable.add(file.getKey());
             }
+        }
+
+        Path commonFile = files.get(ConfigScope.COMMON);
+        Path pendingFile = commonFile == null ? null : commonFile.resolveSibling(commonFile.getFileName() + ".pending-mca-migration");
+        CommentedConfig pending = readPending(pendingFile);
+        List<LocatedValue> retained = new ArrayList<>();
+        collectUnknown(ConfigScope.COMMON, pending, List.of(), retained);
+        var sourcePaths = new HashSet<String>();
+        for (LocatedValue old : legacyValues) {
+            if (old.source() == ConfigScope.COMMON) sourcePaths.add(old.path());
+        }
+        for (LocatedValue old : retained) {
+            if (!sourcePaths.contains(old.path())) legacyValues.add(old);
         }
 
         Map<String, List<Destination>> byLeaf = new java.util.HashMap<>();
@@ -70,6 +85,8 @@ public final class FabricLegacyTomlMigration {
         }
 
         EnumSet<ConfigScope> changed = EnumSet.noneOf(ConfigScope.class);
+        List<String> completedPending = new ArrayList<>();
+        boolean pendingChanged = false;
         for (LocatedValue old : legacyValues) {
             List<Destination> candidates = byLeaf.getOrDefault(old.leaf(), List.of());
             if (candidates.size() != 1) continue; // Ambiguous old leaf: preserve for manual review.
@@ -79,20 +96,39 @@ public final class FabricLegacyTomlMigration {
             Object normalized = FabricTomlConfigBackend.normalize(target.entry(), old.value());
             if (!target.entry().value().accepts(normalized)) continue;
 
+            if (unreadable.contains(target.scope())) {
+                if (!Objects.equals(pending.getRaw(old.path()), old.value())) {
+                    pending.set(old.path(), old.value());
+                    if (old.comment() != null) pending.setComment(old.path(), old.comment());
+                    pendingChanged = true;
+                }
+                continue;
+            }
+
             CommentedConfig destination = documents.computeIfAbsent(target.scope(), key -> CommentedConfig.inMemory());
-            if (destination.getRaw(target.entry().name()) == null) {
+            Object canonical = destination.getRaw(target.entry().name());
+            if (canonical == null) {
                 destination.set(target.entry().name(), normalized);
                 if (old.comment() != null) destination.setComment(target.entry().name(), old.comment());
                 changed.add(target.scope());
             }
             // Canonical values win conflicts; remove the obsolete alias either way.
-            documents.get(old.source()).remove(old.path());
-            changed.add(old.source());
+            CommentedConfig source = documents.get(old.source());
+            if (source != null && source.remove(old.path()) != null) changed.add(old.source());
+            if (old.source() == ConfigScope.COMMON && pending.contains(old.path())) {
+                if (canonical == null || Objects.equals(FabricTomlConfigBackend.normalize(target.entry(), canonical), normalized)) {
+                    completedPending.add(old.path());
+                } else {
+                    MCA.LOGGER.warn("Retaining legacy MCA setting '{}' in {}; destination already has a value", old.path(), pendingFile);
+                }
+            }
         }
-        if (changed.isEmpty()) return;
+        if (changed.isEmpty() && !pendingChanged && completedPending.isEmpty()) return;
 
         // Keep original bytes for every existing file that may be rewritten.
         try {
+            // Keep blocked aliases before native loaders can correct the source file.
+            if (pendingChanged) FabricTomlFile.write(pendingFile, pending);
             for (ConfigScope scope : changed) {
                 Path path = files.get(scope);
                 if (!Files.isRegularFile(path)) continue;
@@ -110,9 +146,25 @@ public final class FabricLegacyTomlMigration {
             for (ConfigScope scope : List.of(ConfigScope.SERVER, ConfigScope.CLIENT, ConfigScope.COMMON)) {
                 if (changed.contains(scope)) FabricTomlFile.write(files.get(scope), documents.get(scope));
             }
+            if (!completedPending.isEmpty()) {
+                for (String path : completedPending) pending.remove(path);
+                List<LocatedValue> remaining = new ArrayList<>();
+                collectUnknown(ConfigScope.COMMON, pending, List.of(), remaining);
+                if (remaining.isEmpty()) Files.deleteIfExists(pendingFile);
+                else FabricTomlFile.write(pendingFile, pending);
+            }
         } catch (IOException ex) {
             // Native config correction would otherwise discard the remaining aliases.
             throw new UncheckedIOException("Cannot migrate MCA TOML. Check config file permissions and retry; existing backups retained.", ex);
+        }
+    }
+
+    private static CommentedConfig readPending(Path path) {
+        if (path == null || !Files.isRegularFile(path)) return CommentedConfig.inMemory();
+        try (Reader reader = Files.newBufferedReader(path)) {
+            return new TomlParser().parse(reader);
+        } catch (IOException | RuntimeException ex) {
+            throw new IllegalStateException("Cannot read retained MCA config migration data at " + path, ex);
         }
     }
 

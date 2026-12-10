@@ -46,12 +46,12 @@ file watcher/reload semantics; FCP may correct noncanonical TOML files.
 MCA migrates recognized old TOML setting paths before FCP loads the files,
 preserving backups named `mca-*.toml.pre-mca-migration.bak`.
 
-Fabric servers own SERVER settings in multiplayer. When both server and client
-have FCP, FCP's native synchronization is used; other Fabric combinations
-receive a validated MCA SERVER snapshot, without synchronizing private
-COMMON or CLIENT credentials. For FCP-backed live SERVER changes, connected
-clients with FCP must reconnect to receive FCP's native updated SERVER
-settings; MCA resends its snapshot to clients without FCP.
+On Fabric and NeoForge, the running world supplies active SERVER settings
+before the client enters play. The searchable remote settings screen shows
+those same values in read-only mode. Live SERVER changes made through MCA
+commands or a supported native reload reach connected players. Settings
+marked for a world restart take effect the next time the world starts.
+Private COMMON and CLIENT settings stay local.
 
 ## Compatibilities
 

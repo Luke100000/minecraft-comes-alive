@@ -1,6 +1,7 @@
 package net.conczin.mca.config.nativeapi;
 
 import net.conczin.mca.Config;
+import net.conczin.mca.MCA;
 import net.conczin.mca.config.ConfigBackend;
 import net.conczin.mca.config.ConfigSchema;
 import net.conczin.mca.config.ConfigScope;
@@ -29,22 +30,35 @@ public final class NeoForgeConfigBackend implements ConfigBackend {
         return specs.get(scope);
     }
 
+    public boolean isFileBackedServerConfig(ModConfig config) {
+        return config.getSpec() == spec(ConfigScope.SERVER) && filePath(config) != null;
+    }
+
+    private static Path filePath(ModConfig config) {
+        try {
+            return config.getFullPath();
+        } catch (IllegalStateException pathless) {
+            return null;
+        }
+    }
+
     public void onConfigLoad(ModConfig config) {
         for (ConfigScope scope : ConfigScope.values()) {
             if (config.getSpec() != spec(scope)) continue;
-            Path path;
-            try {
-                path = config.getFullPath();
-            } catch (IllegalStateException pathless) {
-                // A pathless remote SERVER snapshot has no disk destination.
-                return;
-            }
+            Path path = filePath(config);
+            if (path == null) return;
             ConfigSchema schema = Config.schema(scope);
+            var previous = schema.savedValues();
             boolean migrated = Config.migrateLegacy(schema, path);
             boolean upgraded = Config.upgradeDefaultMaps(schema);
             if (migrated || upgraded) {
-                save(scope);
-                if (migrated) Config.markLegacyImported(schema);
+                try {
+                    save(scope);
+                    if (migrated) Config.markLegacyImported(schema);
+                } catch (RuntimeException ex) {
+                    schema.restoreSavedValues(previous);
+                    MCA.LOGGER.error("Could not persist MCA config migration ({})", ex.getClass().getSimpleName());
+                }
             }
             schema.markLoaded();
             return;
@@ -109,7 +123,9 @@ public final class NeoForgeConfigBackend implements ConfigBackend {
         ConfigValue handle = entry.value();
         handle.bind(new ConfigValue.Access() {
             @Override public Object get() { return nativeValue.get(); }
+            @Override public Object getSaved() { return nativeValue.getRaw(); }
             @Override public void set(Object newValue) { nativeValue.set(newValue); }
+            @Override public void invalidateCache() { nativeValue.clearCache(); }
         });
     }
 }

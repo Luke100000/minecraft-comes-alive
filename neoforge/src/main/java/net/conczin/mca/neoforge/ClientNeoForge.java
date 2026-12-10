@@ -93,6 +93,7 @@ public final class ClientNeoForge extends ClientProxyAbstractImpl {
 
     @SubscribeEvent
     public static void onClientDisconnected(ClientPlayerNetworkEvent.LoggingOut event) {
+        Config.SERVER_SPEC.clearRemote(event.getConnection());
         MCAClient.clearConnectionState();
     }
 

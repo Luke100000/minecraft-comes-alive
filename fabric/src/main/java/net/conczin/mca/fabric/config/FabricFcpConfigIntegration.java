@@ -6,7 +6,6 @@ import net.conczin.mca.Config;
 import net.conczin.mca.MCA;
 import net.conczin.mca.config.ConfigScope;
 import net.conczin.mca.config.nativeapi.NeoForgeConfigBackend;
-import net.conczin.mca.server.DestinyLocationResolver;
 import net.neoforged.fml.config.ModConfig;
 
 /** Loaded only when the user has opted into FCP. Preserves the original MCA screen. */
@@ -20,11 +19,8 @@ public final class FabricFcpConfigIntegration {
         Config.setBackend(backend);
         NeoForgeModConfigEvents.loading(MCA.MOD_ID).register(backend::onConfigLoad);
         NeoForgeModConfigEvents.reloading(MCA.MOD_ID).register(config -> {
-            if (config.getSpec() == backend.spec(ConfigScope.SERVER)) {
-                MCA.getServer().ifPresent(server -> server.execute(() -> {
-                    DestinyLocationResolver.refreshCachedDestinations(server, Config.SERVER);
-                    FabricConfigSync.onFcpServerReload(server);
-                }));
+            if (backend.isFileBackedServerConfig(config)) {
+                MCA.getServer().ifPresent(server -> server.execute(() -> Config.refreshWorldPolicy(server)));
             }
         });
         NeoForgeConfigRegistry.INSTANCE.register(MCA.MOD_ID, ModConfig.Type.COMMON,

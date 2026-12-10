@@ -11,6 +11,7 @@ import net.conczin.mca.config.ConfigValue;
 
 import java.io.IOException;
 import java.io.Reader;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.EnumMap;
@@ -156,8 +157,10 @@ public final class FabricTomlConfigBackend implements ConfigBackend {
 
     @Override public void save(ConfigScope scope) {
         try { write(scope, paths.get(scope)); }
-        catch (IOException ex) { MCA.LOGGER.error("Cannot save MCA config {} (error type {})",
-                paths.get(scope), ex.getClass().getSimpleName()); }
+        catch (IOException ex) {
+            if (scope == ConfigScope.SERVER) throw new UncheckedIOException("Cannot save MCA SERVER config", ex);
+            MCA.LOGGER.error("Cannot save MCA config {} (error type {})", paths.get(scope), ex.getClass().getSimpleName());
+        }
     }
 
     private void write(ConfigScope scope, Path destination) throws IOException {

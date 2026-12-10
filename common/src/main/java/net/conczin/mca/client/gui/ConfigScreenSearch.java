@@ -1,6 +1,8 @@
 package net.conczin.mca.client.gui;
 
 import com.electronwill.nightconfig.core.UnmodifiableConfig;
+import net.conczin.mca.Config;
+import net.conczin.mca.config.ConfigSchema;
 import net.minecraft.ChatFormatting;
 import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
@@ -73,12 +75,12 @@ public final class ConfigScreenSearch {
     /** Native's top-level screen disables remote SERVER entries, so expose a separate read-only route. */
     public static Screen createRoot(Screen parent, Screen nativeScreen, String modId) {
         Minecraft client = Minecraft.getInstance();
-        if (client.getCurrentServer() == null || client.isSingleplayer()) {
+        if (client.getConnection() == null || client.hasSingleplayerServer()) {
             return nativeScreen;
         }
         return ModConfigs.getModConfigs(modId).stream()
                 .filter(config -> config.getType() == ModConfig.Type.SERVER
-                        && config.getSpec() instanceof ModConfigSpec spec && spec.isLoaded())
+                        && config.getSpec() instanceof ModConfigSpec)
                 .findFirst()
                 .<Screen>map(server -> new RemoteConfigurationRoot(parent, nativeScreen, server))
                 .orElse(nativeScreen);
@@ -407,6 +409,8 @@ public final class ConfigScreenSearch {
         private final SearchState searchState;
         private StringWidget searchSummary;
         private Button clearSearchButton;
+        private ConfigSchema.Policy displayedPolicy;
+        private String remoteListKey;
 
         private SearchableConfigurationSectionScreen(Screen parent, ModConfig.Type type, ModConfig modConfig, Component title) {
             this(parent, type, modConfig, title, new SearchState());
@@ -452,6 +456,89 @@ public final class ConfigScreenSearch {
         protected void addContents() {
             list = layout.addToContents(new WideOptionsList(minecraft, width, this));
             addOptions();
+        }
+
+        @Override
+        public void tick() {
+            super.tick();
+            if (isRemoteServerSettings(context) && displayedPolicy != Config.SERVER_SPEC.remotePolicy()) {
+                rebuild();
+            }
+        }
+
+        @Override
+        protected ConfigurationScreen.ConfigurationSectionScreen rebuild() {
+            if (!isRemoteServerSettings(context)) return super.rebuild();
+            if (list == null) return this;
+            displayedPolicy = Config.SERVER_SPEC.remotePolicy();
+            list.children().clear();
+            if (displayedPolicy == null) {
+                list.addSmall(new StringWidget(Button.DEFAULT_WIDTH, Button.DEFAULT_HEIGHT,
+                        Component.translatableWithFallback("mca.configuration.remote.unavailable",
+                                "Server settings are unavailable."), font), null);
+            } else if (remoteListKey != null) {
+                addRemoteListEntries();
+            } else {
+                for (UnmodifiableConfig.Entry entry : context.entries()) addRemoteEntry(entry);
+            }
+            if (searchSummary != null) searchSummary.setMessage(createSearchSummary());
+            return this;
+        }
+
+        private void addRemoteEntry(UnmodifiableConfig.Entry entry) {
+            String key = entry.getKey();
+            Object valueSpec = context.valueSpecs().get(key);
+            if (entry.getRawValue() instanceof UnmodifiableConfig section && valueSpec instanceof UnmodifiableConfig specs) {
+                Element element = createSection(key, specs, section);
+                if (element != null) addRemoteRow(element.name(), element.tooltip(), element.widget());
+                return;
+            }
+            Object value = displayedPolicy.values().get(policyPath(context.keylist(), key));
+            Component name = getTranslationComponent(key);
+            Component tooltip = getTooltipComponent(key, valueSpec instanceof ModConfigSpec.ValueSpec spec ? spec.getRange() : null);
+            if (!searchState.normalizedQuery.isBlank() && !ancestorMatchesSearch()
+                    && !matchesSearch(searchState.normalizedQuery, key, name, tooltip, value)) return;
+            if (value instanceof List<?>) {
+                Button open = Button.builder(Component.translatable(SECTION_TEXT), button -> openRemoteList(key, name))
+                        .width(Button.DEFAULT_WIDTH).build();
+                addRemoteRow(name, tooltip, open);
+            } else {
+                addRemoteRow(name, tooltip, remoteValueWidget(value, tooltip));
+            }
+        }
+
+        private void openRemoteList(String key, Component name) {
+            SearchState listSearch = new SearchState();
+            var screen = new SearchableConfigurationSectionScreen(
+                    new Context(context.modId(), this, context.modConfig(), context.modSpec(), Set.of(), Map.of(),
+                            context.keylist(), new SearchFilter(listSearch)),
+                    Component.empty().append(getTitle()).append(" > ").append(name), listSearch);
+            screen.remoteListKey = key;
+            minecraft.setScreen(screen);
+        }
+
+        private void addRemoteListEntries() {
+            if (!(displayedPolicy.values().get(policyPath(context.keylist(), remoteListKey)) instanceof List<?> values)) return;
+            for (int index = 0; index < values.size(); index++) {
+                Object value = values.get(index);
+                if (!normalize(searchableValue(value)).contains(searchState.normalizedQuery)) continue;
+                Component label = Component.literal(Integer.toString(index + 1));
+                Component fullValue = Component.literal(String.valueOf(value));
+                addRemoteRow(label, fullValue, remoteValueWidget(value, fullValue));
+            }
+        }
+
+        private void addRemoteRow(Component name, Component tooltip, AbstractWidget value) {
+            StringWidget label = new StringWidget(Button.DEFAULT_WIDTH, Button.DEFAULT_HEIGHT, name, font).alignLeft();
+            label.setTooltip(Tooltip.create(tooltip));
+            list.addSmall(label, value);
+        }
+
+        private AbstractWidget remoteValueWidget(Object value, Component tooltip) {
+            Component label = value instanceof Boolean bool ? booleanLabel(bool) : Component.literal(String.valueOf(value));
+            StringWidget widget = new StringWidget(Button.DEFAULT_WIDTH, Button.DEFAULT_HEIGHT, label, font).alignLeft();
+            widget.setTooltip(Tooltip.create(tooltip));
+            return widget;
         }
 
         @Override
@@ -552,6 +639,11 @@ public final class ConfigScreenSearch {
         }
 
         @Override
+        protected boolean isAnyNondefault() {
+            return !isRemoteServerSettings(context) && super.isAnyNondefault();
+        }
+
+        @Override
         protected <T> Element createList(String key, ModConfigSpec.ListValueSpec spec, ModConfigSpec.ConfigValue<List<T>> valueList) {
             Component tooltip = getTooltipComponent(key, null);
             Component listTitle = Component.empty().append(getTitle()).append(" > ").append(getTranslationComponent(key));
@@ -627,7 +719,14 @@ public final class ConfigScreenSearch {
 
         @SuppressWarnings("deprecation")
         private Component createSearchSummary() {
-            int matchingEntries = countEntries(context.entries(), context.valueSpecs(), ancestorMatchesSearch());
+            int matchingEntries;
+            if (remoteListKey != null && displayedPolicy != null
+                    && displayedPolicy.values().get(policyPath(context.keylist(), remoteListKey)) instanceof List<?> values) {
+                matchingEntries = (int) values.stream()
+                        .filter(value -> normalize(searchableValue(value)).contains(searchState.normalizedQuery)).count();
+            } else {
+                matchingEntries = countEntries(context.entries(), context.valueSpecs(), ancestorMatchesSearch());
+            }
             if (searchState.normalizedQuery.isBlank()) {
                 return context.keylist().isEmpty()
                         ? Component.translatable("mca.configuration.search.entries_total", matchingEntries)
@@ -684,9 +783,17 @@ public final class ConfigScreenSearch {
                 return countEntries(nestedSection.entrySet(), nestedSpec.valueMap(), childPath, false);
             }
 
+            if (isRemoteServerSettings(context)) {
+                if (displayedPolicy == null) return 0;
+                rawValue = displayedPolicy.values().get(policyPath(parentPath, key));
+            }
             return includeAll || matchesSpecEntry(searchState.normalizedQuery, context.modSpec(), parentPath,
                     key, rawValue, valueSpec) ? 1 : 0;
         }
+    }
+
+    private static String policyPath(List<String> parents, String key) {
+        return parents.isEmpty() ? key : String.join(".", parents) + "." + key;
     }
 
     private static final class RegistryValidatingConfigurationListScreen<T> extends ConfigurationScreen.ConfigurationListScreen<T> {

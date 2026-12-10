@@ -25,6 +25,9 @@ public final class PlayerDimensions {
     }
 
     public static Optional<Scale> getScale(Player player) {
+        if (player.level().isClientSide() && Config.SERVER_SPEC.isAwaitingRemote()) {
+            return Optional.empty();
+        }
         if (!Config.SERVER.scalePlayerHitboxWithSizeAndWidth.get()) {
             return Optional.empty();
         }

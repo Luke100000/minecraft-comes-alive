@@ -21,6 +21,7 @@ public abstract class MixinEntity {
     private float mca$scalePlayerEyeHeight(float original) {
         if (!((Object) this instanceof Player player)
                 || player.getPose() == Pose.SLEEPING
+                || Config.SERVER_SPEC.isAwaitingRemote()
                 || !Config.CLIENT.scaleEyeHeightWithPlayerHeight.get()
                 || Config.SERVER.scalePlayerHitboxWithSizeAndWidth.get()) {
             return original;

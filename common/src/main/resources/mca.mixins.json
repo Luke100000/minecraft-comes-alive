@@ -38,6 +38,8 @@
   ],
   "client": [
     "client.MixinAbstractClientPlayer",
+    "client.MixinClientCommonPacketListenerImpl",
+    "client.MixinClientConfigurationPacketListenerImpl",
     "client.MixinClientLanguage",
     "client.MixinDeltaTrackerTimer",
     "client.MixinEntity",

@@ -1,5 +1,8 @@
 package net.conczin.mca;
 
+import com.electronwill.nightconfig.core.CommentedConfig;
+import net.conczin.mca.config.ConfigScope;
+import net.neoforged.fml.config.NeoForgeTestConfigLoader;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -10,6 +13,31 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ConfigDefaultMapUpgradeTest {
+    @Test
+    void upgradedNativeBlacklistIsActiveBeforeTheNextLaunch() {
+        var spec = NativeConfigDefaultsExtension.spec(ConfigScope.CLIENT);
+        var document = CommentedConfig.inMemory();
+        var blacklist = Config.CLIENT.playerRendererBlacklist;
+        document.set(blacklist.getPath(), List.of("cpm=arms"));
+        spec.resetCaches(net.neoforged.neoforge.common.ModConfigSpec.RestartType.GAME);
+        NeoForgeTestConfigLoader.loadConfig(spec, document);
+        try {
+            assertEquals(Map.of("cpm", "arms"), Config.CLIENT.playerRendererBlacklist());
+            assertTrue(Config.upgradeDefaultMaps(Config.CLIENT_SPEC));
+            assertEquals("arms", Config.CLIENT.playerRendererBlacklist().get("walkers"));
+            assertEquals("arms", Config.CLIENT.playerRendererBlacklist().get("cpm"));
+            assertTrue(document.<List<String>>get(blacklist.getPath()).contains("walkers=arms"));
+
+            document.set(blacklist.getPath(), List.of("cpm=arms"));
+            spec.resetCaches(net.neoforged.neoforge.common.ModConfigSpec.RestartType.GAME);
+            assertFalse(Config.upgradeDefaultMaps(Config.CLIENT_SPEC));
+            assertEquals(Map.of("cpm", "arms"), Config.CLIENT.playerRendererBlacklist());
+        } finally {
+            NeoForgeTestConfigLoader.loadConfig(spec, CommentedConfig.inMemory());
+            spec.resetCaches(net.neoforged.neoforge.common.ModConfigSpec.RestartType.GAME);
+        }
+    }
+
     @Test
     void upstreamMapDefaultsPreserveUserOverridesAndUnrelatedEntries() {
         Map<String, String> merged = Config.mergeDefaultMap(

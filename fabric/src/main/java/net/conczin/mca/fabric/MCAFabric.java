@@ -156,13 +156,13 @@ public final class MCAFabric implements ModInitializer {
         });
         ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
             MCA.finishServerStop(server);
-            FabricConfigBootstrap.stopWorld();
+            FabricConfigBootstrap.stopWorld(server);
         });
         ServerTickEvents.END_WORLD_TICK.register(w -> VillageManager.get(w).tick());
         ServerLifecycleEvents.SYNC_DATA_PACK_CONTENTS.register((player, joined) -> AppearanceCatalogSync.send(player));
 
         ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> {
-            FabricConfigSync.send(handler.player);
+            FabricConfigSync.sendCurrent(handler.player);
             ServerInteractionManager.getInstance().onPlayerJoin(handler.player);
         });
         ServerPlayConnectionEvents.DISCONNECT.register((handler, server) ->

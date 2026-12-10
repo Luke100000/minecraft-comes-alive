@@ -28,8 +28,7 @@ public class MCAClient {
     }
 
     public static void onLogin() {
-        // SERVER config is synchronized before entering play; refresh dimensions that
-        // previously depended on MCA's removed ConfigResponse callback.
+        // Configuration is complete, and the newly constructed player can now request its genetics.
         refreshPlayerDataDependentDimensions();
         Player player = Minecraft.getInstance().player;
         if (player != null) {
@@ -45,7 +44,7 @@ public class MCAClient {
     }
 
     public static Optional<VillagerLike<?>> getPlayerData(UUID uuid) {
-        if (!isPlayerRendererAllowed() && !needsPlayerDataForDimensions()) {
+        if (Config.SERVER_SPEC.isAwaitingRemote() || (!isPlayerRendererAllowed() && !needsPlayerDataForDimensions())) {
             return Optional.empty();
         }
 
@@ -53,6 +52,9 @@ public class MCAClient {
     }
 
     private static Optional<VillagerLike<?>> getOrRequestPlayerData(UUID uuid) {
+        if (Config.SERVER_SPEC.isAwaitingRemote()) {
+            return Optional.empty();
+        }
         if (!playerDataRequests.contains(uuid) && Minecraft.getInstance().getConnection() != null) {
             playerDataRequests.add(uuid);
             Network.sendToServer(new PlayerDataRequest(uuid));
@@ -140,7 +142,7 @@ public class MCAClient {
 
     public static void refreshPlayerDataDependentDimensions() {
         Minecraft client = Minecraft.getInstance();
-        if (client.level == null) {
+        if (client.level == null || Config.SERVER_SPEC.isAwaitingRemote()) {
             return;
         }
 

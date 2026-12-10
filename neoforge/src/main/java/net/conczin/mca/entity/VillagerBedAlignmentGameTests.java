@@ -1,5 +1,6 @@
 package net.conczin.mca.entity;
 
+import net.conczin.mca.Config;
 import net.conczin.mca.entity.ai.Genetics;
 import net.conczin.mca.entity.ai.relationship.AgeState;
 import net.conczin.mca.entity.ai.relationship.Gender;
@@ -11,6 +12,7 @@ import net.minecraft.core.GlobalPos;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.world.entity.EntityAttachment;
+import net.minecraft.world.entity.EntityDimensions;
 import net.minecraft.world.entity.Pose;
 import net.minecraft.world.entity.ai.memory.MemoryModuleType;
 import net.minecraft.world.entity.monster.Monster;
@@ -129,6 +131,47 @@ public final class VillagerBedAlignmentGameTests {
         helper.assertTrue(Math.abs(nameTagY - zombie.getVisualVerticalScaleFactor() * VillagerLike.PLAYER_MODEL_NAME_TAG_HEIGHT) < EPSILON,
                 "tall adult zombie villager name tag did not use visual standing height");
         helper.succeed();
+    }
+
+    @GameTest(batch = "mca_player_dimensions", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void vanillaModelPreferenceLeavesPhysicalGeometryUnchanged(GameTestHelper helper) {
+        var villager = Objects.requireNonNull(EntitiesMCA.MALE_VILLAGER.create(helper.getLevel()));
+        var zombie = Objects.requireNonNull(EntitiesMCA.MALE_ZOMBIE_VILLAGER.create(helper.getLevel()));
+        boolean previous = Config.COMMON.useSquidwardModels.get();
+        try {
+            for (VillagerLike<?> actor : new VillagerLike<?>[]{villager, zombie}) {
+                actor.getGenetics().setGene(Genetics.SIZE, 0.05F);
+                actor.getGenetics().setGene(Genetics.WIDTH, 0.05F);
+                for (AgeState age : new AgeState[]{AgeState.ADULT, AgeState.CHILD}) {
+                    actor.setAgeState(age);
+                    setVanillaModelPreference(false);
+                    EntityDimensions standing = actor.asEntity().getDimensions(Pose.STANDING);
+                    EntityDimensions sleeping = actor.asEntity().getDimensions(Pose.SLEEPING);
+                    PlayerDimensions.Scale playerScale = PlayerDimensions.fromVillager(actor);
+
+                    setVanillaModelPreference(true);
+                    assertSameGeometry(helper, standing, actor.asEntity().getDimensions(Pose.STANDING));
+                    assertSameGeometry(helper, sleeping, actor.asEntity().getDimensions(Pose.SLEEPING));
+                    helper.assertTrue(playerScale.equals(PlayerDimensions.fromVillager(actor)),
+                            "model preference affected the scaled player projection");
+                }
+            }
+        } finally {
+            setVanillaModelPreference(previous);
+        }
+        helper.succeed();
+    }
+
+    private static void setVanillaModelPreference(boolean enabled) {
+        Config.COMMON.useSquidwardModels.setSaved(enabled);
+        Config.COMMON.useSquidwardModels.invalidateBackendCache();
+    }
+
+    private static void assertSameGeometry(GameTestHelper helper, EntityDimensions expected, EntityDimensions actual) {
+        helper.assertTrue(Math.abs(expected.width() - actual.width()) < EPSILON
+                        && Math.abs(expected.height() - actual.height()) < EPSILON
+                        && Math.abs(expected.eyeHeight() - actual.eyeHeight()) < EPSILON,
+                "model preference changed physical geometry from " + expected + " to " + actual);
     }
 
     @GameTest(batch = "mca_player_dimensions", templateNamespace = "minecraft", template = "bastion/blocks/air")

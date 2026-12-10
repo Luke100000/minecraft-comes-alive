@@ -21,7 +21,7 @@ public final class MCA {
     public static Map<String, String> storage = new HashMap<>();
     public static String language;
     public static PlatformHelper platformHelper = new PlatformHelper();
-    private static MinecraftServer server;
+    private static volatile MinecraftServer server;
     private static AsyncStructureLocator structureLocator;
 
     public static ResourceLocation locate(String id) {
@@ -37,6 +37,7 @@ public final class MCA {
     }
 
     public static void startServer(MinecraftServer server) {
+        Config.SERVER_SPEC.openWorld(server);
         if (structureLocator != null && !structureLocator.isTerminated()) {
             LOGGER.warn("Previous structure locator has not terminated; starting the server with "
                     + "structure lookups unavailable until the old worker exits");
@@ -57,6 +58,7 @@ public final class MCA {
     public static void finishServerStop(MinecraftServer server) {
         // A failed startup/crashed run can reach STOPPED without the normal STOPPING hook.
         stopServer(server);
+        Config.SERVER_SPEC.closeWorld(server);
         if (MCA.server == null && structureLocator != null && structureLocator.finishStopping(server)) {
             structureLocator = null;
         }

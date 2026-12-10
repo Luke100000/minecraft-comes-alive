@@ -493,43 +493,44 @@ public interface VillagerLike<E extends Entity & VillagerLike<E>> extends CTrack
 
     /** Scale used by collision/physical dimensions. */
     default float getPhysicalHorizontalScaleFactor() {
-        if (getGenetics() == null || useSquidwardModelsForScaling()) {
-            return asEntity().isBaby() ? 0.5f : 1.0f;
-        } else {
-            return Math.min(MAX_PHYSICAL_SCALE, getVisualHorizontalScaleFactor());
-        }
+        return Math.min(MAX_PHYSICAL_SCALE, getUncappedHorizontalScaleFactor());
     }
 
     /** Uncapped scale used by the rendered model. */
     default float getVisualHorizontalScaleFactor() {
-        if (getGenetics() == null || Config.COMMON.useSquidwardModels.get()) {
+        return getUncappedHorizontalScaleFactor();
+    }
+
+    private float getUncappedHorizontalScaleFactor() {
+        Genetics genetics = getGenetics();
+        if (genetics == null) {
             return asEntity().isBaby() ? 0.5f : 1.0f;
         }
-        return getGenetics().getHorizontalScaleFactor()
+        return genetics.getHorizontalScaleFactor()
                * getTraits().getHorizontalScaleFactor()
                * getVillagerDimensions().getWidth()
-               * getGenetics().getGender().getHorizontalScaleFactor();
+               * genetics.getGender().getHorizontalScaleFactor();
     }
 
     /** Scale used by collision/physical dimensions. */
     default float getPhysicalVerticalScaleFactor() {
-        return Math.min(MAX_PHYSICAL_SCALE, getVisualVerticalScaleFactor());
+        return Math.min(MAX_PHYSICAL_SCALE, getUncappedVerticalScaleFactor());
     }
 
     /** Uncapped scale used by the rendered model. */
     default float getVisualVerticalScaleFactor() {
-        if (getGenetics() == null || useSquidwardModelsForScaling()) {
-            return asEntity().isBaby() ? 0.5f : 1.0f;
-        } else {
-            return getGenetics().getVerticalScaleFactor()
-                   * getTraits().getVerticalScaleFactor()
-                   * getVillagerDimensions().getHeight()
-                   * getGenetics().getGender().getScaleFactor();
-        }
+        return getUncappedVerticalScaleFactor();
     }
 
-    private static boolean useSquidwardModelsForScaling() {
-        return Config.COMMON.useSquidwardModels.get();
+    private float getUncappedVerticalScaleFactor() {
+        Genetics genetics = getGenetics();
+        if (genetics == null) {
+            return asEntity().isBaby() ? 0.5f : 1.0f;
+        }
+        return genetics.getVerticalScaleFactor()
+               * getTraits().getVerticalScaleFactor()
+               * getVillagerDimensions().getHeight()
+               * genetics.getGender().getScaleFactor();
     }
 
     /** Name tag anchor: vanilla's player name tag height, converted to the rendered PlayerModel scale. */

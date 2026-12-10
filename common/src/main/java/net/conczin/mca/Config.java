@@ -15,6 +15,8 @@ import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.Bootstrap;
+import net.minecraft.server.MinecraftServer;
+import net.conczin.mca.server.DestinyLocationResolver;
 import net.minecraft.world.entity.MobSpawnType;
 
 import java.io.IOException;
@@ -30,6 +32,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.function.Consumer;
 
 public final class Config {
     public static final String COMMON_FILE_NAME = "mca-common.toml";
@@ -55,6 +58,7 @@ public final class Config {
     public static final ClientConfig CLIENT;
     public static final ConfigSchema CLIENT_SPEC;
     private static volatile ConfigBackend backend;
+    private static volatile Consumer<MinecraftServer> policyUpdates = server -> {};
 
     static {
         ConfigSchema.Builder common = ConfigSchema.builder(ConfigScope.COMMON);
@@ -77,8 +81,29 @@ public final class Config {
         save(ConfigScope.COMMON);
     }
 
-    public static void saveServer() {
-        save(ConfigScope.SERVER);
+    public static boolean saveServer(MinecraftServer server, Runnable edits) {
+        Map<String, Object> previous = SERVER_SPEC.savedValues();
+        try {
+            edits.run();
+            save(ConfigScope.SERVER);
+        } catch (RuntimeException ex) {
+            SERVER_SPEC.restoreSavedValues(previous);
+            MCA.LOGGER.error("Could not save MCA SERVER settings ({})", ex.getClass().getSimpleName());
+            return false;
+        }
+        refreshWorldPolicy(server);
+        return true;
+    }
+
+    public static void onWorldPolicyUpdate(Consumer<MinecraftServer> listener) {
+        policyUpdates = Objects.requireNonNull(listener);
+    }
+
+    public static void refreshWorldPolicy(MinecraftServer server) {
+        if (SERVER_SPEC.refreshWorld(server)) {
+            DestinyLocationResolver.refreshCachedDestinations(server, SERVER);
+            policyUpdates.accept(server);
+        }
     }
 
     public static void saveClient() {
@@ -144,23 +169,21 @@ public final class Config {
      * Run only for a real loaded config file, never for a pathless SERVER snapshot.
      */
     public static boolean upgradeDefaultMaps(ConfigSchema spec) {
-        if (spec == SERVER_SPEC && SERVER.defaultMapsVersion.get() == 0) {
-            Map<String, String> merged = mergeDefaultMap(
-                    SERVER.professionConversionsMap.getDefault(), SERVER.professionConversionsMap.get(),
-                    "professionConversionsMap");
-            SERVER.professionConversionsMap.set(encodeMap(merged));
-            SERVER.defaultMapsVersion.set(1);
-            return true;
+        if (spec == SERVER_SPEC) {
+            return upgradeMap(SERVER.defaultMapsVersion, SERVER.professionConversionsMap, "professionConversionsMap");
         }
-        if (spec == CLIENT_SPEC && CLIENT.defaultMapsVersion.get() == 0) {
-            Map<String, String> merged = mergeDefaultMap(
-                    CLIENT.playerRendererBlacklist.getDefault(), CLIENT.playerRendererBlacklist.get(),
-                    "playerRendererBlacklist");
-            CLIENT.playerRendererBlacklist.set(encodeMap(merged));
-            CLIENT.defaultMapsVersion.set(1);
-            return true;
+        if (spec == CLIENT_SPEC) {
+            return upgradeMap(CLIENT.defaultMapsVersion, CLIENT.playerRendererBlacklist, "playerRendererBlacklist");
         }
         return false;
+    }
+
+    private static boolean upgradeMap(ConfigValue<Integer> version, ConfigValue<List<? extends String>> entries, String name) {
+        if (version.getSaved() != 0) return false;
+        entries.setSaved(encodeMap(mergeDefaultMap(entries.getDefault(), entries.getSaved(), name)));
+        entries.invalidateBackendCache();
+        version.setSaved(1);
+        return true;
     }
 
     static Map<String, String> mergeDefaultMap(List<? extends String> defaults,
@@ -210,7 +233,8 @@ public final class Config {
 
     @SuppressWarnings({"rawtypes", "unchecked"})
     private static void setConfigValue(ConfigValue configValue, Object value) {
-        configValue.set(value);
+        configValue.setSaved(value);
+        configValue.invalidateBackendCache();
     }
 
     static boolean isMapEntry(Object value, Class<?> keyType, Class<?> valueType) {

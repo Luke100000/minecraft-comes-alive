@@ -57,6 +57,7 @@ import net.neoforged.neoforge.event.server.ServerStoppedEvent;
 import net.neoforged.neoforge.event.tick.LevelTickEvent;
 import net.neoforged.neoforge.event.village.VillagerTradesEvent;
 import net.neoforged.neoforge.network.PacketDistributor;
+import net.neoforged.neoforge.network.event.RegisterConfigurationTasksEvent;
 import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 import net.neoforged.neoforge.network.registration.PayloadRegistrar;
 import net.neoforged.neoforge.registries.RegisterEvent;
@@ -86,9 +87,8 @@ public final class CommonNeoForge {
     }
 
     private static void onConfigReload(ModConfigEvent.Reloading event) {
-        if (event.getConfig().getSpec() == configBackend.spec(ConfigScope.SERVER)) {
-            MCA.getServer().ifPresent(server -> server.execute(() ->
-                    DestinyLocationResolver.refreshCachedDestinations(server, Config.SERVER)));
+        if (configBackend.isFileBackedServerConfig(event.getConfig())) {
+            MCA.getServer().ifPresent(server -> server.execute(() -> Config.refreshWorldPolicy(server)));
         }
     }
 
@@ -216,6 +216,7 @@ public final class CommonNeoForge {
     @SubscribeEvent
     public static void onPlayerLoggedInEvent(PlayerEvent.PlayerLoggedInEvent event) {
         if (event.getEntity() instanceof ServerPlayer player) {
+            NeoForgeConfigSync.sendCurrent(player);
             ServerInteractionManager.getInstance().onPlayerJoin(player);
         }
     }
@@ -240,8 +241,14 @@ public final class CommonNeoForge {
     }
 
     @SubscribeEvent
+    public static void registerConfigurationTasks(RegisterConfigurationTasksEvent event) {
+        NeoForgeConfigSync.registerTask(event);
+    }
+
+    @SubscribeEvent
     public static void registerNetwork(final RegisterPayloadHandlersEvent event) {
         MessagesMCA.register(new NeoForgeRegistrar(event.registrar("3")));
+        NeoForgeConfigSync.registerPayloads(event.registrar("1"));
         Network.registerSender(PacketDistributor::sendToPlayer);
         Network.registerClientSender(PacketDistributor::sendToServer);
     }

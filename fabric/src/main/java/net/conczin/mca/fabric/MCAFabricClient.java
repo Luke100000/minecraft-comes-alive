@@ -89,11 +89,12 @@ public final class MCAFabricClient extends ClientProxyAbstractImpl implements Cl
                 MCAClient.clearConnectionState()
         );
         ClientPlayConnectionEvents.JOIN.register((handler, sender, server) ->
-                FabricConfigSync.onClientJoin(MCAClient::onLogin)
+                MCAClient.onLogin()
         );
-        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) ->
-                MCAClient.clearConnectionState()
-        );
+        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
+            Config.SERVER_SPEC.clearRemote(handler.getConnection());
+            MCAClient.clearConnectionState();
+        });
 
         BlockRenderLayerMap.INSTANCE.putBlock(BlocksMCA.INFERNAL_FLAME, RenderType.cutout());
 

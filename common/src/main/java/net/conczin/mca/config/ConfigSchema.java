@@ -14,7 +14,7 @@ import java.util.function.Supplier;
 
 /** One ordered source of definitions shared by Fabric and NeoForge. */
 public final class ConfigSchema {
-    static final Object NO_REMOTE_VALUE = new Object();
+    static final Object NO_EFFECTIVE_VALUE = new Object();
     public enum Restart { NONE, WORLD, GAME }
 
     public record Entry<T>(ConfigValue<T> value, List<String> path, String comment, String translation,
@@ -28,9 +28,16 @@ public final class ConfigSchema {
     private final ConfigScope scope;
     private final LinkedHashMap<String, Entry<?>> definitions = new LinkedHashMap<>();
     private final LinkedHashMap<List<String>, Section> sections = new LinkedHashMap<>();
-    private volatile Map<ConfigValue<?>, Object> remote;
-    private volatile boolean awaitingRemote;
+    private volatile RemotePolicy remote;
     private volatile boolean loaded;
+    private volatile WorldPolicy world;
+    public record Policy(long revision, Map<String, Object> values) {
+        public Policy {
+            values = Map.copyOf(values);
+        }
+    }
+    private record WorldPolicy(Object owner, Policy policy) {}
+    private record RemotePolicy(Object owner, Policy policy) {}
 
     private ConfigSchema(ConfigScope scope) { this.scope = scope; }
 
@@ -42,41 +49,124 @@ public final class ConfigSchema {
     public Section section(List<String> path) { return sections.get(path); }
     public List<Section> sections() { return List.copyOf(sections.values()); }
 
-    Object remoteValue(ConfigValue<?> value) {
-        if (awaitingRemote)
+    public Map<String, Object> savedValues() {
+        Map<String, Object> values = new LinkedHashMap<>();
+        for (Entry<?> entry : definitions.values()) values.put(entry.name(), entry.value().getSaved());
+        return Map.copyOf(values);
+    }
+
+    public void restoreSavedValues(Map<String, Object> values) {
+        for (Entry<?> entry : definitions.values()) restoreSavedValue(entry, values.get(entry.name()));
+    }
+
+    @SuppressWarnings("unchecked")
+    private static <T> void restoreSavedValue(Entry<T> entry, Object previous) {
+        if (!Objects.equals(previous, entry.value().getSaved())) entry.value().setSaved((T) previous);
+    }
+
+    Object effectiveValue(String name) {
+        WorldPolicy active = world;
+        if (active != null) return active.policy().values().get(name);
+        RemotePolicy snapshot = remote;
+        if (snapshot == null) return NO_EFFECTIVE_VALUE;
+        if (snapshot.policy() == null)
             throw new IllegalStateException("MCA SERVER configuration not yet synchronized");
-        Map<ConfigValue<?>, Object> snapshot = remote;
-        return snapshot == null ? NO_REMOTE_VALUE : snapshot.getOrDefault(value, NO_REMOTE_VALUE);
+        return snapshot.policy().values().get(name);
     }
 
-    public synchronized void beginRemoteSync() {
-        if (scope != ConfigScope.SERVER) throw new IllegalStateException("Only SERVER settings can be remote");
-        remote = null;
-        awaitingRemote = true;
-    }
-
-    public void completeNativeRemoteSync() {
-        if (scope != ConfigScope.SERVER) throw new IllegalStateException("Only SERVER settings can be remote");
-        awaitingRemote = false;
-    }
-
-    public boolean isAwaitingRemote() { return awaitingRemote; }
-
-    public synchronized void applyRemote(Map<String, Object> validatedValues) {
-        if (scope != ConfigScope.SERVER) throw new IllegalStateException("Only SERVER settings can be remote");
-        if (!validatedValues.keySet().equals(definitions.keySet())) throw new IllegalArgumentException("Incomplete SERVER snapshot");
-        Map<ConfigValue<?>, Object> candidate = new LinkedHashMap<>();
+    public synchronized void openWorld(Object owner) {
+        requireServerScope();
+        Map<String, Object> values = new LinkedHashMap<>();
         for (Entry<?> entry : definitions.values()) {
-            Object value = validatedValues.get(entry.name());
-            if (!entry.validator().test(value)) throw new IllegalArgumentException("Invalid SERVER value: " + entry.name());
-            candidate.put(entry.value(), value instanceof List<?> list ? List.copyOf(list) : value);
+            Object value = entry.restart() == Restart.GAME
+                    ? entry.value().getBackendValue() : entry.value().getSaved();
+            values.put(entry.name(), value);
         }
-        remote = Map.copyOf(candidate);
-        awaitingRemote = false;
+        world = new WorldPolicy(Objects.requireNonNull(owner), new Policy(0, validate(values)));
     }
 
-    public void clearRemote() { remote = null; awaitingRemote = false; }
-    public boolean isRemote() { return remote != null; }
+    public synchronized boolean refreshWorld(Object owner) {
+        WorldPolicy active = world;
+        if (active == null || active.owner() != owner) return false;
+        Map<String, Object> candidate = new LinkedHashMap<>(active.policy().values());
+        for (Entry<?> entry : definitions.values()) {
+            if (entry.restart() == Restart.NONE) candidate.put(entry.name(), entry.value().getSaved());
+        }
+        return replaceWorldValues(active, validate(candidate));
+    }
+
+    synchronized void overrideActiveValue(String name, Object value) {
+        WorldPolicy active = world;
+        if (active == null || Objects.equals(active.policy().values().get(name), value)) return;
+        Map<String, Object> candidate = new LinkedHashMap<>(active.policy().values());
+        candidate.put(name, value);
+        replaceWorldValues(active, Map.copyOf(candidate));
+    }
+
+    private boolean replaceWorldValues(WorldPolicy previous, Map<String, Object> values) {
+        if (previous.policy().values().equals(values)) return false;
+        world = new WorldPolicy(previous.owner(), new Policy(previous.policy().revision() + 1, values));
+        return true;
+    }
+
+    public synchronized void closeWorld(Object owner) {
+        if (world != null && world.owner() == owner) world = null;
+    }
+
+    public Policy worldPolicy(Object owner) {
+        WorldPolicy active = world;
+        if (active == null || active.owner() != owner) throw new IllegalStateException("MCA world policy is unavailable");
+        return active.policy();
+    }
+
+    private void requireServerScope() {
+        if (scope != ConfigScope.SERVER) throw new IllegalStateException("Expected an MCA SERVER schema");
+    }
+
+    public synchronized void beginRemoteSync(Object connection) {
+        requireServerScope();
+        remote = new RemotePolicy(Objects.requireNonNull(connection), null);
+    }
+
+    public boolean isAwaitingRemote() {
+        RemotePolicy state = remote;
+        return state != null && state.policy() == null;
+    }
+
+    public synchronized boolean applyRemote(Object connection, long revision, Map<String, Object> values) {
+        requireServerScope();
+        RemotePolicy state = remote;
+        if (state == null || state.owner() != connection) return false;
+        if (revision < 0) throw new IllegalArgumentException("Invalid MCA SERVER policy revision");
+        if (state.policy() != null && revision <= state.policy().revision()) return false;
+        remote = new RemotePolicy(connection, new Policy(revision, validate(values)));
+        return true;
+    }
+
+    private Map<String, Object> validate(Map<String, Object> values) {
+        if (!values.keySet().equals(definitions.keySet())) throw new IllegalArgumentException("Incomplete SERVER snapshot");
+        Map<String, Object> candidate = new LinkedHashMap<>();
+        for (Entry<?> entry : definitions.values()) {
+            Object value = values.get(entry.name());
+            if (!entry.validator().test(value)) throw new IllegalArgumentException("Invalid SERVER value: " + entry.name());
+            candidate.put(entry.name(), value instanceof List<?> list ? List.copyOf(list) : value);
+        }
+        return Map.copyOf(candidate);
+    }
+
+    public synchronized void clearRemote(Object connection) {
+        if (remote != null && remote.owner() == connection) remote = null;
+    }
+
+    public Policy remotePolicy() {
+        RemotePolicy state = remote;
+        return state == null ? null : state.policy();
+    }
+
+    public boolean hasRemotePolicy(Object connection) {
+        RemotePolicy state = remote;
+        return state != null && state.owner() == connection && state.policy() != null;
+    }
     public boolean isLoaded() { return loaded; }
     public void markLoaded() { loaded = true; }
 

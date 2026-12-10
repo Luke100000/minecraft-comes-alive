@@ -156,11 +156,12 @@ public class Command {
     }
 
     private static int enableChatAI(CommandContext<CommandSourceStack> ctx, String model, String endpoint, String token) {
-        Config.SERVER.enableVillagerChatAI.set(true);
-        Config.SERVER.villagerChatAIModel.set(model);
+        if (!Config.saveServer(ctx.getSource().getServer(), () -> {
+            Config.SERVER.enableVillagerChatAI.setSaved(true);
+            Config.SERVER.villagerChatAIModel.setSaved(model);
+        })) return serverConfigSaveFailed(ctx);
         Config.COMMON.villagerChatAIEndpoint.set(endpoint);
         Config.COMMON.villagerChatAIToken.set(token);
-        Config.saveServer();
         Config.saveCommon();
 
         if (model.equals("default")) {
@@ -174,21 +175,23 @@ public class Command {
     }
 
     private static int disableChatAI(CommandContext<CommandSourceStack> c) {
-        Config.SERVER.enableVillagerChatAI.set(false);
-        Config.saveServer();
+        if (!Config.saveServer(c.getSource().getServer(), () -> Config.SERVER.enableVillagerChatAI.setSaved(false))) {
+            return serverConfigSaveFailed(c);
+        }
         sendMessage(c, "command.chat_ai.disabled");
         return 0;
     }
 
     private static int setupPlayer2(CommandContext<CommandSourceStack> ctx) {
         // Use player2s endpoint
-        Config.SERVER.enableVillagerChatAI.set(true);
-        Config.SERVER.villagerChatAIModel.set("player2");
+        if (!Config.saveServer(ctx.getSource().getServer(), () -> {
+            Config.SERVER.enableVillagerChatAI.setSaved(true);
+            Config.SERVER.villagerChatAIModel.setSaved("player2");
+            Config.SERVER.villagerChatAIUseTools.setSaved(true);
+        })) return serverConfigSaveFailed(ctx);
         Config.COMMON.villagerChatAIEndpoint.set("http://127.0.0.1:4315/v1/chat/completions");
         Config.COMMON.villagerChatAIToken.set("");
-        Config.SERVER.villagerChatAIUseTools.set(true);
 
-        Config.saveServer();
         Config.saveCommon();
 
         if (ctx.getSource().getServer().isSingleplayer()) {
@@ -199,6 +202,12 @@ public class Command {
 
         sendMessage(ctx, Component.translatable("command.chat_ai.player2").withStyle(s -> s
                 .withClickEvent(new ClickEvent(ClickEvent.Action.OPEN_URL, "https://player2.game/"))));
+        return 0;
+    }
+
+    private static int serverConfigSaveFailed(CommandContext<CommandSourceStack> ctx) {
+        ctx.getSource().sendFailure(Component.translatableWithFallback(
+                "mca.configuration.server_save_failed", "Could not save MCA server settings."));
         return 0;
     }
 

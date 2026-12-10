@@ -37,25 +37,52 @@ class ConfigLegacyMigrationTest {
         var config = NeoForgeTestConfigLoader.pathlessServerConfig(NativeConfigDefaultsExtension.spec(ConfigScope.SERVER));
         assertThrows(IllegalStateException.class, config::getFullPath,
                 "The native loader's in-memory SERVER defaults have no filesystem path");
-        Config.SERVER_SPEC.beginRemoteSync();
+        Object connection = new Object();
+        Config.SERVER_SPEC.beginRemoteSync(connection);
         try {
             assertDoesNotThrow(() -> NativeConfigDefaultsExtension.BACKEND.onConfigLoad(config));
         } finally {
-            Config.SERVER_SPEC.clearRemote();
+            Config.SERVER_SPEC.clearRemote(connection);
         }
         assertDoesNotThrow(() -> Config.migrateLegacy(Config.SERVER_SPEC,
                 Path.of("world", "serverconfig", Config.SERVER_FILE_NAME)));
     }
 
     @Test
-    void fileBackedLoadDoesNotSwallowConfigStateFailure() {
-        var config = NeoForgeTestConfigLoader.serverConfig(NativeConfigDefaultsExtension.spec(ConfigScope.SERVER),
-                tempDirectory.resolve(Config.SERVER_FILE_NAME));
-        Config.SERVER_SPEC.beginRemoteSync();
+    void restartRequiredNativeEditsStayPendingEvenBeforeTheirFirstGameplayRead() {
+        var spec = NativeConfigDefaultsExtension.spec(ConfigScope.SERVER);
+        var height = Config.SERVER.maleVillagerHeightFactor;
+        var width = Config.SERVER.maleVillagerWidthFactor;
+        var live = Config.SERVER.enableVillagerChatAI;
+        Object first = new Object();
+        Object second = new Object();
+        var document = CommentedConfig.inMemory();
+        NeoForgeTestConfigLoader.loadConfig(spec, document);
+        Config.SERVER_SPEC.openWorld(first);
         try {
-            assertThrows(IllegalStateException.class, () -> NativeConfigDefaultsExtension.BACKEND.onConfigLoad(config));
+            assertEquals(0.90, height.get());
+            document.set(height.getPath(), 0.75);
+            document.set(width.getPath(), 0.80);
+            document.set(live.getPath(), true);
+            NeoForgeTestConfigLoader.loadConfig(spec, document);
+
+            assertEquals(true, Config.SERVER_SPEC.refreshWorld(first));
+            assertEquals(false, Config.SERVER_SPEC.refreshWorld(first));
+            assertEquals(0.90, height.get());
+            assertEquals(1.0, width.get());
+            assertEquals(true, live.get());
+            assertEquals(0.75, height.getSaved());
+
+            Config.SERVER_SPEC.openWorld(second);
+            Config.SERVER_SPEC.closeWorld(first);
+            assertEquals(0.75, height.get());
+            assertEquals(0.80, width.get());
+            assertEquals(false, Config.SERVER_SPEC.refreshWorld(first));
         } finally {
-            Config.SERVER_SPEC.clearRemote();
+            Config.SERVER_SPEC.closeWorld(first);
+            Config.SERVER_SPEC.closeWorld(second);
+            NeoForgeTestConfigLoader.loadConfig(spec, CommentedConfig.inMemory());
+            spec.resetCaches(ModConfigSpec.RestartType.WORLD);
         }
     }
 

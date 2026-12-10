@@ -64,11 +64,11 @@ public final class FenceGateInteractionGameTests {
         var type = FenceGateBlock.class.getDeclaredField("type");
         type.setAccessible(true);
         Object originalType = type.get(closed.getBlock());
-        var config = Config.getServerConfig();
-        boolean originalSetting = config.villagersInteractWithFenceGates;
+        var fenceGateInteraction = Config.SERVER.villagersInteractWithFenceGates;
+        boolean originalSetting = fenceGateInteraction.get();
         try {
             type.set(closed.getBlock(), null);
-            config.villagersInteractWithFenceGates = true;
+            fenceGateInteraction.set(true);
 
             helper.assertTrue(PathingBlockInteraction.setOpen(null, level, closed, gatePos, true),
                     "gate without a wood type could not open");
@@ -79,7 +79,7 @@ public final class FenceGateInteractionGameTests {
                     "gate without a wood type could not close");
             helper.assertTrue(!level.getBlockState(gatePos).getValue(FenceGateBlock.OPEN), "gate stayed open");
         } finally {
-            config.villagersInteractWithFenceGates = originalSetting;
+            fenceGateInteraction.set(originalSetting);
             type.set(closed.getBlock(), originalType);
         }
         helper.succeed();

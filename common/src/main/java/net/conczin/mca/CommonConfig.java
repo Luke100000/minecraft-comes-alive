@@ -19,7 +19,7 @@ public final class CommonConfig {
         builder.translation("mca.configuration.section.villager_behavior").push("villager_behavior");
         useSquidwardModels = builder
 
-                .comment("If true, villagers use the vanilla \"Squidward\" (nose) model.")
+                .comment("Use the vanilla villager model on this client. This setting only affects rendering.")
                 .translation("mca.configuration.useSquidwardModels")
                 .gameRestart()
                 .define("useSquidwardModels", false);
