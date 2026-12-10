@@ -282,7 +282,8 @@ public final class DialogueEngine {
         if (selectedPreview.isPresent()) {
             DialogueEvent shown = selectedPreview.orElseThrow();
             DialogueEvent.Node node = shown.nodes().get(shown.start());
-            if (shown.history() == DialogueEvent.HistoryPolicy.SCHEDULING
+            // A refusal is completed by Finish; charging it here makes its own ACK ineligible.
+            if (!refusing && shown.history() == DialogueEvent.HistoryPolicy.SCHEDULING
                     && shown.repeat().maxTicks() > 0L
                     && node.lines().size() == 1 && node.choices().isEmpty()
                     && node.next().isEmpty()) {

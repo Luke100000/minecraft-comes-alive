@@ -686,6 +686,26 @@ class DialoguePresentationTest {
     }
 
     @Test
+    void closingDuringNewSelectionUsesTheMenuTokenNotThePausedStory() {
+        for (var selection : DialogueEngine.DialogueSelection.values()) {
+            var presentation = new ClientHandlerImpl.DialoguePresentation();
+            UUID paused = UUID.randomUUID();
+            presentation.acceptNode(active(paused, 31L, Component.literal("Paused"),
+                    DialogueEngine.AdvanceKind.NEXT, List.of()), 0L, Locale.ENGLISH);
+            presentation.pause();
+            presentation.beginRequest();
+            presentation.acceptOptions(new InteractionDialogueOptionsResponse(40L,
+                    Optional.of(Component.literal("Continue?")), List.of(), true));
+            presentation.markSelectionRequested(selection);
+
+            assertEquals(selection == DialogueEngine.DialogueSelection.RESUME
+                            ? Optional.of(paused) : Optional.empty(), presentation.sessionId(),
+                    "A close must identify the pending selection, not an unrelated paused story: " + selection);
+            assertEquals(40L, presentation.offerToken().orElseThrow());
+        }
+    }
+
+    @Test
     void explicitResumePreservesResolvedLineAndRevealProgress() {
         ClientHandlerImpl.DialoguePresentation presentation = new ClientHandlerImpl.DialoguePresentation();
         UUID sessionId = UUID.randomUUID();

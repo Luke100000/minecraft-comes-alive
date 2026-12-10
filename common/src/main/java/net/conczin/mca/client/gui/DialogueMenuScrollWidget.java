@@ -37,6 +37,15 @@ final class DialogueMenuScrollWidget extends AbstractScrollWidget {
         return getMaxScrollAmount();
     }
 
+    void ensureVisible(int top, int bottom) {
+        int height = getHeight();
+        if (top < offset() || bottom - top > height) {
+            setScrollAmount(top);
+        } else if (bottom > offset() + height) {
+            setScrollAmount(bottom - height);
+        }
+    }
+
     void scrollToSection(int top) {
         setScrollAmount(Math.clamp(top, 0, Math.max(0, contentHeight - settledViewportHeight)));
     }

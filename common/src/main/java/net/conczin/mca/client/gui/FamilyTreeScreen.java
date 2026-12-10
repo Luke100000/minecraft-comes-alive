@@ -78,7 +78,7 @@ public class FamilyTreeScreen extends Screen {
     private static final int DECEASED_WITH_GRAVE_TEXT_INSET = 38;
     static final int PARTNER_ICON_VISIBLE_EDGE_INSET = 3;
 
-    private final Screen parent;
+    private Screen parent;
     private final FamilyTreeViewModel viewModel;
     private final FamilyTreeSearchDebouncer searchDebouncer = new FamilyTreeSearchDebouncer(SEARCH_DEBOUNCE_MS);
 
@@ -252,6 +252,15 @@ public class FamilyTreeScreen extends Screen {
         } else {
             rebuildLayout();
         }
+    }
+
+    /** Keep the tree open when another player takes over its originating interaction. */
+    public boolean discardInteractionParent(int villagerId, UUID interactionId) {
+        if (parent instanceof InteractScreen talk && talk.matchesInteraction(villagerId, interactionId)) {
+            parent = null;
+            return true;
+        }
+        return false;
     }
 
     @Override

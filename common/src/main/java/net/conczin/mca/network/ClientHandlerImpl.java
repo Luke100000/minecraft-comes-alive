@@ -86,6 +86,9 @@ public class ClientHandlerImpl implements ClientHandler {
                 if (client.screen instanceof InteractScreen gui
                         && gui.matchesInteraction(message.villager(), message.interactionId())) {
                     gui.closeFromServer();
+                } else if (client.screen instanceof FamilyTreeScreen tree
+                        && tree.discardInteractionParent(message.villager(), message.interactionId())) {
+                    dialoguePresentation.pause();
                 }
                 break;
             case VILLAGER_EDITOR:
@@ -695,7 +698,12 @@ public class ClientHandlerImpl implements ClientHandler {
         public Optional<UUID> sessionId() {
             // A Talk menu has no active session, even if a resumable snapshot is retained.
             // Only an explicit Resume selection promotes that snapshot back to the active view.
-            return menuMode ? Optional.empty() : Optional.ofNullable(sessionId);
+            // Only Resume reuses the retained story. A fresh selection closes by its menu token
+            // until the server supplies a new session ID.
+            if (menuMode || pendingSelection != null && pendingSelection != DialogueEngine.DialogueSelection.RESUME) {
+                return Optional.empty();
+            }
+            return Optional.ofNullable(sessionId);
         }
 
         public OptionalLong offerToken() {

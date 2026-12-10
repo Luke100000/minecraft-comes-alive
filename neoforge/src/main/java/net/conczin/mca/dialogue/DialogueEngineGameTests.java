@@ -765,6 +765,72 @@ public final class DialogueEngineGameTests {
     }
 
     @GameTest(batch = "mca_dialogue_engine", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void refusalCooldownBeginsWhenFirstAcknowledged(GameTestHelper helper) {
+        Fixture fixture = fixture(helper);
+        var interactions = fixture.villager().getInteractions();
+        interactions.interactAt(fixture.player(), Vec3.ZERO, InteractionHand.MAIN_HAND);
+        UUID firstInteraction = interactions.interactionId();
+        fixture.villager().getVillagerBrain().getMemoriesForPlayer(fixture.player()).setInteractionFatigue(6);
+        DialogueEvent refusal = DialogueEvent.decode(ResourceLocation.parse("mca:test/refusal_cooldown"),
+                JsonParser.parseString("""
+                        {"trigger":"talk","presentation":{"mode":"ambient","resume_prompt":"dialogue.test.resume"},
+                         "weight":-3,"fatigue":1,"history":"scheduling","repeat":{"type":"cooldown","seconds":15},
+                         "start":"main","nodes":{"main":{"line":"dialogue.busy","complete":true,"close_interaction":true}}}
+                        """).getAsJsonObject());
+        DialogueEngine engine = engine(refusal);
+        var menu = engine.begin(fixture.player(), fixture.villager());
+        helper.assertTrue(menu.preview().filter(preview -> refusal.id().equals(preview.eventId())).isPresent(),
+                "The first refusal must actually be shown");
+        helper.assertTrue(engine.advance(fixture.player(), menu.token()).completed(),
+                "The first Finish must still acknowledge its own positive-cooldown refusal");
+        helper.assertTrue(!interactions.matchesInteraction(fixture.player(), firstInteraction),
+                "Finish must release this interaction");
+        long next = DialogueEventHistory.get(fixture.player().serverLevel())
+                .nextEligibleAt(fixture.player().getUUID(), fixture.villager().getUUID(), refusal.id());
+        helper.assertTrue(next == fixture.player().serverLevel().getGameTime() + 300L,
+                "The full configured fifteen seconds must be charged on acknowledgment");
+        interactions.interactAt(fixture.player(), Vec3.ZERO, InteractionHand.MAIN_HAND);
+        helper.assertTrue(engine.begin(fixture.player(), fixture.villager()).preview().isEmpty(),
+                "Immediately reopening must not repeat the refusal during cooldown");
+        helper.succeed();
+    }
+
+    @GameTest(batch = "mca_dialogue_engine", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void closeBeforeFreshTopicResponseReleasesOnlyItsOwner(GameTestHelper helper) {
+        Fixture fixture = fixture(helper);
+        var interactions = fixture.villager().getInteractions();
+        DialogueEngine engine = MCA.getDialogueEngine().orElseThrow();
+        interactions.interactAt(fixture.player(), Vec3.ZERO, InteractionHand.MAIN_HAND);
+        UUID firstInteraction = interactions.interactionId();
+        var firstMenu = engine.begin(fixture.player(), fixture.villager());
+        var paused = engine.select(fixture.player(), firstMenu.token(), DialogueEngine.DialogueSelection.AMBIENT, null)
+                .orElseThrow();
+        new InteractionCloseRequest(fixture.villager().getUUID(), firstInteraction, paused.sessionId(), paused.offerToken())
+                .handleServer(fixture.player());
+        interactions.interactAt(fixture.player(), Vec3.ZERO, InteractionHand.MAIN_HAND);
+        UUID interaction = interactions.interactionId();
+        var menu = engine.begin(fixture.player(), fixture.villager());
+        helper.assertTrue(menu.continuationSessionId().filter(paused.sessionId()::equals).isPresent(),
+                "The old story must be resumable alongside fresh topics");
+        var active = engine.select(fixture.player(), menu.token(), DialogueEngine.DialogueSelection.AMBIENT, null)
+                .orElseThrow();
+        helper.assertTrue(!active.sessionId().equals(paused.sessionId()), "A fresh choice must start a different story");
+        new InteractionCloseRequest(fixture.villager().getUUID(), interaction, paused.sessionId(), menu.token())
+                .handleServer(fixture.player());
+        helper.assertTrue(interactions.matchesInteraction(fixture.player(), interaction),
+                "A close with the stale story ID must not touch the new owner");
+        new InteractionCloseRequest(fixture.villager().getUUID(), interaction, Util.NIL_UUID, menu.token())
+                .handleServer(fixture.player());
+        helper.assertTrue(!interactions.matchesInteraction(fixture.player(), interaction),
+                "An owner closing before the fresh node arrives must release the villager");
+        helper.assertTrue(sessions(engine).get(fixture.player().getUUID()).status() == DialogueSession.Status.PAUSED,
+                "The just-started session must be paused, not left active");
+        helper.assertTrue(sessions(engine).get(fixture.player().getUUID()).id().equals(active.sessionId()),
+                "The released session must be the one selected");
+        helper.succeed();
+    }
+
+    @GameTest(batch = "mca_dialogue_engine", templateNamespace = "minecraft", template = "bastion/blocks/air")
     public static void fatiguedRefusalCannotBeBypassedAndClosesOnlyItsInteraction(GameTestHelper helper) {
         Fixture fixture = fixture(helper);
         var interactions = fixture.villager().getInteractions();
