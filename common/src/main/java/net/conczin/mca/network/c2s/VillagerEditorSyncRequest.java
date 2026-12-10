@@ -525,13 +525,9 @@ public record VillagerEditorSyncRequest(String command, UUID uuid, CompoundTag d
         if (villagerData.contains("FamilyTreeNewSpouseName")) {
             String name = villagerData.getString("FamilyTreeNewSpouseName");
             if (MCA.isBlankString(name)) {
-                Optional.ofNullable(entry.partner()).flatMap(tree::getOrEmpty).ifPresent(node -> node.updatePartner(null, null));
                 entry.updatePartner(null, null);
             } else {
-                getFamilyNode(player, tree, name, entry.gender().opposite()).ifPresent(node -> {
-                    entry.updatePartner(node);
-                    node.updatePartner(entry);
-                });
+                getFamilyNode(player, tree, name, entry.gender().opposite()).ifPresent(entry::marry);
             }
         }
     }

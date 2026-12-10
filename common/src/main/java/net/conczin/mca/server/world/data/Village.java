@@ -101,6 +101,11 @@ public class Village implements Iterable<Building> {
         name = tag.getString("name");
         chatAIPrompt = tag.getString("chatAIPrompt");
         taxes = tag.getFloat("taxesFloat");
+        if (world != null && tag.contains("pendingTaxes")) {
+            // All-or-nothing: the owning VillageManager quarantines undecodable data instead of resaving a partial balance.
+            storageBuffer.addAll(ItemStack.CODEC.listOf().parse(world.registryAccess().createSerializationContext(NbtOps.INSTANCE),
+                    tag.get("pendingTaxes")).getOrThrow());
+        }
         beds = tag.getInt("beds");
         reputation = NbtHelper.toMap(tag.getCompound("reputation"), UUID::fromString, value ->
                 NbtHelper.toMap((CompoundTag) value, UUID::fromString, inner -> ((IntTag) inner).getAsInt()));
@@ -832,7 +837,7 @@ public class Village implements Iterable<Building> {
     public void onEnter(ServerLevel world) { villageTaxesManager.deliverTaxes(world); }
 
     public void broadCastMessage(ServerLevel world, String event, VillagerEntityMCA suitor, VillagerEntityMCA mate) {
-        world.players().stream().filter(player -> PlayerSaveData.get(player).getLastSeenVillageId().orElse(-2) == getId()
+        world.players().stream().filter(player -> PlayerSaveData.get(player).lastSawVillage(world, getId())
                         || suitor.getVillagerBrain().getMemoriesForPlayer(player).getHearts() > Config.getInstance().heartsToBeConsideredAsFriend
                         || mate.getVillagerBrain().getMemoriesForPlayer(player).getHearts() > Config.getInstance().heartsToBeConsideredAsFriend)
                 .forEach(player -> player.displayClientMessage(Component.translatable(event, suitor.getName(), mate.getName()),
@@ -840,7 +845,7 @@ public class Village implements Iterable<Building> {
     }
 
     public void broadCastMessage(ServerLevel world, String event, String targetName) {
-        world.players().stream().filter(player -> PlayerSaveData.get(player).getLastSeenVillageId().orElse(-2) == getId())
+        world.players().stream().filter(player -> PlayerSaveData.get(player).lastSawVillage(world, getId()))
                 .forEach(player -> player.displayClientMessage(Component.translatable(event, targetName),
                         !Config.getInstance().showNotificationsAsChat));
     }
@@ -889,6 +894,10 @@ public class Village implements Iterable<Building> {
 
     public CompoundTag save() {
         CompoundTag tag = saveSharedFields();
+        if (world != null && !storageBuffer.isEmpty()) {
+            tag.put("pendingTaxes", ItemStack.CODEC.listOf().encodeStart(
+                    world.registryAccess().createSerializationContext(NbtOps.INSTANCE), storageBuffer).getOrThrow());
+        }
         tag.put("reputation", NbtHelper.fromMap(new CompoundTag(), reputation, UUID::toString,
                 value -> NbtHelper.fromMap(new CompoundTag(), value, UUID::toString, IntTag::valueOf)));
         tag.put("buildings", NbtHelper.fromList(buildings.values(), Building::save));

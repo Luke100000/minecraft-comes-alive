@@ -43,7 +43,12 @@ import net.minecraft.world.entity.player.Player;
 public final class MCAFabricClient extends ClientProxyAbstractImpl implements ClientModInitializer {
     @Override
     public void onInitializeClient() {
-        Network.registerClientSender(ClientPlayNetworking::send);
+        Network.registerClientSender(new Network.ClientSender() {
+            @Override public void sendToServer(net.conczin.mca.network.HandleablePayload payload) { ClientPlayNetworking.send(payload); }
+            @Override public boolean canSend(net.minecraft.network.protocol.common.custom.CustomPacketPayload.Type<?> type) {
+                return ClientPlayNetworking.canSend(type);
+            }
+        });
         MCALayerDefinitions.register((layer, supplier) ->
                 EntityModelLayerRegistry.registerModelLayer(layer, supplier::get));
 

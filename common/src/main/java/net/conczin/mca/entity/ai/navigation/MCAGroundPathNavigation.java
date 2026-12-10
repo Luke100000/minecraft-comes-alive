@@ -320,7 +320,7 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
                     : new ProjectedPathNavigationRegion(this.level, min, max, proposedStates);
             Path result = this.pathFinder.findPath(region, this.mob, targets, pathLength, reachRange,
                     this.maxVisitedNodesMultiplier);
-            return result == null ? null : new ProbePath(result, reachRange);
+            return result == null || result instanceof ProbePath ? result : new ProbePath(result, reachRange);
         } finally {
             profiler.pop();
         }
@@ -370,7 +370,9 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
                     PathRequestDiagnostics.recordSearch(mob, System.nanoTime() - startedNanos,
                             maxPathLength > getOrdinaryPathLength(mob), evaluator.expandedNodes());
                 }
-                return trimUnsupportedPartialClimb(result, region, mob, evaluator);
+                result = trimUnsupportedPartialClimb(result, region, mob, evaluator);
+                // A normal search result can also be queued while the caller searches for another destination.
+                return result == null ? null : new ProbePath(result, reachRange);
             }
         };
     }
@@ -722,9 +724,11 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
             return false;
         }
         if (path instanceof ProbePath probe) {
+            if (previous != this.path || !probe.getTarget().equals(this.targetPos) || this.reachRange != probe.reachRange()) {
+                this.resetStuckTimeout();
+            }
             this.targetPos = probe.getTarget();
             this.reachRange = probe.reachRange();
-            this.resetStuckTimeout();
         }
         continueSharedPathStep(previous);
         return true;
@@ -742,12 +746,26 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
         }
     }
 
+    private boolean ownsPath(@Nullable Path candidate) {
+        return candidate != null && (candidate == admittedBrainPath || candidate == this.path);
+    }
+
+    /** A rejected sink can clear its attempted PATH, unless another command now owns that same path. */
+    public void retireSupersededSink(WalkTarget command, @Nullable Path sinkPath) {
+        if (retractWalkTarget(command) || sinkPath == null) return;
+        if (admittedWalkTarget != null && ownsPath(sinkPath)) return;
+        var brain = this.mob.getBrain();
+        if (brain.getMemoryInternal(MemoryModuleType.PATH).orElse(null) == sinkPath) {
+            brain.eraseMemory(MemoryModuleType.PATH);
+        }
+    }
+
     public boolean retractWalkTarget(WalkTarget command) {
         if (admittedWalkTarget != command) {
             return false;
         }
         Path rememberedPath = this.mob.getBrain().getMemoryInternal(MemoryModuleType.PATH).orElse(null);
-        if (rememberedPath != null && (rememberedPath == admittedBrainPath || rememberedPath == this.path)) {
+        if (ownsPath(rememberedPath)) {
             this.mob.getBrain().eraseMemory(MemoryModuleType.PATH);
         }
         forgetAdmittedWalkTarget(command);
@@ -1072,7 +1090,7 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
             Path rememberedPath = this.mob.getBrain().getMemoryInternal(MemoryModuleType.PATH).orElse(null);
             // PATH also locks out other MoveToTargetSink behaviors until the
             // running sink stops. Retain exact retired ownership for retraction.
-            if (rememberedPath != null && (rememberedPath == admittedBrainPath || rememberedPath == this.path)) {
+            if (ownsPath(rememberedPath)) {
                 admittedBrainPath = rememberedPath;
             } else {
                 forgetAdmittedWalkTarget(admittedWalkTarget);
@@ -1604,9 +1622,10 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
             // Once support disappears, a walking waypoint above this water column cannot be reached vertically.
             if (this.mob.isInWater() && this.canFloat()
                     && next.getX() == feet.getX() && next.getZ() == feet.getZ()
-                    && this.level.getFluidState(feet).is(FluidTags.WATER)
-                    && next.getY() > getSurfaceY()) {
-                replanAfterFall(path);
+                    && this.level.getFluidState(feet).is(FluidTags.WATER)) {
+                int surfaceY = getSurfaceY();
+                // In deep water the bounded scan returns feet Y, not a proven surface.
+                if (surfaceY > feet.getY() && next.getY() > surfaceY) replanAfterFall(path);
             }
             return;
         }

@@ -411,7 +411,8 @@ public class Residency {
         if (ownsRecordedHome) {
             return true;
         }
-        if (village.isPresent() && manager.hasUnreadableSavedData()) {
+        // A missing village cannot disprove ownership when part or all of the index was unreadable.
+        if (manager.hasUnreadableSavedData()) {
             return false;
         }
 

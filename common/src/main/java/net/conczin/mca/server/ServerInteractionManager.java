@@ -1,5 +1,6 @@
 package net.conczin.mca.server;
 
+import com.mojang.datafixers.util.Pair;
 import it.unimi.dsi.fastutil.objects.Object2LongArrayMap;
 import net.conczin.mca.Config;
 import net.conczin.mca.MCA;
@@ -35,11 +36,12 @@ public class ServerInteractionManager {
     private final Map<UUID, List<UUID>> proposals = new HashMap<>();
 
     /**
-     * List of UUIDs that initiated procreation mapped to the time the request expires.
+     * Expiry for a request from the first player to the second.
      */
-    private final Object2LongArrayMap<UUID> procreateMap = new Object2LongArrayMap<>();
+    private final Object2LongArrayMap<Pair<UUID, UUID>> procreateMap = new Object2LongArrayMap<>();
 
-    private final Set<UUID> activeDestinySessions = ConcurrentHashMap.newKeySet();
+    // An open UI can be closed while its one outstanding destination search completes.
+    private final Set<UUID> openDestinyUis = ConcurrentHashMap.newKeySet();
     private final Set<UUID> pendingDestinyTeleports = ConcurrentHashMap.newKeySet();
 
 
@@ -53,12 +55,13 @@ public class ServerInteractionManager {
     public static void launchDestiny(ServerPlayer player) {
         UUID playerId = player.getUUID();
         INSTANCE.clearDestinySession(playerId);
-        INSTANCE.activeDestinySessions.add(playerId);
+        INSTANCE.openDestinyUis.add(playerId);
         Network.sendToPlayer(new OpenDestinyGuiRequest(player), player);
     }
 
     public boolean hasActiveDestinySession(ServerPlayer player) {
-        return player != null && activeDestinySessions.contains(player.getUUID());
+        return player != null && openDestinyUis.contains(player.getUUID())
+                && !pendingDestinyTeleports.contains(player.getUUID());
     }
 
     public boolean hasPendingDestinyTeleport(ServerPlayer player) {
@@ -66,11 +69,7 @@ public class ServerInteractionManager {
     }
 
     public boolean beginDestinyTeleport(UUID playerId) {
-        if (!activeDestinySessions.remove(playerId)) {
-            return false;
-        }
-        pendingDestinyTeleports.add(playerId);
-        return true;
+        return openDestinyUis.contains(playerId) && pendingDestinyTeleports.add(playerId);
     }
 
     public boolean consumePendingDestinyTeleport(UUID playerId) {
@@ -78,11 +77,11 @@ public class ServerInteractionManager {
     }
 
     public boolean closeDestinyUi(UUID playerId) {
-        return activeDestinySessions.remove(playerId);
+        return openDestinyUis.remove(playerId);
     }
 
     public void clearDestinySession(UUID playerId) {
-        activeDestinySessions.remove(playerId);
+        openDestinyUis.remove(playerId);
         pendingDestinyTeleports.remove(playerId);
         MinecraftServer server = MCA.getServer().orElse(null);
         if (server != null && !server.isSameThread()) {
@@ -95,6 +94,11 @@ public class ServerInteractionManager {
                 locator.cancel(playerId);
             }
         }
+    }
+
+    public void clearPendingRelationshipRequests() {
+        proposals.clear();
+        clearProcreationRequests();
     }
 
     public void clearProcreationRequests() {
@@ -294,19 +298,26 @@ public class ServerInteractionManager {
         if (!hasProposalFrom(receiver, sender)) {
             failMessage(sender, Component.translatable("server.noProposal", receiver.getDisplayName()));
         } else {
-            // Notify of acceptance.
-            successMessage(receiver, Component.translatable("server.proposalAccepted", sender.getDisplayName()));
+            // An offer can outlive a change of spouse or server settings.
+            removeProposalFor(sender, receiver);
+            if (!Config.getInstance().allowPlayerMarriage) {
+                failMessage(sender, Component.translatable("notify.playerMarriage.disabled"));
+                return;
+            }
+            var acceptingPlayer = PlayerSaveData.get(sender);
+            var proposer = PlayerSaveData.get(receiver);
+            if (acceptingPlayer.isMarried() || proposer.isMarried()) {
+                failMessage(sender, Component.translatable("server.proposalNoLongerValid"));
+                return;
+            }
 
-            // Set both player data as married.
-            PlayerSaveData.get(sender).marry(receiver);
-            PlayerSaveData.get(receiver).marry(sender);
+            acceptingPlayer.marry(receiver);
+            proposer.marry(sender);
+            successMessage(receiver, Component.translatable("server.proposalAccepted", sender.getDisplayName()));
 
             // Send success messages.
             successMessage(sender, Component.translatable("server.married", receiver.getDisplayName()));
             successMessage(receiver, Component.translatable("server.married", sender.getDisplayName()));
-
-            // Remove the proposal.
-            removeProposalFor(sender, receiver);
         }
     }
 
@@ -341,7 +352,6 @@ public class ServerInteractionManager {
                 }
             });
             senderData.endRelationShip(RelationshipState.SINGLE);
-            senderData.getPartnerUUID().map(id -> PlayerSaveData.get(sender)).ifPresent(r -> r.endRelationShip(RelationshipState.SINGLE));
         });
     }
 
@@ -377,12 +387,17 @@ public class ServerInteractionManager {
         senderData.getPartner().filter(e -> e instanceof Player).map(Player.class::cast).ifPresentOrElse(spouse -> {
             // If the spouse is online and has previously sent a procreation request that hasn't expired, we can continue.
             // Otherwise, we notify the spouse that they must also enter the command.
-            if (!procreateMap.containsKey(spouse.getUUID())) {
-                procreateMap.put(sender.getUUID(), now + 10000);
+            if (!procreateMap.containsKey(Pair.of(spouse.getUUID(), sender.getUUID()))) {
+                procreateMap.put(Pair.of(sender.getUUID(), spouse.getUUID()), now + 10000);
                 infoMessage(spouse, Component.translatable("server.procreationRequest", sender.getScoreboardName()));
             } else {
                 // On success, add a randomly generated baby to the original requester.
-                spouse.addItem(BabyItem.createItem(spouse, sender, spouse.getRandom().nextLong()));
+                if (spouse.getInventory().getFreeSlot() < 0
+                        || !spouse.addItem(BabyItem.createItem(spouse, sender, spouse.getRandom().nextLong()))) {
+                    failMessage(sender, Component.translatable("server.procreationInventoryFull", spouse.getName()));
+                    failMessage(spouse, Component.translatable("server.procreationInventoryFull", spouse.getName()));
+                    return;
+                }
                 successMessage(sender, Component.translatable("server.procreationSuccessful"));
                 successMessage(spouse, Component.translatable("server.procreationSuccessful"));
             }

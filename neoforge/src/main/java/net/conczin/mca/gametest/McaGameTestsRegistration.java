@@ -74,7 +74,10 @@ import net.conczin.mca.network.BabyNamingValidationGameTests;
 import net.conczin.mca.network.EditorAuthorizationGameTests;
 import net.conczin.mca.network.WhistleAuthorizationGameTests;
 import net.conczin.mca.server.DestinyLocationResolverGameTests;
+import net.conczin.mca.server.PlayerMarriageGameTests;
 import net.conczin.mca.server.command.AdminCooldownGameTests;
+import net.conczin.mca.server.world.data.ConversionOwnershipGameTests;
+import net.conczin.mca.server.world.data.VillageEconomyGameTests;
 import net.conczin.mca.server.world.data.CopiedOpenHouseGameTests;
 import net.conczin.mca.server.world.data.FloorScannerGameTests;
 import net.conczin.mca.server.world.data.FloorBatchRefreshGameTests;
@@ -184,7 +187,10 @@ public final class McaGameTestsRegistration {
             EditorAuthorizationGameTests.class,
             WhistleAuthorizationGameTests.class,
             DestinyLocationResolverGameTests.class,
+            PlayerMarriageGameTests.class,
             AdminCooldownGameTests.class,
+            ConversionOwnershipGameTests.class,
+            VillageEconomyGameTests.class,
             CopiedOpenHouseGameTests.class,
             FloorScannerGameTests.class,
             FloorBatchRefreshGameTests.class,

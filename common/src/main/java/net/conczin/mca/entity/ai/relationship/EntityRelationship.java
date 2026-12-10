@@ -95,17 +95,11 @@ public interface EntityRelationship {
             getRelationshipStream(getFamilyEntry().siblings().stream())
                     .forEach(r -> r.onTragedy(cause, burialSite, RelationshipType.SIBLING, victim));
 
-            getRelationshipStream(Stream.of(getFamilyEntry().partner()))
+            getRelationshipStream(getPartnerUUID().stream())
+                    .filter(r -> r.getPartnerUUID().filter(getUUID()::equals).isPresent())
                     .forEach(r -> r.onTragedy(cause, burialSite, RelationshipType.SPOUSE, victim));
-        }
 
-        // end the marriage for both the deceased one and the spouse
-        if (type == RelationshipType.SPOUSE || type == RelationshipType.SELF) {
-            if (getRelationshipState().isMarried()) {
-                endRelationShip(RelationshipState.WIDOW);
-            } else {
-                endRelationShip(RelationshipState.SINGLE);
-            }
+            getFamilyEntry().endRelationshipOnDeath();
         }
     }
 
@@ -125,10 +119,7 @@ public interface EntityRelationship {
 
         getFamilyTree().getOrEmpty(partnerId)
                 .filter(partner -> entry.id().equals(partner.partner()))
-                .ifPresent(partner -> {
-                    entry.updatePartner(partner);
-                    partner.updatePartner(entry);
-                });
+                .ifPresent(entry::marry);
     }
 
     default void marry(Entity spouse) {

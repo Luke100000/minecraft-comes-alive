@@ -75,6 +75,7 @@ public class VillageTaxesManager {
             taxes *= 1.5;
         }
 
+        boolean accrued = false;
         //choose as many items as possible
         while (taxes > 0.0) {
             double finalTaxes = taxes;
@@ -104,11 +105,14 @@ public class VillageTaxesManager {
             Optional<ItemStack> stack = village.storageBuffer.stream().filter(i -> i.is(item) && i.getCount() < i.getMaxStackSize()).findAny();
             if (stack.isPresent()) {
                 stack.get().grow(1);
+                accrued = true;
             } else if (village.storageBuffer.size() < MAX_STORAGE_SIZE) {
                 village.storageBuffer.add(new ItemStack(item, 1));
+                accrued = true;
             }
         }
 
+        if (accrued) village.markDirty();
         if (moodImpact != 0) {
             village.pushMood(moodImpact);
         }
@@ -145,33 +149,30 @@ public class VillageTaxesManager {
     }
 
     private void putIntoInventory(Container inventory) {
-        for (int i = 0; i < inventory.getContainerSize(); i++) {
-            boolean changes = true;
-            while (changes) {
-                changes = false;
-                ItemStack stack = inventory.getItem(i);
+        boolean changed = false;
+        for (int slot = 0; slot < inventory.getContainerSize() && village.hasStoredResource(); slot++) {
+            while (village.hasStoredResource()) {
                 ItemStack tax = village.storageBuffer.getFirst();
-                if (stack.getItem() == tax.getItem()) {
-                    int diff = Math.min(tax.getCount(), stack.getMaxStackSize() - stack.getCount());
-                    if (diff > 0) {
-                        stack.grow(diff);
-                        tax.shrink(diff);
-                        if (tax.isEmpty()) {
-                            village.storageBuffer.removeFirst();
-                            changes = true;
-                        }
-                        inventory.setChanged();
-                    }
-                } else if (stack.isEmpty()) {
-                    inventory.setItem(i, tax);
-                    inventory.setChanged();
-                    village.storageBuffer.removeFirst();
-                    changes = true;
-                }
-                if (!village.hasStoredResource()) {
-                    return;
-                }
+                ItemStack existing = inventory.getItem(slot);
+                if (!inventory.canPlaceItem(slot, tax)
+                        || !existing.isEmpty() && !ItemStack.isSameItemSameComponents(existing, tax)) break;
+                int before = existing.getCount();
+                int offered = Math.min(tax.getCount(), inventory.getMaxStackSize(tax) - before);
+                if (offered <= 0) break;
+                inventory.setItem(slot, tax.copyWithCount(before + offered));
+                ItemStack inserted = inventory.getItem(slot);
+                if (!ItemStack.isSameItemSameComponents(inserted, tax)) break;
+                int moved = Math.min(offered, inserted.getCount() - before);
+                if (moved <= 0) break;
+                changed = true;
+                tax.shrink(moved);
+                if (tax.isEmpty()) village.storageBuffer.removeFirst();
+                else break;
             }
+        }
+        if (changed) {
+            inventory.setChanged();
+            village.markDirty();
         }
     }
 }

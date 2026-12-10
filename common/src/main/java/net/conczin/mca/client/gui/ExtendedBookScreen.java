@@ -81,6 +81,16 @@ public class ExtendedBookScreen extends Screen {
         }
     }
 
+    public void refreshPageCount() {
+        // A journal can disappear while its next page is in flight. Don't remain on a loading page beyond the new end.
+        int last = Math.max(0, book.getPageCount() - 1);
+        if (pageIndex > last) {
+            pageIndex = last;
+            book.setPage(last, false);
+        }
+        if (nextPageButton != null && previousPageButton != null) updatePageButtons();
+    }
+
     private void updatePageButtons() {
         this.nextPageButton.visible = this.pageIndex < book.getPageCount() - 1;
         this.previousPageButton.visible = this.pageIndex > 0;

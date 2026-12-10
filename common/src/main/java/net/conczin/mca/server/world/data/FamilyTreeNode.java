@@ -306,28 +306,55 @@ public final class FamilyTreeNode {
             return;
         }
 
-        //cancel relationship with previous partner
-        if (!this.partner.equals(Util.NIL_UUID) && (newPartner == null || !this.partner.equals(newPartner.getUUID()))) {
-            getRoot().getOrEmpty(this.partner).ifPresent(n -> {
-                n.partner = Util.NIL_UUID;
-                n.relationshipState = RelationshipState.SINGLE;
-            });
-        }
-
-        this.partner = newPartner == null ? Util.NIL_UUID : newPartner.getUUID();
-        this.relationshipState = state == null && newPartner == null ? RelationshipState.SINGLE : state;
-
-        // ensure the family tree has an entry
         if (newPartner != null) {
             rootNode.getOrCreate(newPartner);
         }
+        replacePartner(newPartner == null ? Util.NIL_UUID : newPartner.getUUID(),
+                newPartner == null && state == null ? RelationshipState.SINGLE : state);
+    }
 
-        rootNode.setDirty();
+    /** Update the stored pair without depending on either entity being loaded. */
+    public void endRelationshipOnDeath() {
+        if (activePartner().isEmpty()) {
+            return;
+        }
+        getRoot().getOrEmpty(partner)
+                .filter(other -> id.equals(other.partner) && other.relationshipState.base() == relationshipState.base())
+                .ifPresent(FamilyTreeNode::endOwnRelationshipOnDeath);
+        endOwnRelationshipOnDeath();
+        markDirty();
+    }
+
+    private void endOwnRelationshipOnDeath() {
+        if (relationshipState.isMarried()) {
+            relationshipState = RelationshipState.WIDOW;
+        } else {
+            partner = Util.NIL_UUID;
+            relationshipState = RelationshipState.SINGLE;
+        }
+    }
+
+    public void marry(FamilyTreeNode spouse) {
+        updatePartner(spouse);
+        spouse.updatePartner(this);
     }
 
     public void updatePartner(FamilyTreeNode spouse) {
-        this.partner = spouse.id();
-        this.relationshipState = spouse.isPlayer ? RelationshipState.MARRIED_TO_PLAYER : RelationshipState.MARRIED_TO_VILLAGER;
+        replacePartner(spouse.id, spouse.isPlayer ? RelationshipState.MARRIED_TO_PLAYER : RelationshipState.MARRIED_TO_VILLAGER);
+    }
+
+    private void replacePartner(UUID next, RelationshipState state) {
+        if (rootNode != null && !partner.equals(next)) {
+            // A historical or one-sided link does not own the other person's current marriage.
+            activePartner().flatMap(rootNode::getOrEmpty)
+                    .filter(previous -> previous.activePartner().filter(id::equals).isPresent())
+                    .ifPresent(previous -> {
+                        previous.partner = Util.NIL_UUID;
+                        previous.relationshipState = RelationshipState.SINGLE;
+                    });
+        }
+        partner = next;
+        relationshipState = state;
         markDirty();
     }
 

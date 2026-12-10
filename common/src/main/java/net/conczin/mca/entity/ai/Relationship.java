@@ -18,6 +18,8 @@ import net.conczin.mca.server.world.data.GraveyardManager;
 import net.conczin.mca.util.WorldUtils;
 import net.conczin.mca.util.network.datasync.CDataManager;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.core.SectionPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceLocation;
@@ -30,6 +32,8 @@ import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.level.chunk.LevelChunk;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -104,25 +108,56 @@ public class Relationship<T extends Mob & VillagerLike<T>> implements EntityRela
         return BlocksMCA.CROSS_HEADSTONE.defaultBlockState();
     }
 
+    @Nullable
+    private static LevelChunk loadedBurialChunk(ServerLevel world, BlockPos pos) {
+        return world.getChunkSource().getChunkNow(SectionPos.blockToSectionCoord(pos.getX()), SectionPos.blockToSectionCoord(pos.getZ()));
+    }
+
+    private static boolean burialUpdatesStayLoaded(ServerLevel world, BlockPos pos, BlockState tombstone) {
+        // A tombstone notifies the neighbors of itself and the block it faces. A comparator update
+        // can also read one block past an adjacent conductor. Keep native notifications intact.
+        int x = SectionPos.sectionRelative(pos.getX()), z = SectionPos.sectionRelative(pos.getZ());
+        if (x >= 2 && x <= 13 && z >= 2 && z <= 13) return true;
+        BlockPos front = pos.relative(tombstone.getValue(BlockStateProperties.HORIZONTAL_FACING));
+        for (Direction side : Direction.Plane.HORIZONTAL) {
+            BlockPos neighbor = pos.relative(side);
+            LevelChunk adjacent = loadedBurialChunk(world, neighbor);
+            if (adjacent == null || loadedBurialChunk(world, front.relative(side)) == null) return false;
+            if (loadedBurialChunk(world, neighbor.relative(side)) == null
+                    && adjacent.getBlockState(neighbor).isRedstoneConductor(world, neighbor)) return false;
+        }
+        return true;
+    }
+
+    @Nullable
+    private static TombstoneBlock.Data emptyBurialSite(ServerLevel world, BlockPos pos, @Nullable LevelChunk chunk) {
+        if (chunk == null) return null;
+        BlockState state = chunk.getBlockState(pos);
+        if (!(state.getBlock() instanceof TombstoneBlock) || !state.is(TagsMCA.Blocks.TOMBSTONES)) return null;
+        // Even LevelChunk.getBlockEntity(CHECK) may unpack saved data. Selection only inspects live graves.
+        if (!(chunk.getBlockEntities().get(pos) instanceof TombstoneBlock.Data grave) || grave.isRemoved() || grave.hasEntity()) return null;
+        return burialUpdatesStayLoaded(world, pos, state) ? grave : null;
+    }
+
+    private static boolean tryPlaceTombstone(ServerLevel world, BlockPos pos, BlockState state) {
+        LevelChunk chunk = loadedBurialChunk(world, pos);
+        return chunk != null && chunk.getBlockState(pos).isAir() && burialUpdatesStayLoaded(world, pos, state)
+                && state.canSurvive(world, pos) && world.setBlockAndUpdate(pos, state);
+    }
+
     private Optional<BlockPos> placeTombstone(ServerLevel world, BlockPos entityPos) {
         BlockState state = getConfiguredTombstoneState();
         int range = 2;
         for (int y = -range; y <= range; y++) {
             // prefer center
             BlockPos pos = entityPos.offset(0, y, 0);
-            if (world.getBlockState(pos).isAir() && state.canSurvive(world, pos)) {
-                world.setBlockAndUpdate(pos, state);
-                return Optional.ofNullable(pos);
-            }
+            if (tryPlaceTombstone(world, pos, state)) return Optional.of(pos);
 
             for (int x = -range; x <= range; x++) {
                 for (int z = -range; z <= range; z++) {
                     if (x != 0 || z != 0) {
                         pos = entityPos.offset(x, y, z);
-                        if (world.getBlockState(pos).isAir() && state.canSurvive(world, pos)) {
-                            world.setBlockAndUpdate(pos, state);
-                            return Optional.ofNullable(pos);
-                        }
+                        if (tryPlaceTombstone(world, pos, state)) return Optional.of(pos);
                     }
                 }
             }
@@ -140,7 +175,8 @@ public class Relationship<T extends Mob & VillagerLike<T>> implements EntityRela
             ServerLevel world = (ServerLevel) entity.level();
 
             // look for a gravestone
-            Optional<BlockPos> nearest = GraveyardManager.get(world).findNearest(entity.blockPosition(), GraveyardManager.TombstoneState.EMPTY, 10);
+            Optional<BlockPos> nearest = GraveyardManager.get(world).findNearest(entity.blockPosition(),
+                    GraveyardManager.TombstoneState.EMPTY, 10, pos -> emptyBurialSite(world, pos, loadedBurialChunk(world, pos)) != null);
 
             // if no one was found, try to place one
             if ((beRemembered || beLoved) && nearest.isEmpty()) {
@@ -149,7 +185,8 @@ public class Relationship<T extends Mob & VillagerLike<T>> implements EntityRela
 
             // fill it and yeet the villager into depression
             nearest.ifPresentOrElse(pos -> {
-                if (entity.level().getBlockState(pos).is(TagsMCA.Blocks.TOMBSTONES) && entity.level().getBlockEntity(pos) instanceof TombstoneBlock.Data tombstone) {
+                var tombstone = emptyBurialSite(world, pos, loadedBurialChunk(world, pos));
+                if (tombstone != null) {
                     // Save the tombstone before onTragedy, so it keeps the pre-death mood.
                     tombstone.setEntity(entity);
                     onTragedy(cause, pos);

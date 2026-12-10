@@ -29,6 +29,7 @@ import net.minecraft.world.entity.MobSpawnType;
 import net.minecraft.world.entity.SpawnPlacements;
 import net.minecraft.world.entity.monster.AbstractIllager;
 import net.minecraft.world.entity.npc.Villager;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.dimension.DimensionType;
 import net.minecraft.world.level.levelgen.Heightmap;
@@ -40,6 +41,7 @@ import java.io.File;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.*;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Predicate;
 import java.util.stream.Stream;
@@ -63,6 +65,8 @@ public class VillageManager extends SavedData implements Iterable<Village> {
     private int lastVillageId;
     private int buildingCooldown = 21;
     private boolean unreadableSavedData;
+    private boolean legacyJournalScanStarted;
+    private CompletableFuture<PrimitiveIterator.OfInt> pendingLegacyJournals;
 
     VillageManager(ServerLevel world) {
         this.world = world;
@@ -126,7 +130,12 @@ public class VillageManager extends SavedData implements Iterable<Village> {
     public static VillageManager get(ServerLevel world) {
         Path dataFolder = DimensionType.getStorageFolder(world.dimension(),
                 world.getServer().getWorldPath(LevelResource.ROOT)).resolve("data");
-        return loadSafely(world, world.getDataStorage(), dataFolder);
+        var manager = loadSafely(world, world.getDataStorage(), dataFolder);
+        if (world.dimension() == Level.OVERWORLD && !manager.legacyJournalScanStarted) {
+            manager.legacyJournalScanStarted = true;
+            manager.pendingLegacyJournals = CivilRegistryManager.discoverLegacy(dataFolder);
+        }
+        return manager;
     }
 
     static VillageManager loadSafely(ServerLevel world, DimensionDataStorage storage, Path dataFolder) {
@@ -174,6 +183,8 @@ public class VillageManager extends SavedData implements Iterable<Village> {
         }
         return result;
     }
+
+    ResourceLocation dimensionId() { return world.dimension().location(); }
 
     public Optional<Village> getOrEmpty(int id) { return Optional.ofNullable(villages.get(id)); }
 
@@ -227,12 +238,21 @@ public class VillageManager extends SavedData implements Iterable<Village> {
     }
 
     public void tick() {
+        SpawnQueue.getInstance().tick(world);
+        if (pendingLegacyJournals != null && pendingLegacyJournals.isDone() && world.getGameTime() % 5 == 0) {
+            // At most one archive per five ticks. Another startup can resume from each journal's own marker.
+            var ids = pendingLegacyJournals.join();
+            if (ids.hasNext()) CivilRegistryManager.overworldJournal(world, ids.nextInt());
+            if (!ids.hasNext()) pendingLegacyJournals = null;
+        }
         if (unreadableSavedData) return;
-        if (world.getDayTime() % 100 == 0) {
+        long time = world.getGameTime();
+        boolean simulating = world.tickRateManager().runsNormally();
+        if (simulating && time % 100 == 0) {
             world.players().forEach(player -> PlayerSaveData.get(player).updateLastSeenVillage(this, player));
         }
         int interval = Config.getInstance().bountyHunterInterval;
-        if (interval > 0 && world.getDayTime() % Math.max(1, interval / 10) == 0
+        if (simulating && interval > 0 && time % Math.max(1, interval / 10) == 0
                 && world.getDifficulty() != Difficulty.PEACEFUL) {
             world.players().forEach(player -> {
                 if (world.random.nextInt(10) == 0 && !isWithinHorizontalBoundaries(player.blockPosition()) && !player.isCreative()) {
@@ -244,7 +264,6 @@ public class VillageManager extends SavedData implements Iterable<Village> {
             });
         }
 
-        long time = world.getGameTime();
         if (time % 200L == 0) {
             loadedVillagers.values().removeIf(villager -> villager.isRemoved() || villager.level() != world);
         }
@@ -255,7 +274,6 @@ public class VillageManager extends SavedData implements Iterable<Village> {
             processBuilding(buildingQueue.removeFirst());
         }
         reapers.tick(world);
-        SpawnQueue.getInstance().tick();
     }
 
     static long originGeometryRefreshDelay(int failures) {

@@ -32,9 +32,8 @@ public class GreetPlayerTask extends Behavior<VillagerEntityMCA> {
     }
 
     private static boolean shouldGreet(VillagerEntityMCA villager, ServerPlayer player) {
-        Optional<Integer> id = PlayerSaveData.get(player).getLastSeenVillageId();
         Optional<Village> village = villager.getResidency().getHomeVillage();
-        if (id.isPresent() && village.isPresent() && id.get() == village.get().getId()) {
+        if (village.isPresent() && PlayerSaveData.get(player).lastSawVillage(player.serverLevel(), village.get().getId())) {
             Memories memories = villager.getVillagerBrain().getMemoriesForPlayer(player);
 
             int day = (int) (villager.level().getDayTime() / 24000L);

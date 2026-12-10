@@ -9,6 +9,7 @@ import net.conczin.mca.entity.ai.navigation.BedApproachTarget;
 import net.conczin.mca.gametest.GameTestTerrain;
 import net.conczin.mca.server.world.data.Building;
 import net.conczin.mca.server.world.data.Village;
+import net.conczin.mca.server.world.data.VillageIndexGameTestFixture;
 import net.conczin.mca.server.world.data.VillageManager;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -17,6 +18,7 @@ import net.minecraft.gametest.framework.AfterBatch;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.world.entity.MobSpawnType;
@@ -621,6 +623,82 @@ public final class ResidencySetHomeGameTests {
             raid.stop();
             villager.discard();
             manager.removeVillage(village.getId());
+        }
+        helper.succeed();
+    }
+
+    @GameTest(batch = "mca_home_quarantine", templateNamespace = "mca", template = "gametest/isolated_ai_arena")
+    public static void unreadableEmptyIndexPreservesAnonymousHomeTicket(GameTestHelper helper) {
+        checkUnindexedHomeRelease(helper, true);
+    }
+
+    @GameTest(batch = "mca_home_quarantine", templateNamespace = "mca", template = "gametest/isolated_ai_arena")
+    public static void healthyEmptyIndexAllowsAnonymousHomeRelease(GameTestHelper helper) {
+        checkUnindexedHomeRelease(helper, false);
+    }
+
+    private static void checkUnindexedHomeRelease(GameTestHelper helper, boolean unreadable) {
+        ServerLevel level = helper.getLevel();
+        BlockPos head = placeBed(helper, helper.absolutePos(new BlockPos(7, 1, 5)), Direction.EAST);
+        VillagerEntityMCA villager = spawnVillager(helper, head.north(3));
+        CompoundTag snapshot = new CompoundTag();
+        if (!unreadable) snapshot.put("villages", new ListTag());
+        try {
+            VillageIndexGameTestFixture.withIndex(level, snapshot, index -> {
+                index.trackVillager(villager);
+                helper.assertTrue(index.hasUnreadableSavedData() == unreadable
+                                && index.findNearestVillage(head, Village.BORDER_MARGIN).isEmpty(),
+                        "fixture must distinguish an unreadable index from a genuinely empty index");
+                helper.assertTrue(level.getPoiManager().take(poi -> poi.is(PoiTypes.HOME),
+                        (poi, pos) -> pos.equals(head), head, 1).isPresent(), "fixture did not acquire the HOME ticket");
+                villager.getBrain().setMemory(MemoryModuleType.HOME, GlobalPos.of(level.dimension(), head));
+                villager.releasePoi(MemoryModuleType.HOME);
+                helper.assertTrue(level.getPoiManager().getFreeTickets(head) == (unreadable ? 0 : 1),
+                        unreadable ? "unreadable empty village index released an anonymous HOME ticket"
+                                : "healthy empty village index prevented ordinary HOME ticket release");
+            });
+        } finally {
+            villager.discard();
+        }
+        helper.succeed();
+    }
+
+    @GameTest(batch = "mca_home_quarantine_known", templateNamespace = "mca", template = "gametest/isolated_ai_arena")
+    public static void partialIndexPreservesKnownHomeOwnership(GameTestHelper helper) {
+        prepareClaimVillage(helper);
+        ServerLevel level = helper.getLevel();
+        BlockPos foot = helper.absolutePos(new BlockPos(7, 1, 5));
+        BlockPos head = placeBed(helper, foot, Direction.EAST);
+        VillagerEntityMCA owner = spawnVillager(helper, head.north(3));
+        VillagerEntityMCA other = spawnVillager(helper, head.north(2));
+        try {
+            helper.assertTrue(owner.getResidency().trySetHome(level, foot), "owner could not claim the bed");
+            Village village = VillageManager.get(level).findNearestVillage(head, Village.BORDER_MARGIN).orElseThrow();
+            ListTag villages = new ListTag();
+            villages.add(village.save());
+            CompoundTag unreadableVillage = new CompoundTag();
+            CompoundTag invalidNames = new CompoundTag();
+            invalidNames.putString("not-a-uuid", "Resident");
+            unreadableVillage.put("residentNames", invalidNames);
+            villages.add(unreadableVillage);
+            CompoundTag snapshot = new CompoundTag();
+            snapshot.put("villages", villages);
+            VillageIndexGameTestFixture.withIndex(level, snapshot, index -> {
+                helper.assertTrue(index.hasUnreadableSavedData()
+                                && index.findNearestVillage(head, Village.BORDER_MARGIN)
+                                .filter(v -> v.ownsResidentHome(owner.getUUID(), head)).isPresent(),
+                        "fixture must retain the readable owner's assignment despite another unreadable entry");
+                other.getBrain().setMemory(MemoryModuleType.HOME, GlobalPos.of(level.dimension(), head));
+                other.releasePoi(MemoryModuleType.HOME);
+                helper.assertTrue(level.getPoiManager().getFreeTickets(head) == 0,
+                        "partially readable index freed another resident's ticket");
+                owner.releasePoi(MemoryModuleType.HOME);
+                helper.assertTrue(level.getPoiManager().getFreeTickets(head) == 1,
+                        "partially readable index prevented the recorded owner from releasing HOME");
+            });
+        } finally {
+            other.discard();
+            owner.discard();
         }
         helper.succeed();
     }

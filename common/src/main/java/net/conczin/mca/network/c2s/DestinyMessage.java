@@ -61,8 +61,7 @@ public record DestinyMessage(Optional<DestinyDestination> destination) implement
 
         if (destination.isEmpty()) {
             // Also sent when the story finishes: close UI session and effects without cancelling an in-flight teleport.
-            boolean closedOpenUi = interactionManager.closeDestinyUi(playerId);
-            if (!closedOpenUi && !interactionManager.hasPendingDestinyTeleport(serverPlayer)) {
+            if (!interactionManager.closeDestinyUi(playerId)) {
                 return;
             }
             finishDestinyOnboarding(serverPlayer);
@@ -112,21 +111,26 @@ public record DestinyMessage(Optional<DestinyDestination> destination) implement
                 128
         ).whenComplete((result, error) -> {
             // The locator completes on the server thread and holds its chunk ticket through this callback.
-            if (!interactionManager.consumePendingDestinyTeleport(playerId)
-                    || serverPlayer.hasDisconnected() || serverPlayer.isRemoved()
+            if (!interactionManager.consumePendingDestinyTeleport(playerId)) {
+                return;
+            }
+            if (serverPlayer.hasDisconnected() || serverPlayer.isRemoved()
                     || !serverPlayer.connection.isAcceptingMessages()
                     || !serverPlayer.server.isRunning() || serverPlayer.server.isStopped()) {
+                interactionManager.closeDestinyUi(playerId);
                 return;
             }
 
-            finishDestinyOnboarding(serverPlayer);
             if (error != null || result == null || result.isEmpty()
                     || serverPlayer.serverLevel() != sourceLevel || !Config.getInstance().allowDestinyTeleportation
-                    || !DestinyLocationResolver.getCachedDestinations(serverPlayer.server).contains(selectedDestination)) {
+                    || !DestinyLocationResolver.getCachedDestinations(serverPlayer.server).contains(selectedDestination)
+                    || !tryTeleportToDestination(serverPlayer, targetLevel, selectedDestination.location(), result.orElseThrow())) {
                 notifyDestinationNotFound(serverPlayer);
                 return;
             }
-            handleBlockPos(serverPlayer, targetLevel, selectedDestination.location(), result.orElseThrow());
+            if (interactionManager.closeDestinyUi(playerId)) {
+                finishDestinyOnboarding(serverPlayer);
+            }
         });
     }
 
@@ -193,7 +197,7 @@ public record DestinyMessage(Optional<DestinyDestination> destination) implement
         return Optional.of(pos);
     }
 
-    private static void handleBlockPos(
+    private static boolean tryTeleportToDestination(
             ServerPlayer player,
             ServerLevel targetLevel,
             String location,
@@ -201,11 +205,10 @@ public record DestinyMessage(Optional<DestinyDestination> destination) implement
     ) {
         Optional<BlockPos> resolved = resolveSafeTeleportPos(targetLevel, location, rawPos);
         if (resolved.isEmpty()) {
-            notifyDestinationNotFound(player);
-            return;
+            return false;
         }
         BlockPos pos = resolved.get();
-        player.teleportTo(
+        boolean moved = player.teleportTo(
                 targetLevel,
                 pos.getX(),
                 pos.getY(),
@@ -214,10 +217,15 @@ public record DestinyMessage(Optional<DestinyDestination> destination) implement
                 player.getYRot(),
                 player.getXRot()
         );
+        // NeoForge can deny a dimension change even when ServerPlayer.teleportTo reports true.
+        if (!moved || player.serverLevel() != targetLevel) {
+            return false;
+        }
         player.setRespawnPosition(targetLevel.dimension(), pos, 0.0F, true, false);
         if (player.server.isSingleplayerOwner(player.getGameProfile())) {
             targetLevel.setDefaultSpawnPos(pos, 0.0F);
         }
+        return true;
     }
 
     @Override

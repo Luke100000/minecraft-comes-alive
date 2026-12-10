@@ -126,6 +126,87 @@ public final class PathRetryLifecycleGameTests {
         helper.succeed();
     }
 
+    @GameTest(batch = "mca_path_retry_same_pos_foreign", templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 100)
+    public static void samePositionForeignSinkDoesNotChargeHomeOrNewJob(GameTestHelper helper) {
+        var level = helper.getLevel();
+        BlockPos start = helper.absolutePos(new BlockPos(4, 1, 5));
+        BlockPos target = start.east(6);
+        for (int x = 1; x <= 14; x++) {
+            for (int z = 1; z <= 9; z++) {
+                helper.setBlock(new BlockPos(x, 0, z), Blocks.STONE);
+                for (int y = 1; y <= 4; y++) helper.setBlock(new BlockPos(x, y, z), Blocks.AIR);
+            }
+        }
+        // An enclosed endpoint creates a real native partial path without changing pathfinding policy.
+        for (int x = -1; x <= 1; x++) {
+            for (int z = -1; z <= 1; z++) {
+                for (int y = 0; y <= 3; y++) {
+                    if (x != 0 || z != 0 || y == 3) level.setBlockAndUpdate(target.offset(x, y, z), Blocks.STONE.defaultBlockState());
+                }
+            }
+        }
+        var villager = VillagerFactory.newVillager(level).withAge(0)
+                .withPosition(Vec3.atBottomCenterOf(start)).spawn(MobSpawnType.STRUCTURE);
+        ACTIVE_VILLAGERS.add(villager);
+        villager.refreshBrain(level);
+        villager.getBrain().removeAllBehaviors();
+        villager.setNoAi(true);
+        villager.setOnGround(true);
+        var brain = villager.getBrain();
+        var destination = GlobalPos.of(level.dimension(), target);
+        brain.setMemory(MemoryModuleType.HOME, destination);
+        brain.setMemory(MemoryModuleType.JOB_SITE, destination);
+        var home = ExtendedWalkTowardsTask.createWithoutPoiRelease(
+                MemoryModuleType.HOME, 0.5F, 0, 36, ignored -> true, ignored -> {});
+        var job = ExtendedWalkTowardsTask.createWithoutPoiRelease(
+                MemoryModuleType.JOB_SITE, 0.5F, 0, 6, ignored -> true, ignored -> {});
+        long started = level.getGameTime();
+        home.trigger(level, villager, started);
+        helper.assertTrue(ExtendedWalkTowardsTask.ownsWalkTarget(villager, MemoryModuleType.HOME), "HOME did not start");
+        WalkTargetFailureMemory.record(villager, target, started);
+
+        var foreignSink = new MoveToTargetSink();
+        long[] paused = new long[1];
+        helper.startSequence().thenExecuteAfter(25, () -> {
+            paused[0] = level.getGameTime();
+            WalkTarget foreign = new WalkTarget(target, 0.65F, 0);
+            brain.setMemory(MemoryModuleType.WALK_TARGET, foreign);
+            home.trigger(level, villager, paused[0]);
+            helper.assertTrue(foreignSink.tryStart(level, villager, paused[0]), "foreign sink did not start");
+            Path partial = villager.getNavigation().getPath();
+            helper.assertTrue(partial != null && !partial.canReach(), "foreign sink did not encounter a partial path");
+            helper.assertTrue(WalkTargetFailureMemory.hasFailureForCommand(villager, foreign)
+                            && brain.getMemory(MemoryModuleType.CANT_REACH_WALK_TARGET_SINCE)
+                            .filter(since -> since == paused[0]).isPresent(),
+                    "same-position plain command inherited HOME's earlier failure clock");
+        }).thenExecuteAfter(15, () -> {
+            long resumed = level.getGameTime();
+            foreignSink.doStop(level, villager, resumed);
+            job.trigger(level, villager, resumed);
+            helper.assertTrue(ExtendedWalkTowardsTask.ownsWalkTarget(villager, MemoryModuleType.JOB_SITE)
+                            && brain.hasMemoryValue(MemoryModuleType.JOB_SITE)
+                            && !brain.hasMemoryValue(MemoryModuleType.CANT_REACH_WALK_TARGET_SINCE),
+                    "fresh JOB_SITE inherited or expired on a foreign same-position failure");
+            ExtendedWalkTowardsTask.retractOwnedMovement(villager, MemoryModuleType.JOB_SITE);
+            home.trigger(level, villager, resumed);
+            assertHomeClock(helper, villager, target, started + (resumed - paused[0]));
+            helper.assertTrue(brain.hasMemoryValue(MemoryModuleType.HOME), "HOME expired while preempted");
+        }).thenExecuteAfter(11, () -> {
+            home.trigger(level, villager, level.getGameTime());
+            helper.assertTrue(brain.hasMemoryValue(MemoryModuleType.HOME), "HOME expired before its original deadline");
+        }).thenExecuteAfter(1, () -> {
+            home.trigger(level, villager, level.getGameTime());
+            helper.assertTrue(!brain.hasMemoryValue(MemoryModuleType.HOME) && brain.hasMemoryValue(MemoryModuleType.JOB_SITE),
+                    "HOME did not expire after its remaining owned ticks, or cleared JOB_SITE with it");
+        }).thenSucceed();
+    }
+
+    @AfterBatch(batch = "mca_path_retry_same_pos_foreign")
+    public static void releaseSamePositionForeignSink(ServerLevel level) {
+        releaseLifecycleChunks(level);
+    }
+
     @GameTest(batch = "mca_path_retry_admitted_detour", templateNamespace = "minecraft",
             template = "bastion/blocks/air", timeoutTicks = 80)
     public static void retractOwnedMovementStopsItsAdmittedDetour(GameTestHelper helper) {
@@ -260,6 +341,59 @@ public final class PathRetryLifecycleGameTests {
             replacementSink.doStop(helper.getLevel(), villager, started + 2);
         } finally {
             releaseLifecycleChunks(helper.getLevel());
+        }
+        helper.succeed();
+    }
+
+    @GameTest(batch = "mca_same_path_sink_takeover", templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 80)
+    public static void retiringSinkPreservesPathReusedByNewCommand(GameTestHelper helper) {
+        BlockPos start = helper.absolutePos(new BlockPos(2, 1, 2));
+        BlockPos target = start.east(4);
+        for (int x = 1; x <= 7; x++) {
+            for (int z = 1; z <= 3; z++) {
+                helper.setBlock(new BlockPos(x, 0, z), Blocks.STONE);
+                helper.setBlock(new BlockPos(x, 1, z), Blocks.AIR);
+                helper.setBlock(new BlockPos(x, 2, z), Blocks.AIR);
+            }
+        }
+        var level = helper.getLevel();
+        var villager = VillagerFactory.newVillager(level).withAge(0)
+                .withPosition(Vec3.atBottomCenterOf(start)).spawn(MobSpawnType.STRUCTURE);
+        try {
+            villager.refreshBrain(level);
+            villager.getBrain().removeAllBehaviors();
+            villager.setNoAi(true);
+            villager.setOnGround(true);
+            var brain = villager.getBrain();
+            var navigation = (MCAGroundPathNavigation) villager.getNavigation();
+            long time = level.getGameTime();
+            WalkTarget first = new WalkTarget(target, 0.5F, 0);
+            WalkTarget next = new WalkTarget(target, 0.7F, 0);
+            MoveToTargetSink firstSink = new MoveToTargetSink();
+            MoveToTargetSink nextSink = new MoveToTargetSink();
+            brain.setMemory(MemoryModuleType.WALK_TARGET, first);
+            helper.assertTrue(firstSink.tryStart(level, villager, time), "first sink did not start");
+            Path shared = brain.getMemory(MemoryModuleType.PATH).orElseThrow();
+            helper.assertTrue(navigation.hasAdmittedWalkTarget(first) && !shared.isDone(), "first route not active");
+
+            // Free the Brain slot for a different producer while the native route is still installed.
+            brain.eraseMemory(MemoryModuleType.PATH);
+            brain.setMemory(MemoryModuleType.WALK_TARGET, next);
+            helper.assertTrue(nextSink.tryStart(level, villager, time + 1), "replacement sink did not start");
+            helper.assertTrue(navigation.hasAdmittedWalkTarget(next) && navigation.getPath() == shared
+                            && brain.getMemory(MemoryModuleType.PATH).orElse(null) == shared,
+                    "fixture failed to reuse the same unfinished native path");
+            firstSink.doStop(level, villager, time + 2);
+            helper.assertTrue(brain.getMemory(MemoryModuleType.WALK_TARGET).orElse(null) == next
+                            && brain.getMemory(MemoryModuleType.PATH).orElse(null) == shared
+                            && navigation.getPath() == shared && navigation.hasAdmittedWalkTarget(next),
+                    "retiring the old sink cleared a route already admitted for its replacement");
+            nextSink.doStop(level, villager, time + 3);
+            helper.assertTrue(!brain.hasMemoryValue(MemoryModuleType.PATH) && navigation.isDone(),
+                    "the replacement sink did not retire its own route");
+        } finally {
+            villager.discard();
         }
         helper.succeed();
     }

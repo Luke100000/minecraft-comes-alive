@@ -9,6 +9,7 @@
     "MixinAgeableMob",
     "MixinAbstractFurnaceBlockEntity",
     "MixinAdvancementRewards",
+    "MixinConversionCandidate",
     "MixinCrossbowAttack",
     "MixinCrossbowItem",
     "MixinDefendVillageTargetGoal",

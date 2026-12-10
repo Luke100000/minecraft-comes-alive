@@ -114,10 +114,7 @@ abstract class MixinMoveToTargetSink {
         WalkTarget replacement = mob.getBrain().getMemoryInternal(MemoryModuleType.WALK_TARGET).orElse(null);
         if (replacement != null && replacement != mca$startedCommand
                 && !mca$isRepublishedEntityApproach(mca$startedCommand, replacement)) {
-            if (!navigation.retractWalkTarget(mca$startedCommand)
-                    && mob.getBrain().getMemoryInternal(MemoryModuleType.PATH).orElse(null) == path) {
-                mob.getBrain().eraseMemory(MemoryModuleType.PATH);
-            }
+            navigation.retireSupersededSink(mca$startedCommand, path);
             mca$startedCommand = null;
             path = null;
             ci.cancel();
