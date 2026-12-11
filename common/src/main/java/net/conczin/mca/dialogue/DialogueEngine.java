@@ -564,7 +564,7 @@ public final class DialogueEngine {
         }
         progressed = refreshOfferedChoices(progressed, context);
         DialogueEvent.Node ending = progressed.event().nodes().get(progressed.nodeId());
-        if (ending.complete() && ending.lines().size() == 1
+        if (ending.complete() && ending.lines().size() == 1 && ending.resolve().isEmpty()
                 && ending.choices().isEmpty() && ending.next().isEmpty()) {
             List<DialogueAction.Slap> slaps = progressed.pendingEffects().stream()
                     .filter(DialogueAction.Slap.class::isInstance)

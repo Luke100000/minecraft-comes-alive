@@ -383,6 +383,56 @@ class DialoguePresentationTest {
     }
 
     @Test
+    void expiringPausedStoryLeavesAnotherVisibleMenuAndItsOfferUntouched() {
+        var presentation = new ClientHandlerImpl.DialoguePresentation();
+        UUID oldStory = UUID.randomUUID();
+        assertTrue(presentation.acceptNode(active(oldStory, 10L, Component.literal("Old story"),
+                DialogueEngine.AdvanceKind.NEXT, List.of()), 0L, Locale.ENGLISH));
+        presentation.pause();
+        presentation.beginRequest();
+        var menu = new InteractionDialogueOptionsResponse(11L, Optional.empty(), List.of(), true);
+        assertTrue(presentation.acceptOptions(menu));
+        boolean refreshVisibleScreen = presentation.acceptNode(new InteractionDialogueNodeResponse(
+                oldStory, 10L, InteractionDialogueNodeResponse.State.ENDED, Optional.empty()), 100L, Locale.ENGLISH);
+        assertSame(menu, presentation.options().orElse(null), "expiry of the paused story discarded another menu");
+        assertFalse(refreshVisibleScreen, "the current screen must not refresh when a background story ends");
+        assertEquals(11L, presentation.offerToken().orElseThrow());
+        presentation.markSelectionRequested(DialogueEngine.DialogueSelection.RESUME);
+        assertTrue(presentation.sessionId().isEmpty(), "the expired snapshot must not be resumable");
+    }
+
+    @Test
+    void acceptedFirstAmbientReplyAppearsInTranscriptWithItsOfferedAlternatives() {
+        var presentation = new ClientHandlerImpl.DialoguePresentation();
+        var choices = List.of(new InteractionDialogueNodeResponse.Choice("hello", Component.literal("Hi")),
+                new InteractionDialogueNodeResponse.Choice("busy", Component.literal("Not now")));
+        var greeting = new InteractionDialogueNodeResponse.Node(ResourceLocation.parse("mca:test/story"),
+                Component.literal("Hello"), false, DialogueEngine.AdvanceKind.NONE, choices);
+        presentation.beginRequest();
+        assertTrue(presentation.acceptOptions(new InteractionDialogueOptionsResponse(
+                8L, Optional.empty(), List.of(), true, Optional.of(greeting))));
+        presentation.revealFully();
+        presentation.markSelectionRequested(DialogueEngine.DialogueSelection.AMBIENT);
+        presentation.markChoiceRequested(8L, "busy");
+        assertTrue(presentation.acceptSelectionRejection(8L));
+        presentation.beginRequest();
+        assertTrue(presentation.acceptOptions(new InteractionDialogueOptionsResponse(
+                10L, Optional.empty(), List.of(), true, Optional.of(greeting))));
+        presentation.revealFully();
+        assertEquals(choices, presentation.visibleChoices());
+        presentation.markSelectionRequested(DialogueEngine.DialogueSelection.AMBIENT);
+        presentation.markChoiceRequested(10L, "hello");
+        assertFalse(presentation.reviewPrevious(), "a click alone is not an accepted answer");
+        assertTrue(presentation.acceptNode(active(UUID.randomUUID(), 11L, Component.literal("Nice to see you"),
+                DialogueEngine.AdvanceKind.BACK_TO_TOPICS, List.of()), 300L, Locale.ENGLISH));
+        assertTrue(presentation.reviewPrevious());
+        var first = presentation.reviewedEntry().orElseThrow();
+        assertEquals("Hello", first.line().getString());
+        assertEquals(choices, first.choices());
+        assertEquals(Optional.of("hello"), first.selectedChoiceId());
+    }
+
+    @Test
     void ambientPreviewRevealsWhileMenuOptionsRemainAvailableAndTransitionsToActiveNode() {
         ClientHandlerImpl.DialoguePresentation presentation = new ClientHandlerImpl.DialoguePresentation();
         InteractionDialogueNodeResponse.Node opening = new InteractionDialogueNodeResponse.Node(
@@ -774,7 +824,7 @@ class DialoguePresentationTest {
         ));
 
         presentation.beginRequest();
-        assertTrue(presentation.acceptNode(new InteractionDialogueNodeResponse(
+        assertFalse(presentation.acceptNode(new InteractionDialogueNodeResponse(
                 sessionId,
                 51L,
                 InteractionDialogueNodeResponse.State.PAUSED,

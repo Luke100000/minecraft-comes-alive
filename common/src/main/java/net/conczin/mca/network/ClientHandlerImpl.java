@@ -485,8 +485,7 @@ public class ClientHandlerImpl implements ClientHandler {
                 return false;
             }
             if (!sameSession) {
-                speechHistory.clear();
-                reviewIndex = -1;
+                beginSpeechHistory();
             }
             acknowledgeChoice(response.sessionId(), response.offerToken());
             pendingReply = null;
@@ -544,12 +543,7 @@ public class ClientHandlerImpl implements ClientHandler {
             boolean preserveCurrentLine = sameOffer && node != null;
 
             if (!sameSession) {
-                speechHistory.clear();
-                reviewIndex = -1;
-                if (pendingSelection == DialogueEngine.DialogueSelection.AMBIENT
-                        && hasPreview() && !previewLine.getString().isEmpty()) {
-                    rememberSpeech(previewLine, List.of(), DialogueEngine.AdvanceKind.NONE);
-                }
+                beginSpeechHistory();
             }
 
             acknowledgeChoice(response.sessionId(), response.offerToken());
@@ -591,6 +585,17 @@ public class ClientHandlerImpl implements ClientHandler {
             if (sessionId == null
                     || !sessionId.equals(response.sessionId())
                     || offerToken != response.offerToken()) {
+                return false;
+            }
+
+            // A paused story can expire while a different villager's menu is on screen.
+            // Only refresh a menu that actually offered to resume this story.
+            if ((menuMode && (options == null || options.continuation().isEmpty()))
+                    || (pendingSelection != null && pendingSelection != DialogueEngine.DialogueSelection.RESUME)) {
+                if (response.state() == InteractionDialogueNodeResponse.State.ENDED) {
+                    terminatedSessionId = sessionId;
+                    dropSnapshot();
+                }
                 return false;
             }
 
@@ -672,6 +677,14 @@ public class ClientHandlerImpl implements ClientHandler {
         /** Remember the offered answer until the server accepts a newer state for this session. */
         public void markChoiceRequested(long requestedToken, String choiceId) {
             Objects.requireNonNull(choiceId, "choiceId");
+            if (pendingSelection == DialogueEngine.DialogueSelection.AMBIENT && hasPreview()
+                    && requestedToken == options.offerToken()) {
+                if (options.preview().orElseThrow().choices().stream().anyMatch(choice -> choice.id().equals(choiceId))) {
+                    // The server assigns the session ID only after accepting the opening reply.
+                    pendingReply = new ReplyRequest(null, requestedToken, Optional.of(choiceId), -1);
+                }
+                return;
+            }
             if (!canRequestReply(requestedToken)
                     || node.choices().stream().noneMatch(choice -> choice.id().equals(choiceId))) {
                 return;
@@ -900,6 +913,18 @@ public class ClientHandlerImpl implements ClientHandler {
             return true;
         }
 
+        private void beginSpeechHistory() {
+            speechHistory.clear();
+            reviewIndex = -1;
+            if (pendingSelection == DialogueEngine.DialogueSelection.AMBIENT && hasPreview()
+                    && !previewLine.getString().isEmpty()) {
+                var opening = options.preview().orElseThrow();
+                Optional<String> answer = pendingReply == null || pendingReply.sessionId() != null
+                        || pendingReply.offerToken() != options.offerToken() ? Optional.empty() : pendingReply.choiceId();
+                speechHistory.add(new HistoryEntry(previewLine, opening.choices(), opening.advanceKind(), answer));
+            }
+        }
+
         private void rememberSpeech(Component line, List<InteractionDialogueNodeResponse.Choice> choices,
                                     DialogueEngine.AdvanceKind advanceKind) {
             if (line.getString().isEmpty()) {
@@ -914,7 +939,7 @@ public class ClientHandlerImpl implements ClientHandler {
 
         private void acknowledgeChoice(UUID acceptedSession, long acceptedToken) {
             if (pendingReply == null || pendingReply.choiceId().isEmpty()
-                    || !pendingReply.sessionId().equals(acceptedSession)
+                    || !acceptedSession.equals(pendingReply.sessionId())
                     || !isNewerToken(acceptedToken, pendingReply.offerToken())
                     || pendingReply.historyIndex() < 0 || pendingReply.historyIndex() >= speechHistory.size()) {
                 return;
@@ -940,8 +965,6 @@ public class ClientHandlerImpl implements ClientHandler {
         private void dropSnapshot() {
             prefixSource = null;
             prefix = null;
-            clearPending();
-            pendingReply = null;
             speechHistory.clear();
             reviewIndex = -1;
             sessionId = null;

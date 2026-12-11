@@ -3104,6 +3104,47 @@ public final class DialogueEngineGameTests {
     }
 
     @GameTest(batch = "mca_dialogue_engine", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void resolvedSlapEndingWaitsForLookupAndFinish(GameTestHelper helper) {
+        var completion = new CompletableFuture<DialogueAsyncResolver.Result>();
+        var calls = new AtomicInteger();
+        DialogueAsyncResolver.register(ResourceLocation.parse("mca:slap_ending_lookup_test"),
+                Codec.STRING.fieldOf("sample").codec(), (sample, context, operationId) -> {
+                    calls.incrementAndGet();
+                    return completion;
+                });
+        var event = DialogueEvent.decode(ResourceLocation.parse("mca:test/resolved_slap_ending"), JsonParser.parseString("""
+                {"trigger":"talk","presentation":{"mode":"ask","prompt":"test.prompt","resume_prompt":"test.resume"},
+                 "repeat":{"type":"once"},"start":"start","nodes":{
+                   "start":{"line":"test.start","choices":[{"id":"reply","text":"test.reply",
+                     "actions":[{"type":"mca:slap","amount":1.0}],"next":"done"}]},
+                   "done":{"line":"test.placeholder","resolve":{"type":"mca:slap_ending_lookup_test",
+                     "sample":"hold","failure_line":"dialogue.location.forgot"},"complete":true}}}
+                """).getAsJsonObject());
+        var fixture = presentFixture(helper);
+        var villager = fixture.villager();
+        var player = fixture.player();
+        villager.getInteractions().interactAt(player, Vec3.ZERO, InteractionHand.MAIN_HAND);
+        var engine = engine(event);
+        var history = DialogueEventHistory.get(player.serverLevel());
+        var menu = engine.begin(player, villager);
+        var start = engine.select(player, menu.token(), DialogueEngine.DialogueSelection.EVENT, event.id()).orElseThrow();
+        var result = engine.choose(player, start.offerToken(), "reply");
+        helper.assertTrue(!history.completed(player.getUUID(), villager.getUUID(), event.id()),
+                "A custom slap ending must not commit before its authored lookup and Finish");
+        var ending = result.view().orElseThrow();
+        engine.sendView(player, ending);
+        helper.assertTrue(calls.get() == 1 && engine.advance(player, ending.offerToken()).status()
+                        == DialogueEngine.TransitionStatus.REJECTED, "Finish must wait for the lookup");
+        completion.complete(DialogueAsyncResolver.Result.missing());
+        helper.runAfterDelay(2, () -> {
+            helper.assertTrue(engine.advance(player, ending.offerToken()).status() == DialogueEngine.TransitionStatus.COMPLETED
+                            && history.completed(player.getUUID(), villager.getUUID(), event.id()),
+                    "Acknowledging the resolved ending must complete it");
+            helper.succeed();
+        });
+    }
+
+    @GameTest(batch = "mca_dialogue_engine", templateNamespace = "minecraft", template = "bastion/blocks/air")
     public static void completedLookupShowsLocationCoordinatesInline(GameTestHelper helper) {
         ResourceLocation providerId = ResourceLocation.parse("mca:resolved_location_gametest");
         CompletableFuture<DialogueAsyncResolver.Result> completion = new CompletableFuture<>();

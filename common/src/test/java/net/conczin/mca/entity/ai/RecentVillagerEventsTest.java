@@ -5,10 +5,35 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceLocation;
 import org.junit.jupiter.api.Test;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class RecentVillagerEventsTest {
+    @Test
+    void damagedTimestampsNeverBecomeLifelongMemoriesOnReload() {
+        CompoundTag source = new CompoundTag();
+        CompoundTag facts = new CompoundTag();
+        source.put(RecentVillagerEvents.NBT_KEY, facts);
+        facts.putString(RecentVillagerEvents.CURED.toString(), "bad");
+        facts.putLong(RecentVillagerEvents.REVIVED.toString(), -1L);
+        facts.putLong(RecentVillagerEvents.ATTACKED.toString(), 0L);
+        RecentVillagerEvents loaded = new RecentVillagerEvents();
+        loaded.readFromNbt(source);
+        assertFalse(loaded.hasOccurred(RecentVillagerEvents.CURED), "text was treated as a cure at tick zero");
+        assertFalse(loaded.hasOccurred(RecentVillagerEvents.REVIVED), "negative time was treated as a revival");
+        assertTrue(loaded.occurredWithin(RecentVillagerEvents.ATTACKED, 0, 0), "zero itself is valid");
+        CompoundTag saved = new CompoundTag();
+        loaded.writeToNbt(saved);
+        assertEquals(facts, saved.getCompound(RecentVillagerEvents.NBT_KEY),
+                "saving must preserve malformed values without normalizing them into facts");
+        RecentVillagerEvents reloaded = new RecentVillagerEvents();
+        reloaded.readFromNbt(saved);
+        assertFalse(reloaded.hasOccurred(RecentVillagerEvents.CURED));
+        assertFalse(reloaded.hasOccurred(RecentVillagerEvents.REVIVED));
+        assertTrue(reloaded.hasOccurred(RecentVillagerEvents.ATTACKED));
+    }
+
     @Test
     void roundTripsRegisteredFactsAndIgnoresUnknownOnReadAndWrite() {
         RecentVillagerEvents events = new RecentVillagerEvents();

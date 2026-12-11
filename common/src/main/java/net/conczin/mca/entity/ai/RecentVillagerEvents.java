@@ -40,6 +40,8 @@ public final class RecentVillagerEvents {
     }
 
     private final Map<ResourceLocation, Long> occurrences = new HashMap<>();
+    // Preserve malformed known fields across saves, but never treat them as memories.
+    @Nullable private CompoundTag unreadableTimestamps;
     @Nullable private ResourceLocation lastRaidDimension;
     private int lastRaidId;
 
@@ -80,7 +82,7 @@ public final class RecentVillagerEvents {
     }
 
     public void writeToNbt(CompoundTag tag) {
-        CompoundTag events = new CompoundTag();
+        CompoundTag events = unreadableTimestamps == null ? new CompoundTag() : unreadableTimestamps.copy();
         occurrences.forEach((event, gameTime) -> {
             if (REGISTERED.contains(event)) {
                 events.putLong(event.toString(), gameTime);
@@ -99,6 +101,7 @@ public final class RecentVillagerEvents {
 
     public void readFromNbt(CompoundTag tag) {
         occurrences.clear();
+        unreadableTimestamps = null;
         CompoundTag raid = tag.getCompound("lastSurvivedRaid");
         lastRaidDimension = raid.contains("Id", Tag.TAG_INT) && raid.contains("Dimension", Tag.TAG_STRING)
                 ? ResourceLocation.tryParse(raid.getString("Dimension")) : null;
@@ -107,7 +110,12 @@ public final class RecentVillagerEvents {
         for (String key : events.getAllKeys()) {
             ResourceLocation event = ResourceLocation.tryParse(key);
             if (event != null && REGISTERED.contains(event)) {
-                occurrences.put(event, events.getLong(key));
+                if (events.contains(key, Tag.TAG_LONG) && events.getLong(key) >= 0) {
+                    occurrences.put(event, events.getLong(key));
+                } else {
+                    if (unreadableTimestamps == null) unreadableTimestamps = new CompoundTag();
+                    unreadableTimestamps.put(key, events.get(key).copy());
+                }
             }
         }
     }
