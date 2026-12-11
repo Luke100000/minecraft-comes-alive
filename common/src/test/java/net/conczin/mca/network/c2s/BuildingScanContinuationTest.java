@@ -88,44 +88,70 @@ class BuildingScanContinuationTest {
 
     @Test
     void saveVillageMessageEnforcesVillageIdPerFieldRanksBoundsAndMarksDirty() {
-        DirtyTrackingVillage village = new DirtyTrackingVillage(7);
-        village.setTaxes(0.25f);
-        village.setPopulationThreshold(0.5f);
-        village.setMarriageThreshold(0.75f);
+        var village = new DirtyTrackingVillage(7);
+        var tax = SaveVillageMessage.Field.TAXES;
+        var population = SaveVillageMessage.Field.POPULATION;
+        var marriage = SaveVillageMessage.Field.MARRIAGE;
+        village.setTaxes(0.25f); village.setPopulationThreshold(0.5f); village.setMarriageThreshold(0.75f);
         village.dirtyCount = 0;
+        new SaveVillageMessage(8, tax, 0.9f).applyTo(village, Rank.MAYOR);
+        SaveVillageMessage.change(village, tax, 0.9f).applyTo(village, Rank.PEASANT);
+        assertEquals(0, village.dirtyCount); assertEquals(0.25f, village.getTaxes());
 
-        // Wrong village ID is rejected.
-        new SaveVillageMessage(8, 0.9f, 0.9f, 0.9f).applyTo(village, Rank.MAYOR);
-        assertEquals(0, village.dirtyCount);
-        assertEquals(0.25f, village.getTaxes());
+        SaveVillageMessage.change(village, tax, 0.375f).applyTo(village, Rank.MERCHANT);
+        SaveVillageMessage.change(village, population, 0.125f).applyTo(village, Rank.MERCHANT);
+        SaveVillageMessage.change(village, marriage, 0.125f).applyTo(village, Rank.MERCHANT);
+        assertEquals(1, village.dirtyCount); assertEquals(0.375f, village.getTaxes());
+        assertEquals(0.5f, village.getPopulationThreshold()); assertEquals(0.75f, village.getMarriageThreshold());
 
-        // PEASANT cannot modify any setting.
-        new SaveVillageMessage(7, 0.9f, 0.9f, 0.9f).applyTo(village, Rank.PEASANT);
-        assertEquals(0, village.dirtyCount);
-        assertEquals(0.25f, village.getTaxes());
-        assertEquals(0.5f, village.getPopulationThreshold());
-        assertEquals(0.75f, village.getMarriageThreshold());
+        SaveVillageMessage.change(village, tax, 0.5f).applyTo(village, Rank.NOBLE);
+        SaveVillageMessage.change(village, population, 0.25f).applyTo(village, Rank.NOBLE);
+        SaveVillageMessage.change(village, marriage, 0.125f).applyTo(village, Rank.NOBLE);
+        assertEquals(3, village.dirtyCount); assertEquals(0.5f, village.getTaxes());
+        assertEquals(0.25f, village.getPopulationThreshold()); assertEquals(0.75f, village.getMarriageThreshold());
 
-        // MERCHANT can modify taxes only (even when packet includes other fields).
-        new SaveVillageMessage(7, 0.375f, 0.125f, 0.125f).applyTo(village, Rank.MERCHANT);
-        assertEquals(1, village.dirtyCount);
-        assertEquals(0.375f, village.getTaxes());
-        assertEquals(0.5f, village.getPopulationThreshold());
-        assertEquals(0.75f, village.getMarriageThreshold());
+        SaveVillageMessage.change(village, tax, Float.NaN).applyTo(village, Rank.MAYOR);
+        SaveVillageMessage.change(village, population, -0.5f).applyTo(village, Rank.MAYOR);
+        SaveVillageMessage.change(village, marriage, 2.5f).applyTo(village, Rank.MAYOR);
+        assertEquals(5, village.dirtyCount); assertEquals(0.5f, village.getTaxes());
+        assertEquals(0.0f, village.getPopulationThreshold()); assertEquals(1.0f, village.getMarriageThreshold());
+    }
 
-        // NOBLE can modify taxes and populationThreshold, but not marriageThreshold.
-        new SaveVillageMessage(7, 0.5f, 0.25f, 0.125f).applyTo(village, Rank.NOBLE);
-        assertEquals(3, village.dirtyCount);
-        assertEquals(0.5f, village.getTaxes());
-        assertEquals(0.25f, village.getPopulationThreshold());
-        assertEquals(0.75f, village.getMarriageThreshold());
+    @Test
+    void independentBlueprintEditorsDoNotResetAnotherSetting() {
+        var village = new DirtyTrackingVillage(7);
+        village.setTaxes(0.25f);
+        village.setMarriageThreshold(0.75f);
+        var taxes = SaveVillageMessage.Field.TAXES;
+        var marriage = SaveVillageMessage.Field.MARRIAGE;
+        // Both players prepared their edits from the same original values.
+        var first = SaveVillageMessage.change(village, taxes, 0.375f);
+        var independent = SaveVillageMessage.change(village, marriage, 0.5f);
+        var last = SaveVillageMessage.change(village, taxes, 0.625f);
+        first.applyTo(village, Rank.MERCHANT);
+        independent.applyTo(village, Rank.MAYOR);
+        last.applyTo(village, Rank.MERCHANT);
 
-        // MAYOR can modify all three; out-of-range values are clamped and NaN is ignored.
-        new SaveVillageMessage(7, Float.NaN, -0.5f, 2.5f).applyTo(village, Rank.MAYOR);
-        assertEquals(5, village.dirtyCount);
-        assertEquals(0.5f, village.getTaxes());
-        assertEquals(0.0f, village.getPopulationThreshold());
-        assertEquals(1.0f, village.getMarriageThreshold());
+        assertEquals(0.625f, village.getTaxes(), "last valid tax edit should win");
+        assertEquals(0.5f, village.getMarriageThreshold(), "earlier unrelated edit must survive");
+    }
+
+    @Test
+    void blueprintEditWireContainsOnlyVillageFieldAndNewValue() {
+        var buffer = new net.minecraft.network.FriendlyByteBuf(io.netty.buffer.Unpooled.buffer());
+        try {
+            var edit = SaveVillageMessage.change(new DirtyTrackingVillage(7), SaveVillageMessage.Field.MARRIAGE, 0.625f);
+            SaveVillageMessage.STREAM_CODEC.encode(buffer, edit);
+            buffer.markReaderIndex();
+            assertEquals(7, buffer.readInt());
+            assertEquals(SaveVillageMessage.Field.MARRIAGE.ordinal(), buffer.readVarInt());
+            assertEquals(0.625f, buffer.readFloat());
+            assertFalse(buffer.isReadable());
+            buffer.resetReaderIndex();
+            assertEquals(edit, SaveVillageMessage.STREAM_CODEC.decode(buffer));
+        } finally {
+            buffer.release();
+        }
     }
 
     @Test

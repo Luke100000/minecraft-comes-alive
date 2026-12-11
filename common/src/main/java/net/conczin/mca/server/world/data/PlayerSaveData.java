@@ -41,6 +41,7 @@ import net.minecraft.nbt.StringTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.ComponentSerialization;
+import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.ProblemReporter;
@@ -68,7 +69,10 @@ public class PlayerSaveData extends SavedData implements EntityRelationship {
     private final ServerLevel world;
     private final UUID uuid;
     private final List<Letter> inbox = new LinkedList<>();
-    private @Nullable Integer lastSeenVillageId;
+    private record VillageRef(Identifier dimension, int id) {}
+    private @Nullable VillageRef lastSeenVillage;
+    // Legacy records contain only a number and cannot establish membership.
+    private @Nullable Integer legacyLastSeenVillageId;
     private boolean entityDataSet;
     private boolean overrideVillageRequirements = false;
     private String chatAIPrompt = "";
@@ -88,7 +92,13 @@ public class PlayerSaveData extends SavedData implements EntityRelationship {
         this.world = world;
         this.uuid = uuid;
 
-        lastSeenVillageId = nbt.getInt("lastSeenVillage").orElse(null);
+        legacyLastSeenVillageId = nbt.getInt("lastSeenVillage").orElse(null);
+        nbt.getCompound("lastSeenVillageRef").ifPresent(ref -> {
+            Identifier dimension = ref.getString("dimension").map(Identifier::tryParse).orElse(null);
+            if (dimension != null) {
+                ref.getInt("id").ifPresent(id -> lastSeenVillage = new VillageRef(dimension, id));
+            }
+        });
         entityDataSet = nbt.contains("entityDataSet") && nbt.getBoolean("entityDataSet").orElse(false);
         overrideVillageRequirements = nbt.contains("overrideVillageRequirements") && nbt.getBoolean("overrideVillageRequirements").orElse(false);
         chatAIPrompt = nbt.getString("chatAIPrompt").orElse("");
@@ -502,7 +512,7 @@ public class PlayerSaveData extends SavedData implements EntityRelationship {
     }
 
     public void setLastSeenVillage(ServerPlayer self, Village oldVillage, @Nullable Village newVillage) {
-        lastSeenVillageId = newVillage != null ? newVillage.getId() : null;
+        lastSeenVillage = newVillage == null ? null : new VillageRef(self.level().dimension().identifier(), newVillage.getId());
         setDirty();
 
         if (oldVillage != newVillage) {
@@ -516,11 +526,13 @@ public class PlayerSaveData extends SavedData implements EntityRelationship {
     }
 
     public Optional<Village> getLastSeenVillage(VillageManager manager) {
-        return Optional.ofNullable(lastSeenVillageId).flatMap(manager::getOrEmpty);
+        return lastSeenVillage != null && lastSeenVillage.dimension().equals(manager.dimensionId())
+                ? manager.getOrEmpty(lastSeenVillage.id()) : Optional.empty();
     }
 
-    public Optional<Integer> getLastSeenVillageId() {
-        return Optional.ofNullable(lastSeenVillageId);
+    public boolean lastSawVillage(ServerLevel level, int id) {
+        return lastSeenVillage != null && lastSeenVillage.id() == id
+                && lastSeenVillage.dimension().equals(level.dimension().identifier());
     }
 
     protected void onLeave(ServerPlayer self, Village village) {
@@ -589,8 +601,14 @@ public class PlayerSaveData extends SavedData implements EntityRelationship {
     }
 
     public CompoundTag save(CompoundTag nbt, HolderLookup.Provider provider) {
-        if (lastSeenVillageId != null) {
-            nbt.putInt("lastSeenVillage", lastSeenVillageId);
+        if (legacyLastSeenVillageId != null) {
+            nbt.putInt("lastSeenVillage", legacyLastSeenVillageId);
+        }
+        if (lastSeenVillage != null) {
+            CompoundTag villageRef = new CompoundTag();
+            villageRef.putString("dimension", lastSeenVillage.dimension().toString());
+            villageRef.putInt("id", lastSeenVillage.id());
+            nbt.put("lastSeenVillageRef", villageRef);
         }
         CompoundTag storedEntityData = entityData.copy();
         McaDataFixers.stampCurrentVersion(storedEntityData);

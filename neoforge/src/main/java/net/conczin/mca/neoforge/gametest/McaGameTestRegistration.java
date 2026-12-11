@@ -64,6 +64,7 @@ import net.conczin.mca.entity.ai.navigation.PathRetryLifecycleGameTests;
 import net.conczin.mca.entity.ai.navigation.StairWallPathfindingGameTests;
 import net.conczin.mca.entity.ai.navigation.StairDoorNavigationGameTests;
 import net.conczin.mca.server.DestinyLocationResolverGameTests;
+import net.conczin.mca.server.PlayerMarriageGameTests;
 import net.conczin.mca.network.BabyNamingValidationGameTests;
 import net.conczin.mca.network.EditorAuthorizationGameTests;
 import net.conczin.mca.network.WhistleAuthorizationGameTests;
@@ -77,6 +78,8 @@ import net.conczin.mca.server.world.data.IndoorRoomCacheGameTests;
 import net.conczin.mca.server.world.data.TaigaFloorPerformanceGameTests;
 import net.conczin.mca.server.world.data.ReportedFloorInteractionGameTests;
 import net.conczin.mca.server.world.data.ReportedStairHouseGameTests;
+import net.conczin.mca.server.world.data.ConversionOwnershipGameTests;
+import net.conczin.mca.server.world.data.VillageEconomyGameTests;
 import net.conczin.mca.server.world.data.VillageMourningGameTests;
 import net.conczin.mca.server.world.data.VillageInnGameTests;
 import net.conczin.mca.server.world.data.MourningFailureGameTests;
@@ -150,6 +153,7 @@ public final class McaGameTestRegistration {
             PathUpdateGameTests.class,
             FloorBatchRefreshGameTests.class,
             DestinyLocationResolverGameTests.class,
+            PlayerMarriageGameTests.class,
             TombstoneBlockGameTests.class,
             EyeGeneticsGameTests.class,
             VillagerBedAlignmentGameTests.class,
@@ -223,6 +227,8 @@ public final class McaGameTestRegistration {
             TaigaFloorPerformanceGameTests.class,
             ReportedFloorInteractionGameTests.class,
             ReportedStairHouseGameTests.class,
+            ConversionOwnershipGameTests.class,
+            VillageEconomyGameTests.class,
             VillageMourningGameTests.class,
             VillageInnGameTests.class,
             MourningFailureGameTests.class
