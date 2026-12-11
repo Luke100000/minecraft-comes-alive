@@ -1042,7 +1042,7 @@ public class SkinLibraryScreen extends Screen implements AppearanceCatalogUpdate
         addRenderableWidget(new ToggleableTooltipIconButtonWidget(width / 2 + 172, height / 2 + 82, 11 * 16, 16,
                 true,
                 Component.translatable("gui.skin_library.website"),
-                v -> openUri(Config.getInstance().immersiveLibraryUrl + "/mca")));
+                v -> openUri(Config.CLIENT.immersiveLibraryUrl.get() + "/mca")));
 
         //search, or the asset whose similar assets are listed
         if (similarTo != null) {
@@ -1405,7 +1405,7 @@ public class SkinLibraryScreen extends Screen implements AppearanceCatalogUpdate
         List<TooltipButtonWidget> widgets = new LinkedList<>();
 
         // subscribe
-        if (canEditServerWideContent() || (Config.getServerConfig().allowEveryoneToAddContentGlobally
+        if (canEditServerWideContent() || (Config.SERVER.allowEveryoneToAddContentGlobally.get()
                 && getServerContentById(content.content_id()).isEmpty())) {
             widgets.add(new ToggleableTooltipIconButtonWidget(0, 0, 0, 3 * 16,
                     getServerContentById(content.content_id()).isPresent(),
@@ -1856,7 +1856,7 @@ public class SkinLibraryScreen extends Screen implements AppearanceCatalogUpdate
             return true;
         }
         return minecraft.player != null
-               && minecraft.player.hasPermissions(Config.getServerConfig().addContentGloballyPermissionLevel);
+               && minecraft.player.hasPermissions(Config.SERVER.addContentGloballyPermissionLevel.get());
     }
 
     private void setSelectionPage(int p) {

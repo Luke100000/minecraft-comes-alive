@@ -7,7 +7,7 @@ public interface ClientHandler {
 
     void handleTombstoneEditor(OpenTombstoneEditorMessage message);
 
-    void handleChatAIContextResponse(ChatAIContextResponse message);
+    void handleChatAIContextResponse(ChatAIContextResponse message, boolean editableWorld);
 
     void handleFamilyTreeResponse(GetFamilyTreeResponse message);
 
@@ -44,8 +44,6 @@ public interface ClientHandler {
     void handleDestinyGuiRequest(OpenDestinyGuiRequest request);
 
     void handleDialogueQuestionResponse(InteractionDialogueQuestionResponse response);
-
-    void handleConfigResponse(ConfigResponse response);
 
     void handleVillagerMessage(VillagerMessage message);
 

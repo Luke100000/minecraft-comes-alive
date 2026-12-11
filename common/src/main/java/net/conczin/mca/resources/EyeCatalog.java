@@ -15,6 +15,7 @@ import java.util.*;
 public final class EyeCatalog extends SimplePreparableReloadListener<Map<ResourceLocation, List<EyeDefinition>>> {
     public static final ResourceLocation ID = MCA.locate("skins/eyes");
     private static final EyeCatalog EMPTY = new EyeCatalog();
+    private Map<ResourceLocation, EyeDefinition> loadedDefinitions = Map.of();
     private Map<ResourceLocation, EyeDefinition> definitions = Map.of();
 
     public static EyeCatalog getInstance() {
@@ -27,24 +28,22 @@ public final class EyeCatalog extends SimplePreparableReloadListener<Map<Resourc
     }
 
     @Override
-    protected void apply(Map<ResourceLocation, List<EyeDefinition>> collections, ResourceManager manager, ProfilerFiller profiler) {
+    protected synchronized void apply(Map<ResourceLocation, List<EyeDefinition>> collections, ResourceManager manager, ProfilerFiller profiler) {
         Map<ResourceLocation, EyeDefinition> loaded = new HashMap<>();
         for (List<EyeDefinition> entries : collections.values()) {
             entries.forEach(definition -> loaded.put(definition.id(), definition));
         }
-        definitions = selectEnabledDefinitions(loaded);
+        loadedDefinitions = Map.copyOf(loaded);
+        definitions = null;
     }
 
     private static Map<ResourceLocation, EyeDefinition> selectEnabledDefinitions(Map<ResourceLocation, EyeDefinition> loaded) {
         Set<ResourceLocation> disabled = new HashSet<>();
-        List<String> configured = Config.getInstance().disabledEyeTextures;
-        if (configured != null) {
-            for (String identifier : configured) {
-                try {
-                    disabled.add(ResourceLocation.parse(identifier));
-                } catch (ResourceLocationException exception) {
-                    MCA.LOGGER.warn("Invalid disabled eye texture identifier {}", identifier, exception);
-                }
+        for (String identifier : Config.SERVER.disabledEyeTextures.get()) {
+            try {
+                disabled.add(ResourceLocation.parse(identifier));
+            } catch (ResourceLocationException exception) {
+                MCA.LOGGER.warn("Invalid disabled eye texture identifier {}", identifier, exception);
             }
         }
 
@@ -62,7 +61,7 @@ public final class EyeCatalog extends SimplePreparableReloadListener<Map<Resourc
     }
 
     public ResourceLocation resolve(ResourceLocation eye, Gender gender) {
-        return EyeSelection.resolve(definitions, eye, gender);
+        return EyeSelection.resolve(effectiveDefinitions(), eye, gender);
     }
 
     public ResourceLocation pick(Gender gender) {
@@ -77,11 +76,11 @@ public final class EyeCatalog extends SimplePreparableReloadListener<Map<Resourc
     }
 
     public boolean contains(ResourceLocation eye) {
-        return definitions.containsKey(eye);
+        return effectiveDefinitions().containsKey(eye);
     }
 
     private List<EyeDefinition> candidates(Gender gender) {
-        return EyeSelection.definitionsForGender(definitions, gender);
+        return EyeSelection.definitionsForGender(effectiveDefinitions(), gender);
     }
 
     private static void ensureGenderFallback(List<EyeDefinition> selected, List<EyeDefinition> all, Gender gender) {
@@ -102,7 +101,11 @@ public final class EyeCatalog extends SimplePreparableReloadListener<Map<Resourc
         return new EyeDefinition(EyeStyles.DEFAULT, Gender.NEUTRAL, 1.0F, Map.of());
     }
 
-    public Map<ResourceLocation, EyeDefinition> effectiveDefinitions() {
+    public synchronized Map<ResourceLocation, EyeDefinition> effectiveDefinitions() {
+        // Initial resource loading can precede the world's SERVER config.
+        if (definitions == null) {
+            definitions = selectEnabledDefinitions(loadedDefinitions);
+        }
         return definitions;
     }
 

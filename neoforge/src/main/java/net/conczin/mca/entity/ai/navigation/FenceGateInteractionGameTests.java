@@ -64,11 +64,11 @@ public final class FenceGateInteractionGameTests {
         var type = FenceGateBlock.class.getDeclaredField("type");
         type.setAccessible(true);
         Object originalType = type.get(closed.getBlock());
-        var config = Config.getServerConfig();
-        boolean originalSetting = config.villagersInteractWithFenceGates;
+        var fenceGateInteraction = Config.SERVER.villagersInteractWithFenceGates;
+        boolean originalSetting = fenceGateInteraction.get();
         try {
             type.set(closed.getBlock(), null);
-            config.villagersInteractWithFenceGates = true;
+            fenceGateInteraction.set(true);
 
             helper.assertTrue(PathingBlockInteraction.setOpen(null, level, closed, gatePos, true),
                     "gate without a wood type could not open");
@@ -79,7 +79,7 @@ public final class FenceGateInteractionGameTests {
                     "gate without a wood type could not close");
             helper.assertTrue(!level.getBlockState(gatePos).getValue(FenceGateBlock.OPEN), "gate stayed open");
         } finally {
-            config.villagersInteractWithFenceGates = originalSetting;
+            fenceGateInteraction.set(originalSetting);
             type.set(closed.getBlock(), originalType);
         }
         helper.succeed();
@@ -101,13 +101,13 @@ public final class FenceGateInteractionGameTests {
                 .spawn(MobSpawnType.STRUCTURE);
         villager.setNoAi(true);
 
-        Config config = Config.getInstance();
-        boolean original = config.villagersInteractWithFenceGates;
+        var fenceGateInteraction = Config.SERVER.villagersInteractWithFenceGates;
+        boolean original = fenceGateInteraction.get();
         try {
             MCAWalkNodeEvaluator evaluator = new MCAWalkNodeEvaluator();
             PathfindingContext context = new PathfindingContext(helper.getLevel(), villager);
 
-            config.villagersInteractWithFenceGates = true;
+            fenceGateInteraction.set(true);
             helper.assertTrue(PathingBlockInteraction.isOpenable(helper.getLevel().getBlockState(gatePos)),
                     "enabled fence-gate interaction did not make the gate openable");
             helper.assertTrue(evaluator.getPathType(context, gatePos.getX(), gatePos.getY(), gatePos.getZ()) == PathType.WALKABLE_DOOR,
@@ -119,7 +119,7 @@ public final class FenceGateInteractionGameTests {
                     "open fence gate did not use vanilla passable pathing: MCA=" + openGateType
                             + ", vanilla=" + vanillaOpenGateType);
 
-            config.villagersInteractWithFenceGates = false;
+            fenceGateInteraction.set(false);
             helper.assertTrue(!PathingBlockInteraction.isOpenable(helper.getLevel().getBlockState(gatePos)),
                     "disabled fence-gate interaction still allowed the gate to be opened");
             helper.assertTrue(evaluator.getPathType(context, gatePos.getX(), gatePos.getY(), gatePos.getZ()) == PathType.FENCE,
@@ -127,7 +127,7 @@ public final class FenceGateInteractionGameTests {
 
             helper.succeed();
         } finally {
-            config.villagersInteractWithFenceGates = original;
+            fenceGateInteraction.set(original);
             villager.discard();
         }
     }

@@ -1,6 +1,9 @@
 package net.conczin.mca.resources;
 
 import com.google.gson.JsonParser;
+import net.conczin.mca.Config;
+import net.conczin.mca.NativeConfigDefaultsExtension;
+import net.conczin.mca.config.ConfigScope;
 import net.conczin.mca.entity.ai.relationship.Gender;
 import net.conczin.mca.resources.data.skin.SkinListEntry;
 import net.minecraft.resources.ResourceLocation;
@@ -16,6 +19,7 @@ import net.minecraft.server.packs.resources.PreparableReloadListener;
 import net.minecraft.server.packs.resources.ResourceManagerReloadListener;
 import net.minecraft.server.packs.resources.SimpleReloadInstance;
 import net.minecraft.util.Unit;
+import net.neoforged.neoforge.common.ModConfigSpec;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -58,6 +62,30 @@ class EyeCatalogValidationTest {
             assertSame(failure, assertThrows(CompletionException.class,
                     () -> reload(rejectedResources, candidateListeners).join()).getCause());
             assertAppearance(running, "accepted");
+        }
+    }
+
+    @Test
+    void worldServerEyePolicyIsReadAfterResourceReload(@TempDir Path packs) throws Exception {
+        var disabled = ResourceLocation.parse("pack:skins/face/disabled.png");
+        var enabled = ResourceLocation.parse("pack:skins/face/enabled.png");
+        var previous = Config.SERVER.disabledEyeTextures.get();
+        ModConfigSpec.ConfigValue<?> nativeValue = NativeConfigDefaultsExtension.spec(ConfigScope.SERVER)
+                .getValues().get(Config.SERVER.disabledEyeTextures.getPath());
+        try (var manager = new MultiPackResourceManager(PackType.SERVER_DATA, List.of(
+                pack(packs, "[\"" + disabled + "\",\"" + enabled + "\"]")))) {
+            Config.SERVER.disabledEyeTextures.set(List.of());
+            nativeValue.clearCache();
+            var eyes = new ServerAppearanceCatalog().eyes();
+            reload(manager, List.of(eyes)).join();
+
+            Config.SERVER.disabledEyeTextures.set(List.of(disabled.toString()));
+            nativeValue.clearCache();
+            assertFalse(eyes.contains(disabled));
+            assertTrue(eyes.contains(enabled));
+        } finally {
+            Config.SERVER.disabledEyeTextures.set(previous);
+            nativeValue.clearCache();
         }
     }
 

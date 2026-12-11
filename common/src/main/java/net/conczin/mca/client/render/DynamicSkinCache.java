@@ -198,7 +198,7 @@ public final class DynamicSkinCache {
                 && (EMPTY_LIBRARY_TEXTURE.equals(clothes) || !VillagerLayer.canUse(clothes)))) {
             return null;
         }
-        SkinExporter.FacePaint face = Config.getInstance().bakePlayerFace && player == client.player
+        SkinExporter.FacePaint face = Config.CLIENT.bakePlayerFace.get() && player == client.player
                 ? SkinExporter.getStaticFacePaint(villager) : null;
         PlayerBodyKey key = new PlayerBodyKey(skin, clothes, VillagerAppearance.skinColor(villager), villager.isSlim(), face);
         var baked = PLAYER_BODY_CACHE.get(key);

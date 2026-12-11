@@ -15,8 +15,10 @@ import net.conczin.mca.entity.ai.relationship.RelationshipState;
 import net.conczin.mca.gametest.GameTestTerrain;
 import net.conczin.mca.item.BabyItem;
 import net.conczin.mca.network.c2s.CallToPlayerMessage;
+import net.conczin.mca.network.c2s.AddCustomClothingMessage;
 import net.conczin.mca.network.c2s.GetVillagerRequest;
 import net.conczin.mca.network.c2s.InteractionVillagerMessage;
+import net.conczin.mca.network.c2s.RemoveCustomClothingMessage;
 import net.conczin.mca.network.c2s.VillagerEditorSyncRequest;
 import net.conczin.mca.registry.ItemsMCA;
 import net.conczin.mca.resources.BodySkinList;
@@ -27,11 +29,13 @@ import net.conczin.mca.resources.SkinVisualIds;
 import net.conczin.mca.resources.data.skin.BodySkin;
 import net.conczin.mca.resources.data.skin.Clothing;
 import net.conczin.mca.resources.data.skin.HairStyle;
+import net.conczin.mca.resources.data.skin.Hair;
 import net.conczin.mca.resources.data.skin.LayeredHair;
 import net.conczin.mca.server.ServerInteractionManager;
 import net.conczin.mca.server.world.data.FamilyTree;
 import net.conczin.mca.server.world.data.FamilyTreeNode;
 import net.conczin.mca.server.world.data.PlayerSaveData;
+import net.conczin.mca.server.world.data.CustomClothingManager;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.gametest.framework.GameTest;
@@ -116,6 +120,52 @@ public final class EditorAuthorizationGameTests {
             PlayerSaveData.get(spouse).endRelationShip(RelationshipState.SINGLE);
             helper.getLevel().removePlayerImmediately(sender, Entity.RemovalReason.DISCARDED);
             helper.getLevel().removePlayerImmediately(spouse, Entity.RemovalReason.DISCARDED);
+        }
+        helper.succeed();
+    }
+
+    @GameTest(batch = "mca_editor_authorization", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void guestsMayContributeGlobalHairWithoutReplacingOrRemoving(GameTestHelper helper) {
+        ServerPlayer guest = createPlayer(helper, "global-skin-guest", new BlockPos(2, 2, 2));
+        ServerPlayer operator = createPlayer(helper, "global-skin-operator", new BlockPos(4, 2, 2), 3);
+        String identifier = "immersive_library:" + Integer.toString(UUID.randomUUID().hashCode() & Integer.MAX_VALUE);
+        var storage = CustomClothingManager.getHair();
+        boolean previousAllowEveryone = Config.SERVER.allowEveryoneToAddContentGlobally.get();
+        int previousPermissionLevel = Config.SERVER.addContentGloballyPermissionLevel.get();
+        try {
+            helper.assertTrue(!storage.getEntries().containsKey(identifier), "test hair identifier must be unused");
+            Config.SERVER.addContentGloballyPermissionLevel.set(3);
+            Config.SERVER.allowEveryoneToAddContentGlobally.set(false);
+            String initialJson = new Hair(identifier, Gender.NEUTRAL, 1.0f).toJson().toString();
+            new AddCustomClothingMessage(identifier, true, initialJson).handleServer(guest);
+            helper.assertTrue(!storage.getEntries().containsKey(identifier),
+                    "guest must not contribute while global submissions are disabled");
+
+            Config.SERVER.allowEveryoneToAddContentGlobally.set(true);
+            new AddCustomClothingMessage(identifier, true, initialJson).handleServer(guest);
+            helper.assertTrue(storage.getEntries().containsKey(identifier),
+                    "guest should be allowed to contribute a new global hair entry");
+
+            String replacementJson = new Hair(identifier, Gender.MALE, 1.0f).toJson().toString();
+            new AddCustomClothingMessage(identifier, true, replacementJson).handleServer(guest);
+            helper.assertTrue(storage.getEntries().get(identifier).getGender() == Gender.NEUTRAL,
+                    "guest must not replace an existing global hair entry");
+            new RemoveCustomClothingMessage(RemoveCustomClothingMessage.Type.HAIR, identifier).handleServer(guest);
+            helper.assertTrue(storage.getEntries().containsKey(identifier),
+                    "guest must not remove an existing global hair entry");
+
+            new AddCustomClothingMessage(identifier, true, replacementJson).handleServer(operator);
+            helper.assertTrue(storage.getEntries().get(identifier).getGender() == Gender.MALE,
+                    "operator can replace global hair entries");
+            new RemoveCustomClothingMessage(RemoveCustomClothingMessage.Type.HAIR, identifier).handleServer(operator);
+            helper.assertTrue(!storage.getEntries().containsKey(identifier),
+                    "operator can remove global hair entries");
+        } finally {
+            Config.SERVER.allowEveryoneToAddContentGlobally.set(previousAllowEveryone);
+            Config.SERVER.addContentGloballyPermissionLevel.set(previousPermissionLevel);
+            if (storage.getEntries().containsKey(identifier)) {
+                storage.removeEntry(identifier);
+            }
         }
         helper.succeed();
     }
@@ -298,11 +348,11 @@ public final class EditorAuthorizationGameTests {
     public static void mixedLimitedPatchDoesNotPartiallyApply(GameTestHelper helper) {
         ServerPlayer sender = createPlayer(helper, "editor-limited", new BlockPos(2, 2, 2));
         helper.getLevel().addNewPlayer(sender);
-        boolean originalLimited = Config.getInstance().allowLimitedPlayerEditor;
-        boolean originalFull = Config.getInstance().allowFullPlayerEditor;
+        boolean originalLimited = Config.SERVER.allowLimitedPlayerEditor.get();
+        boolean originalFull = Config.SERVER.allowFullPlayerEditor.get();
         try {
-            Config.getInstance().allowLimitedPlayerEditor = true;
-            Config.getInstance().allowFullPlayerEditor = false;
+            Config.SERVER.allowLimitedPlayerEditor.set(true);
+            Config.SERVER.allowFullPlayerEditor.set(false);
             helper.assertTrue(!sender.createCommandSourceStack().hasPermission(2),
                     "limited-editor fixture must be a non-operator");
             CompoundTag original = PlayerSaveData.get(sender).getEntityData();
@@ -315,8 +365,8 @@ public final class EditorAuthorizationGameTests {
             helper.assertTrue(PlayerSaveData.get(sender).getEntityData().equals(original),
                     "limited editor partially accepted a mixed allowed/forbidden patch");
         } finally {
-            Config.getInstance().allowLimitedPlayerEditor = originalLimited;
-            Config.getInstance().allowFullPlayerEditor = originalFull;
+            Config.SERVER.allowLimitedPlayerEditor.set(originalLimited);
+            Config.SERVER.allowFullPlayerEditor.set(originalFull);
             helper.getLevel().removePlayerImmediately(sender, Entity.RemovalReason.DISCARDED);
         }
         helper.succeed();
@@ -454,11 +504,11 @@ public final class EditorAuthorizationGameTests {
     public static void limitedSelfEditorRetainsNameEdit(GameTestHelper helper) {
         ServerPlayer sender = createPlayer(helper, "editor-self", new BlockPos(2, 2, 2));
         helper.getLevel().addNewPlayer(sender);
-        boolean originalLimited = Config.getInstance().allowLimitedPlayerEditor;
-        boolean originalFull = Config.getInstance().allowFullPlayerEditor;
+        boolean originalLimited = Config.SERVER.allowLimitedPlayerEditor.get();
+        boolean originalFull = Config.SERVER.allowFullPlayerEditor.get();
         try {
-            Config.getInstance().allowLimitedPlayerEditor = true;
-            Config.getInstance().allowFullPlayerEditor = false;
+            Config.SERVER.allowLimitedPlayerEditor.set(true);
+            Config.SERVER.allowFullPlayerEditor.set(false);
             PlayerSaveData save = PlayerSaveData.get(sender);
             CompoundTag legacy = save.getEntityData();
             legacy.remove("EyeHeight");
@@ -477,8 +527,8 @@ public final class EditorAuthorizationGameTests {
                             && save.getEntityData().getInt("EyeHeight") == 0,
                     "limited self editor accepted a forbidden eye height change");
         } finally {
-            Config.getInstance().allowLimitedPlayerEditor = originalLimited;
-            Config.getInstance().allowFullPlayerEditor = originalFull;
+            Config.SERVER.allowLimitedPlayerEditor.set(originalLimited);
+            Config.SERVER.allowFullPlayerEditor.set(originalFull);
             helper.getLevel().removePlayerImmediately(sender, Entity.RemovalReason.DISCARDED);
         }
         helper.succeed();
@@ -493,15 +543,15 @@ public final class EditorAuthorizationGameTests {
         bystander.getRelationships().getFamilyEntry().setName(bystanderName);
         helper.getLevel().addNewPlayer(sender);
 
-        boolean originalFull = Config.getInstance().allowFullPlayerEditor;
-        boolean originalLimited = Config.getInstance().allowLimitedPlayerEditor;
-        boolean originalBody = Config.getInstance().allowBodyCustomizationInDestiny;
-        boolean originalTraits = Config.getInstance().allowTraitCustomizationInDestiny;
+        boolean originalFull = Config.SERVER.allowFullPlayerEditor.get();
+        boolean originalLimited = Config.SERVER.allowLimitedPlayerEditor.get();
+        boolean originalBody = Config.SERVER.allowBodyCustomizationInDestiny.get();
+        boolean originalTraits = Config.SERVER.allowTraitCustomizationInDestiny.get();
         try {
-            Config.getInstance().allowFullPlayerEditor = false;
-            Config.getInstance().allowLimitedPlayerEditor = true;
-            Config.getInstance().allowBodyCustomizationInDestiny = true;
-            Config.getInstance().allowTraitCustomizationInDestiny = true;
+            Config.SERVER.allowFullPlayerEditor.set(false);
+            Config.SERVER.allowLimitedPlayerEditor.set(true);
+            Config.SERVER.allowBodyCustomizationInDestiny.set(true);
+            Config.SERVER.allowTraitCustomizationInDestiny.set(true);
 
             PlayerSaveData saveData = PlayerSaveData.get(sender);
             CompoundTag seeded = saveData.getEntityData();
@@ -548,10 +598,10 @@ public final class EditorAuthorizationGameTests {
                     "Destiny session must not marry bystander villager");
         } finally {
             ServerInteractionManager.getInstance().clearDestinySession(sender.getUUID());
-            Config.getInstance().allowFullPlayerEditor = originalFull;
-            Config.getInstance().allowLimitedPlayerEditor = originalLimited;
-            Config.getInstance().allowBodyCustomizationInDestiny = originalBody;
-            Config.getInstance().allowTraitCustomizationInDestiny = originalTraits;
+            Config.SERVER.allowFullPlayerEditor.set(originalFull);
+            Config.SERVER.allowLimitedPlayerEditor.set(originalLimited);
+            Config.SERVER.allowBodyCustomizationInDestiny.set(originalBody);
+            Config.SERVER.allowTraitCustomizationInDestiny.set(originalTraits);
             bystander.discard();
             helper.getLevel().removePlayerImmediately(sender, Entity.RemovalReason.DISCARDED);
         }
@@ -569,11 +619,11 @@ public final class EditorAuthorizationGameTests {
         VillagerEntityMCA farVillager = spawnVillager(helper, new BlockPos(14, 2, 2));
         helper.getLevel().addNewPlayer(sender);
 
-        boolean originalFull = Config.getInstance().allowFullPlayerEditor;
-        boolean originalLimited = Config.getInstance().allowLimitedPlayerEditor;
+        boolean originalFull = Config.SERVER.allowFullPlayerEditor.get();
+        boolean originalLimited = Config.SERVER.allowLimitedPlayerEditor.get();
         try {
-            Config.getInstance().allowFullPlayerEditor = false;
-            Config.getInstance().allowLimitedPlayerEditor = true;
+            Config.SERVER.allowFullPlayerEditor.set(false);
+            Config.SERVER.allowLimitedPlayerEditor.set(true);
 
             PlayerSaveData selfSave = PlayerSaveData.get(sender);
             CompoundTag selfSeeded = selfSave.getEntityData();
@@ -651,8 +701,8 @@ public final class EditorAuthorizationGameTests {
             helper.assertTrue(selfSave.getEntityData().getInt("Gender") == originalGenderId,
                     "Needle and Thread must reject Gender changes");
         } finally {
-            Config.getInstance().allowFullPlayerEditor = originalFull;
-            Config.getInstance().allowLimitedPlayerEditor = originalLimited;
+            Config.SERVER.allowFullPlayerEditor.set(originalFull);
+            Config.SERVER.allowLimitedPlayerEditor.set(originalLimited);
             nearbyVillager.discard();
             farVillager.discard();
             helper.getLevel().removePlayerImmediately(sender, Entity.RemovalReason.DISCARDED);
@@ -671,8 +721,8 @@ public final class EditorAuthorizationGameTests {
         Vec3 villagerInitialPos = targetVillager.position();
         helper.getLevel().addNewPlayer(sender);
 
-        boolean originalLimited = Config.getInstance().allowLimitedPlayerEditor;
-        boolean originalFull = Config.getInstance().allowFullPlayerEditor;
+        boolean originalLimited = Config.SERVER.allowLimitedPlayerEditor.get();
+        boolean originalFull = Config.SERVER.allowFullPlayerEditor.get();
         try {
             PlayerSaveData saveData = PlayerSaveData.get(sender);
             CompoundTag seeded = saveData.getEntityData();
@@ -680,8 +730,8 @@ public final class EditorAuthorizationGameTests {
             saveData.setEntityData(seeded);
 
             // 1. Limited self-editor allows echoed VillagerDataFinalized: true with CustomName edit.
-            Config.getInstance().allowLimitedPlayerEditor = true;
-            Config.getInstance().allowFullPlayerEditor = false;
+            Config.SERVER.allowLimitedPlayerEditor.set(true);
+            Config.SERVER.allowFullPlayerEditor.set(false);
 
             CompoundTag limitedPatch = VillagerEditorSyncRequest.createEditorPatch(saveData.getEntityData().copy());
             limitedPatch.putBoolean("VillagerDataFinalized", true);
@@ -692,7 +742,7 @@ public final class EditorAuthorizationGameTests {
                     "limited self editor should accept echoed VillagerDataFinalized when CustomName changes");
 
             // 2. Full player self-editor cannot link spouse via FamilyTreeNewSpouseName or authorize CallToPlayerMessage.
-            Config.getInstance().allowFullPlayerEditor = true;
+            Config.SERVER.allowFullPlayerEditor.set(true);
             CompoundTag hijackPatch = VillagerEditorSyncRequest.createEditorPatch(saveData.getEntityData().copy());
             hijackPatch.putString("FamilyTreeNewSpouseName", villagerName);
             new VillagerEditorSyncRequest("sync", sender.getUUID(), hijackPatch).handleServer(sender);
@@ -707,8 +757,8 @@ public final class EditorAuthorizationGameTests {
             helper.assertTrue(targetVillager.position().equals(villagerInitialPos),
                     "unlinked villager must not be teleported by CallToPlayerMessage");
         } finally {
-            Config.getInstance().allowLimitedPlayerEditor = originalLimited;
-            Config.getInstance().allowFullPlayerEditor = originalFull;
+            Config.SERVER.allowLimitedPlayerEditor.set(originalLimited);
+            Config.SERVER.allowFullPlayerEditor.set(originalFull);
             targetVillager.discard();
             helper.getLevel().removePlayerImmediately(sender, Entity.RemovalReason.DISCARDED);
         }
@@ -721,9 +771,9 @@ public final class EditorAuthorizationGameTests {
         VillagerEntityMCA childVillager = spawnVillager(helper, new BlockPos(5, 2, 2));
         helper.getLevel().addNewPlayer(sender);
 
-        boolean originalFull = Config.getInstance().allowFullPlayerEditor;
+        boolean originalFull = Config.SERVER.allowFullPlayerEditor.get();
         try {
-            Config.getInstance().allowFullPlayerEditor = false;
+            Config.SERVER.allowFullPlayerEditor.set(false);
             sender.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(ItemsMCA.COMB));
 
             // Capture t=0 client snapshot while villager is a growing child.
@@ -774,7 +824,7 @@ public final class EditorAuthorizationGameTests {
             helper.assertTrue(childVillager.getTraits().hasTrait(Traits.RAINBOW) == hadRainbow,
                     "Comb packet tampering with Traits must be rejected");
         } finally {
-            Config.getInstance().allowFullPlayerEditor = originalFull;
+            Config.SERVER.allowFullPlayerEditor.set(originalFull);
             childVillager.discard();
             helper.getLevel().removePlayerImmediately(sender, Entity.RemovalReason.DISCARDED);
         }
@@ -786,13 +836,13 @@ public final class EditorAuthorizationGameTests {
         ServerPlayer sender = createPlayer(helper, "destiny-preset-self", new BlockPos(2, 2, 2));
         helper.getLevel().addNewPlayer(sender);
 
-        boolean originalFull = Config.getInstance().allowFullPlayerEditor;
-        boolean originalBody = Config.getInstance().allowBodyCustomizationInDestiny;
-        boolean originalTraits = Config.getInstance().allowTraitCustomizationInDestiny;
+        boolean originalFull = Config.SERVER.allowFullPlayerEditor.get();
+        boolean originalBody = Config.SERVER.allowBodyCustomizationInDestiny.get();
+        boolean originalTraits = Config.SERVER.allowTraitCustomizationInDestiny.get();
         try {
-            Config.getInstance().allowFullPlayerEditor = false;
-            Config.getInstance().allowBodyCustomizationInDestiny = true;
-            Config.getInstance().allowTraitCustomizationInDestiny = true;
+            Config.SERVER.allowFullPlayerEditor.set(false);
+            Config.SERVER.allowBodyCustomizationInDestiny.set(true);
+            Config.SERVER.allowTraitCustomizationInDestiny.set(true);
 
             PlayerSaveData saveData = PlayerSaveData.get(sender);
             saveData.setEntityDataSet(false);
@@ -836,9 +886,9 @@ public final class EditorAuthorizationGameTests {
                     "Destiny preset sync must ignore FamilyTreeNewSpouseName");
         } finally {
             ServerInteractionManager.getInstance().clearDestinySession(sender.getUUID());
-            Config.getInstance().allowFullPlayerEditor = originalFull;
-            Config.getInstance().allowBodyCustomizationInDestiny = originalBody;
-            Config.getInstance().allowTraitCustomizationInDestiny = originalTraits;
+            Config.SERVER.allowFullPlayerEditor.set(originalFull);
+            Config.SERVER.allowBodyCustomizationInDestiny.set(originalBody);
+            Config.SERVER.allowTraitCustomizationInDestiny.set(originalTraits);
             helper.getLevel().removePlayerImmediately(sender, Entity.RemovalReason.DISCARDED);
         }
         helper.succeed();

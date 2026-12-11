@@ -1,5 +1,7 @@
 package net.conczin.mca.entity.ai.brain.tasks;
 
+import net.conczin.mca.Config;
+import net.conczin.mca.MCA;
 import net.conczin.mca.entity.VillagerEntityMCA;
 import net.conczin.mca.entity.VillagerFactory;
 import net.conczin.mca.entity.ai.RangedWeaponHelper;
@@ -15,6 +17,7 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.MobSpawnType;
+import net.minecraft.world.entity.ai.attributes.AttributeModifier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.ai.memory.MemoryModuleType;
 import net.minecraft.world.entity.monster.Zombie;
@@ -268,13 +271,23 @@ public final class ArcherCombatStabilityGameTests {
         }
         f.target().absMoveTo(f.archer().getX() + 3, f.archer().getY() + 1, f.archer().getZ() + 3);
         f.target().setTarget(f.archer());
-        f.archer().getAttribute(Attributes.MAX_HEALTH).setBaseValue(100);
+        // The config backend reapplies the base maximum on the first entity tick.
+        // Keep the intended 100-health fixture as a transient bonus instead.
+        var maximumHealth = f.archer().getAttribute(Attributes.MAX_HEALTH);
+        double configuredHealth = Config.SERVER.villagerMaxHealth.get();
+        maximumHealth.setBaseValue(configuredHealth);
+        maximumHealth.addTransientModifier(new AttributeModifier(MCA.locate("gametest_critical_archer_health"),
+                100.0D - configuredHealth, AttributeModifier.Operation.ADD_VALUE));
         f.archer().setHealth(20);
         f.archer().setLastHurtByMob(f.target());
         f.archer().getBrain().setMemory(MemoryModuleType.HURT_BY_ENTITY, f.target());
         f.archer().getBrain().setMemory(MemoryModuleType.NEAREST_HOSTILE, f.target());
         boolean[] panicked = {false};
         helper.onEachTick(() -> {
+            if (helper.getTick() == 2) {
+                helper.assertTrue(f.archer().getHealth() < f.archer().getMaxHealth() * 0.25F,
+                        "critical-health fixture lost its panic threshold after configured attribute refresh");
+            }
             panicked[0] |= f.archer().getBrain().isActive(Activity.PANIC);
             if (f.archer().getY() >= f.start().getY() + 0.95
                     && f.archer().position().distanceToSqr(Vec3.atBottomCenterOf(f.start())) >= 16) {

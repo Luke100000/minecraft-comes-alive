@@ -2,6 +2,8 @@ package net.conczin.mca.neoforge;
 
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import net.conczin.mca.Config;
+import net.conczin.mca.config.ConfigScope;
+import net.conczin.mca.config.nativeapi.NeoForgeConfigBackend;
 import net.conczin.mca.MCA;
 import net.conczin.mca.block.BlockEntityTypesMCA;
 import net.conczin.mca.entity.ai.ActivitiesMCA;
@@ -34,9 +36,13 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.bus.api.IEventBus;
+import net.neoforged.fml.ModContainer;
 import net.neoforged.bus.api.EventPriority;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.fml.common.Mod;
+import net.neoforged.fml.config.ModConfig;
+import net.neoforged.fml.event.config.ModConfigEvent;
 import net.neoforged.neoforge.event.AddReloadListenerEvent;
 import net.neoforged.neoforge.event.OnDatapackSyncEvent;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
@@ -51,6 +57,7 @@ import net.neoforged.neoforge.event.server.ServerStoppedEvent;
 import net.neoforged.neoforge.event.tick.LevelTickEvent;
 import net.neoforged.neoforge.event.village.VillagerTradesEvent;
 import net.neoforged.neoforge.network.PacketDistributor;
+import net.neoforged.neoforge.network.event.RegisterConfigurationTasksEvent;
 import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 import net.neoforged.neoforge.network.registration.PayloadRegistrar;
 import net.neoforged.neoforge.registries.RegisterEvent;
@@ -61,8 +68,28 @@ import java.util.function.Consumer;
 @Mod(MCA.MOD_ID)
 @EventBusSubscriber(modid = MCA.MOD_ID)
 public final class CommonNeoForge {
-    static {
+    private static NeoForgeConfigBackend configBackend;
+
+    public CommonNeoForge(IEventBus modEventBus, ModContainer modContainer) {
         MCA.platformHelper = new NeoforgePlatformHelper();
+        configBackend = new NeoForgeConfigBackend();
+        Config.setBackend(configBackend);
+
+        modEventBus.addListener(CommonNeoForge::onConfigLoad);
+        modEventBus.addListener(CommonNeoForge::onConfigReload);
+        modContainer.registerConfig(ModConfig.Type.COMMON, configBackend.spec(ConfigScope.COMMON), Config.COMMON_FILE_NAME);
+        modContainer.registerConfig(ModConfig.Type.SERVER, configBackend.spec(ConfigScope.SERVER), Config.SERVER_FILE_NAME);
+        modContainer.registerConfig(ModConfig.Type.CLIENT, configBackend.spec(ConfigScope.CLIENT), Config.CLIENT_FILE_NAME);
+    }
+
+    private static void onConfigLoad(ModConfigEvent.Loading event) {
+        configBackend.onConfigLoad(event.getConfig());
+    }
+
+    private static void onConfigReload(ModConfigEvent.Reloading event) {
+        if (configBackend.isFileBackedServerConfig(event.getConfig())) {
+            MCA.getServer().ifPresent(server -> server.execute(() -> Config.refreshWorldPolicy(server)));
+        }
     }
 
     private static <T> void registerHelper(RegisterEvent event, Registry<T> register, Consumer<MCA.RegisterHelper<T>> consumer) {
@@ -146,7 +173,7 @@ public final class CommonNeoForge {
     public static void onDatapackSync(OnDatapackSyncEvent event) {
         if (event.getPlayer() == null) {
             var server = event.getPlayerList().getServer();
-            DestinyLocationResolver.refreshCachedDestinations(server, Config.getInstance());
+            DestinyLocationResolver.refreshCachedDestinations(server, Config.SERVER);
             AppearanceCatalogSync.sendToAll(server);
         } else {
             AppearanceCatalogSync.send(event.getPlayer());
@@ -175,7 +202,7 @@ public final class CommonNeoForge {
 
     @SubscribeEvent
     public static void onServerStarted(ServerStartedEvent event) {
-        DestinyLocationResolver.refreshCachedDestinations(event.getServer(), Config.getInstance());
+        DestinyLocationResolver.refreshCachedDestinations(event.getServer(), Config.SERVER);
     }
 
     @SubscribeEvent
@@ -192,6 +219,7 @@ public final class CommonNeoForge {
     @SubscribeEvent
     public static void onPlayerLoggedInEvent(PlayerEvent.PlayerLoggedInEvent event) {
         if (event.getEntity() instanceof ServerPlayer player) {
+            NeoForgeConfigSync.sendCurrent(player);
             ServerInteractionManager.getInstance().onPlayerJoin(player);
         }
     }
@@ -216,9 +244,25 @@ public final class CommonNeoForge {
     }
 
     @SubscribeEvent
+    public static void registerConfigurationTasks(RegisterConfigurationTasksEvent event) {
+        NeoForgeConfigSync.registerTask(event);
+    }
+
+    @SubscribeEvent
     public static void registerNetwork(final RegisterPayloadHandlersEvent event) {
         MessagesMCA.register(new NeoForgeRegistrar(event.registrar("4")));
-        Network.registerSender(PacketDistributor::sendToPlayer);
+        NeoForgeConfigSync.registerPayloads(event.registrar("1"));
+        new NeoForgeRegistrar(event.registrar("4").optional()).register(
+                net.conczin.mca.network.s2c.ChatAIContextResponse.EditableWorld.TYPE,
+                net.conczin.mca.network.s2c.ChatAIContextResponse.EditableWorld.CODEC, false);
+        Network.registerSender(new Network.Sender() {
+            @Override public void sendToPlayer(ServerPlayer player, HandleablePayload payload) {
+                PacketDistributor.sendToPlayer(player, payload);
+            }
+            @Override public boolean canSend(ServerPlayer player, HandleablePayload.Type<?> type) {
+                return net.neoforged.neoforge.network.registration.NetworkRegistry.hasChannel(player.connection, type.id());
+            }
+        });
         Network.registerClientSender(PacketDistributor::sendToServer);
     }
 

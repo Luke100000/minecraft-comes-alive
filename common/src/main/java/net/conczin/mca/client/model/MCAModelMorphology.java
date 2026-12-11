@@ -21,7 +21,7 @@ public final class MCAModelMorphology {
                 transform,
                 rawBreastSize,
                 dimensions.getBreasts(),
-                Config.getInstance().enableBoobs && villager.getGenetics().getGender() == Gender.FEMALE
+                Config.CLIENT.enableBoobs.get() && villager.getGenetics().getGender() == Gender.FEMALE
         );
     }
 

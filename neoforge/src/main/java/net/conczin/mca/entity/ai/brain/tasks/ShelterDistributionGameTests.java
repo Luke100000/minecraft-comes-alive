@@ -520,11 +520,11 @@ public final class ShelterDistributionGameTests {
             if (previousDayTime == null) {
                 previousDayTime = level.getDayTime();
                 previousDaylight = level.getGameRules().getBoolean(GameRules.RULE_DAYLIGHT);
-                previousTeleport = Config.getInstance().allowVillagerTeleporting;
+                previousTeleport = Config.SERVER.allowVillagerTeleporting.get();
             }
             level.setDayTime(13000L);
             level.getGameRules().getRule(GameRules.RULE_DAYLIGHT).set(false, level.getServer());
-            Config.getInstance().allowVillagerTeleporting = false;
+            Config.SERVER.allowVillagerTeleporting.set(false);
             claim(helper, nearest);
             claim(helper, alternative);
             choose(helper, first);
@@ -931,13 +931,13 @@ public final class ShelterDistributionGameTests {
             var vanilla = new Villager(EntityType.VILLAGER, helper.getLevel());
             vanilla.setPos(Vec3.atBottomCenterOf(center.east(2)));
             vanilla.setNoAi(true);
-            boolean overwrite = Config.getInstance().overwriteOriginalVillagers;
+            boolean overwrite = Config.SERVER.overwriteOriginalVillagers.get();
             try {
                 // Keep this fixture vanilla rather than enqueueing MCA's normal replacement.
-                Config.getInstance().overwriteOriginalVillagers = false;
+                Config.SERVER.overwriteOriginalVillagers.set(false);
                 helper.assertTrue(helper.getLevel().addFreshEntity(vanilla), "vanilla fixture spawn was rejected");
             } finally {
-                Config.getInstance().overwriteOriginalVillagers = overwrite;
+                Config.SERVER.overwriteOriginalVillagers.set(overwrite);
             }
             VILLAGERS.add(vanilla);
             helper.assertTrue(manager.getLoadedVillagers().contains(vanilla), "vanilla villager was not indexed");
@@ -1065,7 +1065,7 @@ public final class ShelterDistributionGameTests {
         });
     }
 
-    @GameTest(batch = BATCH, templateNamespace = "minecraft", template = "bastion/blocks/air", timeoutTicks = 360)
+    @GameTest(batch = BATCH, templateNamespace = "minecraft", template = "bastion/blocks/air", timeoutTicks = 120)
     public static void staleRegisteredRoomDoesNotImposePartialCapacity(GameTestHelper helper) {
         BlockPos center = arena(helper, 32);
         BlockPos first = house(helper.getLevel(), center);
@@ -1083,10 +1083,10 @@ public final class ShelterDistributionGameTests {
             for (int x = 6; x <= 10; x++) for (int z = 0; z <= 4; z++) {
                 put(helper.getLevel(), center.offset(x, 3, z), Blocks.AIR.defaultBlockState());
             }
-            helper.startSequence().thenIdle(41).thenExecute(() -> {
+            helper.startSequence().thenIdle(30).thenExecute(() -> {
                 helper.assertTrue(manager.getIndoorRooms().resolveHouse(first).orElseThrow().membershipKnown(),
-                        "registered house was revalidated before the 300-tick cache expiry");
-            }).thenIdle(260).thenExecute(() -> {
+                        "registered house was revalidated before the 40-tick cache expiry");
+            }).thenIdle(11).thenExecute(() -> {
                 var before = village.save();
                 var house = manager.getIndoorRooms().resolveHouse(first).orElseThrow();
                 helper.assertTrue(!house.membershipKnown(), "stale registered house imposed a guessed partial cap");
@@ -1464,11 +1464,11 @@ public final class ShelterDistributionGameTests {
             if (previousDayTime == null) {
                 previousDayTime = level.getDayTime();
                 previousDaylight = level.getGameRules().getBoolean(GameRules.RULE_DAYLIGHT);
-                previousTeleport = Config.getInstance().allowVillagerTeleporting;
+                previousTeleport = Config.SERVER.allowVillagerTeleporting.get();
             }
             level.setDayTime(13000L);
             level.getGameRules().getRule(GameRules.RULE_DAYLIGHT).set(false, level.getServer());
-            Config.getInstance().allowVillagerTeleporting = false;
+            Config.SERVER.allowVillagerTeleporting.set(false);
             choose(helper, incoming);
             helper.assertTrue(selected(incoming).equals(alternative), "real arrival did not select the roomier house");
             incoming.setNoAi(false);
@@ -1636,7 +1636,7 @@ public final class ShelterDistributionGameTests {
         if (previousDayTime != null) {
             level.setDayTime(previousDayTime);
             level.getGameRules().getRule(GameRules.RULE_DAYLIGHT).set(previousDaylight, level.getServer());
-            Config.getInstance().allowVillagerTeleporting = previousTeleport;
+            Config.SERVER.allowVillagerTeleporting.set(previousTeleport);
             previousDayTime = null;
             previousDaylight = null;
             previousTeleport = null;

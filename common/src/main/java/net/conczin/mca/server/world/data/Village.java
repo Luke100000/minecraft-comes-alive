@@ -86,13 +86,14 @@ public class Village implements Iterable<Building> {
     private float taxes;
     private float populationThreshold = 0.75f;
     private float marriageThreshold = 0.5f;
-    private boolean autoScan = Config.getInstance().enableAutoScanByDefault;
+    private boolean autoScan;
     private BlockBoxExtended box = new BlockBoxExtended(0, 0, 0, 0, 0, 0);
     private long nextMourningTime;
 
     public Village(int id, ServerLevel world) {
         this.id = id;
         this.world = world;
+        this.autoScan = Config.SERVER.enableAutoScanByDefault.get();
         this.quarantinedBuildingData = false;
     }
 
@@ -101,6 +102,11 @@ public class Village implements Iterable<Building> {
         name = tag.getString("name");
         chatAIPrompt = tag.getString("chatAIPrompt");
         taxes = tag.getFloat("taxesFloat");
+        if (world != null && tag.contains("pendingTaxCredit")) {
+            if (!tag.contains("pendingTaxCredit", net.minecraft.nbt.Tag.TAG_DOUBLE))
+                throw new IllegalArgumentException("Invalid pending tax credit");
+            villageTaxesManager.restoreCredit(tag.getDouble("pendingTaxCredit"));
+        }
         if (world != null && tag.contains("pendingTaxes")) {
             // All-or-nothing: the owning VillageManager quarantines undecodable data instead of resaving a partial balance.
             storageBuffer.addAll(ItemStack.CODEC.listOf().parse(world.registryAccess().createSerializationContext(NbtOps.INSTANCE),
@@ -716,9 +722,10 @@ public class Village implements Iterable<Building> {
     public void tick(ServerLevel world, long time) {
         tickMourning(world, time);
         time += getId();
-        boolean taxSeason = time % Config.getInstance().taxSeason == 0;
+        boolean taxSeason = time % Config.SERVER.taxSeason.get() == 0;
         boolean update = time % MOVE_IN_COOLDOWN == 0;
         if (taxSeason && hasBuilding("storage")) villageTaxesManager.taxes(world);
+        else villageTaxesManager.collectPending(world);
         if (time % 24000 == 0) cleanReputation();
         if (update && lastMoveIn + MOVE_IN_COOLDOWN < time && WorldUtils.isChunkLoaded(world, getCenter())) {
             villageGuardsManager.spawnGuards(world);
@@ -774,7 +781,7 @@ public class Village implements Iterable<Building> {
     }
 
     private void tickMourning(ServerLevel world, long time) {
-        if (!Config.getInstance().enableMourning) {
+        if (!Config.SERVER.enableMourning.get()) {
             return;
         }
 
@@ -838,16 +845,16 @@ public class Village implements Iterable<Building> {
 
     public void broadCastMessage(ServerLevel world, String event, VillagerEntityMCA suitor, VillagerEntityMCA mate) {
         world.players().stream().filter(player -> PlayerSaveData.get(player).lastSawVillage(world, getId())
-                        || suitor.getVillagerBrain().getMemoriesForPlayer(player).getHearts() > Config.getInstance().heartsToBeConsideredAsFriend
-                        || mate.getVillagerBrain().getMemoriesForPlayer(player).getHearts() > Config.getInstance().heartsToBeConsideredAsFriend)
+                        || suitor.getVillagerBrain().getMemoriesForPlayer(player).getHearts() > Config.SERVER.heartsToBeConsideredAsFriend.get()
+                        || mate.getVillagerBrain().getMemoriesForPlayer(player).getHearts() > Config.SERVER.heartsToBeConsideredAsFriend.get())
                 .forEach(player -> player.displayClientMessage(Component.translatable(event, suitor.getName(), mate.getName()),
-                        !Config.getInstance().showNotificationsAsChat));
+                        !Config.SERVER.showNotificationsAsChat.get()));
     }
 
     public void broadCastMessage(ServerLevel world, String event, String targetName) {
         world.players().stream().filter(player -> PlayerSaveData.get(player).lastSawVillage(world, getId()))
                 .forEach(player -> player.displayClientMessage(Component.translatable(event, targetName),
-                        !Config.getInstance().showNotificationsAsChat));
+                        !Config.SERVER.showNotificationsAsChat.get()));
     }
 
     public void markDirty() {
@@ -894,6 +901,7 @@ public class Village implements Iterable<Building> {
 
     public CompoundTag save() {
         CompoundTag tag = saveSharedFields();
+        if (villageTaxesManager.pendingCredit() > 0) tag.putDouble("pendingTaxCredit", villageTaxesManager.pendingCredit());
         if (world != null && !storageBuffer.isEmpty()) {
             tag.put("pendingTaxes", ItemStack.CODEC.listOf().encodeStart(
                     world.registryAccess().createSerializationContext(NbtOps.INSTANCE), storageBuffer).getOrThrow());
@@ -948,6 +956,7 @@ public class Village implements Iterable<Building> {
             Map<UUID, Integer> target = reputation.computeIfAbsent(playerId, ignored -> new HashMap<>());
             map.forEach(target::putIfAbsent);
         });
+        villageTaxesManager.absorbCredit(village.villageTaxesManager);
         if (!village.storageBuffer.isEmpty()) {
             storageBuffer.addAll(village.storageBuffer);
             village.storageBuffer.clear();
@@ -1527,7 +1536,7 @@ public class Village implements Iterable<Building> {
     }
 
     public boolean isVillage() {
-        return getStructureCount() >= Config.getInstance().minimumBuildingsToBeConsideredAVillage;
+        return getStructureCount() >= Config.SERVER.minimumBuildingsToBeConsideredAVillage.get();
     }
 
     public Map<UUID, String> getResidentNames() { return residentNames; }

@@ -90,12 +90,12 @@ public final class BedOccupancyLifecycleGameTests {
         ACTORS.add(source);
         source.setNoAi(true);
         source.setPos(Vec3.atBottomCenterOf(head));
-        boolean overwrite = Config.getInstance().overwriteOriginalVillagers;
+        boolean overwrite = Config.SERVER.overwriteOriginalVillagers.get();
         try {
-            Config.getInstance().overwriteOriginalVillagers = false;
+            Config.SERVER.overwriteOriginalVillagers.set(false);
             helper.assertTrue(helper.getLevel().addFreshEntity(source), "fixture source was not admitted");
         } finally {
-            Config.getInstance().overwriteOriginalVillagers = overwrite;
+            Config.SERVER.overwriteOriginalVillagers.set(overwrite);
         }
         helper.assertTrue(helper.getLevel().getPoiManager().take(poi -> poi.is(PoiTypes.HOME),
                         (poi, pos) -> pos.equals(head), head, 1).isPresent(),

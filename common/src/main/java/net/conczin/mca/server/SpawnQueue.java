@@ -44,28 +44,28 @@ public final class SpawnQueue {
     public static SpawnQueue getInstance() { return INSTANCE; }
 
     public static boolean shouldGetConverted(Entity entity) {
-        if (Config.getInstance().fractionOfVanillaVillages <= 0) return true;
+        if (Config.SERVER.fractionOfVanillaVillages.get() <= 0) return true;
         int region = Nationality.get((ServerLevel) entity.level()).getRegionId(entity.blockPosition());
-        return Math.floorMod(region, 100) >= Config.getInstance().fractionOfVanillaVillages * 100.0;
+        return Math.floorMod(region, 100) >= Config.SERVER.fractionOfVanillaVillages.get() * 100.0;
     }
 
     public void prepare(Entity entity) {
         if (!(entity instanceof Villager || entity instanceof Zombie) || !(entity.level() instanceof ServerLevel)) return;
         if (entity instanceof VillagerEntityMCA || entity instanceof ZombieVillagerEntityMCA) return;
-        var config = Config.getInstance();
-        if (config.villagerDimensionBlacklist.contains(entity.level().dimension().location().toString())) return;
+        var config = Config.SERVER;
+        if (config.villagerDimensionBlacklist.get().contains(entity.level().dimension().location().toString())) return;
         MobSpawnType reason = entity instanceof IVillagerEntity source ? source.mca$getSpawnReason() : MobSpawnType.NATURAL;
-        if (entity instanceof IVillagerEntity && !config.allowedSpawnReasons.contains(reason.name().toLowerCase(Locale.ROOT))) return;
+        if (entity instanceof IVillagerEntity && !config.allowedSpawnReasons.get().contains(reason.name().toLowerCase(Locale.ROOT))) return;
         boolean eligible;
         if (entity instanceof Villager) {
-            eligible = config.overwriteOriginalVillagers && (entity.getClass() == Villager.class
-                    || config.moddedVillagerWhitelist.contains(BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()).toString()))
-                    && config.villagerTagBlacklist.stream().noneMatch(entity.getTags()::contains);
+            eligible = config.overwriteOriginalVillagers.get() && (entity.getClass() == Villager.class
+                    || config.moddedVillagerWhitelist.get().contains(BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()).toString()))
+                    && config.villagerTagBlacklist.get().stream().noneMatch(entity.getTags()::contains);
         } else if (entity instanceof ZombieVillager) {
-            eligible = config.overwriteOriginalZombieVillagers && (entity.getClass() == ZombieVillager.class
-                    || config.moddedZombieVillagerWhitelist.contains(BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()).toString()));
+            eligible = config.overwriteOriginalZombieVillagers.get() && (entity.getClass() == ZombieVillager.class
+                    || config.moddedZombieVillagerWhitelist.get().contains(BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()).toString()));
         } else {
-            eligible = config.overwriteAllZombiesWithZombieVillagers && entity.getClass() == Zombie.class;
+            eligible = config.overwriteAllZombiesWithZombieVillagers.get() && entity.getClass() == Zombie.class;
         }
         if (eligible) ((ConversionCandidate) entity).mca$requestConversion(reason, false);
     }
@@ -105,7 +105,7 @@ public final class SpawnQueue {
                     .withProfession(source.getVillagerData().getProfession(), source.getVillagerData().getLevel(), source.getOffers())
                     .build();
         } else if (mob instanceof ZombieVillager source && !(mob instanceof ZombieVillagerEntityMCA)) {
-            if (Config.getInstance().fractionOfVanillaZombies >= source.getRandom().nextFloat()) return;
+            if (Config.SERVER.fractionOfVanillaZombies.get() >= source.getRandom().nextFloat()) return;
             replacement = ZombieVillagerFactory.newVillager(level)
                     .withName(source.hasCustomName() ? source.getName().getString() : null)
                     .withGender(Gender.getRandom()).withPosition(source).withType(source.getVillagerData().getType())

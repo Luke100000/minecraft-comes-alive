@@ -216,11 +216,11 @@ public final class ReportedStairHouseGameTests {
         changes.load(BuiltInRegistries.BLOCK.asLookup(), snapshot);
         changes.placeInWorld(level, origin, origin, new StructurePlaceSettings(), level.getRandom(), 2);
         helper.runAfterDelay(5, () -> {
-            var config = net.conczin.mca.Config.getInstance();
-            int previousSize = config.maxBuildingSize, previousRadius = config.maxBuildingRadius;
+            var config = net.conczin.mca.Config.SERVER;
+            int previousSize = config.maxBuildingSize.get(), previousRadius = config.maxBuildingRadius.get();
             try {
-                config.maxBuildingSize = 8192;
-                config.maxBuildingRadius = 320;
+                config.maxBuildingSize.set(8192);
+                config.maxBuildingRadius.set(320);
                 BlockPos delta = origin.offset(0, -72, 0);
                 CompoundTag savedManager = (CompoundTag) translateTowerState(snapshot.getCompound("manager"), delta);
                 VillageManager manager = new VillageManager(level, savedManager);
@@ -316,8 +316,8 @@ public final class ReportedStairHouseGameTests {
                             "save/reload changed Floor identity, label or geometry");
                 }
             } finally {
-                config.maxBuildingSize = previousSize;
-                config.maxBuildingRadius = previousRadius;
+                config.maxBuildingSize.set(previousSize);
+                config.maxBuildingRadius.set(previousRadius);
                 for (BlockPos pos : BlockPos.betweenClosed(origin, origin.offset(23, 31, 20))) {
                     level.setBlock(pos, Blocks.AIR.defaultBlockState(), 2);
                 }
@@ -374,12 +374,12 @@ public final class ReportedStairHouseGameTests {
         template.placeInWorld(level, origin, origin, new StructurePlaceSettings(), level.random, 2);
         // Exercise settled blocks, not only the tick in which the template was placed.
         helper.runAfterDelay(5, () -> {
-            var config = net.conczin.mca.Config.getInstance();
-            int previousSize = config.maxBuildingSize, previousRadius = config.maxBuildingRadius;
+            var config = net.conczin.mca.Config.SERVER;
+            int previousSize = config.maxBuildingSize.get(), previousRadius = config.maxBuildingRadius.get();
             try {
                 for (int[] limits : List.of(new int[]{2048, 32}, new int[]{8192, 320})) {
-                    config.maxBuildingSize = limits[0];
-                    config.maxBuildingRadius = limits[1];
+                    config.maxBuildingSize.set(limits[0]);
+                    config.maxBuildingRadius.set(limits[1]);
                     for (BlockPos registration : List.of(new BlockPos(18, 2, 11),
                             new BlockPos(18, 2, 10), new BlockPos(17, 2, 9))) {
                         VillageManager manager = new VillageManager(level);
@@ -433,8 +433,8 @@ public final class ReportedStairHouseGameTests {
                     }
                 }
             } finally {
-                config.maxBuildingSize = previousSize;
-                config.maxBuildingRadius = previousRadius;
+                config.maxBuildingSize.set(previousSize);
+                config.maxBuildingRadius.set(previousRadius);
                 for (BlockPos pos : BlockPos.betweenClosed(origin, origin.offset(23, 31, 20))) {
                     level.setBlock(pos, Blocks.AIR.defaultBlockState(), 2);
                 }

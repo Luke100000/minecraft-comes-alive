@@ -3,6 +3,7 @@ package net.conczin.mca;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.packs.resources.PreparableReloadListener;
 
+import java.nio.file.Path;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -23,6 +24,15 @@ public class PlatformHelper {
 
     public String getModVersion() {
         return "unknown";
+    }
+
+    /** Config commands are native-NeoForge-only; Fabric editing uses the optional FCP GUI. */
+    public boolean allowsConfigCommands() {
+        return true;
+    }
+
+    public Path getConfigDirectory() {
+        return Path.of("config");
     }
 
     public PreparableReloadListener identifyReloadListener(ResourceLocation id, PreparableReloadListener listener) {

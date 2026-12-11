@@ -27,14 +27,15 @@ public class CustomClothingManager {
     static final Storage<Clothing> CLOTHING_DUMMY = new Storage<>();
     static final Storage<Hair> HAIR_DUMMY = new Storage<>();
 
-    /** Global entries belong to the server; a client-side button is not authorization. */
+    /** Global entries belong to the server; client-side controls are not authorization. */
     public static boolean canManage(ServerPlayer player) {
-        return player.hasPermissions(Config.getInstance().addContentGloballyPermissionLevel)
+        return player.hasPermissions(Config.SERVER.addContentGloballyPermissionLevel.get())
                || player.serverLevel().getServer().isSingleplayerOwner(player.getGameProfile());
     }
 
     public static boolean canAdd(ServerPlayer player, boolean alreadyExists) {
-        return canManage(player) || !alreadyExists && Config.getInstance().allowEveryoneToAddContentGlobally;
+        return canManage(player)
+                || (!alreadyExists && Config.SERVER.allowEveryoneToAddContentGlobally.get());
     }
 
     public static Storage<Clothing> getClothing() {

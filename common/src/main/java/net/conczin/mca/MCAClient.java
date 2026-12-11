@@ -9,7 +9,6 @@ import net.conczin.mca.entity.PlayerDimensions;
 import net.conczin.mca.entity.VillagerEntityMCA;
 import net.conczin.mca.entity.VillagerLike;
 import net.conczin.mca.network.Network;
-import net.conczin.mca.network.c2s.ConfigRequest;
 import net.conczin.mca.network.c2s.PlayerDataRequest;
 import net.conczin.mca.registry.EntitiesMCA;
 import net.minecraft.client.Minecraft;
@@ -29,19 +28,15 @@ public class MCAClient {
     }
 
     public static void onLogin() {
-        Config.setServerConfig(null);
-        playerData.clear();
-        playerDataRequests.clear();
-        fallbackVillager = null;
-        ClientAppearanceCatalog.clear();
-        Network.sendToServer(new ConfigRequest());
+        // Configuration is complete, and the newly constructed player can now request its genetics.
+        refreshPlayerDataDependentDimensions();
         Player player = Minecraft.getInstance().player;
         if (player != null) {
             getPlayerData(player.getUUID());
         }
     }
 
-    public static void onLogout() {
+    public static void clearConnectionState() {
         playerData.clear();
         playerDataRequests.clear();
         fallbackVillager = null;
@@ -50,7 +45,7 @@ public class MCAClient {
     }
 
     public static Optional<VillagerLike<?>> getPlayerData(UUID uuid) {
-        if (!isPlayerRendererAllowed() && !needsPlayerDataForDimensions()) {
+        if (Config.SERVER_SPEC.isAwaitingRemote() || (!isPlayerRendererAllowed() && !needsPlayerDataForDimensions())) {
             return Optional.empty();
         }
 
@@ -58,6 +53,9 @@ public class MCAClient {
     }
 
     private static Optional<VillagerLike<?>> getOrRequestPlayerData(UUID uuid) {
+        if (Config.SERVER_SPEC.isAwaitingRemote()) {
+            return Optional.empty();
+        }
         if (!playerDataRequests.contains(uuid) && Minecraft.getInstance().getConnection() != null) {
             playerDataRequests.add(uuid);
             Network.sendToServer(new PlayerDataRequest(uuid));
@@ -82,7 +80,7 @@ public class MCAClient {
         boolean isTTSPackActive = Minecraft.getInstance().getResourceManager().listPacks().anyMatch(pack -> {
             return pack.packId().contains("MCAVoices");
         });
-        return !isTTSPackActive && Minecraft.getInstance().options.languageCode.equals("en_us") && !Config.getInstance().enableOnlineTTS;
+        return !isTTSPackActive && Minecraft.getInstance().options.languageCode.equals("en_us") && !Config.CLIENT.enableOnlineTTS.get();
     }
 
     public static Optional<VillagerLike<?>> getGeneticsPlayerData(UUID uuid) {
@@ -133,7 +131,7 @@ public class MCAClient {
 
     public static void refreshPlayerDataDependentDimensions() {
         Minecraft client = Minecraft.getInstance();
-        if (client.level == null) {
+        if (client.level == null || Config.SERVER_SPEC.isAwaitingRemote()) {
             return;
         }
 
@@ -152,24 +150,24 @@ public class MCAClient {
     }
 
     private static boolean needsPlayerDataForDimensions() {
-        return Config.getServerConfig().scalePlayerHitboxWithSizeAndWidth
-                || Config.getInstance().scaleEyeHeightWithPlayerHeight;
+        return Config.SERVER.scalePlayerHitboxWithSizeAndWidth.get()
+                || Config.CLIENT.scaleEyeHeightWithPlayerHeight.get();
     }
 
     public static boolean isPlayerRendererAllowed() {
-        return Config.getInstance().enableVillagerPlayerModel && !isRendererBlocked("all", "block_player");
+        return Config.CLIENT.enableVillagerPlayerModel.get() && !isRendererBlocked("all", "block_player");
     }
 
     public static boolean isVillagerRendererAllowed() {
-        return !Config.getInstance().forceVillagerPlayerModel && !isRendererBlocked("all", "block_villager");
+        return !Config.CLIENT.forceVillagerPlayerModel.get() && !isRendererBlocked("all", "block_villager");
     }
 
     public static boolean areShadersAllowed(String key) {
-        return Config.getInstance().enablePlayerShaders && !isRendererBlocked("shaders", key);
+        return Config.CLIENT.enablePlayerShaders.get() && !isRendererBlocked("shaders", key);
     }
 
     private static boolean isRendererBlocked(String category, String key) {
-        for (var entry : Config.getInstance().playerRendererBlacklist.entrySet()) {
+        for (var entry : Config.CLIENT.playerRendererBlacklist().entrySet()) {
             String value = entry.getValue();
             if ((value.equals(category) || value.equals(key)) && MCA.platformHelper.isModLoaded(entry.getKey())) {
                 return true;

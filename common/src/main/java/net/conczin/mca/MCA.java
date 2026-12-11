@@ -21,7 +21,7 @@ public final class MCA {
     public static Map<String, String> storage = new HashMap<>();
     public static String language;
     public static PlatformHelper platformHelper = new PlatformHelper();
-    private static MinecraftServer server;
+    private static volatile MinecraftServer server;
     private static AsyncStructureLocator structureLocator;
     private static AsyncStructureLocator.RetiringWorker retiringLocatorWorker;
 
@@ -38,6 +38,7 @@ public final class MCA {
     }
 
     public static void startServer(MinecraftServer server) {
+        Config.SERVER_SPEC.openWorld(server);
         if (retiringLocatorWorker != null && retiringLocatorWorker.isTerminated()) {
             retiringLocatorWorker = null;
         }
@@ -65,6 +66,7 @@ public final class MCA {
     public static void finishServerStop(MinecraftServer server) {
         // A failed startup/crashed run can reach STOPPED without the normal STOPPING hook.
         stopServer(server);
+        Config.SERVER_SPEC.closeWorld(server);
         if (MCA.server == null && retiringLocatorWorker != null && retiringLocatorWorker.finishStopping(server)) {
             retiringLocatorWorker = null;
         }

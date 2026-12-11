@@ -191,7 +191,7 @@ public final class EyeGeneticsGameTests {
         var player = helper.makeMockPlayer(GameType.SURVIVAL);
         player.absMoveTo(feet.getX() + 0.5, feet.getY(), feet.getZ() + 0.5);
         stack.set(DataComponents.CUSTOM_NAME, Component.literal("Stored Eyes"));
-        stack.set(DataComponentsMCA.BABY_AGE, Config.getServerConfig().babyItemGrowUpTime);
+        stack.set(DataComponentsMCA.BABY_AGE, Config.SERVER.babyItemGrowUpTime.get());
         var duplicate = stack.copy();
         player.setItemInHand(InteractionHand.MAIN_HAND, stack);
         stack.getItem().use(helper.getLevel(), player, InteractionHand.MAIN_HAND);
@@ -262,7 +262,7 @@ public final class EyeGeneticsGameTests {
         var pregnancy = mother.getRelationships().getPregnancy();
         helper.assertTrue(pregnancy.tryStartGestation(), "unknown parental DNA blocked gestation");
         helper.assertTrue(pregnancy.isPregnant(), "gestation did not start");
-        pregnancy.setBabyAge(Config.getInstance().babyItemGrowUpTime - 60);
+        pregnancy.setBabyAge(Config.SERVER.babyItemGrowUpTime.get() - 60);
         var childType = pregnancy.getGender().getVillagerType();
         pregnancy.tick();
         var children = helper.getEntities(childType).stream().filter(villager -> villager != mother && villager != father).toList();
@@ -313,23 +313,27 @@ public final class EyeGeneticsGameTests {
     }
 
     @GameTest(templateNamespace = "minecraft", template = "bastion/blocks/air")
-    public static void birthFinishesLocalExpressionAfterTraits(GameTestHelper helper) {
+    public static void birthFinishesLocalExpressionAfterTraits(GameTestHelper helper) throws ReflectiveOperationException {
         var mother = villager(helper); var father = villager(helper);
         mother.getGenetics().randomize(); father.getGenetics().randomize();
         mother.getTraits().addTrait(Traits.HETEROCHROMIA); mother.getGenetics().finishEyeExpression(1);
-        float prior = Config.getInstance().traitInheritChance;
+        double prior = Config.SERVER.traitInheritChance.get();
+        var traitRandom = Traits.class.getDeclaredField("random");
+        traitRandom.setAccessible(true);
         try {
-            // Force this trait's 0.5 inheritance coefficient to probability 1 in the fixture.
-            Config.getInstance().traitInheritChance = 2;
+            Config.SERVER.traitInheritChance.set(1.0);
+            // Control the parent's inheritance roll within the supported config range.
+            ((net.minecraft.util.RandomSource) traitRandom.get(mother.getTraits())).setSeed(4096L);
             var child = mother.getRelationships().getPregnancy().createChild(Gender.FEMALE, father);
             helper.assertTrue(child.getTraits().hasTrait(Traits.HETEROCHROMIA), "natural child did not inherit fixture trait");
             helper.assertTrue(child.getGenetics().getEyePayload().contains("Local"), "natural child generated expression before inheriting trait");
+            ((net.minecraft.util.RandomSource) traitRandom.get(mother.getTraits())).setSeed(4096L);
             var stack = BabyItem.createItem(mother, father, 431);
             var dna = stack.get(DataComponentsMCA.BABY_NBT).copyTag().getCompound(EyeGenetics.KEY);
             var expected = EyeGenetics.localExpression(net.minecraft.util.RandomSource.create(431 ^ EyeGenetics.LOCAL_SALT));
             helper.assertTrue(expected.equals(EyeGenetics.decodeLocalExpression(dna)), "baby item local expression used wrong seed/order");
             helper.assertTrue(!dna.getCompound("Local").equals(mother.getGenetics().getEyePayload().getCompound("Local")), "child copied mother's somatic expression");
-        } finally { Config.getInstance().traitInheritChance = prior; }
+        } finally { Config.SERVER.traitInheritChance.set(prior); }
         helper.succeed();
     }
 

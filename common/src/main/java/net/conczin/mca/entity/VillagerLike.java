@@ -182,7 +182,7 @@ public interface VillagerLike<E extends Entity & VillagerLike<E>> extends CTrack
     }
 
     default boolean canBeAttractedTo(PlayerSaveData other) {
-        return !Config.getInstance().enableGenderCheckForPlayers || canBeAttractedTo(toVillager(other));
+        return !Config.SERVER.enableGenderCheckForPlayers.get() || canBeAttractedTo(toVillager(other));
     }
 
     default InteractionHand getDominantHand() {
@@ -493,35 +493,44 @@ public interface VillagerLike<E extends Entity & VillagerLike<E>> extends CTrack
 
     /** Scale used by collision/physical dimensions. */
     default float getPhysicalHorizontalScaleFactor() {
-        return Math.min(MAX_PHYSICAL_SCALE, getVisualHorizontalScaleFactor());
+        return Math.min(MAX_PHYSICAL_SCALE, getUncappedHorizontalScaleFactor());
     }
 
     /** Uncapped scale used by the rendered model. */
     default float getVisualHorizontalScaleFactor() {
-        if (getGenetics() == null || Config.getInstance().useSquidwardModels) {
+        return getUncappedHorizontalScaleFactor();
+    }
+
+    private float getUncappedHorizontalScaleFactor() {
+        Genetics genetics = getGenetics();
+        if (genetics == null) {
             return asEntity().isBaby() ? 0.5f : 1.0f;
         }
-        return getGenetics().getHorizontalScaleFactor()
+        return genetics.getHorizontalScaleFactor()
                * getTraits().getHorizontalScaleFactor()
                * getVillagerDimensions().getWidth()
-               * getGenetics().getGender().getHorizontalScaleFactor();
+               * genetics.getGender().getHorizontalScaleFactor();
     }
 
     /** Scale used by collision/physical dimensions. */
     default float getPhysicalVerticalScaleFactor() {
-        return Math.min(MAX_PHYSICAL_SCALE, getVisualVerticalScaleFactor());
+        return Math.min(MAX_PHYSICAL_SCALE, getUncappedVerticalScaleFactor());
     }
 
     /** Uncapped scale used by the rendered model. */
     default float getVisualVerticalScaleFactor() {
-        if (getGenetics() == null || Config.getInstance().useSquidwardModels) {
+        return getUncappedVerticalScaleFactor();
+    }
+
+    private float getUncappedVerticalScaleFactor() {
+        Genetics genetics = getGenetics();
+        if (genetics == null) {
             return asEntity().isBaby() ? 0.5f : 1.0f;
-        } else {
-            return getGenetics().getVerticalScaleFactor()
-                   * getTraits().getVerticalScaleFactor()
-                   * getVillagerDimensions().getHeight()
-                   * getGenetics().getGender().getScaleFactor();
         }
+        return genetics.getVerticalScaleFactor()
+               * getTraits().getVerticalScaleFactor()
+               * getVillagerDimensions().getHeight()
+               * genetics.getGender().getScaleFactor();
     }
 
     /** Name tag anchor: vanilla's player name tag height, converted to the rendered PlayerModel scale. */
@@ -571,7 +580,7 @@ public interface VillagerLike<E extends Entity & VillagerLike<E>> extends CTrack
 
         if (!isPlayer) {
             Mob entity = asEntity();
-            if (entity.getRandom().nextFloat() < Config.getInstance().coloredHairChance) {
+            if (entity.getRandom().nextFloat() < Config.SERVER.coloredHairChance.get().floatValue()) {
                 int n = entity.getRandom().nextInt(25);
                 int o = DyeColor.values().length;
                 int p = n % o;

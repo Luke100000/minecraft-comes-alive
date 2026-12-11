@@ -22,21 +22,37 @@ import net.minecraft.world.level.block.entity.ChestBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 
 import java.util.Collection;
-import java.util.List;
-import java.util.Map;
-import java.util.Optional;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.HashMap;
 
 public class VillageTaxesManager {
     private static final int MAX_STORAGE_SIZE = 1024;
 
+    private static final int MAX_AWARDS_PER_TICK = 128;
+    private double pendingCredit;
     private final Village village;
+    private record TaxOption(Item item, float price) {}
+
+    public double pendingCredit() { return pendingCredit; }
+
+    public void restoreCredit(double value) {
+        if (!Double.isFinite(value) || value < 0) throw new IllegalArgumentException("Invalid stored tax credit");
+        pendingCredit = value;
+    }
+
+    public void absorbCredit(VillageTaxesManager other) {
+        pendingCredit = Math.min(Double.MAX_VALUE, pendingCredit + other.pendingCredit);
+        other.pendingCredit = 0;
+    }
+
 
     public VillageTaxesManager(Village village) {
         this.village = village;
     }
 
     public void taxes(ServerLevel world) {
-        double taxes = Config.getInstance().taxesFactor * village.getPopulation() * village.getTaxes() + world.random.nextDouble();
+        double taxes = Config.SERVER.taxesFactor.get().floatValue() * village.getPopulation() * village.getTaxes() + world.random.nextDouble();
         int moodImpact = 0;
 
         //response
@@ -75,49 +91,62 @@ public class VillageTaxesManager {
             taxes *= 1.5;
         }
 
-        boolean accrued = false;
-        //choose as many items as possible
-        while (taxes > 0.0) {
-            double finalTaxes = taxes;
-
-            // create a weighted list of all available items
-            List<String> valids = Config.getInstance().taxesMap.entrySet().stream()
-                    .filter(e -> e.getValue() * world.random.nextFloat() < finalTaxes)
-                    .map(Map.Entry::getKey)
-                    .toList();
-
-            if (valids.isEmpty()) {
-                break;
-            }
-
-            // pick a random item
-            String itemName = valids.get(world.random.nextInt(valids.size()));
-            Item item = BuiltInRegistries.ITEM.get(ResourceLocation.parse(itemName));
-
-            if (item == Items.AIR) {
-                throw new RuntimeException("The taxes map contains an invalid item %s!".formatted(itemName));
-            }
-
-            // pay the price
-            taxes -= Config.getInstance().taxesMap.get(itemName);
-
-            // stack it or create a new item
-            Optional<ItemStack> stack = village.storageBuffer.stream().filter(i -> i.is(item) && i.getCount() < i.getMaxStackSize()).findAny();
-            if (stack.isPresent()) {
-                stack.get().grow(1);
-                accrued = true;
-            } else if (village.storageBuffer.size() < MAX_STORAGE_SIZE) {
-                village.storageBuffer.add(new ItemStack(item, 1));
-                accrued = true;
-            }
-        }
-
-        if (accrued) village.markDirty();
+        pendingCredit = Math.min(Double.MAX_VALUE, pendingCredit + Math.max(0, taxes));
+        collectPending(world);
         if (moodImpact != 0) {
             village.pushMood(moodImpact);
         }
 
         deliverTaxes(world);
+    }
+
+    /** Convert a bounded slice; routinely priced villages finish in the first tick. */
+    public void collectPending(ServerLevel world) {
+        if (!(pendingCredit > 0)) return;
+        var choices = new ArrayList<TaxOption>();
+        var partial = new HashMap<Item, ArrayDeque<ItemStack>>();
+        for (var entry : Config.SERVER.taxesMap().entrySet()) {
+            float cost = entry.getValue();
+            var id = ResourceLocation.tryParse(entry.getKey());
+            if (id == null || !Float.isFinite(cost) || cost <= 0) continue;
+            BuiltInRegistries.ITEM.getOptional(id).filter(item -> item != Items.AIR)
+                    .ifPresent(item -> {
+                        choices.add(new TaxOption(item, cost));
+                        partial.computeIfAbsent(item, ignored -> new ArrayDeque<>());
+                    });
+        }
+        for (var stack : village.storageBuffer) {
+            var slots = partial.get(stack.getItem());
+            if (slots != null && stack.getCount() < stack.getMaxStackSize()
+                    && ItemStack.isSameItemSameComponents(stack, stack.getItem().getDefaultInstance())) slots.add(stack);
+        }
+        var affordable = new ArrayList<TaxOption>();
+        for (int draws = 0; draws < MAX_AWARDS_PER_TICK && pendingCredit > 0; draws++) {
+            affordable.clear();
+            for (var choice : choices) {
+                if ((village.storageBuffer.size() < MAX_STORAGE_SIZE || !partial.get(choice.item()).isEmpty())
+                        && pendingCredit - choice.price() < pendingCredit
+                        && choice.price() * world.random.nextFloat() < pendingCredit) affordable.add(choice);
+            }
+            if (affordable.isEmpty()) {
+                // Same terminal behavior as a completed collection: no candidate fits the remaining budget/storage.
+                pendingCredit = 0;
+                break;
+            }
+            var choice = affordable.get(world.random.nextInt(affordable.size()));
+            var partialStacks = partial.get(choice.item());
+            var stack = partialStacks.peek();
+            if (stack == null) {
+                stack = new ItemStack(choice.item());
+                village.storageBuffer.add(stack);
+                if (stack.getMaxStackSize() > 1) partialStacks.add(stack);
+            } else {
+                stack.grow(1);
+                if (stack.getCount() >= stack.getMaxStackSize()) partialStacks.remove();
+            }
+            pendingCredit = Math.max(0, pendingCredit - choice.price());
+        }
+        village.markDirty();
     }
 
     public void deliverTaxes(ServerLevel world) {

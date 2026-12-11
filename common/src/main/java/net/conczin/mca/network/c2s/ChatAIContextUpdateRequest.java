@@ -11,6 +11,7 @@ import net.conczin.mca.server.world.data.VillageManager;
 import net.minecraft.core.UUIDUtil;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.FriendlyByteBuf;
+import net.minecraft.network.chat.Component;
 import net.minecraft.network.codec.ByteBufCodecs;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
@@ -58,8 +59,11 @@ public record ChatAIContextUpdateRequest(Target target, ResourceKey<Level> dimen
                 }
             }
             case WORLD -> {
-                Config.getInstance().villagerChatAISystemPrompt = prompt;
-                Config.getInstance().save();
+                if (MCA.platformHelper.allowsConfigCommands()
+                        && !Config.saveCommon(() -> Config.COMMON.villagerChatAISystemPrompt.setSaved(prompt))) {
+                    player.sendSystemMessage(Component.translatableWithFallback(
+                            "mca.configuration.server_save_failed", "Could not save MCA server settings."));
+                }
             }
         }
     }

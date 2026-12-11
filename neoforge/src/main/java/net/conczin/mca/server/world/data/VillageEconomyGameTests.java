@@ -28,6 +28,59 @@ import java.util.UUID;
 
 @PrefixGameTestTemplate(false)
 public class VillageEconomyGameTests {
+    private static Village smallTaxVillage(ServerLevel world) {
+        return new Village(734, world) {
+            @Override public int getPopulation() { return 30; }
+            @Override public float getTaxes() { return 0.35f; }
+            @Override public void pushMood(int mood) { }
+        };
+    }
+
+    @GameTest(batch="mca_config_review", templateNamespace="minecraft", template="bastion/blocks/air")
+    public static void collectionHasABoundedPositiveItemBudget(GameTestHelper h) throws ReflectiveOperationException {
+        var world = h.getLevel();
+        var v = smallTaxVillage(world);
+        var original = Config.SERVER.taxesMap.getSaved();
+        try {
+            // ~175-440 draws under the old algorithm: large enough to expose the cap, small and finite.
+            Config.SERVER.taxesMap.set(List.of("minecraft:emerald=0.03"));
+            var field = Village.class.getDeclaredField("villageTaxesManager");
+            field.setAccessible(true);
+            ((VillageTaxesManager)field.get(v)).taxes(world);
+            int items = v.storageBuffer.stream().mapToInt(ItemStack::getCount).sum();
+            h.assertTrue(items > 0 && items <= 128, "expected 1..128 tax awards in one collection, got " + items);
+            var saved = v.save();
+            h.assertTrue(saved.getDouble("pendingTaxCredit") > 0 && !v.saveForClient().contains("pendingTaxCredit"),
+                    "unawarded credit must persist privately, not appear in client blueprints");
+            var reloaded = new Village(saved, world);
+            reloaded.tick(world, 500);
+            int after = reloaded.storageBuffer.stream().mapToInt(ItemStack::getCount).sum();
+            h.assertTrue(after > items && after - items <= 128, "deferred awards must resume after reload without another unbounded loop");
+        } finally {
+            Config.SERVER.taxesMap.set(original);
+        }
+        h.succeed();
+    }
+
+    @GameTest(batch="mca_config_review", templateNamespace="minecraft", template="bastion/blocks/air")
+    public static void missingOptionalTaxItemDoesNotPreventHealthyCollection(GameTestHelper h) {
+        var world = h.getLevel();
+        var v = smallTaxVillage(world);
+        var original = Config.SERVER.taxesMap.getSaved();
+        try {
+            Config.SERVER.taxesMap.set(List.of("absent_fixture:coin=1"));
+            new VillageTaxesManager(v).taxes(world);
+            h.assertTrue(v.storageBuffer.isEmpty(), "an unavailable tax item produced an item");
+            Config.SERVER.taxesMap.set(List.of("absent_fixture:coin=1", "minecraft:emerald=0.25"));
+            new VillageTaxesManager(v).taxes(world);
+            h.assertTrue(!v.storageBuffer.isEmpty() && v.storageBuffer.stream().allMatch(s -> s.is(Items.EMERALD)),
+                    "healthy tax items must still pay out");
+        } finally {
+            Config.SERVER.taxesMap.set(original);
+        }
+        h.succeed();
+    }
+
     private static void deliver(Village v, Container inventory) throws ReflectiveOperationException {
         // Exercise the actual storage-chest transfer without involving room discovery.
         var transfer = VillageTaxesManager.class.getDeclaredMethod("putIntoInventory", Container.class);
@@ -94,7 +147,7 @@ public class VillageEconomyGameTests {
         var world=h.getLevel().getServer().overworld();
         var clock=world.getServer().getWorldData().overworldData();
         long previous=world.getGameTime(), sun=world.getDayTime();
-        int interval=Config.getInstance().bountyHunterInterval;
+        int interval=Config.SERVER.bountyHunterInterval.get();
         UUID id=UUID.randomUUID();
         var p=FakePlayerFactory.get(world,new GameProfile(id,"ClockProbe"));
         int[] membership={0},bounty={0};
@@ -105,7 +158,7 @@ public class VillageEconomyGameTests {
         world.getDataStorage().set("mca_player_"+id,data);
         world.players().add(p);
         try {
-            Config.getInstance().bountyHunterInterval=48000;
+            Config.SERVER.bountyHunterInterval.set(48000);
             long seed=0;
             while(net.minecraft.util.RandomSource.create(seed).nextInt(10)!=0) seed++;
             world.setDayTime(321); clock.setGameTime(4800);
@@ -116,10 +169,10 @@ public class VillageEconomyGameTests {
             h.assertTrue(membership[0]==1 && bounty[0]==1,"sky boundary incorrectly ran another scheduled pass");
             rate.setFrozen(true);rate.tick();clock.setGameTime(9600);world.random.setSeed(seed);mgr.tick();
             h.assertTrue(membership[0]==1 && bounty[0]==1,"paused simulation ran village schedules");
-            rate.setFrozen(false);rate.tick();Config.getInstance().bountyHunterInterval=0;world.random.setSeed(seed);mgr.tick();
+            rate.setFrozen(false);rate.tick();Config.SERVER.bountyHunterInterval.set(0);world.random.setSeed(seed);mgr.tick();
             h.assertTrue(membership[0]==2 && bounty[0]==1,"disabling hunters also disabled membership or still rolled bounties");
         } finally {
-            world.players().remove(p);clock.setGameTime(previous);world.setDayTime(sun);rate.setFrozen(frozen);rate.tick();Config.getInstance().bountyHunterInterval=interval;
+            world.players().remove(p);clock.setGameTime(previous);world.setDayTime(sun);rate.setFrozen(frozen);rate.tick();Config.SERVER.bountyHunterInterval.set(interval);
         }
         h.succeed();
     }

@@ -66,7 +66,7 @@ public class Pregnancy {
             return;
         }
 
-        int gestationTime = Config.getInstance().babyItemGrowUpTime;
+        int gestationTime = Config.SERVER.babyItemGrowUpTime.get();
         setBabyAge((int) Math.min((long) getBabyAge() + 60, gestationTime));
 
         if (getBabyAge() < gestationTime) {
@@ -181,7 +181,7 @@ public class Pregnancy {
     public int rollBabyCount() {
         RandomSource random = mother.getRandom();
         int count = 1;
-        while (random.nextFloat() < Config.getInstance().twinBabyChance && count < 8) {
+        while (random.nextFloat() < Config.SERVER.twinBabyChance.get().floatValue() && count < 8) {
             count++;
         }
         return count;

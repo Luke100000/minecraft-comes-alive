@@ -34,7 +34,7 @@ public final class PlayerMarriageGameTests {
     }
 
     private static void checkConflictingMarriages(GameTestHelper helper, boolean sharedProposer) {
-        boolean allowed = Config.getInstance().allowPlayerMarriage;
+        boolean allowed = Config.SERVER.allowPlayerMarriage.get();
         var manager = ServerInteractionManager.getInstance();
         var proposer = player(helper, "proposer");
         var recipient = player(helper, "recipient");
@@ -42,7 +42,7 @@ public final class PlayerMarriageGameTests {
         ServerPlayer otherProposer = sharedProposer ? proposer : third;
         ServerPlayer otherRecipient = sharedProposer ? third : recipient;
         try {
-            Config.getInstance().allowPlayerMarriage = true;
+            Config.SERVER.allowPlayerMarriage.set(true);
             manager.sendProposal(proposer, recipient);
             manager.sendProposal(otherProposer, otherRecipient);
             manager.acceptProposal(recipient, proposer);
@@ -53,7 +53,7 @@ public final class PlayerMarriageGameTests {
                             && !PlayerSaveData.get(third).isMarried(),
                     "accepting a stale proposal must not dissolve or replace either player's existing marriage");
         } finally {
-            Config.getInstance().allowPlayerMarriage = allowed;
+            Config.SERVER.allowPlayerMarriage.set(allowed);
             manager.rejectProposal(otherRecipient, otherProposer);
         }
         helper.succeed();
@@ -61,19 +61,19 @@ public final class PlayerMarriageGameTests {
 
     @GameTest(templateNamespace = "minecraft", template = "bastion/blocks/air")
     public static void disablingPlayerMarriageInvalidatesPendingAcceptance(GameTestHelper helper) {
-        boolean allowed = Config.getInstance().allowPlayerMarriage;
+        boolean allowed = Config.SERVER.allowPlayerMarriage.get();
         var manager = ServerInteractionManager.getInstance();
         var first = player(helper, "proposer");
         var second = player(helper, "recipient");
         try {
-            Config.getInstance().allowPlayerMarriage = true;
+            Config.SERVER.allowPlayerMarriage.set(true);
             manager.sendProposal(first, second);
-            Config.getInstance().allowPlayerMarriage = false;
+            Config.SERVER.allowPlayerMarriage.set(false);
             manager.acceptProposal(second, first);
             helper.assertTrue(!PlayerSaveData.get(first).isMarried() && !PlayerSaveData.get(second).isMarried(),
                     "disabled player marriage must not accept an outstanding proposal");
         } finally {
-            Config.getInstance().allowPlayerMarriage = allowed;
+            Config.SERVER.allowPlayerMarriage.set(allowed);
             manager.rejectProposal(second, first);
         }
         helper.succeed();

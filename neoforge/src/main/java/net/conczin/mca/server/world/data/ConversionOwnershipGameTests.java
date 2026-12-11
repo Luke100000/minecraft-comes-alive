@@ -48,12 +48,12 @@ public final class ConversionOwnershipGameTests {
         v.setNoAi(true);
         v.setPos(Vec3.atBottomCenterOf(h.absolutePos(new BlockPos(2, 1, 2))));
         v.setCustomName(Component.literal("cv" + UUID.randomUUID()));
-        boolean old = Config.getInstance().overwriteOriginalVillagers;
+        boolean old = Config.SERVER.overwriteOriginalVillagers.get();
         try {
-            Config.getInstance().overwriteOriginalVillagers = false;
+            Config.SERVER.overwriteOriginalVillagers.set(false);
             h.assertTrue(world.addFreshEntity(v) && world.getEntity(v.getUUID()) == v, "vanilla source was not admitted");
         } finally {
-            Config.getInstance().overwriteOriginalVillagers = old;
+            Config.SERVER.overwriteOriginalVillagers.set(old);
         }
         return v;
     }
@@ -145,11 +145,11 @@ public final class ConversionOwnershipGameTests {
         v.setNoAi(true);
         v.setPos(Vec3.atBottomCenterOf(pos));
         v.setCustomName(Component.literal("proto" + UUID.randomUUID()));
-        boolean oldFlag = Config.getInstance().overwriteOriginalVillagers;
-        float oldFraction = Config.getInstance().fractionOfVanillaVillages;
+        boolean oldFlag = Config.SERVER.overwriteOriginalVillagers.get();
+        double oldFraction = Config.SERVER.fractionOfVanillaVillages.get();
         try {
-            Config.getInstance().overwriteOriginalVillagers = true;
-            Config.getInstance().fractionOfVanillaVillages = 0;
+            Config.SERVER.overwriteOriginalVillagers.set(true);
+            Config.SERVER.fractionOfVanillaVillages.set(0.0);
             chunk.addEntity(v);
             var diskImage = ChunkSerializer.write(level, chunk);
             var entries = diskImage.getList("entities", 10);
@@ -183,8 +183,8 @@ public final class ConversionOwnershipGameTests {
             h.assertTrue(converted.size() == 1 && restored.isRemoved(), "reloaded resident must convert exactly once");
             converted.forEach(Entity::discard);
         } finally {
-            Config.getInstance().overwriteOriginalVillagers = oldFlag;
-            Config.getInstance().fractionOfVanillaVillages = oldFraction;
+            Config.SERVER.overwriteOriginalVillagers.set(oldFlag);
+            Config.SERVER.fractionOfVanillaVillages.set(oldFraction);
             v.discard();
             var registered = level.getEntity(v.getUUID());
             if (registered != null) registered.discard();

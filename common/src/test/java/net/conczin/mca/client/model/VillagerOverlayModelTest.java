@@ -29,13 +29,13 @@ class VillagerOverlayModelTest {
     static void enableGeometry() {
         SharedConstants.tryDetectVersion();
         Bootstrap.bootStrap();
-        originalEnableBoobs = Config.getInstance().enableBoobs;
-        Config.getInstance().enableBoobs = true;
+        originalEnableBoobs = Config.CLIENT.enableBoobs.get();
+        Config.CLIENT.enableBoobs.set(true);
     }
 
     @AfterAll
     static void restoreConfig() {
-        Config.getInstance().enableBoobs = originalEnableBoobs;
+        Config.CLIENT.enableBoobs.set(originalEnableBoobs);
     }
 
     @Test
@@ -94,9 +94,9 @@ class VillagerOverlayModelTest {
 
     @Test
     void breastGeometryIsBakedIndependentlyOfRuntimeVisibilitySetting() throws Exception {
-        boolean previous = Config.getInstance().enableBoobs;
+        boolean previous = Config.CLIENT.enableBoobs.get();
         try {
-            Config.getInstance().enableBoobs = false;
+            Config.CLIENT.enableBoobs.set(false);
 
             ModelPart hairTransform = bakedOverlay(MCALayerDefinitions.VILLAGER_HAIR_DILATION)
                     .getChild("body").getChild(MCAModelGeometry.BREAST_TRANSFORM);
@@ -109,7 +109,7 @@ class VillagerOverlayModelTest {
             assertEquals(6, polygons(overlayTransform.getChild(MCAModelGeometry.BREASTS)).size());
             assertEquals(6, polygons(overlayTransform.getChild(MCAModelGeometry.BREASTPLATE)).size());
         } finally {
-            Config.getInstance().enableBoobs = previous;
+            Config.CLIENT.enableBoobs.set(previous);
         }
     }
 

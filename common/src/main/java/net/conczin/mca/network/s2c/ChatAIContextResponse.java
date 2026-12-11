@@ -49,9 +49,24 @@ public record ChatAIContextResponse(ResourceKey<Level> dimension,
         }
     };
 
+    /** New optional type, same body. Old v4 packets stay byte-for-byte compatible and default to read-only. */
+    public record EditableWorld(ChatAIContextResponse context) implements HandleablePayload {
+        public static final Type<EditableWorld> TYPE = new Type<>(MCA.locate("chat_ai_context_world_editable"));
+        public static final StreamCodec<FriendlyByteBuf, EditableWorld> CODEC =
+                STREAM_CODEC.map(EditableWorld::new, EditableWorld::context);
+        @Override public Type<EditableWorld> type() { return TYPE; }
+        @Override public void handle(Player player) {
+            ClientProxy.getNetworkHandler().handleChatAIContextResponse(context, true);
+        }
+    }
+
+    public HandleablePayload forWorldEditing(boolean serverAllowsEdit, boolean clientSupportsCapability) {
+        return serverAllowsEdit && clientSupportsCapability ? new EditableWorld(this) : this;
+    }
+
     @Override
     public void handle(Player player) {
-        ClientProxy.getNetworkHandler().handleChatAIContextResponse(this);
+        ClientProxy.getNetworkHandler().handleChatAIContextResponse(this, false);
     }
 
     @Override
