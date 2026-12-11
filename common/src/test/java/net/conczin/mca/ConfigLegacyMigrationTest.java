@@ -160,6 +160,38 @@ class ConfigLegacyMigrationTest {
     }
 
     @Test
+    void malformedScalarsDoNotBecomeValidButUnintendedSettings() throws Exception {
+        Path directory = Files.createDirectories(tempDirectory.resolve("config"));
+        Files.writeString(directory.resolve(Config.LEGACY_FILE_NAME), """
+                {"version":2,"showNameTags":"tru","babyItemGrowUpTime":34567.8,"onlineTTSModel":true}
+                """);
+        runProbe(MalformedScalarsProbe.class);
+    }
+
+    @Test
+    void fractionalLegacyVersionIsNotMigrated() throws Exception {
+        Path directory = Files.createDirectories(tempDirectory.resolve("config"));
+        Files.writeString(directory.resolve(Config.LEGACY_FILE_NAME), """
+                {"version":2.5,"enableOnlineTTS":true}
+                """);
+        runProbe(UnsupportedLegacyVersionProbe.class);
+    }
+
+    public static final class MalformedScalarsProbe {
+        public static void main(String[] args) {
+            for (ConfigScope scope : List.of(ConfigScope.CLIENT, ConfigScope.SERVER)) {
+                NeoForgeTestConfigLoader.loadDefaults(NativeConfigDefaultsExtension.spec(scope));
+                var schema = Config.schema(scope);
+                Path file = Path.of("config", scope == ConfigScope.CLIENT ? Config.CLIENT_FILE_NAME : Config.SERVER_FILE_NAME);
+                Config.migrateLegacy(schema, file);
+            }
+            assertEquals(true, Config.CLIENT.showNameTags.getSaved(), "misspelled boolean must not become false");
+            assertEquals("default", Config.CLIENT.onlineTTSModel.getSaved(), "boolean must not become a model name");
+            assertEquals(24000, Config.SERVER.babyItemGrowUpTime.getSaved(), "fractional ticks must not be truncated");
+        }
+    }
+
+    @Test
     void loaderConfigDirectoryIsUsedForLegacyMigration() throws Exception {
         Path configDirectory = Files.createDirectories(tempDirectory.resolve("custom-config"));
         Files.writeString(configDirectory.resolve(Config.LEGACY_FILE_NAME), """

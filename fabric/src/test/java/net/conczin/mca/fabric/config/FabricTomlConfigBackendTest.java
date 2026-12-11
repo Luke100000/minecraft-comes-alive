@@ -24,6 +24,53 @@ class FabricTomlConfigBackendTest {
                 {"version":2,"configDefaultsVersion":1,"playerRendererBlacklist":{},"professionConversionsMap":{}}
                 """;
         Files.writeString(legacy, fixture);
+        runColdProbe(ColdMapProbe.class.getName());
+        assertTrue(Files.isRegularFile(folder.resolve("mca-server.toml")));
+        assertTrue(Files.isRegularFile(folder.resolve("mca-client.toml")));
+        assertEquals(fixture, Files.readString(legacy));
+    }
+
+    @Test
+    void relocatingTomlAndImportingJsonKeepsBothPreferencesAcrossColdStarts() throws Exception {
+        Path folder = Files.createDirectories(root.resolve("config"));
+        Path legacy = folder.resolve("mca.json");
+        String json = """
+                {"version":2,"enableOnlineTTS":false,"showNameTags":false,"removedLegacyOption":true}
+                """;
+        String commonToml = "[tts]\nenableOnlineTTS = true\n";
+        Files.writeString(legacy, json);
+        Files.writeString(folder.resolve("mca-common.toml"), commonToml);
+
+        runColdProbe(MixedMigrationProbe.class.getName());
+        assertEquals(json, Files.readString(legacy));
+        assertEquals(commonToml, Files.readString(folder.resolve("mca-common.toml.pre-mca-migration.bak")));
+    }
+
+    public static final class MixedMigrationProbe {
+        public static void main(String[] args) throws Exception {
+            Path folder = Path.of("config").toAbsolutePath();
+            FabricLegacyTomlMigration.migrate(folder, true);
+            Path clientFile = folder.resolve("mca-client.toml");
+            assertFalse(Config.migrateLegacy(Config.CLIENT_SPEC, clientFile),
+                    "the native config callback must not re-apply JSON after the combined migration");
+            try (var reader = Files.newBufferedReader(clientFile)) {
+                var document = new TomlParser().parse(reader);
+                assertFalse(document.contains("removedLegacyOption"), "unrecognized legacy keys must stay in the original JSON");
+                new NeoForgeConfigBackend().spec(ConfigScope.CLIENT).correct(document);
+                assertEquals(Boolean.TRUE, (Object) document.getRaw(Config.CLIENT.enableOnlineTTS.getPath()),
+                        "native correction must keep the relocated preference");
+                assertEquals(Boolean.FALSE, (Object) document.getRaw(Config.CLIENT.showNameTags.getPath()),
+                        "native correction must keep the independently imported preference");
+            }
+            var backend = new FabricTomlConfigBackend(folder);
+            backend.loadGlobal();
+            backend.loadClient();
+            assertTrue(Config.CLIENT.enableOnlineTTS.getSaved(), "the relocated TOML has priority");
+            assertFalse(Config.CLIENT.showNameTags.getSaved(), "an independent JSON-only value must also survive");
+        }
+    }
+
+    private void runColdProbe(String probeName) throws Exception {
         String separator = java.io.File.pathSeparator;
         String classpath = java.util.Arrays.stream(System.getProperty("java.class.path").split(separator))
                 .map(Path::of).map(Path::toAbsolutePath).map(Path::normalize).map(Path::toString)
@@ -31,16 +78,13 @@ class FabricTomlConfigBackendTest {
         String javaName = System.getProperty("os.name").toLowerCase(java.util.Locale.ROOT).contains("win") ? "java.exe" : "java";
         // A Loom runtime classpath can exceed the Windows CreateProcess command-line limit.
         Path argsFile = root.resolve("java-test.args");
-        Files.writeString(argsFile, "-cp\n\"" + classpath.replace('\\', '/') + "\"\n" + ColdMapProbe.class.getName() + "\n");
+        Files.writeString(argsFile, "-cp\n\"" + classpath.replace('\\', '/') + "\"\n" + probeName + "\n");
         for (int launch = 0; launch < 2; launch++) {
             var child = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", javaName).toString(),
                     "@" + argsFile)
                     .directory(root.toFile()).redirectErrorStream(true).start();
             var output = new String(child.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
             assertEquals(0, child.waitFor(), output);
-            assertTrue(Files.isRegularFile(folder.resolve("mca-server.toml")));
-            assertTrue(Files.isRegularFile(folder.resolve("mca-client.toml")));
-            assertEquals(fixture, Files.readString(legacy));
         }
     }
 

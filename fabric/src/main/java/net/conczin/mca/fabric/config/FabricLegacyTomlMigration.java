@@ -144,7 +144,18 @@ public final class FabricLegacyTomlMigration {
             // Cross-scope aliases only originate in COMMON. Persist both destinations
             // before removing those aliases from the source so a retry can recover.
             for (ConfigScope scope : List.of(ConfigScope.SERVER, ConfigScope.CLIENT, ConfigScope.COMMON)) {
-                if (changed.contains(scope)) FabricTomlFile.write(files.get(scope), documents.get(scope));
+                if (!changed.contains(scope)) continue;
+                Path path = files.get(scope);
+                CommentedConfig document = documents.get(scope);
+                ConfigSchema schema = Config.schema(scope);
+                // Combine both formats before creating the destination. Canonical and relocated TOML
+                // win conflicts; JSON can fill only missing paths. An existing file is never imported into.
+                var legacy = Files.notExists(path) ? Config.legacyValuesForImport(schema, path) : Map.<String, Object>of();
+                legacy.forEach((name, value) -> {
+                    if (!document.contains(name)) document.set(name, value);
+                });
+                FabricTomlFile.write(path, document);
+                if (!legacy.isEmpty()) Config.markLegacyImported(schema);
             }
             if (!completedPending.isEmpty()) {
                 for (String path : completedPending) pending.remove(path);

@@ -1,7 +1,6 @@
 package net.conczin.mca.config.nativeapi;
 
 import net.conczin.mca.Config;
-import net.conczin.mca.MCA;
 import net.conczin.mca.config.ConfigBackend;
 import net.conczin.mca.config.ConfigSchema;
 import net.conczin.mca.config.ConfigScope;
@@ -49,17 +48,8 @@ public final class NeoForgeConfigBackend implements ConfigBackend {
             if (path == null) return;
             ConfigSchema schema = Config.schema(scope);
             var previous = schema.savedValues();
-            boolean migrated = Config.migrateLegacy(schema, path);
-            boolean upgraded = Config.upgradeDefaultMaps(schema);
-            if (migrated || upgraded) {
-                try {
-                    save(scope);
-                    if (migrated) Config.markLegacyImported(schema);
-                } catch (RuntimeException ex) {
-                    schema.restoreSavedValues(previous);
-                    MCA.LOGGER.error("Could not persist MCA config migration ({})", ex.getClass().getSimpleName());
-                }
-            }
+            Config.finishFileLoad(schema, path, Config.FileLoad.NATIVE_TRACKER,
+                    () -> save(scope), () -> schema.restoreSavedValues(previous));
             schema.markLoaded();
             return;
         }

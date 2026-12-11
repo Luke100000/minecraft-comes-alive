@@ -69,7 +69,7 @@ public class Command {
                                 .then(register("keys")
                                         .requires(source -> MCA.platformHelper.allowsConfigCommands())
                                         .then(Commands.argument("api_key", StringArgumentType.string())
-                                                .executes(c -> Command.inworldAIKey(c.getArgument("api_key", String.class)))))
+                                                .executes(Command::inworldAIKey)))
                                 .then(register("addCharacter")
                                         .then(Commands.argument("villager_name", StringArgumentType.string())
                                                 .then(Commands.argument("character_endpoint", StringArgumentType.string())
@@ -149,10 +149,11 @@ public class Command {
                 Config.COMMON.villagerChatAIToken.getDefault());
     }
 
-    private static int inworldAIKey(String apiKey) {
-        Config.COMMON.inworldAIToken.set(apiKey);
-        Config.saveCommon();
-        return 0;
+    private static int inworldAIKey(CommandContext<CommandSourceStack> ctx) {
+        if (!Config.saveCommon(() -> Config.COMMON.inworldAIToken.setSaved(ctx.getArgument("api_key", String.class)))) {
+            return serverConfigSaveFailed(ctx);
+        }
+        return 1;
     }
 
     private static int inworldAICharacter(CommandContext<CommandSourceStack> ctx, String name, String endpoint) {
@@ -218,17 +219,24 @@ public class Command {
     }
 
     private static int ttsEnable(CommandContext<CommandSourceStack> ctx, String model) {
-        Config.CLIENT.enableOnlineTTS.set(true);
-        Config.CLIENT.onlineTTSModel.set(model);
-        Config.saveClient();
+        if (!Config.saveClient(() -> {
+            Config.CLIENT.enableOnlineTTS.setSaved(true);
+            Config.CLIENT.onlineTTSModel.setSaved(model);
+        })) return clientConfigSaveFailed(ctx);
         sendMessage(ctx, Component.translatable("command.tts.enabled." + model));
         return 0;
     }
 
     private static int ttsDisable(CommandContext<CommandSourceStack> ctx) {
-        Config.CLIENT.enableOnlineTTS.set(false);
-        Config.saveClient();
+        if (!Config.saveClient(() -> Config.CLIENT.enableOnlineTTS.setSaved(false))) {
+            return clientConfigSaveFailed(ctx);
+        }
+        return 0;
+    }
 
+    private static int clientConfigSaveFailed(CommandContext<CommandSourceStack> ctx) {
+        ctx.getSource().sendFailure(Component.translatableWithFallback(
+                "mca.configuration.client_save_failed", "Could not save MCA client settings."));
         return 0;
     }
 

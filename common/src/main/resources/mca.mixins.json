@@ -43,6 +43,7 @@
     "client.MixinClientCommonPacketListenerImpl",
     "client.MixinClientConfigurationPacketListenerImpl",
     "client.MixinClientLanguage",
+    "client.MixinClientPacketListener",
     "client.MixinDeltaTrackerTimer",
     "client.MixinEntity",
     "client.MixinEntityRenderDispatcher",

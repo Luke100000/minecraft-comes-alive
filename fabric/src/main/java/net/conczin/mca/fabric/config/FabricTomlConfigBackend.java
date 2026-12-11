@@ -32,18 +32,10 @@ public final class FabricTomlConfigBackend implements ConfigBackend {
         for (ConfigScope scope : ConfigScope.values()) {
             var state = new AtomicReference<Map<String, Object>>(defaults(Config.schema(scope)));
             values.put(scope, state);
-            paths.put(scope, directory.resolve(fileName(scope)));
+            paths.put(scope, directory.resolve(Config.fileName(scope)));
             for (ConfigSchema.Entry<?> entry : Config.schema(scope).entries()) bind(entry, state);
         }
         globalServer = defaults(Config.SERVER_SPEC);
-    }
-
-    private static String fileName(ConfigScope scope) {
-        return switch (scope) {
-            case COMMON -> Config.COMMON_FILE_NAME;
-            case SERVER -> Config.SERVER_FILE_NAME;
-            case CLIENT -> Config.CLIENT_FILE_NAME;
-        };
     }
 
     private static Map<String, Object> defaults(ConfigSchema schema) {
@@ -92,6 +84,7 @@ public final class FabricTomlConfigBackend implements ConfigBackend {
     private void load(ConfigScope scope, Path file, boolean createIfMissing) {
         ConfigSchema schema = Config.schema(scope);
         paths.put(scope, file);
+        boolean globalServerFile = scope == ConfigScope.SERVER && file.equals(directory.resolve(Config.SERVER_FILE_NAME));
         Map<String, Object> next = defaults(schema);
         boolean valid = true;
         boolean allEntriesValid = true;
@@ -115,30 +108,20 @@ public final class FabricTomlConfigBackend implements ConfigBackend {
                 MCA.LOGGER.error("Invalid MCA TOML file {} (preserving original; error type {})",
                         file, ex.getClass().getSimpleName());
                 // World overrides may not inherit the preceding world's SERVER settings.
-                next = scope == ConfigScope.SERVER && !file.equals(directory.resolve(Config.SERVER_FILE_NAME))
-                        ? globalServer : defaults(schema);
+                next = scope == ConfigScope.SERVER && !globalServerFile ? globalServer : defaults(schema);
             }
         }
-        values.get(scope).set(next);
-        if (scope == ConfigScope.SERVER && file.equals(directory.resolve(Config.SERVER_FILE_NAME)))
-            globalServer = next;
+        var state = values.get(scope);
+        state.set(next);
+        if (globalServerFile) globalServer = next;
         schema.markLoaded();
 
-        boolean create = !Files.exists(file) && createIfMissing;
+        boolean create = createIfMissing && !Files.exists(file);
         if (valid && allEntriesValid && (create || Files.isRegularFile(file))) {
-            boolean migrated = create && Config.migrateLegacy(schema, file);
-            // Default-map versions apply to existing, valid TOML too.
-            boolean upgraded = Config.upgradeDefaultMaps(schema);
-            try {
-                if (create || upgraded) write(scope, file);
-                if (scope == ConfigScope.SERVER && file.equals(directory.resolve(Config.SERVER_FILE_NAME)))
-                    globalServer = values.get(scope).get();
-                if (migrated) Config.markLegacyImported(schema);
-            } catch (IOException ex) {
-                values.get(scope).set(next);
-                MCA.LOGGER.error("Cannot persist MCA config file {} (error type {})",
-                        file, ex.getClass().getSimpleName());
-            }
+            var beforeMigration = next;
+            var load = create ? Config.FileLoad.NEW_STANDALONE_FILE : Config.FileLoad.EXISTING_STANDALONE_FILE;
+            Config.finishFileLoad(schema, file, load, () -> save(scope), () -> state.set(beforeMigration));
+            if (globalServerFile) globalServer = state.get();
         }
     }
 

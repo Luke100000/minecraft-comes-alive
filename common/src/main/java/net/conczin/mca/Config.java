@@ -4,6 +4,7 @@ import com.google.gson.Gson;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.google.gson.JsonPrimitive;
 import net.conczin.mca.config.ConfigBackend;
 import net.conczin.mca.config.ConfigSchema;
 import net.conczin.mca.config.ConfigScope;
@@ -26,6 +27,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -44,12 +46,7 @@ public final class Config {
     private static final Gson GSON = new Gson();
     private static final Path CONFIG_DIRECTORY = MCA.platformHelper.getConfigDirectory().toAbsolutePath().normalize();
     private static final LegacyJson LEGACY = LegacyJson.load(CONFIG_DIRECTORY.resolve(LEGACY_FILE_NAME));
-    private static final boolean LEGACY_COMMON_IMPORT_ELIGIBLE = isLegacyImportEligible(COMMON_FILE_NAME);
-    private static final boolean LEGACY_SERVER_IMPORT_ELIGIBLE = isLegacyImportEligible(SERVER_FILE_NAME);
-    private static final boolean LEGACY_CLIENT_IMPORT_ELIGIBLE = isLegacyImportEligible(CLIENT_FILE_NAME);
-    private static boolean legacyCommonImported;
-    private static boolean legacyServerImported;
-    private static boolean legacyClientImported;
+    private static final EnumSet<ConfigScope> PENDING_LEGACY_IMPORTS = pendingLegacyImports();
 
     public static final CommonConfig COMMON;
     public static final ConfigSchema COMMON_SPEC;
@@ -77,20 +74,12 @@ public final class Config {
     private Config() {
     }
 
-    public static void saveCommon() {
-        save(ConfigScope.COMMON);
+    public static boolean saveCommon(Runnable edits) {
+        return persistEdits(List.of(ConfigScope.COMMON), edits);
     }
 
     public static boolean saveServer(MinecraftServer server, Runnable edits) {
-        Map<String, Object> previous = SERVER_SPEC.savedValues();
-        try {
-            edits.run();
-            save(ConfigScope.SERVER);
-        } catch (RuntimeException ex) {
-            SERVER_SPEC.restoreSavedValues(previous);
-            MCA.LOGGER.error("Could not save MCA SERVER settings ({})", ex.getClass().getSimpleName());
-            return false;
-        }
+        if (!persistEdits(List.of(ConfigScope.SERVER), edits)) return false;
         refreshWorldPolicy(server);
         return true;
     }
@@ -102,6 +91,12 @@ public final class Config {
     public static boolean saveProvider(MinecraftServer server, boolean hostPreferences, Runnable edits) {
         var order = hostPreferences ? List.of(ConfigScope.COMMON, ConfigScope.CLIENT, ConfigScope.SERVER)
                 : List.of(ConfigScope.COMMON, ConfigScope.SERVER);
+        if (!persistEdits(order, edits)) return false;
+        refreshWorldPolicy(server);
+        return true;
+    }
+
+    private static boolean persistEdits(List<ConfigScope> order, Runnable edits) {
         var previous = new java.util.EnumMap<ConfigScope, Map<String, Object>>(ConfigScope.class);
         order.forEach(scope -> previous.put(scope, schema(scope).savedValues()));
         var attempted = new ArrayList<ConfigScope>();
@@ -116,15 +111,13 @@ public final class Config {
             for (var scope : attempted.reversed()) {
                 try { save(scope); }
                 catch (RuntimeException rollbackError) {
-                    MCA.LOGGER.error("Could not restore prior {} provider settings; review config files before restart ({})",
+                    MCA.LOGGER.error("Could not restore prior {} MCA settings; review config files before restart ({})",
                             scope, rollbackError.getClass().getSimpleName());
                 }
             }
-            MCA.LOGGER.error("Failed to persist provider settings; no new server policy was published ({})",
-                    error.getClass().getSimpleName());
+            MCA.LOGGER.error("Failed to persist MCA {} settings ({})", order, error.getClass().getSimpleName());
             return false;
         }
-        refreshWorldPolicy(server);
         return true;
     }
 
@@ -139,8 +132,8 @@ public final class Config {
         }
     }
 
-    public static void saveClient() {
-        save(ConfigScope.CLIENT);
+    public static boolean saveClient(Runnable edits) {
+        return persistEdits(List.of(ConfigScope.CLIENT), edits);
     }
 
     public static void setBackend(ConfigBackend activeBackend) {
@@ -150,6 +143,14 @@ public final class Config {
     private static void save(ConfigScope scope) {
         ConfigBackend activeBackend = backend;
         if (activeBackend != null) activeBackend.save(scope);
+    }
+
+    public static String fileName(ConfigScope scope) {
+        return switch (scope) {
+            case COMMON -> COMMON_FILE_NAME;
+            case SERVER -> SERVER_FILE_NAME;
+            case CLIENT -> CLIENT_FILE_NAME;
+        };
     }
 
     public static ConfigSchema schema(ConfigScope scope) {
@@ -171,11 +172,11 @@ public final class Config {
                 "inworldAIResourceNames");
     }
 
-    private static boolean applyLegacyValues(ConfigSchema spec) {
-        if (!LEGACY.present()) {
-            return false;
-        }
-        boolean changed = false;
+    /** Valid legacy values, without modifying any live config. Backends can merge them before creating a TOML file. */
+    public static synchronized Map<String, Object> legacyValuesForImport(ConfigSchema spec, Path destination) {
+        if (!shouldImportLegacy(spec, destination)) return Map.of();
+
+        Map<String, Object> values = new LinkedHashMap<>();
         for (ConfigSchema.Entry<?> entry : spec.entries()) {
             ConfigValue<?> configValue = entry.value();
             List<String> path = configValue.getPath();
@@ -192,10 +193,34 @@ public final class Config {
                 continue;
             }
 
-            setConfigValue(configValue, migratedValue);
-            changed = true;
+            values.put(entry.name(), migratedValue);
         }
-        return changed;
+        return values;
+    }
+
+    public enum FileLoad {
+        // A native tracker may already have written defaults before notifying MCA of a new file.
+        NATIVE_TRACKER,
+        NEW_STANDALONE_FILE,
+        EXISTING_STANDALONE_FILE
+    }
+
+    /** Finish a valid on-disk load without letting a loader mark an unsaved migration complete. */
+    public static void finishFileLoad(ConfigSchema spec, Path path, FileLoad load,
+                                      Runnable write, Runnable restore) {
+        boolean migrated = load != FileLoad.EXISTING_STANDALONE_FILE && migrateLegacy(spec, path);
+        boolean upgraded = upgradeDefaultMaps(spec);
+        if (!migrated && !upgraded && load != FileLoad.NEW_STANDALONE_FILE) return;
+
+        try {
+            write.run();
+        } catch (RuntimeException error) {
+            restore.run();
+            MCA.LOGGER.error("Could not persist MCA {} config at {} ({})",
+                    spec.scope(), path, error.getClass().getSimpleName());
+            return;
+        }
+        if (migrated) markLegacyImported(spec);
     }
 
     /**
@@ -229,41 +254,22 @@ public final class Config {
     }
 
     public static synchronized boolean migrateLegacy(ConfigSchema spec, Path loadedConfigPath) {
-        if (!shouldImportLegacy(spec, loadedConfigPath)) {
-            return false;
-        }
-
-        boolean changed = applyLegacyValues(spec);
-        return changed;
+        var values = legacyValuesForImport(spec, loadedConfigPath);
+        values.forEach((name, value) -> setConfigValue(spec.entry(name).value(), value));
+        return !values.isEmpty();
     }
 
     /** Called only after the backend has durably saved a successfully imported config. */
     public static synchronized void markLegacyImported(ConfigSchema spec) {
-        if (spec == COMMON_SPEC) legacyCommonImported = true;
-        if (spec == SERVER_SPEC) legacyServerImported = true;
-        if (spec == CLIENT_SPEC) legacyClientImported = true;
+        ConfigScope scope = spec.scope();
+        if (schema(scope) == spec) PENDING_LEGACY_IMPORTS.remove(scope);
     }
 
     private static boolean shouldImportLegacy(ConfigSchema spec, Path loadedConfigPath) {
-        if (!LEGACY.present()) {
-            return false;
-        }
-        if (spec == COMMON_SPEC) {
-            return LEGACY_COMMON_IMPORT_ELIGIBLE && !legacyCommonImported;
-        }
-        if (spec == CLIENT_SPEC) {
-            return LEGACY_CLIENT_IMPORT_ELIGIBLE && !legacyClientImported;
-        }
-        if (spec == SERVER_SPEC) {
-            if (!LEGACY_SERVER_IMPORT_ELIGIBLE || legacyServerImported) {
-                return false;
-            }
-            // The global config is the SERVER fallback; an existing world config overrides it. Migrate only the
-            // global default; an explicit world override must remain authoritative.
-            Path globalServerConfig = CONFIG_DIRECTORY.resolve(SERVER_FILE_NAME).toAbsolutePath().normalize();
-            return loadedConfigPath.toAbsolutePath().normalize().equals(globalServerConfig);
-        }
-        return false;
+        ConfigScope scope = spec.scope();
+        // Legacy JSON is installation-wide. Never restore it into a world override or any other file.
+        return schema(scope) == spec && PENDING_LEGACY_IMPORTS.contains(scope)
+                && loadedConfigPath.toAbsolutePath().normalize().equals(CONFIG_DIRECTORY.resolve(fileName(scope)));
     }
 
     @SuppressWarnings({"rawtypes", "unchecked"})
@@ -511,8 +517,14 @@ public final class Config {
         throw new IllegalArgumentException("Unsupported MCA config map type: " + type.getName());
     }
 
-    private static boolean isLegacyImportEligible(String destinationFileName) {
-        return LEGACY.present() && Files.notExists(CONFIG_DIRECTORY.resolve(destinationFileName));
+    private static EnumSet<ConfigScope> pendingLegacyImports() {
+        var pending = EnumSet.noneOf(ConfigScope.class);
+        if (LEGACY.present()) {
+            for (ConfigScope scope : ConfigScope.values()) {
+                if (Files.notExists(CONFIG_DIRECTORY.resolve(fileName(scope)))) pending.add(scope);
+            }
+        }
+        return pending;
     }
 
     private record EncodedMapEntry(String key, String value) {
@@ -530,20 +542,23 @@ public final class Config {
                 }
                 JsonObject root = element.getAsJsonObject();
                 JsonElement version = root.get("version");
-                if (version == null || version.isJsonNull() || version.getAsInt() != DEV_1_21_1_LEGACY_VERSION) {
+                if (version == null || !version.isJsonPrimitive() || !version.getAsJsonPrimitive().isNumber()
+                        || version.getAsBigDecimal().compareTo(java.math.BigDecimal.valueOf(DEV_1_21_1_LEGACY_VERSION)) != 0) {
                     MCA.LOGGER.info("Ignoring MCA config {} because it is not a dev/1.21.1 schema version {} file.", path, DEV_1_21_1_LEGACY_VERSION);
                     return new LegacyJson(new JsonObject(), false);
                 }
                 MCA.LOGGER.info("Found legacy MCA config {}. Missing TOML configs will import its values.", path);
                 return new LegacyJson(root, true);
             } catch (IOException | RuntimeException exception) {
-                MCA.LOGGER.error("Unable to import legacy MCA config {}. The file is preserved and defaults will be used.", path, exception);
+                MCA.LOGGER.error("Unable to import legacy MCA config {}. The file is preserved and defaults will be used ({})",
+                        path, exception.getClass().getSimpleName());
                 return new LegacyJson(new JsonObject(), false);
             }
         }
 
         boolean booleanValue(String name, boolean fallback) {
-            return read(name, fallback, JsonElement::getAsBoolean);
+            return readPrimitive(name, fallback, JsonPrimitive::isBoolean,
+                    JsonPrimitive::getAsBoolean);
         }
 
         boolean has(String name) {
@@ -575,15 +590,18 @@ public final class Config {
         }
 
         int intValue(String name, int fallback) {
-            return read(name, fallback, JsonElement::getAsInt);
+            return readPrimitive(name, fallback, JsonPrimitive::isNumber,
+                    value -> value.getAsBigDecimal().intValueExact());
         }
 
         double doubleValue(String name, double fallback) {
-            return read(name, fallback, JsonElement::getAsDouble);
+            return readPrimitive(name, fallback, JsonPrimitive::isNumber,
+                    JsonPrimitive::getAsDouble);
         }
 
         String stringValue(String name, String fallback) {
-            return read(name, fallback, JsonElement::getAsString);
+            return readPrimitive(name, fallback, JsonPrimitive::isString,
+                    JsonPrimitive::getAsString);
         }
 
         List<String> listValue(String name, List<String> fallback) {
@@ -622,13 +640,18 @@ public final class Config {
             }
         }
 
-        private <T> T read(String name, T fallback, java.util.function.Function<JsonElement, T> converter) {
+        private <T> T readPrimitive(String name, T fallback,
+                                    java.util.function.Predicate<JsonPrimitive> type,
+                                    java.util.function.Function<JsonPrimitive, T> converter) {
             JsonElement element = root.get(name);
             if (element == null || element.isJsonNull()) {
                 return fallback;
             }
             try {
-                return converter.apply(element);
+                if (!element.isJsonPrimitive() || !type.test(element.getAsJsonPrimitive())) {
+                    throw new IllegalArgumentException("Invalid legacy scalar type");
+                }
+                return converter.apply(element.getAsJsonPrimitive());
             } catch (RuntimeException exception) {
                 warnField(name, exception);
                 return fallback;
@@ -636,7 +659,8 @@ public final class Config {
         }
 
         private void warnField(String name, RuntimeException exception) {
-            MCA.LOGGER.warn("Unable to import legacy MCA config field '{}'; using the native config default.", name, exception);
+            MCA.LOGGER.warn("Unable to import legacy MCA config field '{}'; using the native config default ({})",
+                    name, exception.getClass().getSimpleName());
         }
 
         private static List<String> encodeJsonMap(JsonObject object) {

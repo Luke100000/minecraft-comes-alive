@@ -8,6 +8,39 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ConfigProviderChangeTest {
+    @Test void reportedCommonWriteFailureRestoresLiveAndPersistedPreference() {
+        var before = Config.COMMON_SPEC.savedValues();
+        var persisted = new java.util.concurrent.atomic.AtomicReference<>(before);
+        var writeCount = new java.util.concurrent.atomic.AtomicInteger();
+        Config.setBackend(scope -> {
+            persisted.set(Config.schema(scope).savedValues());
+            if (writeCount.incrementAndGet() == 1) throw new IllegalStateException("simulated write failure");
+        });
+        try {
+            assertFalse(Config.saveCommon(() -> Config.COMMON.villagerChatAISystemPrompt.setSaved("synthetic prompt")));
+            assertEquals(before, Config.COMMON_SPEC.savedValues());
+            assertEquals(before, persisted.get());
+        } finally {
+            Config.COMMON_SPEC.restoreSavedValues(before);
+            Config.setBackend(NativeConfigDefaultsExtension.BACKEND);
+        }
+    }
+
+    @Test void reportedClientWriteFailureRestoresBothTtsSettings() {
+        var before = Config.CLIENT_SPEC.savedValues();
+        Config.setBackend(scope -> { throw new IllegalStateException("simulated write failure"); });
+        try {
+            assertFalse(Config.saveClient(() -> {
+                Config.CLIENT.enableOnlineTTS.setSaved(!Config.CLIENT.enableOnlineTTS.getSaved());
+                Config.CLIENT.onlineTTSModel.setSaved("synthetic-voice");
+            }));
+            assertEquals(before, Config.CLIENT_SPEC.savedValues());
+        } finally {
+            Config.CLIENT_SPEC.restoreSavedValues(before);
+            Config.setBackend(NativeConfigDefaultsExtension.BACKEND);
+        }
+    }
+
     @Test void reportedServerSaveFailureRollsBackCredentialsAndDoesNotPublishModel() {
         var common = Config.COMMON_SPEC.savedValues();
         var server = Config.SERVER_SPEC.savedValues();
