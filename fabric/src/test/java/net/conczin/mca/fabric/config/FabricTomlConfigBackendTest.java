@@ -17,6 +17,46 @@ class FabricTomlConfigBackendTest {
     @TempDir Path root;
 
     @Test
+    void legacyMapDeletionsSurviveTwoColdStandaloneLaunches() throws Exception {
+        Path folder = Files.createDirectories(root.resolve("config"));
+        Path legacy = folder.resolve("mca.json");
+        String fixture = """
+                {"version":2,"configDefaultsVersion":1,"playerRendererBlacklist":{},"professionConversionsMap":{}}
+                """;
+        Files.writeString(legacy, fixture);
+        String separator = java.io.File.pathSeparator;
+        String classpath = java.util.Arrays.stream(System.getProperty("java.class.path").split(separator))
+                .map(Path::of).map(Path::toAbsolutePath).map(Path::normalize).map(Path::toString)
+                .collect(java.util.stream.Collectors.joining(separator));
+        String javaName = System.getProperty("os.name").toLowerCase(java.util.Locale.ROOT).contains("win") ? "java.exe" : "java";
+        // A Loom runtime classpath can exceed the Windows CreateProcess command-line limit.
+        Path argsFile = root.resolve("java-test.args");
+        Files.writeString(argsFile, "-cp\n\"" + classpath.replace('\\', '/') + "\"\n" + ColdMapProbe.class.getName() + "\n");
+        for (int launch = 0; launch < 2; launch++) {
+            var child = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", javaName).toString(),
+                    "@" + argsFile)
+                    .directory(root.toFile()).redirectErrorStream(true).start();
+            var output = new String(child.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+            assertEquals(0, child.waitFor(), output);
+            assertTrue(Files.isRegularFile(folder.resolve("mca-server.toml")));
+            assertTrue(Files.isRegularFile(folder.resolve("mca-client.toml")));
+            assertEquals(fixture, Files.readString(legacy));
+        }
+    }
+
+    public static final class ColdMapProbe {
+        public static void main(String[] args) {
+            var backend = new FabricTomlConfigBackend(Path.of("config").toAbsolutePath());
+            backend.loadGlobal();
+            backend.loadClient();
+            assertEquals(1, Config.SERVER.defaultMapsVersion.getSaved());
+            assertEquals(1, Config.CLIENT.defaultMapsVersion.getSaved());
+            assertTrue(Config.SERVER.professionConversionsMap.getSaved().isEmpty());
+            assertTrue(Config.CLIENT.playerRendererBlacklist.getSaved().isEmpty());
+        }
+    }
+
+    @Test
     void firstLaunchCreatesOnlyGlobalFilesAndWritesOriginalDefaults() throws Exception {
         FabricTomlConfigBackend backend = new FabricTomlConfigBackend(root.resolve("config"));
         backend.loadGlobal();
