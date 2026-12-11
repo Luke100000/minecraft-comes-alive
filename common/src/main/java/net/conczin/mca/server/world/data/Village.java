@@ -102,6 +102,11 @@ public class Village implements Iterable<Building> {
         name = tag.getString("name");
         chatAIPrompt = tag.getString("chatAIPrompt");
         taxes = tag.getFloat("taxesFloat");
+        if (world != null && tag.contains("pendingTaxCredit")) {
+            if (!tag.contains("pendingTaxCredit", net.minecraft.nbt.Tag.TAG_DOUBLE))
+                throw new IllegalArgumentException("Invalid pending tax credit");
+            villageTaxesManager.restoreCredit(tag.getDouble("pendingTaxCredit"));
+        }
         if (world != null && tag.contains("pendingTaxes")) {
             // All-or-nothing: the owning VillageManager quarantines undecodable data instead of resaving a partial balance.
             storageBuffer.addAll(ItemStack.CODEC.listOf().parse(world.registryAccess().createSerializationContext(NbtOps.INSTANCE),
@@ -720,6 +725,7 @@ public class Village implements Iterable<Building> {
         boolean taxSeason = time % Config.SERVER.taxSeason.get() == 0;
         boolean update = time % MOVE_IN_COOLDOWN == 0;
         if (taxSeason && hasBuilding("storage")) villageTaxesManager.taxes(world);
+        else villageTaxesManager.collectPending(world);
         if (time % 24000 == 0) cleanReputation();
         if (update && lastMoveIn + MOVE_IN_COOLDOWN < time && WorldUtils.isChunkLoaded(world, getCenter())) {
             villageGuardsManager.spawnGuards(world);
@@ -895,6 +901,7 @@ public class Village implements Iterable<Building> {
 
     public CompoundTag save() {
         CompoundTag tag = saveSharedFields();
+        if (villageTaxesManager.pendingCredit() > 0) tag.putDouble("pendingTaxCredit", villageTaxesManager.pendingCredit());
         if (world != null && !storageBuffer.isEmpty()) {
             tag.put("pendingTaxes", ItemStack.CODEC.listOf().encodeStart(
                     world.registryAccess().createSerializationContext(NbtOps.INSTANCE), storageBuffer).getOrThrow());
@@ -949,6 +956,7 @@ public class Village implements Iterable<Building> {
             Map<UUID, Integer> target = reputation.computeIfAbsent(playerId, ignored -> new HashMap<>());
             map.forEach(target::putIfAbsent);
         });
+        villageTaxesManager.absorbCredit(village.villageTaxesManager);
         if (!village.storageBuffer.isEmpty()) {
             storageBuffer.addAll(village.storageBuffer);
             village.storageBuffer.clear();
