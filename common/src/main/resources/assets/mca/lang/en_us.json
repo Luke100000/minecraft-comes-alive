@@ -101,6 +101,7 @@
   "item.mca.villager_tracker": "Villager Tracker",
   "item.mca.villager_tracker.active": "Tracking %s.",
   "item.mca.villager_tracker.distance": "~%s blocks away.",
+  "item.mca.villager_tracker.other_dimension": "Last seen in %s.",
   "item.mca.villager_tracker.tooltip": "Powered by the same magic as ender eyes, this tracker can track most villagers. Assuming you remember their name.",
 
   "item.mca.civil_registry": "Civil Registry",
@@ -506,6 +507,7 @@
   "gui.blueprint.marriage": "Marriage limit",
   "gui.blueprint.guards": "Guards",
   "gui.blueprint.rankTooLow": "You need a higher rank.",
+  "gui.mca.matchServerVersion": "This feature needs matching MCA versions on client and server.",
   "gui.blueprint.currentRank": "Rank: %1$s",
   "gui.blueprint.reputation": "Hearts: %1$s",
   "gui.blueprint.buildings": "Buildings: %1$s",
@@ -940,6 +942,7 @@
   "server.sentProposal": "You have already sent a proposal to %1$s.",
   "server.spouseNotPresent": "Your spouse is not present on the server.",
   "server.procreationSuccessful": "Procreation successful!",
+  "server.procreationInventoryFull": "%1$s needs a free inventory slot to receive the baby.",
   "interaction.procreate.fail.inventoryfull": "Cannot procreate: make room in your inventory or your spouse's inventory.",
   "server.procreationRequest": "%1$s has requested procreation. To accept, type /mca procreate within 10 seconds.",
   "server.marriedToVillager": "You cannot use this command when married to a villager.",
@@ -952,6 +955,7 @@
   "server.noProposal": "%1$s hasn't proposed to you.",
   "server.proposalRejectionSent": "Your rejection has been sent.",
   "server.proposalRejected": "%1$s rejected your proposal.",
+  "server.proposalNoLongerValid": "This proposal is no longer valid because one of you is already married.",
   "server.proposalAccepted": "%1$s has accepted your proposal!",
   "server.married": "You and %1$s are now married!",
   "server.endMarriageNotMarried": "You are not married.",
@@ -1078,6 +1082,8 @@
   "notify.playerMarriage.disabled": "Player marriage is disabled by the server administrator.",
 
   "civil_registry.empty": "No village nearby.",
+  "civil_registry.no_entries": "No entries yet.",
+  "civil_registry.unavailable": "This journal is no longer available.",
   "civil_registry.bounty_hunters": "Bounty hunter has been sent after %s.",
 
   "subtitle.mca.reaper.scythe_out": "Drawing scythe",

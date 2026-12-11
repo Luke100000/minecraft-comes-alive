@@ -131,6 +131,8 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
     private static final OneShot<PathfinderMob> CREEPER_ESCAPE = SetWalkTargetAwayFrom.entity(
             MemoryModuleTypeMCA.NEAREST_IGNITED_CREEPER, 0.75F, 16, true);
     private static final CDataParameter<Float> INFECTION_PROGRESS = CParameter.create("InfectionProgress", 0.0f);
+    private static final EntityDataAccessor<Integer> COMBAT_PLAYER_TARGET_ID =
+            SynchedEntityData.defineId(VillagerEntityMCA.class, EntityDataSerializers.INT);
     private static final EntityDataAccessor<Long> DATA_VISUAL_AGE_ANCHOR = SynchedEntityData.defineId(VillagerEntityMCA.class, EntityDataSerializers.LONG);
     private static final float VEHICLE_ATTACHMENT_Y = 0.6F;
     public static final String MCA_DATA_KEY = "MCAData";
@@ -331,6 +333,7 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
     protected void defineSynchedData(SynchedEntityData.Builder builder) {
         super.defineSynchedData(builder);
 
+        builder.define(COMBAT_PLAYER_TARGET_ID, 0);
         builder.define(DATA_VISUAL_AGE_ANCHOR, 0L);
         getTypeDataManager().register(builder);
     }
@@ -695,8 +698,16 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
                && stack.getItem() != ItemsMCA.POTION_OF_MASCULINITY;
     }
 
+    private boolean isCombatTarget(Player player) {
+        if (level().isClientSide()) {
+            return getEntityData().get(COMBAT_PLAYER_TARGET_ID) == player.getId();
+        }
+        return getBrain().isMemoryValue(MemoryModuleType.ATTACK_TARGET, player);
+    }
+
     @Override
     public InteractionResult interact(Player player, InteractionHand hand, Vec3 pos) {
+        if (isCombatTarget(player)) return InteractionResult.PASS;
         // This allows hitbox interactions to be ignored if the player is carrying a child villager.
         if (getVehicle() != null && getVehicle().equals(player)) return InteractionResult.PASS;
 
@@ -725,6 +736,7 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
 
     @Override
     public InteractionResult mobInteract(Player player, InteractionHand hand) {
+        if (isCombatTarget(player)) return InteractionResult.PASS;
         // This allows hitbox interactions to be ignored if the player is carrying a child villager.
         if (getVehicle() != null && getVehicle().equals(player)) return InteractionResult.PASS;
 
@@ -1193,6 +1205,13 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
                     addParticlesAroundSelf(mood.getParticle());
                 }
             } else {
+                // Brain memories are server-only, but the client must predict whether item use can proceed.
+            LivingEntity combatTarget = getBrain().getMemory(MemoryModuleType.ATTACK_TARGET).orElse(null);
+            int combatPlayerTargetId = combatTarget instanceof Player ? combatTarget.getId() : 0;
+            if (getEntityData().get(COMBAT_PLAYER_TARGET_ID) != combatPlayerTargetId) {
+                getEntityData().set(COMBAT_PLAYER_TARGET_ID, combatPlayerTargetId);
+            }
+
                 // infection
                 float infection = getInfectionProgress();
                 if (infection > 0 && this.tickCount % 20 == 0) {

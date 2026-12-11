@@ -155,24 +155,22 @@ public class BlueprintScreen extends ExtendedScreen {
         mapCenterZ = 0.0D;
     }
 
-    private void saveVillage() {
-        Network.sendToServer(new SaveVillageMessage(village));
+    private void changeSetting(SaveVillageMessage.Field field, float delta) {
+        if (!Network.canSendToServer(SaveVillageMessage.TYPE)) {
+            if (minecraft != null && minecraft.player != null) minecraft.gui.setOverlayMessage(
+                    Component.translatableWithFallback("gui.mca.matchServerVersion", "This feature needs matching MCA versions on client and server."), true);
+            return;
+        }
+        float current = field.get(village);
+        float value = Math.max(0.0f, Math.min(1.0f, current + delta));
+        if (Float.compare(current, value) == 0) return;
+        field.set(village, value);
+        Network.sendToServer(SaveVillageMessage.change(village, field, value));
     }
 
-    private void changeTaxes(float d) {
-        village.setTaxes(Math.max(0.0f, Math.min(1.0f, village.getTaxes() + d)));
-        saveVillage();
-    }
-
-    private void changePopulationThreshold(float d) {
-        village.setPopulationThreshold(Math.max(0.0f, Math.min(1.0f, village.getPopulationThreshold() + d)));
-        saveVillage();
-    }
-
-    private void changeMarriageThreshold(float d) {
-        village.setMarriageThreshold(Math.max(0.0f, Math.min(1.0f, village.getMarriageThreshold() + d)));
-        saveVillage();
-    }
+    private void changeTaxes(float delta) { changeSetting(SaveVillageMessage.Field.TAXES, delta); }
+    private void changePopulationThreshold(float delta) { changeSetting(SaveVillageMessage.Field.POPULATION, delta); }
+    private void changeMarriageThreshold(float delta) { changeSetting(SaveVillageMessage.Field.MARRIAGE, delta); }
 
     private ButtonWidget[] createValueChanger(int x, int y, int w, int h, Consumer<Boolean> onPress, Component tooltip) {
         ButtonWidget[] buttons = new ButtonWidget[3];
@@ -1502,7 +1500,3 @@ public class BlueprintScreen extends ExtendedScreen {
         this.tasks = tasks;
     }
 }
-
-
-
-

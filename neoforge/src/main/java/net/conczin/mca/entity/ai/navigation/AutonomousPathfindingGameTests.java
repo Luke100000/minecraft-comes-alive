@@ -398,6 +398,81 @@ public final class AutonomousPathfindingGameTests {
         });
     }
 
+    @GameTest(batch = "mca_deep_queued_ascent", templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 500)
+    public static void deepWaterAscentKeepsQueuedSurfaceRoute(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        BlockPos base = helper.absolutePos(new BlockPos(8, 2, 8));
+        BlockPos start = base.above(2);
+        BlockPos bank = base.offset(3, 20, 0);
+        for (int x = -1; x <= 4; x++) {
+            for (int z = -1; z <= 1; z++) {
+                for (int y = 0; y <= 22; y++) {
+                    BlockPos cell = base.offset(x, y, z);
+                    ORIGINAL_BLOCKS.putIfAbsent(cell, level.getBlockState(cell));
+                    boolean wall = x == -1 || x >= 3 || Math.abs(z) == 1;
+                    level.setBlock(cell, y >= 20 ? Blocks.AIR.defaultBlockState()
+                            : y == 0 || wall ? Blocks.STONE.defaultBlockState() : Blocks.WATER.defaultBlockState(), 2);
+                }
+            }
+        }
+        VillagerEntityMCA villager = spawnAutonomousVillager(helper, start, bank, 0.55F, false);
+        var brain = villager.getBrain();
+        brain.stopAll(level, villager);
+        brain.removeAllBehaviors();
+        brain.eraseMemory(MemoryModuleType.HOME);
+        GameTestBrain.addActivity(brain, Activity.CORE, 0, ImmutableList.of(new Swim<>(0.8F)));
+        var navigation = villager.getNavigation();
+        Path[] direct = {null};
+        long[] installedAt = {-1L};
+        boolean[] survivedDeepTick = {false};
+        helper.onEachTick(() -> {
+            if (direct[0] == null) {
+                if (!villager.isInWater() || villager.onGround()) return;
+                helper.assertTrue(bank.getY() - villager.getBlockY() > 16, "Ascent must begin beyond the surface-scan limit");
+                Path route = navigation.createPath(bank, 0);
+                helper.assertTrue(route != null && route.canReach(), "The surface bank must have a reachable route");
+                BlockPos first = route.getNextNodePos();
+                helper.assertTrue(first.getX() == villager.getBlockX() && first.getZ() == villager.getBlockZ()
+                        && first.getY() > villager.getBlockY() + 16, "The first waypoint must be a real surface ascent");
+                helper.assertTrue(navigation.moveTo(route, 0.55D), "Surface route must be admitted");
+                direct[0] = route;
+                installedAt[0] = helper.getTick();
+                return;
+            }
+            if (!survivedDeepTick[0] && helper.getTick() > installedAt[0]) {
+                helper.assertTrue(navigation.getPath() == direct[0], "A valid queued ascent was discarded in deep water");
+                survivedDeepTick[0] = true;
+            }
+            if (survivedDeepTick[0] && villager.onGround() && !villager.isInWater()
+                    && villager.blockPosition().equals(bank)) helper.succeed();
+        });
+    }
+
+    @AfterBatch(batch = "mca_deep_queued_ascent")
+    public static void cleanupDeepQueuedAscent(ServerLevel level) {
+        cleanup(level);
+    }
+
+    @GameTest(batch = "mca_fixture_chunk_owner", templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 20)
+    public static void navigationFixturePreservesExternalChunkTicket(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        BlockPos cell = helper.absolutePos(new BlockPos(8, 2, 8));
+        ChunkPos chunk = ChunkPos.containing(cell);
+        boolean wasForced = level.getForceLoadedChunks().contains(chunk.pack());
+        try {
+            level.setChunkForced(chunk.x(), chunk.z(), true);
+            rememberBlocks(level, cell, cell);
+            cleanup(level);
+            helper.assertTrue(level.getForceLoadedChunks().contains(chunk.pack()),
+                    "Restoring fixture blocks removed a force ticket the fixture did not acquire");
+        } finally {
+            level.setChunkForced(chunk.x(), chunk.z(), wasForced);
+        }
+        helper.succeed();
+    }
+
     @GameTest(batch = WATER_FALL_BATCH, templateNamespace = "mca",
             template = "gametest/isolated_ai_arena", timeoutTicks = 240)
     public static void villagerResumesRouteAfterBridgeBlockBreaks(GameTestHelper helper) {
@@ -457,6 +532,9 @@ public final class AutonomousPathfindingGameTests {
                 helper.assertTrue(navigation.getPath() != null && navigation.getPath() != queuedPath,
                         "The intact bridge must permit a fresh navigation recomputation");
                 navigation.stop();
+                Path distractor = navigation.createPath(bank, 2);
+                helper.assertTrue(distractor != null && bank.equals(navigation.getTargetPos()),
+                        "The intervening query must own the remembered target before A is admitted");
                 level.destroyBlock(bridge, false);
             });
         } else {

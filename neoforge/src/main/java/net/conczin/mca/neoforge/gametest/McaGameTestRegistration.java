@@ -76,6 +76,8 @@ import net.conczin.mca.server.world.data.IndoorRoomCacheGameTests;
 import net.conczin.mca.server.world.data.TaigaFloorPerformanceGameTests;
 import net.conczin.mca.server.world.data.ReportedFloorInteractionGameTests;
 import net.conczin.mca.server.world.data.ReportedStairHouseGameTests;
+import net.conczin.mca.server.world.data.ConversionOwnershipGameTests;
+import net.conczin.mca.server.world.data.VillageEconomyGameTests;
 import net.conczin.mca.server.world.data.VillageMourningGameTests;
 import net.conczin.mca.server.world.data.VillageInnGameTests;
 import net.conczin.mca.server.world.data.MourningFailureGameTests;
@@ -220,6 +222,8 @@ public final class McaGameTestRegistration {
             TaigaFloorPerformanceGameTests.class,
             ReportedFloorInteractionGameTests.class,
             ReportedStairHouseGameTests.class,
+            ConversionOwnershipGameTests.class,
+            VillageEconomyGameTests.class,
             VillageMourningGameTests.class,
             VillageInnGameTests.class,
             MourningFailureGameTests.class

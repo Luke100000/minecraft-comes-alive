@@ -17,6 +17,10 @@ public class Network {
         Network.clientSender = clientSender;
     }
 
+    public static boolean canSendToServer(CustomPacketPayload.Type<?> type) {
+        return clientSender != null && clientSender.canSend(type);
+    }
+
     public static void sendToServer(HandleablePayload payload) {
         clientSender.sendToServer(payload);
     }
@@ -35,5 +39,6 @@ public class Network {
 
     public interface ClientSender {
         void sendToServer(HandleablePayload payload);
+        default boolean canSend(CustomPacketPayload.Type<?> type) { return true; }
     }
 }

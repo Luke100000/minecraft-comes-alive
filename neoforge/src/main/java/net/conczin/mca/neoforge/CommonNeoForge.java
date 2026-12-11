@@ -219,7 +219,7 @@ public final class CommonNeoForge {
 
     @SubscribeEvent
     public static void registerNetwork(final RegisterPayloadHandlersEvent event) {
-        MessagesMCA.register(new NeoForgeRegistrar(event.registrar("3")));
+        MessagesMCA.register(new NeoForgeRegistrar(event.registrar("4")));
         Network.registerSender(PacketDistributor::sendToPlayer);
         Network.registerClientSender(ClientPacketDistributor::sendToServer);
     }
