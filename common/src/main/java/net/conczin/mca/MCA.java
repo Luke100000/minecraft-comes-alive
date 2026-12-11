@@ -61,7 +61,7 @@ public final class MCA {
 
     public static void stopServer(MinecraftServer server) {
         if (MCA.server == server) {
-            ServerInteractionManager.getInstance().clearProcreationRequests();
+            ServerInteractionManager.getInstance().clearPendingRelationshipRequests();
             var retiring = structureLocator.retire();
             // A server that was blocked for its entire life never supersedes the older worker.
             if (retiringLocatorWorker == null || retiringLocatorWorker.isTerminated()) {

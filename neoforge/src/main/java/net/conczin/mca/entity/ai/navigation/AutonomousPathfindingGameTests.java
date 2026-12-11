@@ -95,7 +95,6 @@ public final class AutonomousPathfindingGameTests {
     private static final Set<VillagerEntityMCA> SHELF_RESIDENTS = new HashSet<>();
     private static final Set<VillagerEntityMCA> VILLAGERS = new HashSet<>();
     private static final Map<BlockPos, BlockState> ORIGINAL_BLOCKS = new LinkedHashMap<>();
-    private static final Set<ChunkPos> FORCED_CHUNKS = new HashSet<>();
     private static final Set<DynamicGameEventListener<GameEventListener>> GATE_LISTENERS = new HashSet<>();
     private static Boolean originalGateConfig;
     private static Integer originalPathDistance;
@@ -1593,13 +1592,6 @@ public final class AutonomousPathfindingGameTests {
                 }
             }
         }
-        ChunkPos min = ChunkPos.containing(start);
-        ChunkPos max = ChunkPos.containing(end);
-        for (int x = min.x(); x <= max.x(); x++) {
-            for (int z = min.z(); z <= max.z(); z++) {
-                FORCED_CHUNKS.add(new ChunkPos(x, z));
-            }
-        }
     }
 
     @AfterBatch(batch = DETOUR_BATCH)
@@ -1738,8 +1730,6 @@ public final class AutonomousPathfindingGameTests {
         VILLAGERS.clear();
         ORIGINAL_BLOCKS.forEach((pos, state) -> level.setBlock(pos, state, 3));
         ORIGINAL_BLOCKS.clear();
-        FORCED_CHUNKS.forEach(chunk -> level.setChunkForced(chunk.x(), chunk.z(), false));
-        FORCED_CHUNKS.clear();
         if (originalGateConfig != null) {
             Config.getInstance().villagersInteractWithFenceGates = originalGateConfig;
             originalGateConfig = null;

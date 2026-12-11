@@ -63,6 +63,7 @@ import net.conczin.mca.entity.ai.navigation.PathRetryLifecycleGameTests;
 import net.conczin.mca.entity.ai.navigation.StairWallPathfindingGameTests;
 import net.conczin.mca.entity.ai.navigation.StairDoorNavigationGameTests;
 import net.conczin.mca.server.DestinyLocationResolverGameTests;
+import net.conczin.mca.server.PlayerMarriageGameTests;
 import net.conczin.mca.network.BabyNamingValidationGameTests;
 import net.conczin.mca.network.EditorAuthorizationGameTests;
 import net.conczin.mca.network.WhistleAuthorizationGameTests;
@@ -150,6 +151,7 @@ public final class McaGameTestRegistration {
             PathUpdateGameTests.class,
             FloorBatchRefreshGameTests.class,
             DestinyLocationResolverGameTests.class,
+            PlayerMarriageGameTests.class,
             TombstoneBlockGameTests.class,
             EyeGeneticsGameTests.class,
             VillagerBedAlignmentGameTests.class,

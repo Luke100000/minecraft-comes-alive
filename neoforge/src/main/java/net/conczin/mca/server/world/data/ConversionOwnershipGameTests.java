@@ -145,7 +145,8 @@ public final class ConversionOwnershipGameTests {
     public static void protoChunkPreservesPendingInhabitantUntilItsOwningLevelLoads(GameTestHelper h) throws java.io.IOException {
         var level = h.getLevel();
         var pos = h.absolutePos(new BlockPos(2, 1, 2));
-        var chunk = new ProtoChunk(new ChunkPos(pos), UpgradeData.EMPTY, level, PalettedContainerFactory.create(level.registryAccess()), null);
+        var chunk = new ProtoChunk(ChunkPos.containing(pos), UpgradeData.EMPTY, level,
+                PalettedContainerFactory.create(level.registryAccess()), null);
         var v = EntityType.VILLAGER.create(level, EntitySpawnReason.STRUCTURE);
         h.assertTrue(v != null, "could not create fixture generated villager");
         v.setNoAi(true);

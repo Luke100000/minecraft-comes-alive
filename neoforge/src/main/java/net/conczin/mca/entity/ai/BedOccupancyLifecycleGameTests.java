@@ -114,7 +114,7 @@ public final class BedOccupancyLifecycleGameTests {
 
         // Drive the actual queued conversion used by MCA, without ticking unrelated AI.
         SpawnQueue.getInstance().convert(source);
-        SpawnQueue.getInstance().tick();
+        SpawnQueue.getInstance().tick(helper.getLevel());
 
         helper.assertTrue(source.isRemoved(), "queued conversion never removed its source");
         helper.getLevel().getEntitiesOfClass(VillagerEntityMCA.class,

@@ -15,6 +15,8 @@ import net.conczin.mca.entity.ai.brain.tasks.EnterGraveyardTask;
 import net.conczin.mca.entity.ai.brain.tasks.GrieveTask;
 import net.conczin.mca.entity.ai.brain.tasks.MournAtGraveTask;
 import net.conczin.mca.entity.ai.navigation.PersistentPathTarget;
+import net.conczin.mca.entity.ai.relationship.Gender;
+import net.conczin.mca.entity.ai.relationship.RelationshipState;
 import net.conczin.mca.entity.ai.relationship.RelationshipType;
 import net.conczin.mca.registry.BlocksMCA;
 import net.minecraft.util.Util;
@@ -33,6 +35,7 @@ import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.util.ProblemReporter;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.level.GameType;
@@ -60,6 +63,7 @@ import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Set;
+import java.util.UUID;
 
 import static net.conczin.mca.gametest.GameTestTerrain.prepareFlatArea;
 
@@ -784,6 +788,90 @@ public final class VillageMourningGameTests {
                     "retry must restart the same assigned grave");
             helper.succeed();
         });
+    }
+
+    @GameTest(templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void spouseDeathWidowsUnloadedSurvivorWithoutErasingHistory(GameTestHelper helper) {
+        var deceased = spawnVillager(helper, new BlockPos(2, 1, 2), "Deceased");
+        var survivor = spawnVillager(helper, new BlockPos(4, 1, 2), "Survivor");
+        deceased.getRelationships().marry(survivor);
+        survivor.getRelationships().marry(deceased);
+        var survivorNode = survivor.getRelationships().getFamilyEntry();
+        survivor.remove(Entity.RemovalReason.UNLOADED_TO_CHUNK);
+        helper.assertTrue(helper.getLevel().getEntity(survivor.getUUID()) == null, "survivor must not be loaded");
+        deceased.getRelationships().onDeath(helper.getLevel().damageSources().generic());
+        var deceasedNode = deceased.getRelationships().getFamilyEntry();
+        helper.startSequence()
+                .thenWaitUntil(() -> helper.assertTrue(deceasedNode.isDeceased(), "waiting for queued death finalization"))
+                .thenExecute(() -> {
+                    helper.assertTrue(deceasedNode.isDeceased() && deceasedNode.getRelationshipState() == RelationshipState.WIDOW,
+                            "death must mark the deceased and retain the marriage for resurrection");
+                    helper.assertTrue(survivorNode.getRelationshipState() == RelationshipState.WIDOW
+                                    && survivorNode.partner().equals(deceased.getUUID()) && deceasedNode.partner().equals(survivor.getUUID()),
+                            "unloaded survivor stayed actively married or lost the historical spouse");
+                    deceased.getRelationships().onResurrection();
+                    helper.assertTrue(survivorNode.activePartner().filter(deceased.getUUID()::equals).isPresent()
+                                    && deceasedNode.activePartner().filter(survivor.getUUID()::equals).isPresent(),
+                            "resurrection must restore a still-reciprocal union");
+                }).thenSucceed();
+    }
+
+    @GameTest(templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void adminAssumeDeadPreservesNeverMarriedState(GameTestHelper helper) {
+        var tree = FamilyTree.get(helper.getLevel());
+        var single = tree.getOrCreate(UUID.randomUUID(), "Single" + UUID.randomUUID(), Gender.MALE);
+        var married = tree.getOrCreate(UUID.randomUUID(), "Married" + UUID.randomUUID(), Gender.FEMALE);
+        var spouse = tree.getOrCreate(UUID.randomUUID(), "Survivor" + UUID.randomUUID(), Gender.MALE);
+        married.updatePartner(spouse);
+        spouse.updatePartner(married);
+        var server = helper.getLevel().getServer();
+        var source = server.createCommandSourceStack().withLevel(helper.getLevel()).withSuppressedOutput();
+        try {
+            helper.assertTrue(single.partner().equals(Util.NIL_UUID) && single.getRelationshipState() == RelationshipState.SINGLE,
+                    "never-married setup must have a NIL partner");
+            server.getCommands().performPrefixedCommand(source, "mca-admin assumeNameDead " + married.getName());
+            server.getCommands().performPrefixedCommand(source, "mca-admin assumeUuidDead " + single.id());
+            helper.assertTrue(married.isDeceased() && single.isDeceased()
+                            && married.getRelationshipState() == RelationshipState.WIDOW && married.partner().equals(spouse.id()),
+                    "both admin commands must mark their intended target; documented married history must remain");
+            helper.assertTrue(single.getRelationshipState() == RelationshipState.SINGLE && single.partner().equals(Util.NIL_UUID),
+                    "never-married admin target became " + single.getRelationshipState() + " with partner " + single.partner()
+                            + "; married control survivor is " + spouse.getRelationshipState());
+        } finally {
+            tree.remove(single.id());
+            tree.remove(married.id());
+            tree.remove(spouse.id());
+        }
+        helper.succeed();
+    }
+
+    @GameTest(templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void adminAssumeDeadWidowsOnlyTheReciprocalSpouse(GameTestHelper helper) {
+        var tree = FamilyTree.get(helper.getLevel());
+        var old = tree.getOrCreate(UUID.randomUUID(), "Old", Gender.FEMALE);
+        var current = tree.getOrCreate(UUID.randomUUID(), "Current" + UUID.randomUUID(), Gender.FEMALE);
+        var survivor = tree.getOrCreate(UUID.randomUUID(), "Survivor", Gender.MALE);
+        old.updatePartner(survivor);
+        current.updatePartner(survivor);
+        survivor.updatePartner(current);
+        var server = helper.getLevel().getServer();
+        var source = server.createCommandSourceStack().withLevel(helper.getLevel()).withSuppressedOutput();
+        try {
+            server.getCommands().performPrefixedCommand(source, "mca-admin assumeUuidDead " + old.id());
+            helper.assertTrue(old.isDeceased() && survivor.activePartner().filter(current.id()::equals).isPresent()
+                            && current.activePartner().filter(survivor.id()::equals).isPresent(),
+                    "a stale one-sided spouse reference must not end a different marriage");
+            server.getCommands().performPrefixedCommand(source, "mca-admin assumeNameDead " + current.getName());
+            helper.assertTrue(current.isDeceased() && current.getRelationshipState() == RelationshipState.WIDOW
+                            && survivor.getRelationshipState() == RelationshipState.WIDOW
+                            && current.partner().equals(survivor.id()) && survivor.partner().equals(current.id()),
+                    "admin-marked death must widow the surviving villager without erasing either historical link");
+        } finally {
+            tree.remove(old.id());
+            tree.remove(current.id());
+            tree.remove(survivor.id());
+        }
+        helper.succeed();
     }
 
     @GameTest(templateNamespace = "minecraft", template = "bastion/blocks/air")

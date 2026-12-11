@@ -49,7 +49,7 @@ public final class PathNodeGeometry {
     static boolean hasStandingSupport(CollisionGetter level, Mob mob, AABB body) {
         AABB footSlice = new AABB(body.minX, body.minY - FLOOR_EPSILON, body.minZ,
                 body.maxX, body.minY, body.maxZ);
-        return level.findSupportingBlock(mob, footSlice).isPresent();
+        return !level.noBlockCollision(mob, footSlice);
     }
 
     public static double walkingFloorY(BlockGetter level, BlockPos pos, Mob mob, double floorY) {

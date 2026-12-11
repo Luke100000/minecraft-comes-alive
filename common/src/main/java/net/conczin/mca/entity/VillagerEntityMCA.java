@@ -131,8 +131,6 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
     private static final OneShot<PathfinderMob> CREEPER_ESCAPE = SetWalkTargetAwayFrom.entity(
             MemoryModuleTypeMCA.NEAREST_IGNITED_CREEPER, 0.75F, 16, true);
     private static final CDataParameter<Float> INFECTION_PROGRESS = CParameter.create("InfectionProgress", 0.0f);
-    private static final EntityDataAccessor<Integer> COMBAT_PLAYER_TARGET_ID =
-            SynchedEntityData.defineId(VillagerEntityMCA.class, EntityDataSerializers.INT);
     private static final EntityDataAccessor<Long> DATA_VISUAL_AGE_ANCHOR = SynchedEntityData.defineId(VillagerEntityMCA.class, EntityDataSerializers.LONG);
     private static final float VEHICLE_ATTACHMENT_Y = 0.6F;
     public static final String MCA_DATA_KEY = "MCAData";
@@ -143,6 +141,8 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
             VillagerEntityMCA.class,
             serializer -> SynchedEntityData.defineId(VillagerEntityMCA.class, serializer)
     )).build();
+    private static final EntityDataAccessor<Integer> COMBAT_PLAYER_TARGET_ID =
+            SynchedEntityData.defineId(VillagerEntityMCA.class, EntityDataSerializers.INT);
     private static final int RECALCULATE_DIMENSIONS_EVERY_N_TICKS = 100;
     private static final int PANIC_SCREAM_INTERVAL = 40;
     private static final Map<Level, Long> LAST_PANIC_SCREAM = new WeakHashMap<>();
@@ -1201,23 +1201,23 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
 
             // mood particles
             Mood mood = mcaBrain.getMood();
-                if (mood.getParticle() != null && this.tickCount % mood.getParticleInterval() == 0 && getRandom().nextBoolean()) {
-                    addParticlesAroundSelf(mood.getParticle());
-                }
-            } else {
-                // Brain memories are server-only, but the client must predict whether item use can proceed.
+            if (mood.getParticle() != null && this.tickCount % mood.getParticleInterval() == 0 && getRandom().nextBoolean()) {
+                addParticlesAroundSelf(mood.getParticle());
+            }
+        } else {
+            // Brain memories are server-only, but the client must predict whether item use can proceed.
             LivingEntity combatTarget = getBrain().getMemory(MemoryModuleType.ATTACK_TARGET).orElse(null);
             int combatPlayerTargetId = combatTarget instanceof Player ? combatTarget.getId() : 0;
             if (getEntityData().get(COMBAT_PLAYER_TARGET_ID) != combatPlayerTargetId) {
                 getEntityData().set(COMBAT_PLAYER_TARGET_ID, combatPlayerTargetId);
             }
 
-                // infection
-                float infection = getInfectionProgress();
-                if (infection > 0 && this.tickCount % 20 == 0) {
-                    if (infection > FEVER_THRESHOLD && getRandom().nextInt(25) == 0) {
-                        sendChatToAllAround("villager.sickness");
-                    }
+            // infection
+            float infection = getInfectionProgress();
+            if (infection > 0 && this.tickCount % 20 == 0) {
+                if (infection > FEVER_THRESHOLD && getRandom().nextInt(25) == 0) {
+                    sendChatToAllAround("villager.sickness");
+                }
 
                 infection += 1.0f / Config.getInstance().infectionTime;
                 setInfectionProgress(infection);

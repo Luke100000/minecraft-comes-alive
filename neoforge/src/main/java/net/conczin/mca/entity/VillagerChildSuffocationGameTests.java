@@ -281,6 +281,11 @@ public final class VillagerChildSuffocationGameTests {
         var level = helper.getLevel();
         BlockPos feet = helper.absolutePos(new BlockPos(3, 1, 3));
         level.setBlock(feet.below(), Blocks.STONE.defaultBlockState(), 3);
+        // The 26.1.2 GameTest enclosure puts its ceiling at this fixture's foot height.
+        level.setBlock(feet, Blocks.AIR.defaultBlockState(), 3);
+        level.setBlock(feet.above(), Blocks.AIR.defaultBlockState(), 3);
+        helper.assertTrue(level.getBlockState(feet).isAir() && level.getBlockState(feet.above()).isAir(),
+                "birth fixture needs clear space above its support");
         var mother = spawnAdult(helper, Gender.FEMALE, feet.west());
         var father = spawnAdult(helper, Gender.MALE, feet.east());
         Player player = helper.makeMockPlayer(GameType.SURVIVAL);
@@ -293,7 +298,8 @@ public final class VillagerChildSuffocationGameTests {
         var before = tree.save(new CompoundTag(), level.registryAccess()).keySet();
         stack.getItem().use(level, player, InteractionHand.MAIN_HAND);
         var babies = level.getEntitiesOfClass(VillagerEntityMCA.class, player.getBoundingBox().inflate(2), VillagerEntityMCA::isBaby);
-        helper.assertTrue(stack.isEmpty() && babies.size() == 1, "birth must consume one item and spawn exactly one child");
+        helper.assertTrue(stack.isEmpty(), "birth must consume one item");
+        helper.assertTrue(babies.size() == 1, "birth must spawn exactly one child, found " + babies.size());
         var child = babies.getFirst().getRelationships().getFamilyEntry();
         helper.assertTrue(child.isParent(mother.getUUID()) && child.isParent(father.getUUID())
                         && mother.getRelationships().getFamilyEntry().children().contains(child.id())

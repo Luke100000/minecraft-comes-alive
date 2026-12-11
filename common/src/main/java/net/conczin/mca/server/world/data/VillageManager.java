@@ -236,6 +236,7 @@ public class VillageManager extends SavedData implements Iterable<Village> {
     }
 
     public void tick() {
+        SpawnQueue.getInstance().tick(world);
         long time = world.getGameTime();
         if (pendingLegacyJournals != null && pendingLegacyJournals.isDone() && time % 5 == 0) {
             // Import at most one discovered archive every five ticks; the on-disk marker handles restarting.
@@ -271,7 +272,6 @@ public class VillageManager extends SavedData implements Iterable<Village> {
             processBuilding(buildingQueue.removeFirst());
         }
         reapers.tick(world);
-        SpawnQueue.getInstance().tick();
     }
 
     static long originGeometryRefreshDelay(int failures) {

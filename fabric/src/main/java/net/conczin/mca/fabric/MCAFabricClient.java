@@ -40,7 +40,12 @@ public final class MCAFabricClient extends ClientProxyAbstractImpl implements Cl
 
     @Override
     public void onInitializeClient() {
-        Network.registerClientSender(ClientPlayNetworking::send);
+        Network.registerClientSender(new Network.ClientSender() {
+            @Override public void sendToServer(net.conczin.mca.network.HandleablePayload payload) { ClientPlayNetworking.send(payload); }
+            @Override public boolean canSend(net.minecraft.network.protocol.common.custom.CustomPacketPayload.Type<?> type) {
+                return ClientPlayNetworking.canSend(type);
+            }
+        });
         MCALayerDefinitions.register((layer, supplier) ->
                 ModelLayerRegistry.registerModelLayer(layer, supplier::get));
 

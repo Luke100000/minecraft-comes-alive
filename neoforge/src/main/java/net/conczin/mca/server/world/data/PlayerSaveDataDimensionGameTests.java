@@ -203,7 +203,10 @@ public final class PlayerSaveDataDimensionGameTests {
         var live = world.getDataStorage();
         Path dir = WorldUtils.getSavedDataFolder(live);
         try (var fresh = new SavedDataStorage(dir, DataFixers.getDataFixer(), world.registryAccess())) {
-            CivilRegistryManager reloaded = fresh.get(journalType(world, key));
+            CivilRegistryManager reloaded = WorldUtils.loadDataSafely(world, fresh, dir, key,
+                    CivilRegistryManager::new, CivilRegistryManager::new, (failed, path) -> {
+                        throw new AssertionError("fixture journal could not be loaded: " + path);
+                    });
             live.set(journalType(world, key), java.util.Objects.requireNonNull(reloaded));
             reloaded.setDirty(false);
         }

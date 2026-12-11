@@ -1,5 +1,9 @@
 package net.conczin.mca.server.world.data;
 
+import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
+import com.google.gson.JsonElement;
+import com.google.gson.Strictness;
 import com.mojang.serialization.JsonOps;
 import it.unimi.dsi.fastutil.ints.IntLinkedOpenHashSet;
 import net.conczin.mca.MCA;
@@ -30,6 +34,7 @@ import java.util.PrimitiveIterator;
 import java.util.concurrent.CompletableFuture;
 
 public class CivilRegistryManager extends SavedData {
+    private static final Gson JOURNAL_JSON = new GsonBuilder().setStrictness(Strictness.STRICT).create();
     private static final String LEGACY_PREFIX = "mca_civil_registry_";
     private static final String CURRENT_PREFIX = "mca_village_journal_";
     public static final int PAGE_ENTRIES = 14;
@@ -50,7 +55,7 @@ public class CivilRegistryManager extends SavedData {
         for (var entry : list) {
             String json = entry.asString().orElseThrow();
             entries.add(ComponentSerialization.CODEC
-                    .parse(provider.createSerializationContext(JsonOps.INSTANCE), GsonHelper.parse(json))
+                    .parse(provider.createSerializationContext(JsonOps.INSTANCE), JOURNAL_JSON.fromJson(json, JsonElement.class))
                     .getOrThrow());
         }
         legacyImported = nbt.getBoolean("importedLegacyJournal").orElse(false);

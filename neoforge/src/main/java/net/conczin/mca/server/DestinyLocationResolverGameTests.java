@@ -480,8 +480,13 @@ public final class DestinyLocationResolverGameTests {
         runGatedDestinyFailures(helper, GatedFailure.DISABLED);
     }
 
+    @GameTest(batch = "mca_destiny_async_travel", templateNamespace = "minecraft", template = "bastion/blocks/air", timeoutTicks = 200)
+    public static void destinyCompletesOnlyForPlayerWhoReachedTargetLevel(GameTestHelper helper) {
+        runGatedDestinyFailures(helper, GatedFailure.TRAVEL);
+    }
+
     private enum GatedFailure {
-        LOOKUP, DEPARTURE, DISABLED
+        LOOKUP, DEPARTURE, DISABLED, TRAVEL
     }
 
     private static void runGatedDestinyFailures(GameTestHelper helper, GatedFailure scenario) {
@@ -504,7 +509,10 @@ public final class DestinyLocationResolverGameTests {
         testConfig.autoDiscoverDestinyLocations = false;
         ServerInteractionManager interactionManager = ServerInteractionManager.getInstance();
         DestinyTestPlayer first = new DestinyTestPlayer(overworld, "destiny-first");
-        DestinyTestPlayer second = new DestinyTestPlayer(overworld, "destiny-second");
+        ServerLevel secondLevel = scenario == GatedFailure.TRAVEL
+                ? Objects.requireNonNull(server.getLevel(Level.NETHER)) : overworld;
+        DestinyTestPlayer second = new DestinyTestPlayer(secondLevel, "destiny-second");
+        second.declineDimensionChange = scenario == GatedFailure.TRAVEL;
         Vec3 startPos = Vec3.atBottomCenterOf(helper.absolutePos(new BlockPos(2, 2, 2)));
         first.setPos(startPos);
         second.setPos(startPos);
@@ -552,6 +560,7 @@ public final class DestinyLocationResolverGameTests {
                 helper.assertTrue(player.connection.isAcceptingMessages(), "Destiny selection requires a live play connection");
                 PlayerSaveData.get(player).setEntityDataSet(false);
                 player.addEffect(new MobEffectInstance(MobEffects.INVISIBILITY, 600));
+                player.addEffect(new MobEffectInstance(MobEffects.HEALTH_BOOST, 600));
                 ServerInteractionManager.launchDestiny(player);
                 DestinyMessage.select(destination).handle(player);
                 helper.assertTrue(interactionManager.hasPendingDestinyTeleport(player),
@@ -570,6 +579,7 @@ public final class DestinyLocationResolverGameTests {
                     second.setServerLevel(Objects.requireNonNull(server.getLevel(Level.NETHER)));
                 }
                 case DISABLED -> Config.getInstance().allowDestinyTeleportation = false;
+                case TRAVEL -> { }
             }
             ringGate.complete(strongholdTarget == null ? List.of() : List.of(strongholdTarget.chunk()));
 
@@ -590,10 +600,26 @@ public final class DestinyLocationResolverGameTests {
             } else if (scenario == GatedFailure.DISABLED) {
                 assertFailedDestinySelection(helper, first, startPos);
             }
+            if (scenario == GatedFailure.TRAVEL) {
+                helper.assertTrue(first.teleports == 1 && strongholdTarget.landing().equals(first.blockPosition())
+                                && first.getRespawnConfig() != null
+                                && strongholdTarget.landing().equals(first.getRespawnConfig().respawnData().pos())
+                                && PlayerSaveData.get(first).isEntityDataSet()
+                                && !first.hasEffect(MobEffects.INVISIBILITY) && !first.hasEffect(MobEffects.HEALTH_BOOST)
+                                && !interactionManager.hasActiveDestinySession(first),
+                        "arriving at the selected destination must finish onboarding and update respawn");
+                helper.assertTrue(second.teleports == 1 && second.level() == secondLevel
+                                && second.getRespawnConfig() == null,
+                        "declined dimension travel must not update respawn, even when teleportTo reports true");
+            }
             assertFailedDestinySelection(helper, second, startPos);
-            ServerInteractionManager.launchDestiny(second);
             helper.assertTrue(interactionManager.hasActiveDestinySession(second),
-                    "finished failure must permit a newly authorized selection");
+                    "failed selection must allow retry or explicit close without another server launch");
+            DestinyMessage.close().handle(second);
+            helper.assertTrue(PlayerSaveData.get(second).isEntityDataSet()
+                            && !second.hasEffect(MobEffects.INVISIBILITY) && !second.hasEffect(MobEffects.HEALTH_BOOST)
+                            && !interactionManager.hasActiveDestinySession(second),
+                    "explicit close after failure must still finish onboarding");
         } finally {
             cleanup.run();
         }
@@ -605,11 +631,11 @@ public final class DestinyLocationResolverGameTests {
                 "failed selection must release its pending request");
         helper.assertTrue(player.failureMessages == 1, "eligible player must receive exactly one Destiny failure message"
                 + " (player=" + player.getUUID() + ", actual=" + player.failureMessages + ")");
-        helper.assertTrue(PlayerSaveData.get(player).isEntityDataSet(),
-                "failed selection must complete onboarding");
-        helper.assertTrue(!player.hasEffect(MobEffects.INVISIBILITY),
-                "failed selection must clear onboarding effects when it completes before UI close");
-        helper.assertTrue(player.position().equals(startPos) && player.teleports == 0,
+        helper.assertTrue(!PlayerSaveData.get(player).isEntityDataSet(),
+                "failed selection must not complete onboarding without an explicit close");
+        helper.assertTrue(player.hasEffect(MobEffects.INVISIBILITY) && player.hasEffect(MobEffects.HEALTH_BOOST),
+                "failed selection must preserve onboarding effects until success or explicit close");
+        helper.assertTrue(player.position().equals(startPos) && player.teleports == (player.declineDimensionChange ? 1 : 0),
                 "failed selection must leave the player at the original position");
     }
 
@@ -617,6 +643,7 @@ public final class DestinyLocationResolverGameTests {
         private final EmbeddedChannel channel;
         private int failureMessages;
         private int teleports;
+        private boolean declineDimensionChange;
 
         private DestinyTestPlayer(ServerLevel level, String name) {
             super(level, new GameProfile(UUID.randomUUID(), name));
@@ -648,8 +675,15 @@ public final class DestinyLocationResolverGameTests {
         public boolean teleportTo(ServerLevel level, double x, double y, double z, Set<Relative> relativeMovements,
                                   float yRot, float xRot, boolean resetCamera) {
             teleports++;
+            if (declineDimensionChange && level() != level) {
+                // 26.1.2 vanilla reports false on rejection. Deliberately overreport here to
+                // verify Destiny still observes the player's level before completing onboarding.
+                return true;
+            }
             boolean result = super.teleportTo(level, x, y, z, relativeMovements, yRot, xRot, resetCamera);
-            snapTo(x, y, z, yRot, xRot);
+            if (level() == level) {
+                snapTo(x, y, z, yRot, xRot);
+            }
             return result;
         }
     }

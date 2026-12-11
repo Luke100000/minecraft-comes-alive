@@ -52,6 +52,7 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
     private static final byte TRAPDOOR_OPEN = 2;
     private static final byte SCAFFOLDING_SUPPORT_NONE = 1;
     private static final byte SCAFFOLDING_SUPPORT_GROUNDED = 2;
+    private static final byte SCAFFOLDING_SUPPORT_BOTTOM = 3;
     private final Long2BooleanMap clearanceCache = new Long2BooleanOpenHashMap();
     private double liveOverhangDepartureFloor = Double.NEGATIVE_INFINITY;
     private final Long2BooleanMap climbableCache = new Long2BooleanOpenHashMap();
@@ -80,12 +81,10 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
 
     static PathfindingContext createProjectedContext(PathNavigationRegion region, Mob mob) {
         return new PathfindingContext(region, mob) {
-            private final BlockPos.MutableBlockPos position = new BlockPos.MutableBlockPos();
-
             @Override
             public PathType getPathTypeFromState(int x, int y, int z) {
                 // The shared ServerLevel cache represents live blocks at these coordinates.
-                return MCAWalkNodeEvaluator.getPathTypeFromState(region, this.position.set(x, y, z));
+                return MCAWalkNodeEvaluator.getPathTypeFromState(region, this.mutablePos.set(x, y, z));
             }
         };
     }
@@ -115,23 +114,21 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
 
     @Override
     public @NotNull Node getStart() {
-        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
-        int y = this.mob.getBlockY();
-        BlockState state = this.currentContext.getBlockState(pos.set(this.mob.getX(), y, this.mob.getZ()));
-
-        if (!this.mob.canStandOnFluid(state.getFluidState())
-            && this.canFloat()
-            && this.mob.isInWater()
-            && state.getFluidState().is(FluidTags.WATER)) {
-            while (state.getFluidState().is(FluidTags.WATER)) {
-                state = this.currentContext.getBlockState(pos.set(this.mob.getX(), ++y, this.mob.getZ()));
+        if (this.canFloat() && this.mob.isInWater()) {
+            BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+            int y = this.mob.getBlockY();
+            BlockState state = this.currentContext.getBlockState(pos.set(this.mob.getX(), y, this.mob.getZ()));
+            if (!this.mob.canStandOnFluid(state.getFluidState()) && state.getFluidState().is(FluidTags.WATER)) {
+                while (state.getFluidState().is(FluidTags.WATER)) {
+                    state = this.currentContext.getBlockState(pos.set(this.mob.getX(), ++y, this.mob.getZ()));
+                }
+                return captureStartNode(this.getStartNodeAtY(pos, y - 1));
             }
-            return captureStartNode(correctRaisedStartNode(this.getStartNodeAtY(pos, y - 1)));
         }
 
         BlockPos mobPos = this.mob.blockPosition();
         if (isClimbable(mobPos)) {
-            return captureStartNode(correctRaisedStartNode(getClimbableNode(mobPos)));
+            return captureStartNode(getClimbableNode(mobPos));
         }
 
         if (this.mob.onClimbable()) {
@@ -139,7 +136,7 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
                 BlockPos candidate = mobPos.below(drop);
 
                 if (isClimbable(candidate)) {
-                    return captureStartNode(correctRaisedStartNode(getClimbableNode(candidate)));
+                    return captureStartNode(getClimbableNode(candidate));
                 }
 
                 if (!this.currentContext.getBlockState(candidate)
@@ -149,7 +146,7 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
             }
         }
 
-        return captureStartNode(correctRaisedStartNode(super.getStart()));
+        return captureStartNode(super.getStart());
     }
 
     private Node correctRaisedStartNode(Node selectedStart) {
@@ -164,7 +161,8 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
             return this.getStartNode(mobPos);
         }
         AABB startBox = this.mob.getBoundingBox();
-        if (selectedStart.asBlockPos().equals(mobPos)
+        boolean sameCell = selectedStart.asBlockPos().equals(mobPos);
+        if (sameCell
                 && startBox.minY > mobPos.getY() + RAISED_START_EPSILON
                 && !hasBlockClearance(selectedStart)) {
             // A blocked start can be on a partial surface or inside a hollow shape.
@@ -180,28 +178,35 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
             }
         }
         double modeledFloor = this.getFloorLevel(mobPos);
+        if (sameCell) {
+            return selectedStart;
+        }
+
         boolean unreachedClimbableStart = selectedStart.x == mobPos.getX()
             && selectedStart.z == mobPos.getZ()
             && selectedStart.y > mobPos.getY()
             && startBox.minY < selectedStart.y - RAISED_START_EPSILON
             && isClimbable(selectedStart.asBlockPos());
-        if (!selectedStart.asBlockPos().equals(mobPos)
-            && startBox.minY > modeledFloor + RAISED_START_EPSILON
-            && (selectedStart.type == PathType.BLOCKED
-                || unreachedClimbableStart
-                || getMobBoxAt(selectedStart).minY - startBox.minY > this.mob.maxUpStep()
-                || !canSweepTo(startBox, getMobBoxAt(selectedStart), this.currentContext.level()))) {
+        if (startBox.minY > modeledFloor + RAISED_START_EPSILON) {
             // A raised start must be reachable from the real box without assuming a jump already happened.
             // A rounded BLOCKED start can also overstate the occupied height above a partial floor.
             // Start from the mob cell so A* evaluates the actual exits from partial blocks.
-            return this.getStartNode(mobPos);
+            if (selectedStart.type == PathType.BLOCKED || unreachedClimbableStart) {
+                return this.getStartNode(mobPos);
+            }
+
+            AABB selectedBox = getMobBoxAt(selectedStart);
+            if (selectedBox.minY - startBox.minY > this.mob.maxUpStep()
+                    || !canSweepTo(startBox, selectedBox, this.currentContext.level())) {
+                return this.getStartNode(mobPos);
+            }
         }
         return selectedStart;
     }
 
     private Node captureStartNode(Node selectedStart) {
-        this.startNode = selectedStart;
-        return selectedStart;
+        this.startNode = correctRaisedStartNode(selectedStart);
+        return this.startNode;
     }
 
     private Node getStartNodeAtY(BlockPos.MutableBlockPos pos, int y) {
@@ -235,7 +240,7 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
         BlockPos above = originPos.above();
         boolean continuesUp = isClimbable(above);
         if (continuesUp) {
-            nodeCount = addClimbableNode(nodes, nodeCount, above);
+            nodeCount = addClimbableNode(nodes, nodeCount, getClimbableNode(above), above);
         } else {
             nodeCount = addUpperFloorExits(nodes, nodeCount, originPos);
         }
@@ -254,7 +259,7 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
 
         BlockPos below = originPos.below();
         if (isClimbable(below)) {
-            nodeCount = addClimbableNode(nodes, nodeCount, below);
+            nodeCount = addClimbableNode(nodes, nodeCount, getClimbableNode(below), below);
         }
 
         return nodeCount;
@@ -317,14 +322,14 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
     }
 
     int addDescendingClimbableEntries(Node[] nodes, int nodeCount, BlockPos origin) {
-        if (hasGroundedScaffoldingSupport(origin)) {
+        if (getScaffoldingSupport(origin) == SCAFFOLDING_SUPPORT_GROUNDED) {
             BlockPos below = origin.below();
             Node destination = getClimbableNode(below);
             AABB to = PathNodeGeometry.bodyAt(this.mob, PathNodeGeometry.climbingPosition(below))
                     .move(0.0D, FLOOR_EPSILON, 0.0D);
             if (hasScaffoldingClimbClearance(destination,
                     to.expandTowards(0.0D, 1.0D, 0.0D), this.currentContext.level())) {
-                nodeCount = addClimbableNode(nodes, nodeCount, below);
+                nodeCount = addClimbableNode(nodes, nodeCount, destination, below);
             }
         }
         for (Direction direction : HORIZONTAL_DIRECTIONS) {
@@ -380,7 +385,7 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
                         to.expandTowards(0.0D, Math.max(0.0D, from.minY - to.minY), 0.0D), collisions)) {
             return nodeCount;
         }
-        return addClimbableNode(nodes, nodeCount, target);
+        return addClimbableNode(nodes, nodeCount, destination, target);
     }
 
     private boolean requiresRaisedSurfaceSweep(Node origin) {
@@ -463,7 +468,7 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
             }
 
             if (hasPassableTrapdoorEdge(origin, candidate)
-                    && hasSupportedFenceDiagonal(origin, candidate)) {
+                    && hasSupportedFenceDiagonal(origin, candidate, originBox, destinationBox)) {
                 nodes[writeIndex++] = candidate;
             }
         }
@@ -499,8 +504,7 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
         if (!(departure.getBlock() instanceof LiquidBlock)
                 || !departure.getFluidState().is(FluidTags.WATER)
                 || departure.getFluidState().isSource()
-                || this.currentContext.getBlockState(this.collisionPos.set(candidate.x, candidate.y, candidate.z))
-                        .is(BlockTags.CLIMBABLE)) {
+                || isClimbable(candidate.x, candidate.y, candidate.z)) {
             return false;
         }
         // The floating evaluator's extra water floor height is not solid support for a jump.
@@ -563,8 +567,7 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
     private boolean blocksJumpApproach(int x, int y, int z, AABB approachBox) {
         BlockPos pos = this.collisionPos.set(x, y, z);
         VoxelShape shape = this.currentContext.getBlockState(pos).getCollisionShape(this.currentContext.level(), pos);
-        return !shape.isEmpty() && Shapes.joinIsNotEmpty(
-                Shapes.create(approachBox.move(-x, -y, -z)), shape, BooleanOp.AND);
+        return intersectsBlockShape(approachBox, x, y, z, shape);
     }
 
     private static boolean isBarrierSupport(BlockState state) {
@@ -613,11 +616,13 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
     private double uprightDoorwayStepHeight(Node origin, Node candidate) {
         BlockPos previous = origin.asBlockPos();
         BlockPos next = candidate.asBlockPos();
-        BlockState first = this.currentContext.getBlockState(previous);
-        BlockState second = this.currentContext.getBlockState(next);
-        BlockState panel = PathingBlockInteraction.canFoldUprightTrapdoor(first, previous, next) ? first
-                : PathingBlockInteraction.canFoldUprightTrapdoor(second, next, previous) ? second : null;
-        if (panel == null) return 0.0D;
+        BlockState panel = this.currentContext.getBlockState(previous);
+        if (!PathingBlockInteraction.canFoldUprightTrapdoor(panel, previous, next)) {
+            panel = this.currentContext.getBlockState(next);
+            if (!PathingBlockInteraction.canFoldUprightTrapdoor(panel, next, previous)) {
+                return 0.0D;
+            }
+        }
         return panel.getValue(TrapDoorBlock.HALF) == Half.TOP
                 ? 1.0D : 0.1875D;
     }
@@ -634,7 +639,8 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
         return open;
     }
 
-    private boolean hasSupportedFenceDiagonal(Node origin, Node candidate) {
+    private boolean hasSupportedFenceDiagonal(Node origin, Node candidate,
+                                               @Nullable AABB originBox, @Nullable AABB destinationBox) {
         if (origin.y != candidate.y || Math.abs(origin.x - candidate.x) != 1
                 || Math.abs(origin.z - candidate.z) != 1
                 || (!this.currentContext.getBlockState(this.collisionPos.set(origin.x, origin.y - 1, origin.z))
@@ -644,8 +650,8 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
             return true;
         }
 
-        AABB departure = getDepartureBox(origin);
-        AABB destination = getMobBoxAt(candidate);
+        AABB departure = originBox == null ? getDepartureBox(origin) : originBox;
+        AABB destination = destinationBox == null ? getMobBoxAt(candidate) : destinationBox;
         // Clearance offsets belong to collision boxes, not the physical support heights.
         double departureFloor = departure.minY
                 - (origin == this.startNode && this.mob.onGround() ? 0.0D : FLOOR_EPSILON);
@@ -708,35 +714,42 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
         return nodeCount;
     }
 
-    private int addClimbableNode(Node[] nodes, int nodeCount, BlockPos pos) {
-        Node node = getClimbableNode(pos);
+    private int addClimbableNode(Node[] nodes, int nodeCount, Node node, BlockPos pos) {
         // Unlike a walking node, a suspended climb node has no supporting floor:
         // the mob's feet must actually reach this node's Y, not the last ground
         // surface reported by getFloorLevel below it.
         if (!node.closed && nodeCount < nodes.length && hasClimbableBodyClearance(node)) {
             AABB body = PathNodeGeometry.bodyAt(this.mob, PathNodeGeometry.climbingPosition(pos));
-            if (bodyTouchesFire(body)) {
-                float malus = this.mob.getPathfindingMalus(PathType.FIRE);
-                if (malus < 0.0F) return nodeCount;
-                node.type = PathType.FIRE;
-                node.costMalus = Math.max(node.costMalus, malus);
-            }
+            if (!applyClimbHazards(node, body)) return nodeCount;
             nodes[nodeCount++] = node;
         }
         return nodeCount;
     }
 
-    private boolean bodyTouchesFire(AABB body) {
+    private boolean applyClimbHazards(Node node, AABB body) {
         // Read raw occupied cells: walking path types also inspect supporting and
         // neighboring blocks, which can be safe below a suspended climber.
+        PathType hazard = null;
+        float hazardMalus = 0.0F;
         for (int x = floorMin(body.minX); x <= floorMax(body.maxX); x++) {
             for (int y = floorMin(body.minY); y <= floorMax(body.maxY); y++) {
                 for (int z = floorMin(body.minZ); z <= floorMax(body.maxZ); z++) {
-                    if (this.currentContext.getPathTypeFromState(x, y, z) == PathType.FIRE) return true;
+                    PathType type = this.currentContext.getPathTypeFromState(x, y, z);
+                    if (type != PathType.FIRE && type != PathType.LAVA) continue;
+                    float malus = this.mob.getPathfindingMalus(type);
+                    if (malus < 0.0F) return false;
+                    if (hazard == null || malus > hazardMalus || (malus == hazardMalus && type == PathType.FIRE)) {
+                        hazard = type;
+                        hazardMalus = malus;
+                    }
                 }
             }
         }
-        return false;
+        if (hazard != null) {
+            node.type = hazard;
+            node.costMalus = Math.max(node.costMalus, hazardMalus);
+        }
+        return true;
     }
 
     private boolean hasClimbableBodyClearance(Node node) {
@@ -782,8 +795,7 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
                     }
                     VoxelShape shape = state.getCollisionShape(
                             collisions, pos, CollisionContext.of(this.mob));
-                    if (!shape.isEmpty() && Shapes.joinIsNotEmpty(
-                            Shapes.create(box.move(-x, -y, -z)), shape, BooleanOp.AND)) {
+                    if (intersectsBlockShape(box, x, y, z, shape)) {
                         return false;
                     }
                 }
@@ -885,10 +897,8 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
         if (type == PathType.OPEN && mob != null && y > mob.level().getMinY()) {
             BlockPos supportPos = this.collisionPos.set(x, y - 1, z);
             BlockState support = context.getBlockState(supportPos);
-            boolean scaffoldingSupport = support.is(Blocks.SCAFFOLDING);
+            byte kind = scaffoldingSupportKind(support);
             if (context == this.currentContext) {
-                byte kind = scaffoldingSupport && !support.getValue(ScaffoldingBlock.BOTTOM)
-                        ? SCAFFOLDING_SUPPORT_GROUNDED : SCAFFOLDING_SUPPORT_NONE;
                 this.scaffoldingSupportCache.put(BlockPos.asLong(x, y, z), kind);
             }
             // Some modded top plates inherit Block's LAND pathfindability despite
@@ -896,48 +906,45 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
             // air above them OPEN rather than WALKABLE, breaking a level crossing.
             // Check actual support geometry; narrow rails and walls are not floors.
             if (!support.isAir() && support.isPathfindable(PathComputationType.LAND)
-                    && (scaffoldingSupport
+                    && (kind != SCAFFOLDING_SUPPORT_NONE
                     || PathNodeGeometry.walkingFloorY(context.level(), supportPos, mob,
                             supportPos.getY()) >= y - FLOOR_EPSILON)) {
                 return WalkNodeEvaluator.checkNeighbourBlocks(context, x, y, z, PathType.WALKABLE);
             }
-        } else if (context == this.currentContext) {
-            this.scaffoldingSupportCache.put(BlockPos.asLong(x, y, z), SCAFFOLDING_SUPPORT_NONE);
         }
         return type;
     }
 
-    private boolean hasGroundedScaffoldingSupport(BlockPos origin) {
+    private byte getScaffoldingSupport(BlockPos origin) {
         long key = origin.asLong();
         byte cached = this.scaffoldingSupportCache.get(key);
         if (cached != 0) {
-            return cached == SCAFFOLDING_SUPPORT_GROUNDED;
+            return cached;
         }
-        BlockState belowState = this.currentContext.getBlockState(this.collisionPos.set(origin.getX(), origin.getY() - 1, origin.getZ()));
-        boolean grounded = belowState.is(Blocks.SCAFFOLDING) && !belowState.getValue(ScaffoldingBlock.BOTTOM);
-        this.scaffoldingSupportCache.put(key, grounded ? SCAFFOLDING_SUPPORT_GROUNDED : SCAFFOLDING_SUPPORT_NONE);
-        return grounded;
+        BlockState belowState = this.currentContext.getBlockState(this.floorPos.set(origin.getX(), origin.getY() - 1, origin.getZ()));
+        byte kind = scaffoldingSupportKind(belowState);
+        this.scaffoldingSupportCache.put(key, kind);
+        return kind;
+    }
+
+    private static byte scaffoldingSupportKind(BlockState state) {
+        if (!state.is(Blocks.SCAFFOLDING)) {
+            return SCAFFOLDING_SUPPORT_NONE;
+        }
+        return state.getValue(ScaffoldingBlock.BOTTOM) ? SCAFFOLDING_SUPPORT_BOTTOM : SCAFFOLDING_SUPPORT_GROUNDED;
     }
 
     private boolean isClimbable(BlockPos pos) {
-        return isClimbable(this.currentContext, pos.getX(), pos.getY(), pos.getZ());
+        return isClimbable(pos.getX(), pos.getY(), pos.getZ());
     }
 
     private boolean isClimbable(int x, int y, int z) {
-        return isClimbable(this.currentContext, x, y, z);
-    }
-
-    private boolean isClimbable(PathfindingContext context, int x, int y, int z) {
-        if (context != this.currentContext) {
-            return context.getBlockState(this.climbablePos.set(x, y, z)).is(BlockTags.CLIMBABLE);
-        }
-
         long key = BlockPos.asLong(x, y, z);
         if (this.climbableCache.containsKey(key)) {
             return this.climbableCache.get(key);
         }
 
-        boolean climbable = context.getBlockState(this.climbablePos.set(x, y, z)).is(BlockTags.CLIMBABLE);
+        boolean climbable = this.currentContext.getBlockState(this.climbablePos.set(x, y, z)).is(BlockTags.CLIMBABLE);
         this.climbableCache.put(key, climbable);
         return climbable;
     }
@@ -977,9 +984,13 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
     }
 
     private boolean hitsBlockCollisionShape(AABB body, BlockPos pos, BlockState state) {
-        return Shapes.joinIsNotEmpty(Shapes.create(body.move(-pos.getX(), -pos.getY(), -pos.getZ())),
-                state.getCollisionShape(this.currentContext.level(), pos, CollisionContext.of(this.mob)),
-                BooleanOp.AND);
+        return intersectsBlockShape(body, pos.getX(), pos.getY(), pos.getZ(),
+                state.getCollisionShape(this.currentContext.level(), pos, CollisionContext.of(this.mob)));
+    }
+
+    private static boolean intersectsBlockShape(AABB body, int x, int y, int z, VoxelShape shape) {
+        return !shape.isEmpty() && Shapes.joinIsNotEmpty(
+                Shapes.create(body.move(-x, -y, -z)), shape, BooleanOp.AND);
     }
 
     private static boolean shouldCheckBlockClearance(PathType type) {
@@ -1036,9 +1047,7 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
     protected double getFloorLevel(BlockPos pos) {
         if (this.currentContext != null
                 && !this.currentContext.getBlockState(pos).is(Blocks.SCAFFOLDING)
-                && this.currentContext.getBlockState(
-                        this.floorPos.set(pos.getX(), pos.getY() - 1, pos.getZ()))
-                        .is(Blocks.SCAFFOLDING)) {
+                && getScaffoldingSupport(pos) != SCAFFOLDING_SUPPORT_NONE) {
             return pos.getY();
         }
         return super.getFloorLevel(pos);
@@ -1115,9 +1124,9 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
         AABB current = startBox;
         for (int index = 0; index < stepCount; index++) {
             AABB next = current.move(stepX, 0.0D, stepZ);
-            if (collisions.noBlockCollision(this.mob, next)) {
-                if (needsContinuousFooting && collisions.noBlockCollision(this.mob,
-                        new AABB(next.minX, next.minY - FLOOR_EPSILON, next.minZ, next.maxX, next.minY, next.maxZ))) {
+            var blockingShapes = collisions.getBlockCollisions(this.mob, next).iterator();
+            if (!blockingShapes.hasNext()) {
+                if (needsContinuousFooting && !PathNodeGeometry.hasStandingSupport(collisions, this.mob, next)) {
                     return false;
                 }
                 current = next;
@@ -1125,7 +1134,8 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
             }
 
             double bestStepUp = Double.POSITIVE_INFINITY;
-            for (VoxelShape shape : collisions.getBlockCollisions(this.mob, next)) {
+            while (blockingShapes.hasNext()) {
+                VoxelShape shape = blockingShapes.next();
                 for (double yCoord : shape.getCoords(Direction.Axis.Y)) {
                     double stepUp = yCoord - current.minY;
                     if (stepUp <= BOX_EPSILON || stepUp > maxStep + BOX_EPSILON || stepUp >= bestStepUp) {
