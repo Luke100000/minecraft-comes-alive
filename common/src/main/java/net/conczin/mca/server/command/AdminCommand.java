@@ -43,7 +43,8 @@ import java.util.stream.Stream;
 import static net.minecraft.ChatFormatting.*;
 
 public class AdminCommand {
-    private static final List<CompoundTag> storedVillagers = new ArrayList<>();
+    // Commands run on the server thread. Snapshots belong to this exact level in this session.
+    private static final Map<ServerLevel, List<CompoundTag>> storedVillagers = new WeakHashMap<>();
 
     public static void register(CommandDispatcher<CommandSourceStack> dispatcher) {
         dispatcher.register(Commands.literal("mca-admin")
@@ -99,8 +100,7 @@ public class AdminCommand {
         if (collect.isEmpty()) {
             fail("Villager does not exist.", ctx);
         } else if (collect.size() == 1) {
-            collect.getFirst().setDeceased(true);
-            assumeDead(ctx, collect.getFirst().id());
+            assumeDead(ctx, collect.getFirst());
             success("Villager has been marked as deceased", ctx);
         } else {
             fail("Villager not unique, use uuid!", ctx);
@@ -113,8 +113,7 @@ public class AdminCommand {
         FamilyTree tree = FamilyTree.get(ctx.getSource().getLevel());
         Optional<FamilyTreeNode> node = tree.getOrEmpty(uuid);
         if (node.isPresent()) {
-            node.get().setDeceased(true);
-            assumeDead(ctx, uuid);
+            assumeDead(ctx, node.get());
             success("Villager has been marked as deceased", ctx);
         } else {
             fail("Villager does not exist.", ctx);
@@ -122,24 +121,12 @@ public class AdminCommand {
         return 0;
     }
 
-    private static void assumeDead(CommandContext<CommandSourceStack> ctx, UUID uuid) {
-        //remove from villages
+    private static void assumeDead(CommandContext<CommandSourceStack> ctx, FamilyTreeNode deceased) {
+        deceased.setDeceased(true);
+        deceased.endRelationshipOnDeath();
         for (Village village : VillageManager.get(ctx.getSource().getLevel())) {
-            village.removeResident(uuid);
+            village.removeResident(deceased.id());
         }
-
-        //remove spouse too
-        FamilyTree tree = FamilyTree.get(ctx.getSource().getLevel());
-        Optional<FamilyTreeNode> node = tree.getOrEmpty(uuid);
-        node.filter(n -> n.partner() != null).ifPresent(n -> n.updatePartner(null, RelationshipState.WIDOW));
-
-        //remove from player spouse
-        ctx.getSource().getLevel().players().forEach(player -> {
-            PlayerSaveData playerData = PlayerSaveData.get(player);
-            if (playerData.getPartnerUUID().orElse(Util.NIL_UUID).equals(uuid)) {
-                playerData.endRelationShip(RelationshipState.SINGLE);
-            }
-        });
     }
 
     private static int removeVillageWithId(CommandContext<CommandSourceStack> ctx) {
@@ -156,7 +143,7 @@ public class AdminCommand {
         int radius = IntegerArgumentType.getInteger(ctx, "radius");
         ServerLevel world = ctx.getSource().getLevel();
         world.getEntities(EntityTypes.VILLAGER, x -> true).stream().map(Villager.class::cast).forEach(v -> {
-            if (v.distanceTo(ctx.getSource().getEntity()) < radius) {
+            if (radius > 0 && v.distanceToSqr(ctx.getSource().getPosition()) < (double) radius * radius) {
                 SpawnQueue.getInstance().convert(v);
             }
         });
@@ -191,8 +178,7 @@ public class AdminCommand {
         if (collect.isEmpty()) {
             fail("No village with this name exists.", ctx);
         } else if (collect.size() > 1) {
-            success("Village deleted.", ctx);
-            fail("No village with this name exists.", ctx);
+            fail("More than one village has that name. Use removeVillageWithId with the village ID.", ctx);
         } else if (VillageManager.get(ctx.getSource().getLevel()).removeVillage(collect.getFirst().getId())) {
             success("Village deleted.", ctx);
         } else {
@@ -293,13 +279,20 @@ public class AdminCommand {
     }
 
     private static int restoreClearedVillagers(CommandContext<CommandSourceStack> ctx) {
-        storedVillagers.forEach(tag ->
-                EntityType.create(TagValueInput.create(ProblemReporter.DISCARDING, ctx.getSource().getLevel().registryAccess(), tag), ctx.getSource().getLevel(), new EntitySpawnRequest(EntitySpawnReason.LOAD, false)).ifPresent(v ->
-                        ctx.getSource().getLevel().addFreshEntity(v)
-                )
-        );
-        storedVillagers.clear();
-        success("Restored cleared villagers.", ctx);
+        ServerLevel level = ctx.getSource().getLevel();
+        List<CompoundTag> batch = storedVillagers.get(level);
+        if (batch == null || batch.isEmpty()) {
+            fail("No cleared villagers to restore in this dimension.", ctx);
+            return 0;
+        }
+        int total = batch.size();
+        batch.removeIf(tag -> EntityType.create(TagValueInput.create(ProblemReporter.DISCARDING, level.registryAccess(), tag), level, new EntitySpawnRequest(EntitySpawnReason.LOAD, false)).filter(level::addFreshEntity).isPresent());
+        if (batch.isEmpty()) {
+            storedVillagers.remove(level);
+            success("Restored " + total + " cleared villagers.", ctx);
+        } else {
+            fail("Restored " + (total - batch.size()) + " of " + total + "; remaining villagers are available to retry.", ctx);
+        }
         return 0;
     }
 
@@ -312,11 +305,16 @@ public class AdminCommand {
     }
 
     private static int clearLoadedVillagers(final CommandContext<CommandSourceStack> ctx) {
-        storedVillagers.clear();
+        ServerLevel level = ctx.getSource().getLevel();
+        List<CompoundTag> batch = storedVillagers.computeIfAbsent(level, key -> new ArrayList<>());
+        if (!batch.isEmpty()) {
+            fail("Restore the previous batch in this dimension before clearing more villagers.", ctx);
+            return 0;
+        }
         getLoadedVillagers(ctx).forEach(v -> {
             TagValueOutput output = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, v.registryAccess());
             if (v.saveAsPassenger(output)) {
-                storedVillagers.add(output.buildResult());
+                batch.add(output.buildResult());
                 v.discard();
             }
         });

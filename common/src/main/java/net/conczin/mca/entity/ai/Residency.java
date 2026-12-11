@@ -400,12 +400,29 @@ public class Residency {
     public boolean mayReleaseHomePoiAt(ServerLevel level, BlockPos position) {
         VillageManager manager = VillageManager.get(level);
         Optional<Village> village = manager.findNearestVillage(position, Village.BORDER_MARGIN);
-        if (village.isPresent()) {
-            return village.get().ownsResidentHome(entity.getUUID(), position);
+        if (village.filter(v -> v.ownsResidentHome(entity.getUUID(), position)).isPresent()) {
+            return true;
         }
 
-        // Outside registered MCA villages, POI tickets have no entity identity. A competing
-        // villager remembering this HOME means we cannot safely release its anonymous ticket.
+        // Village boundaries can change before the resident's assignment is reconciled.
+        boolean ownsRecordedHome = false;
+        for (Village registeredVillage : manager) {
+            if (registeredVillage.ownsResidentHome(entity.getUUID(), position)) {
+                ownsRecordedHome = true;
+            } else if (registeredVillage.hasResidentHomeAssignment(position)) {
+                return false;
+            }
+        }
+        if (ownsRecordedHome) {
+            return true;
+        }
+        // A missing village cannot disprove ownership when part or all of the index was unreadable.
+        if (manager.hasUnreadableSavedData()) {
+            return false;
+        }
+
+        // A bed can already be claimed when its MCA village is registered. Without an indexed
+        // assignment, preserve the anonymous POI ticket if another villager remembers this HOME.
         for (Villager villager : manager.getLoadedVillagers()) {
             if (villager != entity
                     && villager.getBrain().getMemoryInternal(MemoryModuleType.HOME)

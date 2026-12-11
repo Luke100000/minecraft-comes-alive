@@ -1,6 +1,7 @@
 package net.conczin.mca.network;
 
 import com.mojang.authlib.GameProfile;
+import com.mojang.datafixers.util.Pair;
 import it.unimi.dsi.fastutil.objects.Object2LongArrayMap;
 import net.conczin.mca.Config;
 import net.conczin.mca.entity.VillagerEntityMCA;
@@ -72,46 +73,48 @@ public final class EditorAuthorizationGameTests {
         Field field = ServerInteractionManager.class.getDeclaredField("procreateMap");
         field.setAccessible(true);
         @SuppressWarnings("unchecked")
-        Object2LongArrayMap<UUID> requests = (Object2LongArrayMap<UUID>) field.get(manager);
-        UUID expiredUnrelated = UUID.randomUUID();
-        UUID activeUnrelated = UUID.randomUUID();
+        Object2LongArrayMap<Pair<UUID, UUID>> requests = (Object2LongArrayMap<Pair<UUID, UUID>>) field.get(manager);
+        var outgoing = Pair.of(sender.getUUID(), spouse.getUUID());
+        var incoming = Pair.of(spouse.getUUID(), sender.getUUID());
+        var expiredUnrelated = Pair.of(UUID.randomUUID(), UUID.randomUUID());
+        var activeUnrelated = Pair.of(UUID.randomUUID(), UUID.randomUUID());
         try {
             PlayerSaveData.get(sender).marry(spouse);
             PlayerSaveData.get(spouse).marry(sender);
             helper.assertTrue(PlayerSaveData.get(sender).getPartner().orElse(null) == spouse,
                     "married spouse must resolve through the live level");
             manager.procreate(sender);
-            helper.assertTrue(requests.containsKey(sender.getUUID()) && spouse.getInventory().isEmpty(),
+            helper.assertTrue(requests.containsKey(outgoing) && spouse.getInventory().isEmpty(),
                     "a request without a pending spouse request must not immediately deliver a baby");
-            requests.removeLong(sender.getUUID());
+            requests.removeLong(outgoing);
             long now = System.currentTimeMillis();
-            requests.put(spouse.getUUID(), now - 1_000L);
+            requests.put(incoming, now - 1_000L);
             requests.put(expiredUnrelated, now - 1_000L);
             requests.put(activeUnrelated, now + 60_000L);
 
             manager.procreate(sender);
             helper.assertTrue(spouse.getInventory().isEmpty(),
                     "an expired request must not produce a baby before cleanup");
-            helper.assertTrue(!requests.containsKey(spouse.getUUID()) && !requests.containsKey(expiredUnrelated),
+            helper.assertTrue(!requests.containsKey(incoming) && !requests.containsKey(expiredUnrelated),
                     "access must prune expired requests");
             helper.assertTrue(requests.containsKey(activeUnrelated), "access must retain unrelated active requests");
-            helper.assertTrue(requests.getLong(sender.getUUID()) >= now + 10_000L,
+            helper.assertTrue(requests.getLong(outgoing) >= now + 10_000L,
                     "the rejected acceptance must create a fresh ten-second request");
 
             manager.procreate(spouse);
             helper.assertTrue(sender.getInventory().getNonEquipmentItems().stream().anyMatch(stack -> stack.getItem() instanceof BabyItem),
                     "accepting a fresh request must still deliver a baby to the requester");
-            long originalDeadline = requests.getLong(sender.getUUID());
+            long originalDeadline = requests.getLong(outgoing);
             int babies = sender.getInventory().getNonEquipmentItems().stream().filter(stack -> stack.getItem() instanceof BabyItem)
                     .mapToInt(ItemStack::getCount).sum();
             manager.procreate(spouse);
-            helper.assertTrue(requests.getLong(sender.getUUID()) == originalDeadline
+            helper.assertTrue(requests.getLong(outgoing) == originalDeadline
                             && sender.getInventory().getNonEquipmentItems().stream().filter(stack -> stack.getItem() instanceof BabyItem)
                             .mapToInt(ItemStack::getCount).sum() == babies + 1,
                     "successful acceptance must preserve the existing request and its original deadline");
         } finally {
-            requests.removeLong(sender.getUUID());
-            requests.removeLong(spouse.getUUID());
+            requests.removeLong(outgoing);
+            requests.removeLong(incoming);
             requests.removeLong(expiredUnrelated);
             requests.removeLong(activeUnrelated);
             PlayerSaveData.get(sender).endRelationShip(RelationshipState.SINGLE);
@@ -322,6 +325,95 @@ public final class EditorAuthorizationGameTests {
             helper.getLevel().removePlayerImmediately(sender, Entity.RemovalReason.DISCARDED);
         }
         helper.succeed();
+    }
+
+    @GameTest(batch = "mca_editor_authorization", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void reassigningSpousesDetachesBothFormerPartners(GameTestHelper helper) {
+        var editor = createPlayer(helper, "spouse-editor", new BlockPos(2, 2, 2));
+        editor.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(ItemsMCA.VILLAGER_EDITOR));
+        var a = spawnVillager(helper, new BlockPos(3, 2, 2));
+        var b = spawnVillager(helper, new BlockPos(4, 2, 2));
+        var c = spawnVillager(helper, new BlockPos(5, 2, 2));
+        var d = spawnVillager(helper, new BlockPos(6, 2, 2));
+        try {
+            a.getRelationships().marry(b);
+            b.getRelationships().marry(a);
+            c.getRelationships().marry(d);
+            d.getRelationships().marry(c);
+            setEditorSpouse(editor, a, c.getUUID().toString());
+            helper.assertTrue(a.getRelationships().getPartnerUUID().filter(c.getUUID()::equals).isPresent()
+                            && c.getRelationships().getPartnerUUID().filter(a.getUUID()::equals).isPresent(),
+                    "authorized editor must establish the new reciprocal marriage");
+            helper.assertTrue(b.getRelationships().getRelationshipState() == RelationshipState.SINGLE
+                            && d.getRelationships().getRelationshipState() == RelationshipState.SINGLE,
+                    "both displaced spouses must be single after a two-couple reassignment");
+            setEditorSpouse(editor, b, "");
+            helper.assertTrue(a.getRelationships().getPartnerUUID().filter(c.getUUID()::equals).isPresent()
+                            && c.getRelationships().getPartnerUUID().filter(a.getUUID()::equals).isPresent(),
+                    "editing a displaced spouse must not undo the new marriage");
+        } finally {
+            for (var villager : List.of(a, b, c, d)) villager.discard();
+        }
+        helper.succeed();
+    }
+
+    @GameTest(batch = "mca_editor_authorization", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void clearingStaleSpouseLinkLeavesCurrentMarriageAlone(GameTestHelper helper) {
+        var editor = createPlayer(helper, "old-link-editor", new BlockPos(2, 2, 2));
+        editor.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(ItemsMCA.VILLAGER_EDITOR));
+        var stale = spawnVillager(helper, new BlockPos(3, 2, 2));
+        var current = spawnVillager(helper, new BlockPos(4, 2, 2));
+        var spouse = spawnVillager(helper, new BlockPos(5, 2, 2));
+        try {
+            current.getRelationships().marry(spouse);
+            spouse.getRelationships().marry(current);
+            // An older tree can contain this one-way relation as well as the intact current pair.
+            stale.getRelationships().getFamilyEntry().updatePartner(current.getRelationships().getFamilyEntry());
+            setEditorSpouse(editor, stale, "");
+            helper.assertTrue(stale.getRelationships().getRelationshipState() == RelationshipState.SINGLE,
+                    "editor must clear the stale record");
+            helper.assertTrue(current.getRelationships().getPartnerUUID().filter(spouse.getUUID()::equals).isPresent()
+                            && spouse.getRelationships().getPartnerUUID().filter(current.getUUID()::equals).isPresent(),
+                    "clearing a stale relationship must leave both ends of the current marriage intact");
+        } finally {
+            for (var villager : List.of(stale, current, spouse)) villager.discard();
+        }
+        helper.succeed();
+    }
+
+    @GameTest(batch = "mca_editor_authorization", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void editingWidowsNewMarriageLeavesDeceasedHistoryAlone(GameTestHelper helper) {
+        var editor = createPlayer(helper, "widow-editor", new BlockPos(2, 2, 2));
+        editor.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(ItemsMCA.VILLAGER_EDITOR));
+        var deceased = spawnVillager(helper, new BlockPos(3, 2, 2));
+        var survivor = spawnVillager(helper, new BlockPos(4, 2, 2));
+        var next = spawnVillager(helper, new BlockPos(5, 2, 2));
+        deceased.getRelationships().marry(survivor);
+        survivor.getRelationships().marry(deceased);
+        deceased.getRelationships().onDeath(helper.getLevel().damageSources().generic());
+        helper.startSequence()
+                .thenWaitUntil(() -> helper.assertTrue(deceased.getRelationships().getFamilyEntry().isDeceased(), "waiting for queued death finalization"))
+                .thenExecute(() -> {
+                    try {
+                        setEditorSpouse(editor, survivor, next.getUUID().toString());
+                        var history = deceased.getRelationships().getFamilyEntry();
+                        helper.assertTrue(history.getRelationshipState() == RelationshipState.WIDOW
+                                        && history.partner().equals(survivor.getUUID()), "remarriage must not erase a deceased spouse's history");
+                        deceased.getRelationships().onResurrection();
+                        helper.assertTrue(history.activePartner().isEmpty()
+                                        && survivor.getRelationships().getPartnerUUID().filter(next.getUUID()::equals).isPresent()
+                                        && next.getRelationships().getPartnerUUID().filter(survivor.getUUID()::equals).isPresent(),
+                                "resurrection must not reclaim a remarried spouse");
+                    } finally {
+                        for (var villager : List.of(deceased, survivor, next)) villager.discard();
+                    }
+                }).thenSucceed();
+    }
+
+    private static void setEditorSpouse(ServerPlayer editor, VillagerEntityMCA target, String spouse) {
+        CompoundTag patch = new CompoundTag();
+        patch.putString("FamilyTreeNewSpouseName", spouse);
+        new VillagerEditorSyncRequest("sync", target.getUUID(), patch).handleServer(editor);
     }
 
     @GameTest(batch = "mca_editor_authorization", templateNamespace = "minecraft", template = "bastion/blocks/air")

@@ -309,7 +309,8 @@ public class ClientHandlerImpl implements ClientHandler {
     public void handleCivilRegistryResponse(CivilRegistryResponse response) {
         Screen screen = client.gui.screen();
         if (screen instanceof ExtendedBookScreen extendedBookScreen && (extendedBookScreen.getBook() instanceof CivilRegistryBook civilRegistryBook)) {
-            civilRegistryBook.receive(response.getIndex(), response.getLines());
+            civilRegistryBook.receive(response);
+            extendedBookScreen.refreshPageCount();
         }
     }
 

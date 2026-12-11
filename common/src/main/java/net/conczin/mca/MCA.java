@@ -23,6 +23,7 @@ public final class MCA {
     public static PlatformHelper platformHelper = new PlatformHelper();
     private static MinecraftServer server;
     private static AsyncStructureLocator structureLocator;
+    private static AsyncStructureLocator.RetiringWorker retiringLocatorWorker;
 
     public static Identifier locate(String id) {
         return Identifier.fromNamespaceAndPath(MOD_ID, id);
@@ -47,21 +48,26 @@ public final class MCA {
     }
 
     public static void startServer(MinecraftServer server) {
-        if (structureLocator != null && !structureLocator.isTerminated()) {
+        if (retiringLocatorWorker != null && retiringLocatorWorker.isTerminated()) {
+            retiringLocatorWorker = null;
+        }
+        if (retiringLocatorWorker != null) {
             LOGGER.warn("Previous structure locator has not terminated; starting the server with "
                     + "structure lookups unavailable until the old worker exits");
-        } else {
-            structureLocator = new AsyncStructureLocator(server);
         }
+        structureLocator = new AsyncStructureLocator(server, retiringLocatorWorker);
         MCA.server = server;
     }
 
     public static void stopServer(MinecraftServer server) {
         if (MCA.server == server) {
-            ServerInteractionManager.getInstance().clearProcreationRequests();
-            if (structureLocator != null) {
-                structureLocator.close();
+            ServerInteractionManager.getInstance().clearPendingRelationshipRequests();
+            var retiring = structureLocator.retire();
+            // A server that was blocked for its entire life never supersedes the older worker.
+            if (retiringLocatorWorker == null || retiringLocatorWorker.isTerminated()) {
+                retiringLocatorWorker = retiring.isTerminated() ? null : retiring;
             }
+            structureLocator = null;
             MCA.server = null;
         }
     }
@@ -69,17 +75,12 @@ public final class MCA {
     public static void finishServerStop(MinecraftServer server) {
         // A failed startup/crashed run can reach STOPPED without the normal STOPPING hook.
         stopServer(server);
-        if (MCA.server == null && structureLocator != null && structureLocator.finishStopping(server)) {
-            structureLocator = null;
+        if (MCA.server == null && retiringLocatorWorker != null && retiringLocatorWorker.finishStopping(server)) {
+            retiringLocatorWorker = null;
         }
     }
 
     public static AsyncStructureLocator getStructureLocator() {
-        // Recover on the next lookup once the previous server's worker has actually exited.
-        // Until then its closed locator rejects requests without starting an overlapping worker.
-        if (server != null && structureLocator != null && structureLocator.isTerminated()) {
-            structureLocator = new AsyncStructureLocator(server);
-        }
         return structureLocator;
     }
 

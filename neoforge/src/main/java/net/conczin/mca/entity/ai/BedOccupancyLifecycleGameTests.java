@@ -1,5 +1,6 @@
 package net.conczin.mca.entity.ai;
 
+import net.conczin.mca.Config;
 import net.conczin.mca.entity.VillagerEntityMCA;
 import net.conczin.mca.entity.VillagerFactory;
 import net.conczin.mca.gametest.GameTestPoi;
@@ -98,6 +99,13 @@ public final class BedOccupancyLifecycleGameTests {
         ACTORS.add(source);
         source.setNoAi(true);
         source.setPos(Vec3.atBottomCenterOf(head));
+        boolean overwrite = Config.getInstance().overwriteOriginalVillagers;
+        try {
+            Config.getInstance().overwriteOriginalVillagers = false;
+            helper.assertTrue(helper.getLevel().addFreshEntity(source), "fixture source was not admitted");
+        } finally {
+            Config.getInstance().overwriteOriginalVillagers = overwrite;
+        }
         helper.assertTrue(helper.getLevel().getPoiManager().take(poi -> poi.is(PoiTypes.HOME),
                         (poi, pos) -> pos.equals(head), head, 1).isPresent(),
                 "vanilla sleeper could not claim the fixture HOME");
@@ -107,7 +115,7 @@ public final class BedOccupancyLifecycleGameTests {
 
         // Drive the actual queued conversion used by MCA, without ticking unrelated AI.
         SpawnQueue.getInstance().convert(source);
-        SpawnQueue.getInstance().tick();
+        SpawnQueue.getInstance().tick(helper.getLevel());
 
         helper.assertTrue(source.isRemoved(), "queued conversion never removed its source");
         helper.getLevel().getEntitiesOfClass(VillagerEntityMCA.class,

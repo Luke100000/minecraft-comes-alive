@@ -12,48 +12,57 @@ import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.Mth;
 
-public record SaveVillageMessage(
-        int id,
-        float taxes,
-        float populationThreshold,
-        float marriageThreshold
-) implements HandleablePayload {
-    public static final CustomPacketPayload.Type<SaveVillageMessage> TYPE = new CustomPacketPayload.Type<>(MCA.locate("save_village"));
+public record SaveVillageMessage(int id, Field field, float value) implements HandleablePayload {
+    public static final Type<SaveVillageMessage> TYPE = new Type<>(MCA.locate("edit_village_setting_v2"));
     public static final StreamCodec<FriendlyByteBuf, SaveVillageMessage> STREAM_CODEC = StreamCodec.composite(
             ByteBufCodecs.INT, SaveVillageMessage::id,
-            ByteBufCodecs.FLOAT, SaveVillageMessage::taxes,
-            ByteBufCodecs.FLOAT, SaveVillageMessage::populationThreshold,
-            ByteBufCodecs.FLOAT, SaveVillageMessage::marriageThreshold,
-            SaveVillageMessage::new
-    );
+            ByteBufCodecs.idMapper(Field::byId, Field::ordinal), SaveVillageMessage::field,
+            ByteBufCodecs.FLOAT, SaveVillageMessage::value, SaveVillageMessage::new);
 
-    public SaveVillageMessage(Village village) {
-        this(village.getId(), village.getTaxes(), village.getPopulationThreshold(), village.getMarriageThreshold());
+    public enum Field {
+        TAXES(Rank.MERCHANT), POPULATION(Rank.NOBLE), MARRIAGE(Rank.MAYOR);
+        private final Rank minimum;
+        Field(Rank minimum) { this.minimum = minimum; }
+
+        private static Field byId(int id) {
+            return switch (id) {
+                case 0 -> TAXES; case 1 -> POPULATION; case 2 -> MARRIAGE;
+                default -> throw new IllegalArgumentException("Unknown village setting");
+            };
+        }
+
+        public float get(Village village) {
+            return switch (this) {
+                case TAXES -> village.getTaxes();
+                case POPULATION -> village.getPopulationThreshold();
+                case MARRIAGE -> village.getMarriageThreshold();
+            };
+        }
+
+        public void set(Village village, float value) {
+            switch (this) {
+                case TAXES -> village.setTaxes(value);
+                case POPULATION -> village.setPopulationThreshold(value);
+                case MARRIAGE -> village.setMarriageThreshold(value);
+            }
+        }
+    }
+
+    public static SaveVillageMessage change(Village source, Field field, float value) {
+        return new SaveVillageMessage(source.getId(), field, value);
+    }
+
+    public void applyTo(Village village, Rank rank) {
+        if (village == null || village.getId() != id || rank == null || !rank.isAtLeast(field.minimum)
+                || !Float.isFinite(value)) return;
+        field.set(village, Mth.clamp(value, 0.0f, 1.0f));
     }
 
     @Override
     public void handleServer(ServerPlayer player) {
-        Village.findNearest(player).ifPresent(village ->
-                applyTo(village, Tasks.getRank(village, player)));
+        if (!ReportBuildingMessage.canUseBlueprint(player)) return;
+        Village.findNearest(player).ifPresent(village -> applyTo(village, Tasks.getRank(village, player)));
     }
 
-    public void applyTo(Village village, Rank rank) {
-        if (village == null || rank == null || village.getId() != id) {
-            return;
-        }
-        if (rank.isAtLeast(Rank.MERCHANT) && Float.isFinite(taxes)) {
-            village.setTaxes(Mth.clamp(taxes, 0.0f, 1.0f));
-        }
-        if (rank.isAtLeast(Rank.NOBLE) && Float.isFinite(populationThreshold)) {
-            village.setPopulationThreshold(Mth.clamp(populationThreshold, 0.0f, 1.0f));
-        }
-        if (rank.isAtLeast(Rank.MAYOR) && Float.isFinite(marriageThreshold)) {
-            village.setMarriageThreshold(Mth.clamp(marriageThreshold, 0.0f, 1.0f));
-        }
-    }
-
-    @Override
-    public Type<SaveVillageMessage> type() {
-        return TYPE;
-    }
+    @Override public CustomPacketPayload.Type<SaveVillageMessage> type() { return TYPE; }
 }
