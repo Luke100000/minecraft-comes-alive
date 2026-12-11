@@ -1,4 +1,4 @@
-# 8.2.0-beta.5
+# 8.2.1
 
 * Back up your world before updating.
 
