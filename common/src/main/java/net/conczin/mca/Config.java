@@ -95,6 +95,39 @@ public final class Config {
         return true;
     }
 
+    /**
+     * Persist credentials and host preferences before publishing a server policy that uses them.
+     * Roll back already attempted writes on a reported failure; a filesystem that rejects recovery is logged.
+     */
+    public static boolean saveProvider(MinecraftServer server, boolean hostPreferences, Runnable edits) {
+        var order = hostPreferences ? List.of(ConfigScope.COMMON, ConfigScope.CLIENT, ConfigScope.SERVER)
+                : List.of(ConfigScope.COMMON, ConfigScope.SERVER);
+        var previous = new java.util.EnumMap<ConfigScope, Map<String, Object>>(ConfigScope.class);
+        order.forEach(scope -> previous.put(scope, schema(scope).savedValues()));
+        var attempted = new ArrayList<ConfigScope>();
+        try {
+            edits.run();
+            for (var scope : order) {
+                attempted.add(scope);
+                save(scope);
+            }
+        } catch (RuntimeException error) {
+            previous.forEach((scope, values) -> schema(scope).restoreSavedValues(values));
+            for (var scope : attempted.reversed()) {
+                try { save(scope); }
+                catch (RuntimeException rollbackError) {
+                    MCA.LOGGER.error("Could not restore prior {} provider settings; review config files before restart ({})",
+                            scope, rollbackError.getClass().getSimpleName());
+                }
+            }
+            MCA.LOGGER.error("Failed to persist provider settings; no new server policy was published ({})",
+                    error.getClass().getSimpleName());
+            return false;
+        }
+        refreshWorldPolicy(server);
+        return true;
+    }
+
     public static void onWorldPolicyUpdate(Consumer<MinecraftServer> listener) {
         policyUpdates = Objects.requireNonNull(listener);
     }
@@ -147,6 +180,8 @@ public final class Config {
             ConfigValue<?> configValue = entry.value();
             List<String> path = configValue.getPath();
             String name = path.get(path.size() - 1);
+            // The old JSON stores a single completed-map-upgrade marker for both scopes.
+            if (name.equals("defaultMapsVersion") && !LEGACY.has(name)) name = "configDefaultsVersion";
             if (!LEGACY.has(name)) {
                 continue;
             }

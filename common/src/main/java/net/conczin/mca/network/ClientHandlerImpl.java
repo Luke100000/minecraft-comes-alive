@@ -117,8 +117,8 @@ public class ClientHandlerImpl implements ClientHandler {
     }
 
     @Override
-    public void handleChatAIContextResponse(ChatAIContextResponse message) {
-        client.setScreen(new ChatAIContextScreen(message));
+    public void handleChatAIContextResponse(ChatAIContextResponse message, boolean editableWorld) {
+        client.setScreen(new ChatAIContextScreen(message, editableWorld));
     }
 
     @Override

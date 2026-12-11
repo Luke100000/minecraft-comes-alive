@@ -172,6 +172,33 @@ class ConfigLegacyMigrationTest {
         runProbe(CustomConfigDirectoryProbe.class, configDirectory.toString());
     }
 
+    @Test
+    void migratedVersionOneKeepsDeliberatelyDeletedMapEntries() throws Exception {
+        Path directory = Files.createDirectories(tempDirectory.resolve("config"));
+        Path original = directory.resolve(Config.LEGACY_FILE_NAME);
+        String json = """
+                {"version":2,"configDefaultsVersion":1,"playerRendererBlacklist":{},
+                 "professionConversionsMap":{}}
+                """;
+        Files.writeString(original, json);
+        runProbe(CompletedMapsProbe.class);
+        assertEquals(json, Files.readString(original));
+    }
+
+    public static final class CompletedMapsProbe {
+        public static void main(String[] args) {
+            for (ConfigScope scope : List.of(ConfigScope.CLIENT, ConfigScope.SERVER)) {
+                NeoForgeTestConfigLoader.loadDefaults(NativeConfigDefaultsExtension.spec(scope));
+                var schema = Config.schema(scope);
+                Path file = Path.of("config", scope == ConfigScope.CLIENT ? Config.CLIENT_FILE_NAME : Config.SERVER_FILE_NAME);
+                assertEquals(true, Config.migrateLegacy(schema, file), "legacy migration not applied");
+                assertEquals(false, Config.upgradeDefaultMaps(schema), "already applied defaults migration repeated for " + scope);
+            }
+            assertEquals(List.of(), Config.CLIENT.playerRendererBlacklist.getSaved(), "restored a renderer the owner deleted");
+            assertEquals(List.of(), Config.SERVER.professionConversionsMap.getSaved(), "restored a conversion the owner deleted");
+        }
+    }
+
     private void runProbe(Class<?> probeClass, String... args) throws Exception {
         List<String> command = new java.util.ArrayList<>(List.of(
                 javaExecutable(),

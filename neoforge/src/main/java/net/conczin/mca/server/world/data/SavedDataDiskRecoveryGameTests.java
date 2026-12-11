@@ -28,6 +28,38 @@ public final class SavedDataDiskRecoveryGameTests {
     }
 
     @GameTest(batch = "mca_saved_data_recovery", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void unreadableAIResourceFileSurvivesFreshStorageAndSave(GameTestHelper h) throws IOException {
+        var world = h.getLevel().getServer().overworld();
+        var folder = Files.createTempDirectory("mca-test-ai-mappings-");
+        var file = folder.resolve("mca_chat_ai_resources.dat");
+        var id = UUID.randomUUID();
+        try {
+            byte[] original = {0x1f, (byte) 0x8b, 0x08, 0x00, 0x11};
+            Files.write(file, original);
+            var first = new DimensionDataStorage(folder.toFile(), DataFixers.getDataFixer(), world.registryAccess());
+            var quarantine = ChatAIResourceData.loadSafely(world, first, folder);
+            h.assertTrue(!quarantine.putResourceName(id, "fixture"), "reported a successful edit to an unreadable file");
+            quarantine.setDirty();
+            first.save();
+            IOUtilities.waitUntilIOWorkerComplete();
+            h.assertTrue(Arrays.equals(original, Files.readAllBytes(file)), "original mapping bytes were replaced");
+            Files.delete(file);
+            var second = new DimensionDataStorage(folder.toFile(), DataFixers.getDataFixer(), world.registryAccess());
+            var fresh = ChatAIResourceData.loadSafely(world, second, folder);
+            h.assertTrue(fresh.putResourceName(id, "fixture"), "missing files should be writable");
+            second.save();
+            IOUtilities.waitUntilIOWorkerComplete();
+            var third = new DimensionDataStorage(folder.toFile(), DataFixers.getDataFixer(), world.registryAccess());
+            h.assertTrue(ChatAIResourceData.loadSafely(world, third, folder).getResourceName(id).equals("fixture"),
+                    "fresh storage did not load the saved mapping");
+        } finally {
+            Files.deleteIfExists(file);
+            Files.deleteIfExists(folder);
+        }
+        h.succeed();
+    }
+
+    @GameTest(batch = "mca_saved_data_recovery", templateNamespace = "minecraft", template = "bastion/blocks/air")
     public static void existingPlayerDataReloadsFromFreshStorage(GameTestHelper helper) throws IOException {
         ServerLevel world = helper.getLevel().getServer().overworld();
         Path folder = Files.createTempDirectory("mca-player-reload-");

@@ -1,4 +1,6 @@
 {
+  "command.chat_ai.mappings_unreadable": "AI assignments were not saved because their existing file could not be read.",
+  "gui.chat_ai_context.world_read_only": "Read only: this server does not offer in-game world prompt editing.",
   "itemGroup.mca.mca_tab": "Minecraft Comes Alive",
 
   "entity.minecraft.villager.mca.none": "Jobless",

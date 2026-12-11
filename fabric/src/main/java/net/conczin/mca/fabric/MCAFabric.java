@@ -113,6 +113,9 @@ public final class MCAFabric implements ModInitializer {
 
         EntitiesMCA.registerAttributes(FabricDefaultAttributeRegistry::register);
         MessagesMCA.register(fabricRegistrar);
+        // A Fabric client may receive this view from a compatible server; Fabric servers never offer it.
+        fabricRegistrar.register(net.conczin.mca.network.s2c.ChatAIContextResponse.EditableWorld.TYPE,
+                net.conczin.mca.network.s2c.ChatAIContextResponse.EditableWorld.CODEC, false);
         Network.registerSender(ServerPlayNetworking::send);
 
         // Register resource reload listeners

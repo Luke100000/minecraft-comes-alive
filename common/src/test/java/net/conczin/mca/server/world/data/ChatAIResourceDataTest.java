@@ -12,6 +12,26 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ChatAIResourceDataTest {
     @Test
+    void copiedWorldsWithMatchingVillagerIdsHaveDistinctLiveStrategies() {
+        var villager = UUID.fromString("09634545-7549-48e1-9c52-76b45123ea9b");
+        var first = new ChatAIResourceData(Map.of());
+        var copy = new ChatAIResourceData(Map.of());
+        var original = first.sessions().strategy(villager, "");
+        org.junit.jupiter.api.Assertions.assertSame(original, first.sessions().strategy(villager, ""));
+        org.junit.jupiter.api.Assertions.assertNotSame(original, copy.sessions().strategy(villager, ""));
+        first.putResourceName(villager, "workspaces/world/characters/fixture");
+        org.junit.jupiter.api.Assertions.assertNotSame(original, first.sessions().strategy(villager, first.getResourceName(villager)));
+    }
+
+    @Test
+    void unknownMappingShapeMustNotBecomeAnEmptyWritableDocument() {
+        var document = new CompoundTag();
+        document.putString("resources", "future-format");
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+                () -> new ChatAIResourceData(document, null));
+    }
+
+    @Test
     void inworldAssignmentsRoundTripAsWorldOwnedSavedData() {
         UUID villagerId = UUID.fromString("4f6b6d8c-724c-4a8f-83b8-2f4ce9f22110");
         ChatAIResourceData data = new ChatAIResourceData(Map.of(villagerId, "characters/original"));

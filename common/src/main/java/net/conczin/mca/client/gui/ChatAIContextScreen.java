@@ -25,16 +25,18 @@ public class ChatAIContextScreen extends Screen {
     private static final int CONTEXT_TEXT_COLOR = 0xD0D0D0;
 
     private final ChatAIContextResponse context;
+    private final boolean editableWorld;
     private final Map<Tab, String> prompts = new EnumMap<>(Tab.class);
     private Tab selectedTab = Tab.VILLAGER;
     private MultiLineEditBox promptField;
     private EditBox nicknameField;
     private String nickname;
 
-    public ChatAIContextScreen(ChatAIContextResponse context) {
+    public ChatAIContextScreen(ChatAIContextResponse context, boolean editableWorld) {
         super(Component.translatable("gui.chat_ai_context.title"));
 
         this.context = context;
+        this.editableWorld = editableWorld;
 
         prompts.put(Tab.VILLAGER, context.villagerPrompt());
         prompts.put(Tab.PLAYER, context.playerPrompt());
@@ -89,10 +91,19 @@ public class ChatAIContextScreen extends Screen {
             promptY += 20;
             promptHeight -= 20;
         }
-        promptField = addRenderableWidget(new MultiLineEditBox(font, left + 12, promptY, 276, promptHeight,
-                Component.translatable("gui.chat_ai_context.placeholder"), Component.translatable("gui.chat_ai_context.prompt")));
-        promptField.setCharacterLimit(MAX_PROMPT_LENGTH);
-        promptField.setValue(prompts.get(selectedTab));
+        promptField = null;
+        if (selectedTab == Tab.WORLD && !editableWorld) {
+            addRenderableWidget(new StringWidget(left + 12, promptY, 276, 12,
+                    Component.translatable("gui.chat_ai_context.world_read_only"), font));
+            addRenderableWidget(new net.minecraft.client.gui.components.FittingMultiLineTextWidget(
+                    left + 12, promptY + 14, 276, promptHeight - 14,
+                    Component.literal(prompts.get(selectedTab)), font).setColor(CONTEXT_TEXT_COLOR));
+        } else {
+            promptField = addRenderableWidget(new MultiLineEditBox(font, left + 12, promptY, 276, promptHeight,
+                    Component.translatable("gui.chat_ai_context.placeholder"), Component.translatable("gui.chat_ai_context.prompt")));
+            promptField.setCharacterLimit(MAX_PROMPT_LENGTH);
+            promptField.setValue(prompts.get(selectedTab));
+        }
 
         // Close
         addRenderableWidget(new ButtonWidget(width / 2 - 44, top + 205, 88, 20,
@@ -109,7 +120,7 @@ public class ChatAIContextScreen extends Screen {
     }
 
     private void saveCurrent() {
-        if (promptField == null || !selectedTab.available(context)) {
+        if (promptField == null || !selectedTab.available(context) || selectedTab == Tab.WORLD && !editableWorld) {
             return;
         }
 

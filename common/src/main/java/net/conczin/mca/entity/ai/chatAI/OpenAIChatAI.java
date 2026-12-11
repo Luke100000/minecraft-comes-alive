@@ -38,8 +38,8 @@ public class OpenAIChatAI extends AbstractChatAIStrategy {
     private static final int HTTP_CONNECT_TIMEOUT_MS = 15_000;
     private static final int HTTP_READ_TIMEOUT_MS = 120_000;
 
-    private static final Map<UUID, List<DialogueEntry>> memory = new HashMap<>();
-    private static final Map<UUID, Long> lastInteractions = new HashMap<>();
+    private final Map<UUID, List<DialogueEntry>> memory = new HashMap<>();
+    private final Map<UUID, Long> lastInteractions = new HashMap<>();
 
     public static String translate(String phrase) {
         return phrase.replace("_", " ").toLowerCase(Locale.ROOT).replace("mca.", "");

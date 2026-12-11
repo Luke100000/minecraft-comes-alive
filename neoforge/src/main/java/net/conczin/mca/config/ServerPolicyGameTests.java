@@ -18,6 +18,28 @@ import java.util.concurrent.atomic.AtomicInteger;
 public final class ServerPolicyGameTests {
     private ServerPolicyGameTests() {}
 
+    @GameTest(batch="mca_config_review", templateNamespace="minecraft", template="bastion/blocks/air")
+    public static void worldPromptNeedsServerAndClientCapabilityWithoutChangingV4Body(GameTestHelper h) {
+        var view = new net.conczin.mca.network.s2c.ChatAIContextResponse(h.getLevel().dimension(),
+                false, net.minecraft.Util.NIL_UUID, "", "", "", "test", "", false, -1, "", "", "visible prompt");
+        h.assertTrue(view.forWorldEditing(false, true) == view, "read-only server offered a writable prompt");
+        h.assertTrue(view.forWorldEditing(true, false) == view, "legacy client received an unknown packet");
+        var editable = (net.conczin.mca.network.s2c.ChatAIContextResponse.EditableWorld) view.forWorldEditing(true, true);
+        var original = new net.minecraft.network.FriendlyByteBuf(io.netty.buffer.Unpooled.buffer());
+        var optional = new net.minecraft.network.FriendlyByteBuf(io.netty.buffer.Unpooled.buffer());
+        try {
+            net.conczin.mca.network.s2c.ChatAIContextResponse.STREAM_CODEC.encode(original, view);
+            net.conczin.mca.network.s2c.ChatAIContextResponse.EditableWorld.CODEC.encode(optional, editable);
+            h.assertTrue(io.netty.buffer.ByteBufUtil.equals(original, optional), "existing v4 wire body changed");
+            h.assertTrue(net.conczin.mca.network.s2c.ChatAIContextResponse.EditableWorld.CODEC.decode(optional).context().equals(view),
+                    "optional channel lost context or prompt text");
+        } finally {
+            original.release();
+            optional.release();
+        }
+        h.succeed();
+    }
+
     @GameTest(batch = "mca_server_policy", templateNamespace = "minecraft", template = "bastion/blocks/air")
     public static void joinAcknowledgesTheCurrentRevisionAfterLiveUpdate(GameTestHelper helper) {
         var server = helper.getLevel().getServer();

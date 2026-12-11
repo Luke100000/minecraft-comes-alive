@@ -158,8 +158,7 @@ public final class FabricTomlConfigBackend implements ConfigBackend {
     @Override public void save(ConfigScope scope) {
         try { write(scope, paths.get(scope)); }
         catch (IOException ex) {
-            if (scope == ConfigScope.SERVER) throw new UncheckedIOException("Cannot save MCA SERVER config", ex);
-            MCA.LOGGER.error("Cannot save MCA config {} (error type {})", paths.get(scope), ex.getClass().getSimpleName());
+            throw new UncheckedIOException("Cannot save MCA " + scope + " config", ex);
         }
     }
 

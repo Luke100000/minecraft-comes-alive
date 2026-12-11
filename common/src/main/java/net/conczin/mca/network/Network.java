@@ -25,6 +25,10 @@ public class Network {
         clientSender.sendToServer(payload);
     }
 
+    public static boolean canSendToPlayer(ServerPlayer player, CustomPacketPayload.Type<?> type) {
+        return sender != null && sender.canSend(player, type);
+    }
+
     public static void sendToPlayer(HandleablePayload payload, ServerPlayer player) {
         sender.sendToPlayer(player, payload);
     }
@@ -35,6 +39,7 @@ public class Network {
 
     public interface Sender {
         void sendToPlayer(ServerPlayer player, HandleablePayload payload);
+        default boolean canSend(ServerPlayer player, CustomPacketPayload.Type<?> type) { return false; }
     }
 
     public interface ClientSender {

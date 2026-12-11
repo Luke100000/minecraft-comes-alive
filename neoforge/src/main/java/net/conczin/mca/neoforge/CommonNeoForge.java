@@ -252,7 +252,17 @@ public final class CommonNeoForge {
     public static void registerNetwork(final RegisterPayloadHandlersEvent event) {
         MessagesMCA.register(new NeoForgeRegistrar(event.registrar("4")));
         NeoForgeConfigSync.registerPayloads(event.registrar("1"));
-        Network.registerSender(PacketDistributor::sendToPlayer);
+        new NeoForgeRegistrar(event.registrar("4").optional()).register(
+                net.conczin.mca.network.s2c.ChatAIContextResponse.EditableWorld.TYPE,
+                net.conczin.mca.network.s2c.ChatAIContextResponse.EditableWorld.CODEC, false);
+        Network.registerSender(new Network.Sender() {
+            @Override public void sendToPlayer(ServerPlayer player, HandleablePayload payload) {
+                PacketDistributor.sendToPlayer(player, payload);
+            }
+            @Override public boolean canSend(ServerPlayer player, HandleablePayload.Type<?> type) {
+                return net.neoforged.neoforge.network.registration.NetworkRegistry.hasChannel(player.connection, type.id());
+            }
+        });
         Network.registerClientSender(PacketDistributor::sendToServer);
     }
 

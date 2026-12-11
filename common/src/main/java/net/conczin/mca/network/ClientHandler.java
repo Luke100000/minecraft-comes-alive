@@ -7,7 +7,7 @@ public interface ClientHandler {
 
     void handleTombstoneEditor(OpenTombstoneEditorMessage message);
 
-    void handleChatAIContextResponse(ChatAIContextResponse message);
+    void handleChatAIContextResponse(ChatAIContextResponse message, boolean editableWorld);
 
     void handleFamilyTreeResponse(GetFamilyTreeResponse message);
 

@@ -10,7 +10,6 @@ import net.minecraft.server.level.ServerPlayer;
 import java.text.Normalizer;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Predicate;
 import java.util.regex.Pattern;
 
@@ -30,18 +29,21 @@ public class ChatAI {
      */
     private static final int CONVERSATION_DISTANCE = 16;
 
-    /**
-     * Map of villager UUIDs to strategies (i.e. managed by InworldAI or GPT3)
-     */
-    private static final Map<UUID, ChatAIStrategy> strategies = new HashMap<>();
-    private static final Map<UUID, String> strategyResourceNames = new HashMap<>();
+    /** Ephemeral data owned by one overworld, never serialized or shared between servers. */
+    public static final class Sessions {
+        private record Strategy(String resource, ChatAIStrategy implementation) {}
+        private final Map<UUID, Strategy> strategies = new HashMap<>();
+        private final Map<UUID, OpenConversation> conversations = new HashMap<>();
 
-    /**
-     * Current conversation of player. <p>
-     * A player can max. have 1 conversation at all times.
-     */
-    private static final Map<UUID, OpenConversation> currentConversations = new ConcurrentHashMap<>();
-
+        public ChatAIStrategy strategy(UUID id, String resource) {
+            var current = strategies.get(id);
+            if (current == null || !current.resource().equals(resource)) {
+                current = new Strategy(resource, resource.isEmpty() ? new OpenAIChatAI() : new InworldAI(resource));
+                strategies.put(id, current);
+            }
+            return current.implementation();
+        }
+    }
 
     /**
      * Gets an answer for a specific message for a villager from a player with the villager-specific chat strategy
@@ -63,7 +65,7 @@ public class ChatAI {
      * Selects the exact villager a player is currently talking to.
      */
     public static void selectVillagerForConversation(ServerPlayer player, VillagerEntityMCA villager) {
-        currentConversations.put(player.getUUID(), new OpenConversation(villager.getUUID(), villager.level().getGameTime()));
+        ChatAIResourceData.get(player.serverLevel()).sessions().conversations.put(player.getUUID(), new OpenConversation(villager.getUUID(), villager.level().getGameTime()));
     }
 
     /**
@@ -73,24 +75,8 @@ public class ChatAI {
      * @return Object implementing the ChatAIStrategy interface
      */
     private static ChatAIStrategy computeStrategyIfAbsent(ServerLevel level, UUID villagerID) {
-        String inworldResourceName = ChatAIResourceData.get(level).getResourceName(villagerID);
-        if (!strategyResourceNames.containsKey(villagerID)
-                || !Objects.equals(strategyResourceNames.get(villagerID), inworldResourceName)) {
-            strategies.remove(villagerID);
-            strategyResourceNames.put(villagerID, inworldResourceName);
-        }
-        return strategies.computeIfAbsent(villagerID,
-                ignored -> inworldResourceName.isEmpty() ? new OpenAIChatAI() : new InworldAI(inworldResourceName));
-    }
-
-    /**
-     * Clears the strategy for a specific villager
-     *
-     * @param villagerID UUID of the villager
-     */
-    public static void clearStrategy(UUID villagerID) {
-        strategies.remove(villagerID);
-        strategyResourceNames.remove(villagerID);
+        var data = ChatAIResourceData.get(level);
+        return data.sessions().strategy(villagerID, data.getResourceName(villagerID));
     }
 
     private static String getName(VillagerEntityMCA villager) {
@@ -124,7 +110,7 @@ public class ChatAI {
 
         // Prefer the already-selected villager by UUID. This is set by direct villager interaction
         // and refreshed whenever a ChatAI request starts.
-        OpenConversation conv = currentConversations.getOrDefault(playerUUID, new OpenConversation(playerUUID, 0L));
+        OpenConversation conv = ChatAIResourceData.get(player.serverLevel()).sessions().conversations.getOrDefault(playerUUID, new OpenConversation(playerUUID, 0L));
         Optional<VillagerEntityMCA> optionalVillager = nearbyVillagers.stream().filter(v -> conv.villagerUUID.equals(v.getUUID())).findFirst();
         if (optionalVillager.isPresent() && isInConversationWith(player, optionalVillager.get())) {
             return optionalVillager;
@@ -167,7 +153,7 @@ public class ChatAI {
      * 2. Last conversation interaction with this villager wasn't longer than {@value CONVERSATION_TIME} ago
      */
     private static boolean isInConversationWith(ServerPlayer player, VillagerEntityMCA villager) {
-        OpenConversation conversation = currentConversations.getOrDefault(player.getUUID(), new OpenConversation(villager.getUUID(), 0L));
+        OpenConversation conversation = ChatAIResourceData.get(player.serverLevel()).sessions().conversations.getOrDefault(player.getUUID(), new OpenConversation(villager.getUUID(), 0L));
         return villager.distanceTo(player) < CONVERSATION_DISTANCE
                && villager.level().getGameTime() < conversation.lastInteractionTime + CONVERSATION_TIME;
     }

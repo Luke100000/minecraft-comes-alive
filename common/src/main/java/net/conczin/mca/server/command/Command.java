@@ -86,7 +86,7 @@ public class Command {
                                         .then(Commands.argument("token", StringArgumentType.string())
                                                 .executes(c -> Command.enableChatAI(c, c.getArgument("model", String.class), c.getArgument("endpoint", String.class), c.getArgument("token", String.class)))))))
                 .then(register("tts")
-                        .requires(p -> MCA.platformHelper.allowsConfigCommands() && p.getServer().isSingleplayer())
+                        .requires(p -> MCA.platformHelper.allowsConfigCommands() && mayEditHostPreferences(p))
                         .then(Commands.literal("default").executes(ctx -> ttsEnable(ctx, "default")))
                         .then(Commands.literal("elevenlabs").executes(ctx -> ttsEnable(ctx, "elevenlabs")))
                         .then(Commands.literal("realtime").executes(ctx -> ttsEnable(ctx, "realtime")))
@@ -96,7 +96,16 @@ public class Command {
     }
 
     private static boolean hasChatAIAdminPermission(CommandSourceStack source) {
-        return source.hasPermission(2) || source.getServer().isSingleplayer();
+        return ChatAIConfigRole.mayEditServer(isHost(source), source.hasPermission(2));
+    }
+
+    private static boolean mayEditHostPreferences(CommandSourceStack source) {
+        return ChatAIConfigRole.mayEditHostPreferences(source.getServer().isSingleplayer(), isHost(source));
+    }
+
+    private static boolean isHost(CommandSourceStack source) {
+        ServerPlayer player = source.getPlayer();
+        return player != null && source.getServer().isSingleplayerOwner(player.getGameProfile());
     }
 
     private static int openChatAIContext(CommandContext<CommandSourceStack> ctx) throws CommandSyntaxException {
@@ -106,7 +115,7 @@ public class Command {
         if (village.isEmpty()) {
             village = VillageManager.get(player.serverLevel()).findNearestVillage(player);
         }
-        Network.sendToPlayer(new ChatAIContextResponse(
+        var response = new ChatAIContextResponse(
                 player.serverLevel().dimension(),
                 villager.isPresent(),
                 villager.map(VillagerEntityMCA::getUUID).orElse(Util.NIL_UUID),
@@ -119,8 +128,9 @@ public class Command {
                 village.map(Village::getId).orElse(-1),
                 village.map(Village::getName).orElse(""),
                 village.map(Village::getChatAIPrompt).orElse(""),
-                Config.COMMON.villagerChatAISystemPrompt.get()
-        ), player);
+                Config.COMMON.villagerChatAISystemPrompt.get());
+        Network.sendToPlayer(response.forWorldEditing(MCA.platformHelper.allowsConfigCommands(),
+                Network.canSendToPlayer(player, ChatAIContextResponse.EditableWorld.TYPE)), player);
         return 1;
     }
 
@@ -148,21 +158,21 @@ public class Command {
     private static int inworldAICharacter(CommandContext<CommandSourceStack> ctx, String name, String endpoint) {
         ServerPlayer player = ctx.getSource().getPlayer();
         Optional<VillagerEntityMCA> optionalVillager = ChatAI.findVillagerInArea(player, name);
-        optionalVillager.ifPresent(v -> {
-            ChatAIResourceData.get(player.serverLevel()).putResourceName(v.getUUID(), endpoint);
-            ChatAI.clearStrategy(v.getUUID());
-        });
-        return 0;
+        if (optionalVillager.isEmpty()) return 0;
+        if (!ChatAIResourceData.get(player.serverLevel()).putResourceName(optionalVillager.get().getUUID(), endpoint)) {
+            ctx.getSource().sendFailure(Component.translatable("command.chat_ai.mappings_unreadable"));
+            return 0;
+        }
+        return 1;
     }
 
     private static int enableChatAI(CommandContext<CommandSourceStack> ctx, String model, String endpoint, String token) {
-        if (!Config.saveServer(ctx.getSource().getServer(), () -> {
+        if (!Config.saveProvider(ctx.getSource().getServer(), false, () -> {
+            Config.COMMON.villagerChatAIEndpoint.setSaved(endpoint);
+            Config.COMMON.villagerChatAIToken.setSaved(token);
             Config.SERVER.enableVillagerChatAI.setSaved(true);
             Config.SERVER.villagerChatAIModel.setSaved(model);
         })) return serverConfigSaveFailed(ctx);
-        Config.COMMON.villagerChatAIEndpoint.set(endpoint);
-        Config.COMMON.villagerChatAIToken.set(token);
-        Config.saveCommon();
 
         if (model.equals("default")) {
             sendMessage(ctx, Component.translatable("mca.ai_help").withStyle(s -> s
@@ -183,22 +193,18 @@ public class Command {
     }
 
     private static int setupPlayer2(CommandContext<CommandSourceStack> ctx) {
-        // Use player2s endpoint
-        if (!Config.saveServer(ctx.getSource().getServer(), () -> {
+        boolean hostPreferences = mayEditHostPreferences(ctx.getSource());
+        if (!Config.saveProvider(ctx.getSource().getServer(), hostPreferences, () -> {
+            Config.COMMON.villagerChatAIEndpoint.setSaved("http://127.0.0.1:4315/v1/chat/completions");
+            Config.COMMON.villagerChatAIToken.setSaved("");
+            if (hostPreferences) {
+                Config.CLIENT.enableOnlineTTS.setSaved(true);
+                Config.CLIENT.onlineTTSModel.setSaved("player2");
+            }
             Config.SERVER.enableVillagerChatAI.setSaved(true);
             Config.SERVER.villagerChatAIModel.setSaved("player2");
             Config.SERVER.villagerChatAIUseTools.setSaved(true);
         })) return serverConfigSaveFailed(ctx);
-        Config.COMMON.villagerChatAIEndpoint.set("http://127.0.0.1:4315/v1/chat/completions");
-        Config.COMMON.villagerChatAIToken.set("");
-
-        Config.saveCommon();
-
-        if (ctx.getSource().getServer().isSingleplayer()) {
-            Config.CLIENT.enableOnlineTTS.set(true);
-            Config.CLIENT.onlineTTSModel.set("player2");
-            Config.saveClient();
-        }
 
         sendMessage(ctx, Component.translatable("command.chat_ai.player2").withStyle(s -> s
                 .withClickEvent(new ClickEvent(ClickEvent.Action.OPEN_URL, "https://player2.game/"))));
