@@ -2,6 +2,7 @@ package net.conczin.mca.entity.ai.brain.tasks;
 
 import net.conczin.mca.entity.VillagerEntityMCA;
 import net.conczin.mca.entity.VillagerFactory;
+import net.conczin.mca.entity.ai.RangedWeaponHelper;
 import net.conczin.mca.registry.ProfessionsMCA;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTest;
@@ -13,14 +14,22 @@ import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.ai.memory.MemoryModuleType;
 import net.conczin.mca.entity.ai.MemoryModuleTypeMCA;
 import net.conczin.mca.entity.ai.brain.VillagerTasksMCA;
+import net.conczin.mca.entity.ai.navigation.CombatEscapePositionTracker;
+import net.conczin.mca.entity.ai.navigation.MCAGroundPathNavigation;
 import net.minecraft.gametest.framework.AfterBatch;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import net.minecraft.world.entity.monster.Zombie;
 import net.minecraft.world.entity.projectile.AbstractArrow;
+import net.minecraft.world.entity.schedule.Activity;
+import net.minecraft.world.entity.schedule.Schedule;
+import net.minecraft.world.entity.schedule.ScheduleBuilder;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
@@ -67,6 +76,234 @@ public final class ArcherTerrainCombatGameTests {
     public static void cleanupGroupCost(ServerLevel level) { cleanup(level); }
     @AfterBatch(batch = "archer_terrain_lost_contact")
     public static void cleanupContact(ServerLevel level) { cleanup(level); }
+
+    @AfterBatch(batch = "archer_tunnel_escape")
+    public static void cleanupTunnelEscape(ServerLevel level) { cleanup(level); }
+
+    @GameTest(batch = "archer_tunnel_escape", templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 80)
+    public static void archerTakesTurningExitInsteadOfLongBlindTunnel(GameTestHelper helper) {
+        assertTunnelRetreat(helper, true, TurningPassage.OPEN);
+    }
+
+    @GameTest(batch = "archer_tunnel_escape", templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 80)
+    public static void archerTakesStraightExitWhenTurningTunnelIsSealed(GameTestHelper helper) {
+        assertTunnelRetreat(helper, false, TurningPassage.SEALED);
+    }
+
+    @GameTest(batch = "archer_tunnel_escape", templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 80)
+    public static void archerStillMakesSpaceWhenBothTunnelsAreSealed(GameTestHelper helper) {
+        assertTunnelRetreat(helper, true, TurningPassage.SEALED);
+    }
+
+    @GameTest(batch = "archer_tunnel_escape", templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 80)
+    public static void archerTakesExitThatBrieflyTurnsInward(GameTestHelper helper) {
+        assertTunnelRetreat(helper, true, TurningPassage.FOLDED);
+    }
+
+    @GameTest(batch = "archer_tunnel_escape", templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 80)
+    public static void sealedEscapeDoesNotStartAStationaryPartialRoute(GameTestHelper helper) {
+        assertEscapePartial(helper, 1);
+    }
+
+    @GameTest(batch = "archer_tunnel_escape", templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 80)
+    public static void narrowedEscapeCanKeepAUsefulPartialRoute(GameTestHelper helper) {
+        assertEscapePartial(helper, 4);
+    }
+
+    private static void assertEscapePartial(GameTestHelper helper, int bulkheadDistance) {
+        BlockPos start = helper.absolutePos(new BlockPos(56, 4, 56));
+        buildRetreatTunnels(helper, start, false, TurningPassage.SEALED);
+        // Give the attacker room inside its alcove, but no connection around the arena.
+        fillTunnelWall(helper.getLevel(), start.east(3), 0);
+        VillagerEntityMCA archer = spawnArcher(helper, start);
+        archer.setNoAi(true);
+        archer.setOnGround(true);
+        Zombie threat = spawnTarget(helper, start.east(2));
+        long now = publishEmergencyRetreat(helper, archer, threat);
+        BlockPos waypoint = archer.getBrain().getMemory(MemoryModuleType.WALK_TARGET).orElseThrow()
+                .getTarget().currentBlockPosition();
+        helper.assertTrue(waypoint.getZ() == start.getZ() && waypoint.getX() < start.getX() - bulkheadDistance,
+                "fixture must choose a waypoint past the future west wall: " + waypoint);
+
+        // An entrance can close after the brain publishes its escape and before the sink takes it.
+        fillTunnelWall(helper.getLevel(), start.west(bulkheadDistance), 0);
+        fillTunnelWall(helper.getLevel(), start.north(), 0);
+        fillTunnelWall(helper.getLevel(), start.east(), 0);
+        var nativePartial = MCAGroundPathNavigation.probePath(archer.getNavigation(), Set.of(waypoint), 0);
+        BlockPos stopBeforeWall = start.west(bulkheadDistance - 1);
+        helper.assertTrue(nativePartial != null && !nativePartial.canReach()
+                        && stopBeforeWall.equals(nativePartial.getEndNode().asBlockPos()),
+                "fixture needs a native partial ending before the new wall: path=" + nativePartial
+                        + ", waypoint=" + waypoint + ", archer=" + archer.blockPosition()
+                        + ", end=" + (nativePartial == null ? null : nativePartial.getEndNode()));
+
+        var sink = new WanderOrTeleportToTargetTask();
+        boolean started = sink.tryStart(helper.getLevel(), archer, now + 2);
+        if (bulkheadDistance == 1) {
+            helper.assertTrue(!started, "the production sink admitted an escape that cannot leave the archer's feet");
+        } else {
+            var chosen = archer.getNavigation().getPath();
+            helper.assertTrue(started && chosen != null && !chosen.canReach()
+                            && stopBeforeWall.equals(chosen.getEndNode().asBlockPos()),
+                    "the production sink lost a useful partial escape that still buys spacing");
+        }
+        helper.succeed();
+    }
+
+    @GameTest(batch = "archer_tunnel_escape", templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 80)
+    public static void archerTakesLoadedRetreatWithoutWakingNeighborChunk(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        int min = 78400;
+        BlockPos start = new BlockPos(min + 6, helper.absolutePos(new BlockPos(56, 4, 56)).getY(), min + 7);
+        ChunkPos source = new ChunkPos(start);
+        ChunkPos absent = new ChunkPos(source.x - 1, source.z);
+        level.getChunk(source.x, source.z);
+        level.getChunk(source.x + 1, source.z);
+        for (int x = -6; x <= 14; x++) {
+            for (int z = -1; z <= 4; z++) {
+                level.setBlock(start.offset(x, -1, z), Blocks.STONE.defaultBlockState(),
+                        Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE);
+                boolean corridor = z == 0 && x < 14 || x == 0 && z > 0 && z < 4;
+                for (int y = 0; y < (corridor ? 2 : 7); y++) {
+                    level.setBlock(start.offset(x, y, z), (corridor ? Blocks.AIR : Blocks.STONE).defaultBlockState(),
+                            Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE);
+                }
+                if (corridor) fillTunnelWall(level, start.offset(x, 0, z), 2);
+            }
+        }
+        helper.assertTrue(level.getChunkSource().getChunkNow(absent.x, absent.z) == null,
+                "the retreat boundary starts unloaded");
+        VillagerEntityMCA archer = spawnArcher(helper, start);
+        archer.setNoAi(true);
+        archer.setOnGround(true);
+        Zombie threat = spawnTarget(helper, start.south(2));
+        long now = publishEmergencyRetreat(helper, archer, threat);
+        var sink = new WanderOrTeleportToTargetTask();
+        helper.assertTrue(sink.tryStart(level, archer, now + 2), "the verified loaded retreat could not start");
+        var path = archer.getNavigation().getPath();
+        helper.assertTrue(path != null && path.canReach() && path.getEndNode().x > start.getX(),
+                "archer did not take the loaded retreat with observable continuation");
+        helper.assertTrue(level.getChunkSource().getChunkNow(absent.x, absent.z) == null,
+                "planning or admitting the retreat woke the neighboring chunk");
+        helper.succeed();
+    }
+
+    @GameTest(batch = "archer_tunnel_escape", templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 80)
+    public static void arrowPredictionRejectsUnloadedCornerBetweenLoadedEndpoints(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        int min = 78800;
+        int y = level.getMaxBuildHeight() - 10;
+        ChunkPos from = new ChunkPos(new BlockPos(min + 15, y, min + 15));
+        ChunkPos missing = new ChunkPos(from.x + 1, from.z);
+        level.getChunk(from.x, from.z);
+        level.getChunk(from.x + 1, from.z + 1);
+        helper.assertTrue(level.getChunkSource().getChunkNow(missing.x, missing.z) == null,
+                "fixture must start with the intermediate corner chunk unloaded");
+        VillagerEntityMCA archer = spawnArcher(helper, new BlockPos(min + 15, y, min + 15));
+        archer.setNoAi(true);
+        // One nominal arrow step crosses X first, then Z, in the same tick.
+        var shot = new RangedWeaponHelper.BowShot(new Vec3(1.0D, 0.0D, 1.0D), 1.0D);
+        boolean clear = RangedWeaponHelper.hasClearBowTrajectory(archer,
+                new Vec3(min + 15.8D, y, min + 15.4D), shot);
+        helper.assertTrue(level.getChunkSource().getChunkNow(missing.x, missing.z) == null,
+                "shot prediction woke an intermediate chunk although both endpoints were already loaded");
+        helper.assertTrue(!clear, "an unknown intermediate chunk was treated as a clear shot");
+        level.getChunk(missing.x, missing.z);
+        helper.assertTrue(RangedWeaponHelper.hasClearBowTrajectory(archer, new Vec3(min + 15.8D, y, min + 15.4D), shot),
+                "the same clear trajectory should work once its intermediate chunk is loaded");
+        helper.succeed();
+    }
+
+    private static long publishEmergencyRetreat(GameTestHelper helper, VillagerEntityMCA archer, Zombie threat) {
+        archer.getBrain().setMemory(MemoryModuleType.ATTACK_TARGET, threat);
+        var movement = new ArcherMovementTask<VillagerEntityMCA>(15);
+        long now = helper.getLevel().getGameTime();
+        movement.start(helper.getLevel(), archer, now);
+        movement.tick(helper.getLevel(), archer, now + 1);
+        helper.assertTrue(archer.getBrain().getMemory(MemoryModuleType.WALK_TARGET)
+                        .map(walk -> walk.getTarget() instanceof CombatEscapePositionTracker).orElse(false),
+                "fixture did not publish an emergency escape");
+        return now;
+    }
+
+    private enum TurningPassage { SEALED, OPEN, FOLDED }
+
+    private static void buildRetreatTunnels(
+            GameTestHelper helper, BlockPos start, boolean sealWest, TurningPassage turningPassage
+    ) {
+        prepareFlatArea(helper, start, 17, 7);
+        for (int x = -15; x <= 3; x++) {
+            for (int z = -11; z <= 1; z++) {
+                boolean turningCorridor = switch (turningPassage) {
+                    case SEALED -> x == 0 && z >= -6 || z == -6 && x >= -2 && x < 0;
+                    case OPEN -> x == 0 && z >= -6 || z == -6 && x >= -14 && x < 0;
+                    // The exit doubles back one block at (-4, -9) before opening west.
+                    case FOLDED -> x == 0 && z >= -9 || z == -9 && x >= -4 && x < 0
+                            || z == -8 && x >= -14 && x <= -4;
+                };
+                boolean corridor = z == 0 && x >= (sealWest ? -10 : -14) || z < 0 && turningCorridor;
+                fillTunnelWall(helper.getLevel(), start.offset(x, 0, z), corridor ? 2 : 0);
+            }
+        }
+    }
+
+    private static void fillTunnelWall(ServerLevel level, BlockPos pos, int bottom) {
+        for (int y = bottom; y <= 6; y++) {
+            level.setBlock(pos.above(y), Blocks.STONE.defaultBlockState(),
+                    Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE);
+        }
+    }
+
+    private static void assertTunnelRetreat(
+            GameTestHelper helper, boolean sealWest, TurningPassage turningPassage
+    ) {
+        BlockPos start = helper.absolutePos(new BlockPos(56, 4, 56));
+        buildRetreatTunnels(helper, start, sealWest, turningPassage);
+        boolean openNorth = turningPassage != TurningPassage.SEALED;
+        VillagerEntityMCA archer = spawnArcher(helper, start);
+        archer.getBrain().setSchedule(new ScheduleBuilder(new Schedule()).changeActivityAt(0, Activity.IDLE).build());
+        archer.getBrain().setActiveActivityIfPossible(Activity.IDLE);
+        Zombie threat = spawnTarget(helper, start.east(2));
+        archer.getBrain().setMemory(MemoryModuleType.ATTACK_TARGET, threat);
+
+        helper.succeedWhen(() -> {
+            var path = archer.getNavigation().getPath();
+            if (path != null && !path.isDone()
+                    && archer.getBrain().getMemory(MemoryModuleType.WALK_TARGET)
+                    .map(walk -> walk.getTarget() instanceof CombatEscapePositionTracker)
+                    .orElse(false)) {
+                helper.assertTrue(path.canReach(), "fixture must have a reachable escape waypoint");
+                var end = path.getEndNode();
+                if (openNorth) {
+                    helper.assertTrue(end.z < start.getZ(),
+                            "ranked retreat took the straight blind tunnel: " + end.asBlockPos());
+                } else if (!sealWest) {
+                    helper.assertTrue(end.z == start.getZ() && end.x < start.getX(),
+                            "ranked retreat missed the straight exit: " + end.asBlockPos());
+                }
+            }
+            double north = start.getZ() + 0.5D - archer.getZ();
+            double west = start.getX() + 0.5D - archer.getX();
+            if (openNorth) {
+                helper.assertTrue(north > 2.0D && west < 1.0D,
+                        "archer did not retreat into the turning exit: " + archer.position());
+            } else if (!sealWest) {
+                helper.assertTrue(west > 2.0D && north < 1.0D,
+                        "archer did not retreat into the straight exit: " + archer.position());
+            } else {
+                helper.assertTrue(north > 2.0D || west > 2.0D,
+                        "archer stopped retreating when no outlet was available: " + archer.position());
+            }
+        });
+    }
 
     @AfterBatch(batch = "archer_terrain_review")
     public static void cleanupReview(ServerLevel level) { cleanup(level); }

@@ -15,6 +15,7 @@ import net.minecraft.world.entity.monster.Vex;
 import net.minecraft.world.item.*;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.world.item.component.ChargedProjectiles;
+import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
@@ -111,11 +112,20 @@ public final class RangedWeaponHelper {
                                                    float projectileSpeed) {
         Vec3 position = launchPosition;
         Vec3 velocity = shot.direction().normalize().scale(projectileSpeed);
+        var chunks = shooter.level().getChunkSource();
         for (int tick = 0; tick < Math.ceil(shot.flightTicks()); tick++) {
             double fraction = Math.min(1, shot.flightTicks() - tick);
             Vec3 next = position.add(velocity.scale(fraction));
-            if (!shooter.level().hasChunkAt(BlockPos.containing(next))
-                    || shooter.level().clip(new ClipContext(position, next, ClipContext.Block.COLLIDER,
+            // A diagonal arrow step can touch an unloaded corner even when
+            // both endpoints are loaded. Check the same voxel walk as clip first.
+            boolean loaded = BlockGetter.traverseBlocks(position, next, chunks,
+                    (source, block) -> source.getChunkNow(block.getX() >> 4, block.getZ() >> 4) != null
+                            ? null : Boolean.FALSE,
+                    source -> {
+                        BlockPos end = BlockPos.containing(next);
+                        return source.getChunkNow(end.getX() >> 4, end.getZ() >> 4) != null;
+                    });
+            if (!loaded || shooter.level().clip(new ClipContext(position, next, ClipContext.Block.COLLIDER,
                     ClipContext.Fluid.NONE, shooter)).getType() != HitResult.Type.MISS) {
                 return false;
             }

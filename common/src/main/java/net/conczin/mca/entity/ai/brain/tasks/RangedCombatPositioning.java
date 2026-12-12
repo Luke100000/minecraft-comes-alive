@@ -182,7 +182,8 @@ final class RangedCombatPositioning {
         List<EscapeCandidate> safeCandidates = new ArrayList<>();
         List<EscapeCandidate> nonClosingCandidates = new ArrayList<>();
         List<EscapeCandidate> emergencyFallbackCandidates = new ArrayList<>();
-        EscapeGraph graph = collectReachableEscapePositions(entity, originBlock);
+        EscapeGraph graph = collectReachableEscapePositions(entity, originBlock, true);
+        Map<BlockPos, ExitEvidence> exitEvidence = graph.outwardExitEvidence(originBlock);
         Map<BlockPos, Integer> reachablePositions = graph.travelSteps();
 
         for (Map.Entry<BlockPos, Integer> entry : reachablePositions.entrySet()) {
@@ -222,6 +223,7 @@ final class RangedCombatPositioning {
                     candidateMinimumDistanceSquared,
                     minimumDistanceSquared(candidatePosition, hazards),
                     entry.getValue(),
+                    exitEvidence.getOrDefault(position, ExitEvidence.NONE),
                     onward.progress(),
                     onward.space(),
                     onward.demonstratedContinuation(),
@@ -237,7 +239,8 @@ final class RangedCombatPositioning {
         }
 
         Comparator<EscapeCandidate> emergencyComparator = Comparator
-                .comparing(EscapeCandidate::demonstratedContinuation).reversed()
+                .comparing(EscapeCandidate::exitEvidence)
+                .thenComparing(Comparator.comparing(EscapeCandidate::demonstratedContinuation).reversed())
                 .thenComparing(Comparator.comparingInt(EscapeCandidate::onwardProgress).reversed())
                 .thenComparing(Comparator.comparingInt(EscapeCandidate::elevationGain).reversed())
                 .thenComparing(Comparator.comparingInt(EscapeCandidate::onwardSpace).reversed())
@@ -266,6 +269,12 @@ final class RangedCombatPositioning {
     }
 
     private static EscapeGraph collectReachableEscapePositions(PathfinderMob entity, BlockPos origin) {
+        return collectReachableEscapePositions(entity, origin, false);
+    }
+
+    private static EscapeGraph collectReachableEscapePositions(
+            PathfinderMob entity, BlockPos origin, boolean inspectEscapeBoundary
+    ) {
         int horizontalMargin = ESCAPE_GRAPH_RADIUS + 2;
         int verticalMargin = ESCAPE_VERTICAL_RANGE + 4;
         PathNavigationRegion region = new PathNavigationRegion(
@@ -277,6 +286,7 @@ final class RangedCombatPositioning {
         PathfindingContext context = new PathfindingContext(region, entity);
         Map<BlockPos, Integer> travelSteps = new LinkedHashMap<>();
         Map<BlockPos, List<BlockPos>> edges = new LinkedHashMap<>();
+        Map<BlockPos, ExitEvidence> boundary = inspectEscapeBoundary ? new HashMap<>() : Map.of();
         // Each node is inspected from several adjacent graph cells. Terrain and
         // entity collision cannot change during this synchronous planning call.
         Map<BlockPos, Boolean> safePositions = new HashMap<>();
@@ -298,19 +308,31 @@ final class RangedCombatPositioning {
                 int nextTravelSteps = travelSteps.get(current) + 1;
                 List<BlockPos> neighbors = new ArrayList<>(4);
                 for (Direction direction : HORIZONTAL_DIRECTIONS) {
-                    // Every possible landing for this horizontal neighbor shares
-                    // these X/Z coordinates, including a one-block rise or drop.
-                    // Avoid path-type and collision queries beyond the graph's radius.
-                    int dx = current.getX() + direction.getStepX() - origin.getX();
-                    int dz = current.getZ() + direction.getStepZ() - origin.getZ();
-                    if (dx * dx + dz * dz > ESCAPE_GRAPH_RADIUS * ESCAPE_GRAPH_RADIUS) {
+                    // Each possible landing shares these X/Z coordinates, including a rise or drop.
+                    int x = current.getX() + direction.getStepX();
+                    int z = current.getZ() + direction.getStepZ();
+                    int dx = x - origin.getX();
+                    int dz = z - origin.getZ();
+                    boolean beyondRadius = dx * dx + dz * dz > ESCAPE_GRAPH_RADIUS * ESCAPE_GRAPH_RADIUS;
+                    if (beyondRadius && !inspectEscapeBoundary) {
+                        continue;
+                    }
+                    if (inspectEscapeBoundary && (x >> 4 != current.getX() >> 4 || z >> 4 != current.getZ() >> 4)
+                            && entity.level().getChunkSource().getChunkNow(x >> 4, z >> 4) == null) {
+                        boundary.putIfAbsent(current, ExitEvidence.UNKNOWN);
                         continue;
                     }
                     BlockPos next = resolveAdjacentEscapePosition(
                             entity, region, evaluator, context, current, direction,
                             safePositions, walkingPositions, standingPositions);
-                    if (next == null
-                            || Math.abs(next.getY() - origin.getY()) > ESCAPE_VERTICAL_RANGE) {
+                    if (next == null) {
+                        continue;
+                    }
+                    if (beyondRadius || Math.abs(next.getY() - origin.getY()) > ESCAPE_VERTICAL_RANGE) {
+                        if (inspectEscapeBoundary) {
+                            // Inspect one neighboring landing, but never expand the graph past its bounds.
+                            boundary.put(current, ExitEvidence.CONTINUES);
+                        }
                         continue;
                     }
                     neighbors.add(next);
@@ -327,7 +349,7 @@ final class RangedCombatPositioning {
                 evaluator.done();
             }
         }
-        return new EscapeGraph(travelSteps, edges, walkingPositions, standingPositions, originSafe);
+        return new EscapeGraph(travelSteps, edges, walkingPositions, standingPositions, boundary, originSafe);
     }
 
     private static BlockPos resolveAdjacentEscapePosition(
@@ -1324,6 +1346,7 @@ final class RangedCombatPositioning {
             double minimumDistanceSquared,
             double minimumHazardDistanceSquared,
             int travelSteps,
+            ExitEvidence exitEvidence,
             int onwardProgress,
             int onwardSpace,
             boolean demonstratedContinuation,
@@ -1337,17 +1360,68 @@ final class RangedCombatPositioning {
     private record OnwardReachability(int progress, int space, boolean demonstratedContinuation) {
     }
 
+    private enum ExitEvidence {
+        CONTINUES, UNKNOWN, NONE
+    }
+
     private record EscapeGraph(
             Map<BlockPos, Integer> travelSteps,
             Map<BlockPos, List<BlockPos>> edges,
             Map<BlockPos, Vec3> walkingPositions,
             Set<BlockPos> standingPositions,
+            Map<BlockPos, ExitEvidence> boundary,
             boolean originSafe
     ) {
+        Map<BlockPos, ExitEvidence> outwardExitEvidence(BlockPos origin) {
+            if (boundary.isEmpty()) {
+                return Map.of();
+            }
+            Map<BlockPos, List<BlockPos>> incoming = new HashMap<>();
+            edges.forEach((from, neighbors) -> {
+                for (BlockPos to : neighbors) {
+                    incoming.computeIfAbsent(to, ignored -> new ArrayList<>(4)).add(from);
+                }
+            });
+            Map<BlockPos, ExitEvidence> result = new HashMap<>();
+            for (ExitEvidence evidence : List.of(ExitEvidence.CONTINUES, ExitEvidence.UNKNOWN)) {
+                // Propagate the largest minimum separation along a directed route.
+                // A bend may move inward without giving up the starting waypoint's
+                // spacing. A route that must retrace the blind arm to the fork cannot.
+                PriorityQueue<FrontierReach> frontier = new PriorityQueue<>(
+                        Comparator.comparingInt(FrontierReach::minimumDistanceSquared).reversed());
+                boundary.forEach((pos, kind) -> {
+                    if (evidence == kind) {
+                        frontier.add(new FrontierReach(pos, horizontalDistanceSquared(origin, pos)));
+                    }
+                });
+                Set<BlockPos> visited = new HashSet<>();
+                while (!frontier.isEmpty()) {
+                    FrontierReach reach = frontier.remove();
+                    BlockPos pos = reach.position();
+                    if (!visited.add(pos)) {
+                        continue;
+                    }
+                    if (reach.minimumDistanceSquared() == horizontalDistanceSquared(origin, pos)) {
+                        result.putIfAbsent(pos, evidence);
+                    }
+                    for (BlockPos previous : incoming.getOrDefault(pos, List.of())) {
+                        if (!visited.contains(previous)) {
+                            frontier.add(new FrontierReach(previous, Math.min(reach.minimumDistanceSquared(),
+                                    horizontalDistanceSquared(origin, previous))));
+                        }
+                    }
+                }
+            }
+            return result;
+        }
+
         Vec3 walkingPosition(PathfinderMob entity, BlockPos pos) {
             Vec3 cached = walkingPositions.get(pos);
             return cached != null ? cached : PathNodeGeometry.walkingPosition(entity.level(), pos, entity);
         }
+    }
+
+    private record FrontierReach(BlockPos position, int minimumDistanceSquared) {
     }
 
     private record OnwardSearchNode(BlockPos position, int steps) {
