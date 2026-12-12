@@ -1,6 +1,9 @@
 {
   "itemGroup.mca.mca_tab": "Minecraft Comes Alive",
 
+  "mca.config.unreadable.title": "MCA couldn't read mca.json",
+  "mca.config.unreadable.message": "Using temporary defaults. Repair config/mca.json and restart Minecraft.",
+
   "entity.minecraft.villager.mca.none": "Jobless",
 
   "entity.minecraft.villager.mca.outlaw": "Outlaw",
