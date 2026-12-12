@@ -21,6 +21,7 @@ import net.conczin.mca.network.c2s.VillagerEditorSyncRequest;
 import net.conczin.mca.network.c2s.VillagerNameRequest;
 import net.conczin.mca.registry.EntitiesMCA;
 import net.conczin.mca.registry.ProfessionsMCA;
+import net.conczin.mca.resources.EyeStyles;
 import net.conczin.mca.resources.SkinSelection;
 import net.conczin.mca.resources.data.skin.Clothing;
 import net.conczin.mca.resources.data.skin.HairStyle;
@@ -1245,7 +1246,9 @@ public class VillagerEditorScreen extends Screen implements AppearanceCatalogUpd
         }));
 
         addRenderableWidget(new ButtonWidget(width / 2 + bw, y, appearanceWidth - bw * 2, 20,
-                Component.translatable("gui.villager_editor.subpage.eyes").append(styleNumber == 0 ? "" : ": " + styleNumber),
+                EyeStyles.CLOSED_EYES.equals(selected)
+                        ? Component.translatable("gui.villager_editor.eyes.closed")
+                        : Component.translatable("gui.villager_editor.subpage.eyes").append(styleNumber == 0 ? "" : ": " + styleNumber),
                 b -> {
                 })).active = false;
 

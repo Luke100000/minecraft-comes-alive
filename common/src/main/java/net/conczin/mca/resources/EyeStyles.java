@@ -10,6 +10,7 @@ import net.minecraft.util.Mth;
  */
 public final class EyeStyles {
     public static final ResourceLocation DEFAULT = MCA.locate("skins/face/normal/0.png");
+    public static final ResourceLocation CLOSED_EYES = MCA.locate("skins/face/normal/blink.png");
 
     private static final int LEGACY_TWELVE_FACE_COUNT = 12;
     private static final int LEGACY_BLINK_INDEX = 11;
@@ -21,13 +22,13 @@ public final class EyeStyles {
 
     /**
      * The released 1.21.1 normal-eye list contained numbered textures 0..10
-     * followed by blink.png. Preserve the numbered texture selected by the old
-     * FACE gene; the blink entry is animation state, not a persistent style.
+     * followed by blink.png. Preserve the exact style selected by the old FACE
+     * gene, including the permanent Closed Eyes style at index 11.
      */
     public static ResourceLocation fromTwelveEntryFace(float faceGene) {
         int legacyIndex = Mth.clamp((int)(faceGene * LEGACY_TWELVE_FACE_COUNT), 0, LEGACY_TWELVE_FACE_COUNT - 1);
         return legacyIndex == LEGACY_BLINK_INDEX
-                ? DEFAULT
+                ? CLOSED_EYES
                 : MCA.locate("skins/face/normal/" + legacyIndex + ".png");
     }
 

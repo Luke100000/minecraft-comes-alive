@@ -9,6 +9,8 @@ import net.conczin.mca.client.resources.EyeTextureLayers;
 import net.conczin.mca.item.BabyItem;
 import net.conczin.mca.network.c2s.VillagerEditorSyncRequest;
 import net.conczin.mca.registry.DataComponentsMCA;
+import net.conczin.mca.resources.EyeCatalog;
+import net.conczin.mca.resources.EyeStyles;
 import net.conczin.mca.server.world.data.PlayerSaveData;
 import net.conczin.mca.entity.ai.relationship.Gender;
 import net.conczin.mca.registry.EntitiesMCA;
@@ -41,6 +43,23 @@ public final class EyeGeneticsGameTests {
         CompoundTag saved = new CompoundTag(); first.save(saved);
         var second = villager(helper); second.load(saved);
         helper.assertTrue(eyes.equals(second.getGenetics().getEyePayload()), "load changed founder DNA");
+        helper.succeed();
+    }
+
+    @GameTest(templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void closedEyeStyleSurvivesWorldSaveReload(GameTestHelper helper) {
+        var closed = EyeStyles.CLOSED_EYES;
+        helper.assertTrue(EyeCatalog.getInstance().contains(closed), "Server catalogue rejected Closed Eyes");
+        var original = villager(helper);
+        original.getGenetics().randomize();
+        original.setEyeTexture(closed);
+        original.setEyeHeightOffset(1);
+        original.validateAppearance();
+
+        var reloaded = villager(helper);
+        reloaded.load(original.saveWithoutId(new CompoundTag()));
+        helper.assertTrue(closed.equals(reloaded.getEyeTexture()) && reloaded.getEyeHeightOffset() == 1,
+                "Saving and reloading must keep the selected closed style and its eye height");
         helper.succeed();
     }
 

@@ -32,6 +32,33 @@ class FamilyEyeGeneticsMigrationTest {
             assertEquals(migrated, McaDataFixers.update(migrated));
         }
     }
+    @Test void legacyClosedEyesStayClosedWithoutChangingOtherSaveConversions() {
+        String closed = "mca:skins/face/normal/blink.png";
+        var legacy = new CompoundTag();
+        legacy.putInt(McaDataFixers.DATA_VERSION_KEY, 2);
+        legacy.putFloat("GeneFace", 0.95F);
+        legacy.putInt("EyeColor", -1);
+        assertEquals(closed, McaDataFixers.update(legacy).getString("EyeTexture"));
+
+        legacy.putFloat("GeneFace", 0.85F);
+        assertEquals("mca:skins/face/normal/10.png", McaDataFixers.update(legacy).getString("EyeTexture"));
+        legacy.putString("EyeTexture", closed);
+        assertEquals(closed, McaDataFixers.update(legacy).getString("EyeTexture"));
+
+        legacy.remove("EyeTexture");
+        legacy.remove("EyeColor");
+        legacy.putFloat("GeneFace", 0.48F); // index 10 of 22
+        assertTrue(McaDataFixers.update(legacy).getString("EyeTexture").endsWith("/0.png"));
+        legacy.putFloat("GeneFace", 0.52F); // index 11 of 22
+        assertTrue(McaDataFixers.update(legacy).getString("EyeTexture").endsWith("/11.png"),
+                "Index 11 of 22 is the gendered second shape, not permanently closed eyes");
+
+        var alreadySaved = new CompoundTag();
+        alreadySaved.putString("EyeTexture", "mca:skins/face/normal/0.png");
+        McaDataFixers.stampCurrentVersion(alreadySaved);
+        assertEquals(alreadySaved, McaDataFixers.update(alreadySaved), "Do not guess which current defaults were closed");
+    }
+
     @Test void missingScalarIsNotTrackedDefaultAndDyesAreNotGenetics() {
         CompoundTag raw = new CompoundTag(); raw.putInt("EyeColor", 0xFF112233);
         raw.putString("GeneFace", "0.5");

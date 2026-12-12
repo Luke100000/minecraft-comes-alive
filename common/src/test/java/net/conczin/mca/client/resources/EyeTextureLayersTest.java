@@ -58,6 +58,53 @@ class EyeTextureLayersTest {
         assertEquals(0xFFE8A0A0, EyeTextureLayers.getStaticEyeColor(villager, false));
     }
 
+    @Test void permanentlyClosedEyesDoNotUseTheBlinkOverride() {
+        var closed = ResourceLocation.parse("mca:skins/face/normal/blink.png");
+        var open = ResourceLocation.parse("mca:skins/face/normal/0.png");
+        assertTrue(EyeTextureLayers.shouldRenderBlink(open, 51, false, false));
+        assertFalse(EyeTextureLayers.shouldRenderBlink(open, 52, false, false));
+        assertTrue(EyeTextureLayers.shouldRenderBlink(open, 52, true, false));
+        assertTrue(EyeTextureLayers.shouldRenderBlink(open, 52, false, true));
+        assertFalse(EyeTextureLayers.shouldRenderBlink(closed, 51, false, false));
+        assertFalse(EyeTextureLayers.shouldRenderBlink(closed, 52, true, false));
+        assertFalse(EyeTextureLayers.shouldRenderBlink(closed, 52, false, true));
+    }
+
+    @Test void bakedPlayerFaceUsesTheOriginalClosedArtwork() throws java.io.IOException {
+        var closed = ResourceLocation.parse("mca:skins/face/normal/blink.png");
+        var definition = new EyeDefinition(closed, Gender.NEUTRAL, 1.0F, Map.of());
+        var data = new CompoundTag();
+        data.putInt("Gender", Gender.FEMALE.getId());
+        ClientAppearanceCatalog.installServerSnapshot(Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of(closed, definition));
+        try (var in = getClass().getResourceAsStream("/assets/mca/" + closed.getPath());
+             var artwork = NativeImage.read(java.util.Objects.requireNonNull(in));
+             var base = new NativeImage(64, 64, true)) {
+            var paint = SkinExporter.getStaticFacePaint(ClientAppearanceCatalog.resolveEye(closed, Gender.FEMALE), preview(data));
+            assertEquals(closed, paint.texture());
+            var baked = SkinExporter.bakePlayerSkin(base, null, 0xFFFFFFFF, false, artwork, paint);
+            assertNotNull(baked);
+            assertTrue(baked.hasFace(), "The player skin should carry the baked-face marker");
+            try (var pixels = baked.pixels()) {
+                int visible = 0;
+                for (int x = 8; x < 16; x++) {
+                    for (int y = 8; y < 16; y++) {
+                        int original = artwork.getPixelRGBA(x, y);
+                        int bakedPixel = pixels.getPixelRGBA(x, y);
+                        if ((original >>> 24) == 0) {
+                            assertEquals(0, bakedPixel >>> 24);
+                        } else {
+                            assertEquals(original, bakedPixel, "Baking should keep the original closed-eye colour");
+                            visible++;
+                        }
+                    }
+                }
+                assertTrue(visible > 0, "The baked face actually contains the closed-eye artwork");
+            }
+        } finally {
+            ClientAppearanceCatalog.clear();
+        }
+    }
+
     @Test void exportedNeutralEyesAreOnePixelHigherForMaleVillagers() {
         assertEyePlacement(Gender.MALE, Gender.NEUTRAL, 1, 12, 11);
         assertEyePlacement(Gender.FEMALE, Gender.NEUTRAL, 1, 12, 12);

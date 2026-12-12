@@ -7,6 +7,7 @@ import net.conczin.mca.client.gui.VillagerEditorScreen;
 import net.conczin.mca.client.model.MCAArmorModel;
 import net.conczin.mca.client.model.MCAModelLayers;
 import net.conczin.mca.client.model.VillagerOverlayModel;
+import net.conczin.mca.client.model.VillagerPlayerModel;
 import net.conczin.mca.entity.Infectable;
 import net.conczin.mca.entity.VillagerLike;
 import net.conczin.mca.entity.ai.relationship.AgeState;
@@ -50,11 +51,14 @@ public abstract class VillagerLikeEntityMCARenderer<T extends Mob & VillagerLike
         PlayerModel<T> previousModel = model;
         PlayerModel<T> selectedModel = DynamicSkinCache.isSlimVillagerReady(villager) ? slimModel : wideModel;
         model = selectedModel;
+        var villagerModel = selectedModel instanceof VillagerPlayerModel<?> typed ? typed : null;
+        if (villagerModel != null) villagerModel.restoreHeadScale();
         ModelPartScale headScale = ModelPartScale.capture(selectedModel.head);
         ModelPartScale hatScale = ModelPartScale.capture(selectedModel.hat);
         try {
             super.render(villager, yaw, tickDelta, matrices, buffers, light);
         } finally {
+            if (villagerModel != null) villagerModel.restoreHeadScale();
             headScale.restore(selectedModel.head);
             hatScale.restore(selectedModel.hat);
             model = previousModel;

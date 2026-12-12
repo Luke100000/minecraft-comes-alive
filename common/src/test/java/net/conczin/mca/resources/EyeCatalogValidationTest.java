@@ -1,6 +1,7 @@
 package net.conczin.mca.resources;
 
 import com.google.gson.JsonParser;
+import net.conczin.mca.client.resources.ClientAppearanceCatalog;
 import net.conczin.mca.entity.ai.relationship.Gender;
 import net.conczin.mca.resources.data.skin.SkinListEntry;
 import net.minecraft.resources.ResourceLocation;
@@ -39,6 +40,47 @@ class EyeCatalogValidationTest {
     static void bootstrapMinecraft() {
         SharedConstants.tryDetectVersion();
         Bootstrap.bootStrap();
+    }
+
+    @Test
+    void bundledClosedEyesAreSelectableAndValidButNeverRandom(@TempDir Path root) throws Exception {
+        String path = "data/mca/skins/eyes/normal.json";
+        var info = new PackLocationInfo("bundled-eyes", Component.literal("Bundled eyes"),
+                PackSource.DEFAULT, Optional.empty());
+        var worldEyes = new EyeCatalog();
+        try (var in = getClass().getClassLoader().getResourceAsStream(path)) {
+            assertNotNull(in, "Bundled eyes catalog is missing");
+            var copy = root.resolve(path);
+            Files.createDirectories(copy.getParent());
+            Files.copy(in, copy);
+        }
+        try (var manager = new MultiPackResourceManager(PackType.SERVER_DATA, List.of(new PathPackResources(info, root)))) {
+            reload(manager, List.of(worldEyes)).join();
+        }
+
+        var closed = ResourceLocation.parse("mca:skins/face/normal/blink.png");
+        assertTrue(worldEyes.contains(closed), "Closed Eyes must be valid server-side");
+        assertEquals(closed, worldEyes.resolve(closed, Gender.MALE));
+        try {
+            ClientAppearanceCatalog.installServerSnapshot(Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), worldEyes.effectiveDefinitions());
+            assertTrue(ClientAppearanceCatalog.eyeIdsForEditor(Gender.UNASSIGNED).contains(closed));
+            assertTrue(ClientAppearanceCatalog.eyeIdsForQuickSelector(Gender.MALE, true).contains(closed));
+            assertTrue(ClientAppearanceCatalog.eyeIdsForQuickSelector(Gender.FEMALE, true).contains(closed));
+            assertEquals(closed, ClientAppearanceCatalog.resolveEye(closed, Gender.FEMALE));
+        } finally {
+            ClientAppearanceCatalog.clear();
+        }
+
+        // Prove the manual option is excluded even when it is the only eye provided.
+        var onlyClosed = new EyeCatalog();
+        try (var manager = new MultiPackResourceManager(PackType.SERVER_DATA, List.of(
+                pack(root.resolve("closed-only"), "[\"" + closed + "\"]")))) {
+            reload(manager, List.of(onlyClosed)).join();
+        }
+        assertTrue(onlyClosed.contains(closed));
+        assertEquals(EyeStyles.DEFAULT, onlyClosed.pick(Gender.MALE));
+        assertEquals(EyeStyles.DEFAULT, onlyClosed.pick(Gender.FEMALE));
+        assertEquals(EyeStyles.DEFAULT, onlyClosed.resolve(ResourceLocation.parse("missing:style"), Gender.FEMALE));
     }
 
     @Test

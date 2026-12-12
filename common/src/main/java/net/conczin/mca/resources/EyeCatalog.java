@@ -66,7 +66,7 @@ public final class EyeCatalog extends SimplePreparableReloadListener<Map<Resourc
     }
 
     public ResourceLocation pick(Gender gender) {
-        List<EyeDefinition> candidates = candidates(gender);
+        List<EyeDefinition> candidates = EyeSelection.naturalDefinitionsForGender(definitions, gender);
         if (candidates.isEmpty()) {
             return EyeStyles.DEFAULT;
         }
@@ -80,16 +80,14 @@ public final class EyeCatalog extends SimplePreparableReloadListener<Map<Resourc
         return definitions.containsKey(eye);
     }
 
-    private List<EyeDefinition> candidates(Gender gender) {
-        return EyeSelection.definitionsForGender(definitions, gender);
-    }
-
     private static void ensureGenderFallback(List<EyeDefinition> selected, List<EyeDefinition> all, Gender gender) {
-        if (selected.stream().anyMatch(entry -> SkinSelection.matchesGender(entry.gender(), gender))) {
+        if (selected.stream().filter(EyeSelection::canSelectNaturally)
+                .anyMatch(entry -> SkinSelection.matchesGender(entry.gender(), gender))) {
             return;
         }
 
         EyeDefinition fallback = all.stream()
+                .filter(EyeSelection::canSelectNaturally)
                 .filter(entry -> SkinSelection.matchesGender(entry.gender(), gender))
                 .findFirst()
                 .orElseGet(EyeCatalog::defaultDefinition);

@@ -62,7 +62,7 @@ public class FaceLayer<T extends LivingEntity> extends VillagerLayer<T> {
         ResourceLocation skin = EyeTextureLayers.resolveTexture(appearance);
         EyeDefinition definition = ClientAppearanceCatalog.eyeDefinition(skin);
         int height = EyeTextureLayers.effectiveHeight(skin, definition, appearance);
-        if (isBlinking(villager, appearance)) {
+        if (isBlinking(villager, appearance, skin)) {
             ResourceLocation blink = getBlinkSkin(height);
             if (canUse(blink)) {
                 renderModel(transform, provider, light, OPAQUE_WHITE, blink, overlay, visibility);
@@ -237,9 +237,9 @@ public class FaceLayer<T extends LivingEntity> extends VillagerLayer<T> {
         return ResourceLocation.fromNamespaceAndPath(MCA.MOD_ID, "dynamic/eye/" + variant + side.name().toLowerCase(Locale.ROOT) + "/" + material + "/" + original.getNamespace() + "/" + original.getPath());
     }
 
-    private boolean isBlinking(T villager, VillagerLike<?> appearance) {
+    private boolean isBlinking(T villager, VillagerLike<?> appearance, ResourceLocation style) {
         int time = villager.tickCount / 2 + (int) (appearance.getGenetics().getGene(Genetics.HEMOGLOBIN) * 65536);
-        return time % 50 == 1 || time % 57 == 1 || villager.isSleeping() || villager.isDeadOrDying();
+        return EyeTextureLayers.shouldRenderBlink(style, time, villager.isSleeping(), villager.isDeadOrDying());
     }
 
     private record EyeLayerKey(ResourceLocation id, int height) {

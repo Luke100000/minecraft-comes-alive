@@ -17,6 +17,8 @@ import net.minecraft.world.item.UseAnim;
 
 public class VillagerPlayerModel<T extends LivingEntity> extends PlayerModel<T> {
     private final boolean overlay;
+    private HeadScale undistortedHead;
+    private HeadScale undistortedHat;
 
     public VillagerPlayerModel(ModelPart root, boolean slim) {
         this(root, slim, false);
@@ -96,6 +98,7 @@ public class VillagerPlayerModel<T extends LivingEntity> extends PlayerModel<T> 
             float headYaw,
             float headPitch
     ) {
+        restoreHeadScale();
         if (overlay || !(entity instanceof VillagerLike<?> villager)) {
             super.setupAnim(entity, limbAngle, limbDistance, animationProgress, headYaw, headPitch);
             return;
@@ -112,12 +115,39 @@ public class VillagerPlayerModel<T extends LivingEntity> extends PlayerModel<T> 
         }
         limbAngle /= 0.2F + villager.getVisualVerticalScaleFactor();
 
+        float headScale = villager.getVillagerDimensions().getHead();
+        if (headScale != 1.0F) {
+            undistortedHead = HeadScale.capture(head);
+            undistortedHat = HeadScale.capture(hat);
+        }
         super.setupAnim(entity, limbAngle, limbDistance, animationProgress, headYaw, headPitch);
         applyPanicAnimation(villager, animationProgress);
-        MCAModelMorphology.applyHeadScale(head, hat, villager.getVillagerDimensions().getHead());
+        MCAModelMorphology.applyHeadScale(head, hat, headScale);
         hidePlayerWears();
         if (entity instanceof ZombieVillagerEntityMCA) {
             AnimationUtils.animateZombieArms(leftArm, rightArm, false, attackTime, animationProgress);
+        }
+    }
+
+    /** Discards only the temporary scale introduced by the previous MCA pose. */
+    public void restoreHeadScale() {
+        if (undistortedHead == null) return;
+
+        undistortedHead.restore(head);
+        undistortedHat.restore(hat);
+        undistortedHead = null;
+        undistortedHat = null;
+    }
+
+    private record HeadScale(float x, float y, float z) {
+        static HeadScale capture(ModelPart part) {
+            return new HeadScale(part.xScale, part.yScale, part.zScale);
+        }
+
+        void restore(ModelPart part) {
+            part.xScale = x;
+            part.yScale = y;
+            part.zScale = z;
         }
     }
 

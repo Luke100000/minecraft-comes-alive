@@ -28,10 +28,10 @@ public final class EyeSelection {
             return eye;
         }
 
-        List<ResourceLocation> candidates = idsForGender(definitions, gender);
+        List<EyeDefinition> candidates = naturalDefinitionsForGender(definitions, gender);
         return candidates.isEmpty()
                 ? EyeStyles.DEFAULT
-                : candidates.get(Math.floorMod(eye.hashCode(), candidates.size()));
+                : candidates.get(Math.floorMod(eye.hashCode(), candidates.size())).id();
     }
 
     public static ResourceLocation resolveManual(Map<ResourceLocation, EyeDefinition> definitions, ResourceLocation eye, Gender gender) {
@@ -50,6 +50,17 @@ public final class EyeSelection {
                 .sorted(BY_ID)
                 .map(EyeDefinition::id)
                 .toList();
+    }
+
+    static List<EyeDefinition> naturalDefinitionsForGender(Map<ResourceLocation, EyeDefinition> definitions, Gender gender) {
+        return definitionsForGender(definitions, gender).stream()
+                .filter(EyeSelection::canSelectNaturally)
+                .toList();
+    }
+
+    static boolean canSelectNaturally(EyeDefinition definition) {
+        // A manual style should not change the existing spawn or missing-style fallback distribution.
+        return !EyeStyles.CLOSED_EYES.equals(definition.id());
     }
 
     static List<EyeDefinition> definitionsForGender(Map<ResourceLocation, EyeDefinition> definitions, Gender gender) {

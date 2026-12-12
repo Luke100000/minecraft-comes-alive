@@ -214,7 +214,11 @@ public class SkinExporter {
     }
 
     public static FacePaint getStaticFacePaint(VillagerLike<?> villager) {
-        return getFacePaint(EyeTextureLayers.resolveTexture(villager), villager, true);
+        return getStaticFacePaint(EyeTextureLayers.resolveTexture(villager), villager);
+    }
+
+    static FacePaint getStaticFacePaint(ResourceLocation texture, VillagerLike<?> villager) {
+        return getFacePaint(texture, villager, true);
     }
 
     private static FacePaint getFacePaint(ResourceLocation texture, VillagerLike<?> villager, boolean staticColors) {

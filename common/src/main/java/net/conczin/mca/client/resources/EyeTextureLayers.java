@@ -1,12 +1,12 @@
 package net.conczin.mca.client.resources;
 
 import com.mojang.blaze3d.platform.NativeImage;
-import net.conczin.mca.MCA;
 import net.conczin.mca.entity.VillagerLike;
 import net.conczin.mca.entity.ai.Genetics;
 import net.conczin.mca.entity.ai.Traits;
 import net.conczin.mca.entity.ai.relationship.Gender;
 import net.conczin.mca.resources.EyeDefinition;
+import net.conczin.mca.resources.EyeStyles;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
@@ -18,13 +18,17 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 public final class EyeTextureLayers {
-    public static final ResourceLocation BLINK_TEXTURE = MCA.locate("skins/face/normal/blink.png");
+    public static final ResourceLocation BLINK_TEXTURE = EyeStyles.CLOSED_EYES;
     private static final int NATURAL_DYE = 0xFFFFFFFF;
     private static final int IRIS_MARKER_ALPHA = 254;
     private static final Map<ResourceLocation, HeightRange> HEIGHT_RANGES = new ConcurrentHashMap<>();
     private static final Map<ResourceLocation, Boolean> TEXTURE_EXISTS = new ConcurrentHashMap<>();
 
     private EyeTextureLayers() {
+    }
+
+    public static boolean shouldRenderBlink(ResourceLocation style, int time, boolean sleeping, boolean dying) {
+        return !EyeStyles.CLOSED_EYES.equals(style) && (time % 50 == 1 || time % 57 == 1 || sleeping || dying);
     }
 
     public static ResourceLocation resolveTexture(VillagerLike<?> villager) {
