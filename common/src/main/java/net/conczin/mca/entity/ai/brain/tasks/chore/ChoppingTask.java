@@ -16,7 +16,6 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.tags.TagKey;
-import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.ai.memory.MemoryModuleType;
 import net.minecraft.world.entity.ai.memory.MemoryStatus;
 import net.minecraft.world.item.ItemStack;
@@ -170,11 +169,11 @@ public class ChoppingTask extends AbstractChoreTask {
         BlockPos pos = origin;
         BlockState state;
 
-        while ((state = world.getBlockState(pos)).is(BlockTags.LOGS)) {
+        while (!stack.isEmpty() && (state = world.getBlockState(pos)).is(BlockTags.LOGS)) {
             if (world.destroyBlock(pos, false, villager)) {
                 InventoryUtils.insertOrDropAt(villager.getInventory(), new ItemStack(state.getBlock(), 1), world, pos);
                 pos = pos.offset(0, 1, 0);
-                stack.hurtAndBreak(1, villager, EquipmentSlot.MAINHAND);
+                stack.hurtAndBreak(1, villager, villager.getDominantSlot());
             } else {
                 break;
             }

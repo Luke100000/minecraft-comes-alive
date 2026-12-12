@@ -275,6 +275,59 @@ public final class ChoppingTaskGameTests {
         helper.succeed();
     }
 
+    @GameTest(batch = "mca_chopping_durability", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void treeChoppingStopsWhenLastDurabilityBreaksAxe(GameTestHelper h) {
+        checkTreeDurability(h, true);
+    }
+
+    @GameTest(batch = "mca_chopping_durability", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void healthyAxePaysOncePerChoppedLog(GameTestHelper h) {
+        checkTreeDurability(h, false);
+    }
+
+    private static void checkTreeDurability(GameTestHelper h, boolean nearlyBroken) {
+        var world = h.getLevel();
+        BlockPos start = h.absolutePos(new BlockPos(4, 2, 4));
+        BlockPos base = start.east();
+        placeValidOakTree(h, base);
+        world.setBlock(base.above(), Blocks.OAK_LOG.defaultBlockState(), 3);
+        world.setBlock(base.above(2), Blocks.OAK_LOG.defaultBlockState(), 3);
+        world.setBlock(base.above(3), Blocks.OAK_LEAVES.defaultBlockState(), 3);
+
+        ConnectedChopper fixture = spawnConnectedChopper(h, start);
+        var villager = fixture.villager();
+        var axe = villager.getInventory().getItem(0);
+        h.assertTrue(axe.is(Items.IRON_AXE), "fixture needs the actual chore axe");
+        if (nearlyBroken) axe.setDamageValue(axe.getMaxDamage() - 1);
+        try {
+            ChoppingTask task = new ChoppingTask();
+            long time = world.getGameTime();
+            task.start(world, villager, time);
+            for (int tick = 0; tick < 120 && world.getBlockState(base).is(Blocks.OAK_LOG); tick++) {
+                task.tick(world, villager, time + tick);
+            }
+            h.assertTrue(world.getBlockState(base).isAir(), "the nearby valid tree was never chopped");
+            if (nearlyBroken) {
+                h.assertTrue(axe.isEmpty(), "the first log must consume the last durability point");
+                h.assertTrue(world.getBlockState(base.above()).is(Blocks.OAK_LOG)
+                                && world.getBlockState(base.above(2)).is(Blocks.OAK_LOG)
+                                && inventoryLogCount(villager) == 1,
+                        "the lumberjack cut additional logs after its last axe actually broke");
+            } else {
+                h.assertTrue(world.getBlockState(base.above()).isAir()
+                                && world.getBlockState(base.above(2)).isAir()
+                                && inventoryLogCount(villager) == 3 && axe.getDamageValue() == 3,
+                        "a healthy axe must cut three logs and pay three durability points");
+            }
+        } finally {
+            clearOakTree(h, base);
+            world.setBlock(base.above(2), Blocks.AIR.defaultBlockState(), 3);
+            world.setBlock(base.above(3), Blocks.AIR.defaultBlockState(), 3);
+            fixture.close(h);
+        }
+        h.succeed();
+    }
+
     private static void placeValidOakTree(GameTestHelper helper, BlockPos baseLog) {
         helper.getLevel().setBlock(baseLog.below(), Blocks.DIRT.defaultBlockState(), 3);
         helper.getLevel().setBlock(baseLog, Blocks.OAK_LOG.defaultBlockState(), 3);

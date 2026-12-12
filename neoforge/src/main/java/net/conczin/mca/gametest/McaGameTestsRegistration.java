@@ -72,6 +72,7 @@ import net.conczin.mca.entity.ai.navigation.StairSteppingGameTests;
 import net.conczin.mca.entity.ai.navigation.PathUpdateGameTests;
 import net.conczin.mca.network.BabyNamingValidationGameTests;
 import net.conczin.mca.network.EditorAuthorizationGameTests;
+import net.conczin.mca.network.VillagerTrackerGameTests;
 import net.conczin.mca.network.WhistleAuthorizationGameTests;
 import net.conczin.mca.server.DestinyLocationResolverGameTests;
 import net.conczin.mca.server.PlayerMarriageGameTests;
@@ -186,6 +187,7 @@ public final class McaGameTestsRegistration {
             BabyNamingValidationGameTests.class,
             EditorAuthorizationGameTests.class,
             WhistleAuthorizationGameTests.class,
+            VillagerTrackerGameTests.class,
             DestinyLocationResolverGameTests.class,
             PlayerMarriageGameTests.class,
             AdminCooldownGameTests.class,
