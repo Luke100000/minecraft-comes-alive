@@ -568,6 +568,14 @@ public final class FamilyTreeNode {
         clearParents();
     }
 
+    /** The co-parent can die and be pruned while the expecting parent is in a grave. */
+    public void restoreMissingParent(UUID parent) {
+        if (!isValid(father) && isValid(mother)) father = parent;
+        else if (!isValid(mother) && isValid(father)) mother = parent;
+        else return;
+        markDirty();
+    }
+
     public boolean setFather(FamilyTreeNode parent) {
         father = parent.id();
         parent.children().add(id);

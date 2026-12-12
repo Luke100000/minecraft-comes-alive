@@ -1,6 +1,5 @@
 package net.conczin.mca.entity;
 
-import net.minecraft.core.RegistryAccess;
 import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.item.ItemStack;
@@ -10,8 +9,13 @@ public class UpdatableInventory extends SimpleContainer {
         super(size);
     }
 
-    void copyFrom(UpdatableInventory source, RegistryAccess registries) {
-        fromTag(source.createTag(registries), registries);
+    public void copyFrom(SimpleContainer source) {
+        if (source == this) return;
+        clearContent();
+        for (int slot = 0; slot < source.getContainerSize(); slot++) {
+            ItemStack stack = source.getItem(slot);
+            if (!stack.isEmpty()) setItem(slot, stack.copy());
+        }
     }
 
     public void update(Entity entity) {

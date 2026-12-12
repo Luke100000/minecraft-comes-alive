@@ -25,28 +25,17 @@ import net.minecraft.world.item.ItemStack;
 
 import java.util.Objects;
 import java.util.Optional;
+import java.util.UUID;
 
 /**
  * The progenator. Preg-genator? Preg-genator.
  */
 public class Pregnancy {
-    private static final CDataParameter<Boolean> HAS_BABY = CParameter.create("HasBaby", false);
+    static final CDataParameter<Boolean> HAS_BABY = CParameter.create("HasBaby", false);
     private static final CDataParameter<Boolean> IS_BABY_MALE = CParameter.create("IsBabyMale", false);
     private static final CDataParameter<Integer> BABY_AGE = CParameter.create("BabyAge", 0);
     public static final String CONCEPTION_NBT_KEY = "PregnancyConception";
     private final VillagerEntityMCA mother;
-
-    private CompoundTag conception;
-
-    public void readConception(CompoundTag entityData) {
-        conception = isPregnant() && entityData.contains(CONCEPTION_NBT_KEY) ? entityData.getCompound(CONCEPTION_NBT_KEY).copy() : null;
-    }
-
-    public void writeConception(CompoundTag entityData) {
-        if (isPregnant() && conception != null) {
-            entityData.put(CONCEPTION_NBT_KEY, conception.copy());
-        }
-    }
 
     Pregnancy(VillagerEntityMCA entity) {
         this.mother = entity;
@@ -61,11 +50,9 @@ public class Pregnancy {
     }
 
     public void setPregnant(boolean pregnant) {
-        if (conception != null && conception.hasUUID("OtherParent") && mother.level() instanceof ServerLevel level) {
-            FamilyTree.get(level).getOrEmpty(conception.getUUID("OtherParent"))
-                    .ifPresent(parent -> parent.setPendingBirth(mother.getUUID(), pregnant));
-        }
-        if (!pregnant) conception = null;
+        var relations = mother.getRelationships();
+        relations.updatePendingBirth(pregnant);
+        if (!pregnant) relations.conception = null;
         mother.setTrackedValue(HAS_BABY, pregnant);
     }
 
@@ -95,12 +82,14 @@ public class Pregnancy {
 
         ServerLevel level = (ServerLevel) mother.level();
         FamilyTree tree = FamilyTree.get(level);
-        FamilyTreeNode father;
+        if (tree.hasUnreadableSavedData()) return;
+        CompoundTag conception = mother.getRelationships().conception;
+        UUID otherParent;
         VillagerEntityMCA child;
         if (conception != null) {
             if (!conception.hasUUID("OtherParent")) return;
-            father = tree.getOrEmpty(conception.getUUID("OtherParent")).orElse(null);
-            if (father == null) return;
+            otherParent = conception.getUUID("OtherParent");
+            if (!FamilyTreeNode.isValid(otherParent) || otherParent.equals(mother.getUUID())) return;
             child = newChild(getGender());
             child.getGenetics().loadInheritance(conception);
             child.getTraits().loadInheritance(conception);
@@ -111,7 +100,7 @@ public class Pregnancy {
                     .filter(partner -> partner.getRelationships().getPartnerUUID().filter(mother.getUUID()::equals).isPresent())
                     .orElse(null);
             if (legacyFather == null) return;
-            father = legacyFather.getRelationships().getFamilyEntry();
+            otherParent = legacyFather.getRelationships().getFamilyEntry().id();
             child = prepareChild(getGender(), legacyFather);
         }
 
@@ -123,7 +112,7 @@ public class Pregnancy {
 
         setBabyAge(0);
         child.getRelationships().getFamilyEntry().clearParentsAndDiscardPlaceholders();
-        recordBirth(child, father);
+        recordBirth(child, otherParent);
         setPregnant(false);
         child.moveToSafePositionIfSuffocating();
     }
@@ -150,7 +139,7 @@ public class Pregnancy {
             inherited.putUUID("OtherParent", father.getUUID());
             expected.getGenetics().saveInheritance(inherited);
             expected.getTraits().saveInheritance(inherited);
-            conception = inherited;
+            mother.getRelationships().conception = inherited;
             setPregnant(true);
             return true;
         }).orElse(false);
@@ -162,7 +151,7 @@ public class Pregnancy {
 
     public VillagerEntityMCA createChild(Gender gender, VillagerEntityMCA partner) {
         VillagerEntityMCA child = prepareChild(gender, partner);
-        recordBirth(child, partner.getRelationships().getFamilyEntry());
+        recordBirth(child, partner.getRelationships().getFamilyEntry().id());
         return child;
     }
 
@@ -181,8 +170,11 @@ public class Pregnancy {
         return child;
     }
 
-    private void recordBirth(VillagerEntityMCA child, FamilyTreeNode partner) {
-        child.getRelationships().getFamilyEntry().replaceParents(mother.getRelationships().getFamilyEntry(), Optional.of(partner));
+    private void recordBirth(VillagerEntityMCA child, UUID otherParent) {
+        var partner = mother.getRelationships().getFamilyTree().getOrEmpty(otherParent);
+        var entry = child.getRelationships().getFamilyEntry();
+        entry.replaceParents(mother.getRelationships().getFamilyEntry(), partner);
+        if (partner.isEmpty()) entry.restoreMissingParent(otherParent);
 
         // advancement
         child.getRelationships().getFamily(2, 0)
@@ -191,7 +183,9 @@ public class Pregnancy {
                 .forEach(CriterionMCA.FAMILY::trigger);
 
         // civil entry
-        mother.getResidency().getHomeVillage().flatMap(Village::getCivilRegistry).ifPresent(r -> r.addText(Component.translatable("events.baby", mother.getName(), partner.getName())));
+        mother.getResidency().getHomeVillage().flatMap(Village::getCivilRegistry).ifPresent(r ->
+                r.addText(Component.translatable("events.baby", mother.getName(), partner.map(FamilyTreeNode::getName)
+                        .map(Component::literal).orElseGet(() -> Component.translatable("gui.interact.label.parentUnknown")))));
     }
 
     public VillagerEntityMCA createChild(Gender gender) {

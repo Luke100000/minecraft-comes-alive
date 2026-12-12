@@ -62,6 +62,10 @@ public class FamilyTree extends SavedData {
         return NbtHelper.fromMap(nbt, entries, UUID::toString, FamilyTreeNode::saveForStorage);
     }
 
+    public boolean hasUnreadableSavedData() {
+        return unreadableSavedData;
+    }
+
     public Optional<FamilyTreeNode> getOrEmpty(@Nullable UUID id) {
         return id == null ? Optional.empty() : Optional.ofNullable(entries.get(id));
     }

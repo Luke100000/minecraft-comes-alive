@@ -88,6 +88,7 @@ public final class ConversionOwnershipGameTests {
     @GameTest(batch = BATCH, templateNamespace = "minecraft", template = "bastion/blocks/air")
     public static void declinedConversionLeavesOriginalAndDoesNotRetry(GameTestHelper h) {
         var v = vanilla(h);
+        v.getInventory().setItem(7, new ItemStack(Items.WHEAT_SEEDS, 13));
         var level = h.getLevel();
         v.setVillagerData(v.getVillagerData().setProfession(VillagerProfession.FARMER));
         var player = h.makeMockPlayer(GameType.SURVIVAL);
@@ -100,6 +101,7 @@ public final class ConversionOwnershipGameTests {
                     && v.getName().getString().equals(e.getName().getString())) {
                 rejected[0]++;
                 e.getOffers().clear();
+                e.getInventory().clearContent();
                 event.setCanceled(true);
             }
         };
@@ -108,6 +110,7 @@ public final class ConversionOwnershipGameTests {
             SpawnQueue.getInstance().convert(v);
             process(level, v);
             h.assertTrue(rejected[0] == 1, "fixture did not veto exactly one candidate");
+            h.assertTrue(v.getInventory().countItem(Items.WHEAT_SEEDS) == 13, "veto consumed the farmer's seeds");
             h.assertTrue(v.getOffers().size() == offers && v.getPlayerReputation(player) == 8,
                     "the rejected candidate changed the original farmer's trades or reputation");
             h.assertTrue(level.getEntity(v.getUUID()) == v && !v.isRemoved(), "rejected replacement discarded the live original");
@@ -422,6 +425,10 @@ public final class ConversionOwnershipGameTests {
     @GameTest(batch = BATCH, templateNamespace = "minecraft", template = "bastion/blocks/air")
     public static void positionedConsoleCanConvertNearbyVillager(GameTestHelper h) {
         var v = vanilla(h);
+        var seeds = new ItemStack(Items.WHEAT_SEEDS, 13);
+        seeds.set(net.minecraft.core.component.DataComponents.CUSTOM_NAME, Component.literal("Spring crop"));
+        v.getInventory().setItem(7, seeds);
+        v.getInventory().setItem(0, new ItemStack(Items.BREAD, 3));
         var player = h.makeMockPlayer(GameType.SURVIVAL);
         v.setVillagerData(v.getVillagerData().setProfession(VillagerProfession.FARMER));
         v.getGossips().add(player.getUUID(), GossipType.TRADING, 8);
@@ -433,6 +440,11 @@ public final class ConversionOwnershipGameTests {
             h.assertTrue(v.isRemoved() && replacements(h.getLevel(), v).size() == 1,
                     "positioned nonentity command source did not convert its nearby villager");
             var converted = replacements(h.getLevel(), v).getFirst();
+            h.assertTrue(converted.getInventory().countItem(Items.BREAD) == 3
+                            && converted.getInventory().countItem(Items.WHEAT_SEEDS) == 13
+                            && ItemStack.matches(converted.getInventory().getItem(7), seeds)
+                            && converted.getInventory().getItem(7) != seeds,
+                    "conversion must copy food and named seeds without sharing stacks");
             h.assertTrue(converted.getPlayerReputation(player) == 8, "converted farmer lost trading reputation");
             h.assertTrue(converted.getVillagerXp() == 17 && converted.getOffers().getFirst().getUses() == 1,
                     "converted farmer lost trade XP or offer uses");

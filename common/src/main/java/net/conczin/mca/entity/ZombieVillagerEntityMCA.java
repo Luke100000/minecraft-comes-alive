@@ -16,7 +16,6 @@ import net.conczin.mca.registry.TagsMCA;
 import net.conczin.mca.util.InventoryUtils;
 import net.conczin.mca.util.network.datasync.CDataManager;
 import net.minecraft.ChatFormatting;
-import net.conczin.mca.entity.ai.Pregnancy;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.syncher.EntityDataAccessor;
@@ -53,7 +52,6 @@ public class ZombieVillagerEntityMCA extends ZombieVillager implements VillagerL
 
     private String chatAIPrompt = "";
     private CompoundTag nicknameData = new CompoundTag();
-    private CompoundTag conceptionData;
     private CompoundTag longTermMemoryData = new CompoundTag();
     private int burned;
 
@@ -230,7 +228,7 @@ public class ZombieVillagerEntityMCA extends ZombieVillager implements VillagerL
     }
 
     public void setInventory(UpdatableInventory inventory) {
-        this.inventory.copyFrom(inventory, registryAccess());
+        this.inventory.copyFrom(inventory);
     }
 
     @SuppressWarnings({"unchecked", "RedundantSuppression"})
@@ -265,9 +263,7 @@ public class ZombieVillagerEntityMCA extends ZombieVillager implements VillagerL
         output.putString(VillagerEntityMCA.CHAT_AI_PROMPT_KEY, chatAIPrompt);
         output.put(VillagerEntityMCA.NICKNAMES_KEY, nicknameData.copy());
         output.put(LongTermMemory.NBT_KEY, longTermMemoryData.copy());
-        if (conceptionData != null) {
-            output.put(Pregnancy.CONCEPTION_NBT_KEY, conceptionData.copy());
-        }
+        relations.writeConception(output);
     }
 
     @Override
@@ -275,8 +271,7 @@ public class ZombieVillagerEntityMCA extends ZombieVillager implements VillagerL
         chatAIPrompt = input.getString(VillagerEntityMCA.CHAT_AI_PROMPT_KEY);
         nicknameData = input.getCompound(VillagerEntityMCA.NICKNAMES_KEY).copy();
         longTermMemoryData = input.getCompound(LongTermMemory.NBT_KEY).copy();
-        conceptionData = input.contains(Pregnancy.CONCEPTION_NBT_KEY)
-                ? input.getCompound(Pregnancy.CONCEPTION_NBT_KEY).copy() : null;
+        relations.readConception(input);
     }
 
     @Override

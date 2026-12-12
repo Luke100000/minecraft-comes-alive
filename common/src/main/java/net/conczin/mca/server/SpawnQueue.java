@@ -128,6 +128,12 @@ public final class SpawnQueue {
                     .withProfession(BuiltInRegistries.VILLAGER_PROFESSION.getRandom(mob.getRandom()).map(Holder::value).orElse(VillagerProfession.NONE)).build();
         } else return;
 
+        // Whitelisted modded villagers can have larger inventories than MCA can represent.
+        if (mob instanceof Villager original && replacement instanceof VillagerEntityMCA target
+                && original.getInventory().getContainerSize() > target.getInventory().getContainerSize()) {
+            FamilyTree.get(level).removeUnspawnedChild(target.getUUID());
+            return;
+        }
         if (!WorldUtils.trySpawnEntity(level, replacement, reason)) {
             if (replacement instanceof VillagerEntityMCA) FamilyTree.get(level).removeUnspawnedChild(replacement.getUUID());
             return;
@@ -144,7 +150,8 @@ public final class SpawnQueue {
     }
 
     private void copySpawnProperties(PathfinderMob villager, PathfinderMob entity) {
-        if (villager instanceof Villager replacement && entity instanceof Villager original) {
+        if (villager instanceof VillagerEntityMCA replacement && entity instanceof Villager original) {
+            replacement.getInventory().copyFrom(original.getInventory());
             // getOffers() can generate trades. Only touch the source after admission succeeds.
             replacement.setOffers(original.getOffers().copy());
             replacement.setGossips(original.getGossips().store(NbtOps.INSTANCE));

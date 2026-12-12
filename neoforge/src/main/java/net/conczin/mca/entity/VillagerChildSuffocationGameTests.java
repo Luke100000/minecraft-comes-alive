@@ -1,12 +1,14 @@
 package net.conczin.mca.entity;
 
 import net.conczin.mca.Config;
+import net.conczin.mca.block.TombstoneBlock;
 import net.conczin.mca.entity.ai.Genetics;
 import net.conczin.mca.entity.ai.Traits;
 import net.conczin.mca.entity.ai.relationship.AgeState;
 import net.conczin.mca.entity.ai.relationship.Gender;
 import net.conczin.mca.entity.ai.relationship.RelationshipState;
 import net.conczin.mca.gametest.GameTestTerrain;
+import net.conczin.mca.registry.BlocksMCA;
 import net.conczin.mca.registry.DataComponentsMCA;
 import net.conczin.mca.registry.ItemsMCA;
 import net.conczin.mca.item.BabyItem;
@@ -224,17 +226,42 @@ public final class VillagerChildSuffocationGameTests {
 
     @GameTest(batch = "mca_child_suffocation", templateNamespace = "minecraft", template = "bastion/blocks/air")
     public static void naturalBirthAfterSaveAndPartnerPortalKeepsOriginalParent(GameTestHelper helper) {
-        checkConceivedParent(helper, false, false);
+        checkConceivedParent(helper, ParentCase.PORTAL);
     }
 
     @GameTest(batch = "mca_child_suffocation", templateNamespace = "minecraft", template = "bastion/blocks/air")
     public static void naturalBirthAfterRemarriageKeepsConceptionParent(GameTestHelper helper) {
-        checkConceivedParent(helper, true, false);
+        checkConceivedParent(helper, ParentCase.REMARRIED);
     }
 
     @GameTest(batch = "mca_child_suffocation", templateNamespace = "minecraft", template = "bastion/blocks/air")
     public static void naturalBirthAfterRemarriageAndCoParentDeathKeepsOriginalParent(GameTestHelper helper) {
-        checkConceivedParent(helper, true, true);
+        checkConceivedParent(helper, ParentCase.DECEASED);
+    }
+
+    @GameTest(batch = "mca_child_suffocation", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void resurrectedParentCanDeliverAfterCoParentDies(GameTestHelper helper) {
+        checkConceivedParent(helper, ParentCase.RESURRECTED);
+    }
+
+    @GameTest(batch = "mca_child_suffocation", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void expectingParentDeathReleasesPendingBirth(GameTestHelper helper) {
+        var pos = birthSite(helper, 2);
+        var mother = spawnAdult(helper, Gender.FEMALE, pos);
+        var father = spawnAdult(helper, Gender.MALE, pos.east());
+        try {
+            mother.getRelationships().marry(father);
+            father.getRelationships().marry(mother);
+            helper.assertTrue(mother.getRelationships().getPregnancy().tryStartGestation()
+                    && savedParent(helper, father.getUUID()).hasPendingBirths(), "fixture: no pending birth");
+            mother.kill();
+            helper.assertTrue(!savedParent(helper, father.getUUID()).hasPendingBirths(),
+                    "death left the co-parent permanently protected from pruning");
+        } finally {
+            mother.discard();
+            father.discard();
+        }
+        helper.succeed();
     }
 
     private static UUID rememberPlayer(VillagerEntityMCA villager) {
@@ -253,7 +280,11 @@ public final class VillagerChildSuffocationGameTests {
         helper.assertTrue(villager.getInventory().countItem(Items.AMETHYST_SHARD) == 3, "lost or duplicated inventory");
     }
 
-    private static void checkConceivedParent(GameTestHelper helper, boolean remarry, boolean coParentDies) {
+    private enum ParentCase { PORTAL, REMARRIED, DECEASED, RESURRECTED }
+
+    private static void checkConceivedParent(GameTestHelper helper, ParentCase scenario) {
+        boolean remarry = scenario != ParentCase.PORTAL;
+        boolean coParentDies = scenario == ParentCase.DECEASED;
         var world = helper.getLevel();
         BlockPos birthPos = birthSite(helper, 2);
         world.setBlockAndUpdate(birthPos.below(), Blocks.STONE.defaultBlockState());
@@ -296,6 +327,26 @@ public final class VillagerChildSuffocationGameTests {
                         "fixture did not move the co-parent out of the expecting villager's dimension");
             }
 
+            if (scenario == ParentCase.RESURRECTED) {
+                var grave = birthPos.west();
+                world.setBlockAndUpdate(grave.below(), Blocks.STONE.defaultBlockState());
+                world.setBlockAndUpdate(grave, BlocksMCA.CROSS_HEADSTONE.defaultBlockState());
+                var data = TombstoneBlock.Data.of(world.getBlockEntity(grave)).orElseThrow();
+                var id = reloaded.getUUID();
+                reloaded.kill();
+                reloaded.discard();
+                helper.assertTrue(data.getEntityUuid().filter(id::equals).isPresent(), "fixture: mother was not buried");
+                father.kill();
+                father.discard();
+                helper.assertTrue(FamilyTree.get(world).getOrEmpty(conceivedWith).isEmpty(),
+                        "fixture: unpaired father was not pruned while the mother was dead");
+                var graveSave = data.saveWithFullMetadata(world.registryAccess());
+                graveSave.putInt("ResurrectionProgress", 500);
+                data.loadAdditional(graveSave, world.registryAccess());
+                data.tick();
+                helper.assertTrue(world.getEntity(id) instanceof VillagerEntityMCA, "fixture: mother did not return");
+                reloaded = (VillagerEntityMCA) world.getEntity(id);
+            }
             var resumed = reloaded.getRelationships().getPregnancy();
             if (coParentDies) {
                 var tree = FamilyTree.get(world);

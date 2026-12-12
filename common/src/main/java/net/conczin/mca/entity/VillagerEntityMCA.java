@@ -1720,12 +1720,12 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
     }
 
     @Override
-    public SimpleContainer getInventory() {
+    public UpdatableInventory getInventory() {
         return inventory;
     }
 
     public void setInventory(UpdatableInventory inventory) {
-        this.inventory.copyFrom(inventory, registryAccess());
+        this.inventory.copyFrom(inventory);
     }
 
     public void moveTowards(BlockPos pos, float speed, int closeEnoughDist) {
@@ -1840,13 +1840,13 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
     @Override
     public void writeAdditionalConversionData(CompoundTag output) {
         writeSocialData(output);
-        relations.getPregnancy().writeConception(output);
+        relations.writeConception(output);
     }
 
     @Override
     public void readAdditionalConversionData(CompoundTag input) {
         readSocialData(input);
-        relations.getPregnancy().readConception(input);
+        relations.readConception(input);
     }
 
     @Override
@@ -1869,7 +1869,7 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
         }
 
         getTypeDataManager().load(this, data);
-        relations.getPregnancy().readConception(data);
+        relations.readConception(data);
         restoreGenderAfterLoad();
         restoreAgeAfterLoad(data);
         getGenetics().finishEyeExpression(EyeGenetics.seed(getUUID(), 0));
@@ -2013,7 +2013,7 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
         writeSocialData(nbt);
 
         getTypeDataManager().save(this, nbt);
-        relations.getPregnancy().writeConception(nbt);
+        relations.writeConception(nbt);
         InventoryUtils.saveToNBT(this.registryAccess(), inventory, nbt);
 
         nbt.putInt("DespawnDelay", this.despawnDelay);

@@ -62,6 +62,7 @@ public class Relationship<T extends Mob & VillagerLike<T>> implements EntityRela
             .isOrphan(villager.getRelationships().getFamilyEntry());
     protected final T entity;
     private final GiftSaturation giftSaturation = new GiftSaturation();
+    @Nullable CompoundTag conception;
 
     public Relationship(T entity) {
         this.entity = entity;
@@ -165,7 +166,31 @@ public class Relationship<T extends Mob & VillagerLike<T>> implements EntityRela
         return Optional.empty();
     }
 
+    public void readConception(CompoundTag data) {
+        conception = entity.getTrackedValue(Pregnancy.HAS_BABY) && data.contains(Pregnancy.CONCEPTION_NBT_KEY)
+                ? data.getCompound(Pregnancy.CONCEPTION_NBT_KEY).copy() : null;
+    }
+
+    public void writeConception(CompoundTag data) {
+        if (conception != null) data.put(Pregnancy.CONCEPTION_NBT_KEY, conception.copy());
+    }
+
+    void updatePendingBirth(boolean pending) {
+        if (conception != null && conception.hasUUID("OtherParent") && entity.level() instanceof ServerLevel level) {
+            FamilyTree.get(level).getOrEmpty(conception.getUUID("OtherParent"))
+                    .ifPresent(parent -> parent.setPendingBirth(entity.getUUID(), pending));
+        }
+    }
+
+    @Override
+    public void onResurrection() {
+        EntityRelationship.super.onResurrection();
+        updatePendingBirth(true);
+    }
+
     public void onDeath(DamageSource cause) {
+        // The grave keeps the conception data. Only a living parent needs the pruning hold.
+        updatePendingBirth(false);
         FamilyTreeNode entry = getFamilyEntry();
         boolean beRemembered = entry.willBeRemembered();
         boolean beLoved = entity.getVillagerBrain().getMemories().values().stream().anyMatch(m -> m.getHearts() > Config.getInstance().heartsRequiredToAutoSpawnGravestone);
