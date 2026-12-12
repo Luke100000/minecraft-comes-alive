@@ -12,6 +12,7 @@ import net.conczin.mca.client.gui.immersive_library.types.Content;
 import net.conczin.mca.client.gui.immersive_library.types.LiteContent;
 import net.conczin.mca.client.gui.immersive_library.types.User;
 import net.conczin.mca.client.gui.widget.*;
+import net.conczin.mca.client.render.DynamicSkinCache;
 import net.conczin.mca.client.resources.*;
 import net.conczin.mca.entity.VillagerEntityMCA;
 import net.conczin.mca.entity.VillagerLike;
@@ -73,7 +74,7 @@ public class SkinLibraryScreen extends Screen implements AppearanceCatalogUpdate
     static final int CLOTHES_PER_PAGE = CLOTHES_H * CLOTHES_V + 1;
     private static final ResourceLocation TEMPLATE_IDENTIFIER = MCA.locate("textures/skin_template.png");
     private static final ResourceLocation EMPTY_IDENTIFIER = MCA.locate("skins/empty.png");
-    private static final ResourceLocation CANVAS_IDENTIFIER = MCA.locate("temp");
+    private static final ResourceLocation CANVAS_IDENTIFIER = DynamicSkinCache.LIBRARY_CANVAS;
     private static final float CANVAS_SCALE = 2.35f;
     private static final long SEARCH_DEBOUNCE_MILLIS = 400;
     private static final Pattern WINDOWS_DRIVE_PATH = Pattern.compile("^[A-Za-z]:[\\\\/].*");
@@ -450,6 +451,7 @@ public class SkinLibraryScreen extends Screen implements AppearanceCatalogUpdate
 
     private void renderEditor(GuiGraphics context, int mouseX, int mouseY) {
         if (workspace.isDirty()) {
+            DynamicSkinCache.invalidateLibraryHair(CANVAS_IDENTIFIER);
             workspace.backendTexture.upload();
             Minecraft.getInstance().getTextureManager().register(CANVAS_IDENTIFIER, workspace.backendTexture);
             workspace.setDirty(false);
@@ -1667,6 +1669,7 @@ public class SkinLibraryScreen extends Screen implements AppearanceCatalogUpdate
         uploading = false;
         var textures = Minecraft.getInstance().getTextureManager();
         if (textures.getTexture(CANVAS_IDENTIFIER, null) == workspace.backendTexture) {
+            DynamicSkinCache.invalidateLibraryHair(CANVAS_IDENTIFIER);
             textures.release(CANVAS_IDENTIFIER);
         }
         workspace.close();

@@ -89,12 +89,33 @@ public class SkinExporter {
     private static void compositeHair(NativeImage base, VillagerLike<?> villager) {
         int hairColor = VillagerAppearance.hairColor(villager, villager.asEntity(), 0.0F);
         VillagerAppearance.forEachHairLayer(villager, identifier -> {
-            composite(base, SkinCache.resolveTextureIdentifier(identifier), hairColor);
+            ResourceLocation texture = SkinCache.resolveTextureIdentifier(identifier);
+            if (SkinCache.isLibraryIdentifier(identifier)) {
+                if (texture != null) {
+                    try (NativeImage hair = loadTexture(texture)) {
+                        if (hair != null) compositeLibraryHair(base, hair, hairColor);
+                    }
+                }
+                return;
+            }
+            composite(base, texture, hairColor);
             String overlay = VillagerAppearance.hairOverlayIdentifier(identifier);
             if (overlay != null) {
                 composite(base, ResourceLocation.tryParse(overlay), 0xFFFFFFFF);
             }
         });
+    }
+
+    static void compositeLibraryHair(NativeImage base, NativeImage hair, int color) {
+        HairTextureLayers layers = HairTextureLayers.split(hair);
+        if (layers.tinted() == hair || layers.fixed() == hair) {
+            composite(base, hair, layers.tinted() == hair ? color : 0xFFFFFFFF);
+        } else {
+            try (NativeImage tinted = layers.tinted(); NativeImage fixed = layers.fixed()) {
+                composite(base, tinted, color);
+                composite(base, fixed, 0xFFFFFFFF);
+            }
+        }
     }
 
     public static NativeImage loadTexture(ResourceLocation id) {

@@ -51,8 +51,7 @@ public final class SpawnQueue {
     }
 
     public void prepare(Entity entity) {
-        if (!(entity instanceof Villager || entity instanceof Zombie) || !(entity.level() instanceof ServerLevel)
-                || !(entity instanceof ConversionCandidate candidate)) return;
+        if (!(entity instanceof ConversionCandidate candidate) || !(entity.level() instanceof ServerLevel)) return;
         MobSpawnType reason = entity instanceof IVillagerEntity source ? source.mca$getSpawnReason() : MobSpawnType.NATURAL;
         if (canConvertAutomatically(entity, reason)) {
             candidate.mca$requestConversion(reason, false);
@@ -81,13 +80,24 @@ public final class SpawnQueue {
     public void convert(Villager source) {
         if (!(source.level() instanceof ServerLevel level) || !source.isAlive() || level.getEntity(source.getUUID()) != source) return;
         ((ConversionCandidate) source).mca$requestConversion(((IVillagerEntity) source).mca$getSpawnReason(), true);
-        schedule(level, source);
+        schedule(source);
     }
 
-    public void schedule(ServerLevel level, Mob mob) {
-        Kind kind = mob instanceof Villager ? Kind.VILLAGER : mob instanceof ZombieVillager ? Kind.ZOMBIE_VILLAGER : Kind.ZOMBIE;
+    private static Kind kind(Mob mob) {
+        return mob instanceof Villager ? Kind.VILLAGER : mob instanceof ZombieVillager ? Kind.ZOMBIE_VILLAGER : Kind.ZOMBIE;
+    }
+
+    public void schedule(Mob mob) {
+        if (!(mob.level() instanceof ServerLevel level)) return;
         ready.computeIfAbsent(level, key -> new EnumMap<>(Kind.class))
-                .computeIfAbsent(kind, key -> new LinkedHashSet<>()).add(mob.getUUID());
+                .computeIfAbsent(kind(mob), key -> new LinkedHashSet<>()).add(mob.getUUID());
+    }
+
+    public void unschedule(Mob mob) {
+        var queues = ready.get(mob.level());
+        if (queues == null) return;
+        var queue = queues.get(kind(mob));
+        if (queue != null) queue.remove(mob.getUUID());
     }
 
     public void tick(ServerLevel level) {
@@ -128,9 +138,9 @@ public final class SpawnQueue {
                     .withProfession(BuiltInRegistries.VILLAGER_PROFESSION.getRandom(mob.getRandom()).map(Holder::value).orElse(VillagerProfession.NONE)).build();
         } else return;
 
-        // Whitelisted modded villagers can have larger inventories than MCA can represent.
+        // Keep the original if a modded villager has items beyond MCA's last slot.
         if (mob instanceof Villager original && replacement instanceof VillagerEntityMCA target
-                && original.getInventory().getContainerSize() > target.getInventory().getContainerSize()) {
+                && !target.getInventory().canCopyFrom(original.getInventory())) {
             FamilyTree.get(level).removeUnspawnedChild(target.getUUID());
             return;
         }

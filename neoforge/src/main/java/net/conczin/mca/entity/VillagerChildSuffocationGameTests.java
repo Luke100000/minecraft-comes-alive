@@ -327,6 +327,7 @@ public final class VillagerChildSuffocationGameTests {
                         "fixture did not move the co-parent out of the expecting villager's dimension");
             }
 
+            TombstoneBlock.Data otherGrave = null;
             if (scenario == ParentCase.RESURRECTED) {
                 var grave = birthPos.west();
                 world.setBlockAndUpdate(grave.below(), Blocks.STONE.defaultBlockState());
@@ -336,14 +337,17 @@ public final class VillagerChildSuffocationGameTests {
                 reloaded.kill();
                 reloaded.discard();
                 helper.assertTrue(data.getEntityUuid().filter(id::equals).isPresent(), "fixture: mother was not buried");
+                var second = birthPos.east();
+                world.setBlockAndUpdate(second.below(), Blocks.STONE.defaultBlockState());
+                world.setBlockAndUpdate(second, BlocksMCA.CROSS_HEADSTONE.defaultBlockState());
+                otherGrave = TombstoneBlock.Data.of(world.getBlockEntity(second)).orElseThrow();
                 father.kill();
                 father.discard();
+                helper.assertTrue(otherGrave.getEntityUuid().filter(conceivedWith::equals).isPresent(),
+                        "fixture: co-parent was not buried");
                 helper.assertTrue(FamilyTree.get(world).getOrEmpty(conceivedWith).isEmpty(),
                         "fixture: unpaired father was not pruned while the mother was dead");
-                var graveSave = data.saveWithFullMetadata(world.registryAccess());
-                graveSave.putInt("ResurrectionProgress", 500);
-                data.loadAdditional(graveSave, world.registryAccess());
-                data.tick();
+                finishResurrection(helper, data);
                 helper.assertTrue(world.getEntity(id) instanceof VillagerEntityMCA, "fixture: mother did not return");
                 reloaded = (VillagerEntityMCA) world.getEntity(id);
             }
@@ -395,6 +399,14 @@ public final class VillagerChildSuffocationGameTests {
                 }
                 helper.assertTrue(child.getGenetics().getGene(Genetics.SIZE) < 0.151F,
                         "the child did not keep the original parents size after reload");
+                if (otherGrave != null) {
+                    finishResurrection(helper, otherGrave);
+                    father = (VillagerEntityMCA) world.getEntity(conceivedWith);
+                    helper.assertTrue(father != null, "fixture: co-parent did not return");
+                    helper.assertTrue(savedParent(helper, conceivedWith).children().contains(child.getUUID())
+                                    && savedParent(helper, child.getUUID()).isParent(conceivedWith),
+                            "resurrected co-parent and child must recognize each other after saving");
+                }
             } finally {
                 child.discard();
             }
@@ -402,9 +414,17 @@ public final class VillagerChildSuffocationGameTests {
             if (away != null) away.discard();
             if (replacement != null) replacement.discard();
             reloaded.discard();
-            father.discard();
+            if (father != null) father.discard();
         }
         helper.succeed();
+    }
+
+    private static void finishResurrection(GameTestHelper helper, TombstoneBlock.Data grave) {
+        var registries = helper.getLevel().registryAccess();
+        var save = grave.saveWithFullMetadata(registries);
+        save.putInt("ResurrectionProgress", 500);
+        grave.loadAdditional(save, registries);
+        grave.tick();
     }
 
     private static FamilyTreeNode savedParent(GameTestHelper helper, UUID parent) {

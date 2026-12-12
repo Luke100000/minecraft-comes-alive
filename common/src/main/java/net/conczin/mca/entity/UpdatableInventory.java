@@ -9,6 +9,13 @@ public class UpdatableInventory extends SimpleContainer {
         super(size);
     }
 
+    public boolean canCopyFrom(SimpleContainer source) {
+        for (int slot = getContainerSize(); slot < source.getContainerSize(); slot++) {
+            if (!source.getItem(slot).isEmpty()) return false;
+        }
+        return true;
+    }
+
     public void copyFrom(SimpleContainer source) {
         if (source == this) return;
         clearContent();

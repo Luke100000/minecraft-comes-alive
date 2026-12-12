@@ -4,6 +4,7 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import net.conczin.mca.MCAClient;
 import net.conczin.mca.client.gui.immersive_library.SkinCache;
 import net.conczin.mca.client.model.VillagerOverlayModel;
+import net.conczin.mca.client.render.DynamicSkinCache;
 import net.conczin.mca.client.resources.VillagerAppearance;
 import net.minecraft.client.model.PlayerModel;
 import net.minecraft.client.renderer.MultiBufferSource;
@@ -30,8 +31,20 @@ public class HairLayer<T extends LivingEntity> extends VillagerLayer<T> {
         var villagerData = MCAClient.resolveVillager(villager);
         int color = VillagerAppearance.hairColor(villagerData, villager, tickDelta);
         VillagerAppearance.forEachHairLayer(villagerData, identifier -> {
-            ResourceLocation texture = SkinCache.isLibraryIdentifier(identifier)
+            boolean library = SkinCache.isLibraryIdentifier(identifier);
+            ResourceLocation texture = library
                     ? SkinCache.resolveTextureIdentifier(identifier) : cached(identifier, ResourceLocation::tryParse);
+            if (texture != null && (library || DynamicSkinCache.LIBRARY_CANVAS.equals(texture))) {
+                var layers = DynamicSkinCache.libraryHair(texture);
+                if (layers == null) return;
+                if (layers.tinted() != null) {
+                    renderModel(transform, provider, light, color, layers.tinted(), overlay, visibility);
+                }
+                if (layers.fixed() != null) {
+                    renderModel(transform, provider, light, 0xFFFFFFFF, layers.fixed(), overlay, visibility);
+                }
+                return;
+            }
             if (canUse(texture)) {
                 renderModel(transform, provider, light, color, texture, overlay, visibility);
             }

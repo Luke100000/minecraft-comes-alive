@@ -4,16 +4,17 @@ import net.conczin.mca.ducks.ConversionCandidate;
 import net.conczin.mca.server.SpawnQueue;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.Tag;
-import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.MobSpawnType;
+import net.minecraft.world.entity.monster.Zombie;
+import net.minecraft.world.entity.npc.Villager;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-@Mixin(Mob.class)
+@Mixin({Villager.class, Zombie.class})
 abstract class MixinConversionCandidate implements ConversionCandidate {
     @Unique private static final String MCA_CONVERSION = "mca:conversion";
     @Unique private MobSpawnType mca$pending;
@@ -28,12 +29,9 @@ abstract class MixinConversionCandidate implements ConversionCandidate {
         }
     }
 
-    @Inject(method = "tick", at = @At("TAIL"))
-    private void mca$scheduleWhenLoaded(CallbackInfo ci) {
-        Mob mob = (Mob) (Object) this;
-        if (mca$pending != null && mob.isAlive() && mob.level() instanceof ServerLevel level) {
-            SpawnQueue.getInstance().schedule(level, mob);
-        }
+    @Override
+    public boolean mca$hasPendingConversion() {
+        return mca$pending != null;
     }
 
     @Override

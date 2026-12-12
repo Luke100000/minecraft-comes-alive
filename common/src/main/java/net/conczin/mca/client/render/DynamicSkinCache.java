@@ -6,6 +6,7 @@ import net.conczin.mca.MCA;
 import net.conczin.mca.MCAClient;
 import net.conczin.mca.client.gui.immersive_library.SkinCache;
 import net.conczin.mca.client.render.layer.VillagerLayer;
+import net.conczin.mca.client.resources.HairTextureLayers;
 import net.conczin.mca.client.resources.SkinExporter;
 import net.conczin.mca.client.resources.VillagerAppearance;
 import net.conczin.mca.entity.VillagerLike;
@@ -35,6 +36,9 @@ import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
 public final class DynamicSkinCache {
+    public static final ResourceLocation LIBRARY_CANVAS = MCA.locate("temp");
+    // Lifetime is bounded by SkinCache eviction and editor canvas changes.
+    private static final Map<ResourceLocation, HairTextures> LIBRARY_HAIR = new HashMap<>();
     private static final ResourceLocation EMPTY_LIBRARY_TEXTURE = MCA.locate("skins/empty.png");
     private static final String BAKED_PLAYER_SKIN_PATH = "dynamic/player_body/";
     private static final String BAKED_PLAYER_FACE_PATH = BAKED_PLAYER_SKIN_PATH + "face/";
@@ -84,6 +88,8 @@ public final class DynamicSkinCache {
     }
 
     public static void clear() {
+        LIBRARY_HAIR.values().forEach(HairTextures::release);
+        LIBRARY_HAIR.clear();
         PLAYER_BODY_CACHE.values().forEach(value -> value.map(PlayerBodySkin::texture).ifPresent(DynamicSkinCache::releaseDynamicTexture));
         PLAYER_BODY_CACHE.clear();
         CACHE.values().forEach(DynamicSkinCache::releaseDynamicTexture);
@@ -107,6 +113,7 @@ public final class DynamicSkinCache {
             return;
         }
 
+        invalidateLibraryHair(source);
         ResourceLocation converted = SLIM_TEXTURE_CACHE.remove(source);
         if (converted != null) {
             releaseDynamicTexture(converted);
@@ -140,6 +147,38 @@ public final class DynamicSkinCache {
             releaseDynamicTexture(entry.getValue());
             incomplete.remove(entry.getKey());
             return true;
+        });
+    }
+
+    public record HairTextures(@Nullable ResourceLocation tinted, @Nullable ResourceLocation fixed) {
+        private void release() {
+            if (tinted != null && fixed != null) {
+                releaseDynamicTexture(tinted);
+                releaseDynamicTexture(fixed);
+            }
+        }
+    }
+
+    public static void invalidateLibraryHair(ResourceLocation source) {
+        HairTextures previous = LIBRARY_HAIR.remove(source);
+        if (previous != null) previous.release();
+    }
+
+    public static @Nullable HairTextures libraryHair(ResourceLocation source) {
+        return LIBRARY_HAIR.computeIfAbsent(source, id -> {
+            var textures = Minecraft.getInstance().getTextureManager();
+            if (!(textures.getTexture(id, null) instanceof DynamicTexture texture)) return null;
+            NativeImage pixels = texture.getPixels();
+            if (pixels == null) return null;
+            HairTextureLayers layers = HairTextureLayers.split(pixels);
+            if (layers.tinted() == pixels) return new HairTextures(id, null);
+            if (layers.fixed() == pixels) return new HairTextures(null, id);
+
+            ResourceLocation tinted = MCA.locate("dynamic/hair/" + id.getPath());
+            ResourceLocation fixed = tinted.withSuffix("_fixed");
+            textures.register(tinted, new DynamicTexture(layers.tinted()));
+            textures.register(fixed, new DynamicTexture(layers.fixed()));
+            return new HairTextures(tinted, fixed);
         });
     }
 

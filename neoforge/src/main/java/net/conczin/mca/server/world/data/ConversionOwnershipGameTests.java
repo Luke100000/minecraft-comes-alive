@@ -18,6 +18,7 @@ import net.minecraft.nbt.NbtOps;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.Entity;
@@ -60,8 +61,11 @@ public final class ConversionOwnershipGameTests {
     private static final String BATCH = "mca_conversion_ownership";
 
     private static Villager vanilla(GameTestHelper h) {
+        return admit(h, EntityType.VILLAGER.create(h.getLevel()));
+    }
+
+    private static Villager admit(GameTestHelper h, Villager v) {
         var world = h.getLevel();
-        var v = EntityType.VILLAGER.create(world);
         v.setNoAi(true);
         v.setPos(Vec3.atBottomCenterOf(h.absolutePos(new BlockPos(2, 1, 2))));
         v.setCustomName(Component.literal("cv" + UUID.randomUUID()));
@@ -83,6 +87,40 @@ public final class ConversionOwnershipGameTests {
     private static void process(ServerLevel level, Mob source) {
         if (!source.isRemoved()) level.tickNonPassenger(source);
         VillageManager.get(level).tick();
+    }
+
+    @GameTest(batch = BATCH, templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void extendedInventoryOnlyBlocksConversionWhenOverflowIsOccupied(GameTestHelper h) {
+        var level = h.getLevel();
+        var source = admit(h, new Villager(EntityType.VILLAGER, level) {
+            private final SimpleContainer extended = new SimpleContainer(36);
+
+            @Override
+            public SimpleContainer getInventory() {
+                return extended;
+            }
+        });
+        try {
+            source.getInventory().setItem(26, new ItemStack(Items.BREAD, 3));
+            source.getInventory().setItem(27, new ItemStack(Items.WHEAT_SEEDS, 7));
+            SpawnQueue.getInstance().convert(source);
+            process(level, source);
+            h.assertTrue(level.getEntity(source.getUUID()) == source && replacements(level, source).isEmpty()
+                            && source.getInventory().countItem(Items.WHEAT_SEEDS) == 7,
+                    "conversion lost items outside the destination slots");
+            source.getInventory().removeItemNoUpdate(27);
+            SpawnQueue.getInstance().convert(source);
+            process(level, source);
+            var targets = replacements(level, source);
+            h.assertTrue(source.isRemoved() && targets.size() == 1
+                            && targets.getFirst().getInventory().getItem(26).is(Items.BREAD)
+                            && targets.getFirst().getInventory().countItem(Items.BREAD) == 3,
+                    "empty extension slots blocked a lossless conversion");
+        } finally {
+            source.discard();
+            replacements(level, source).forEach(Entity::discard);
+        }
+        h.succeed();
     }
 
     @GameTest(batch = BATCH, templateNamespace = "minecraft", template = "bastion/blocks/air")
@@ -198,17 +236,15 @@ public final class ConversionOwnershipGameTests {
         var zombie = EntityType.ZOMBIE.create(world);
         zombie.setNoAi(true);
         zombie.setCustomName(Component.literal("auto" + UUID.randomUUID()));
-        zombie.setPos(Vec3.atBottomCenterOf(h.absolutePos(new BlockPos(2, 1, 2))));
+        zombie.setPos(Vec3.atBottomCenterOf(h.absolutePos(BlockPos.ZERO.above())));
         var config = Config.getInstance();
         boolean previous = config.overwriteAllZombiesWithZombieVillagers;
         var area = zombie.getBoundingBox().inflate(2);
         try {
             config.overwriteAllZombiesWithZombieVillagers = true;
             h.assertTrue(world.addFreshEntity(zombie), "fixture could not admit the vanilla zombie");
-            SpawnQueue.getInstance().prepare(zombie);
-            world.tickNonPassenger(zombie); // Publish its automatic request while it is still alive.
             h.assertTrue(zombie.isAlive() && world.getEntity(zombie.getUUID()) == zombie,
-                    "fixture zombie did not survive the scheduling tick");
+                    "fixture zombie was not registered");
             if (dying) {
                 zombie.hurt(world.damageSources().genericKill(), Float.MAX_VALUE);
                 h.assertTrue(!zombie.isAlive() && !zombie.isRemoved(),
@@ -300,10 +336,9 @@ public final class ConversionOwnershipGameTests {
         var zombie = EntityType.ZOMBIE_VILLAGER.create(world);
         zombie.setNoAi(true);
         zombie.setNoGravity(true);
-        zombie.setPos(Vec3.atBottomCenterOf(h.absolutePos(new BlockPos(2, 1, 2))));
+        zombie.setPos(Vec3.atBottomCenterOf(h.absolutePos(BlockPos.ZERO.above())));
         zombie.setCustomName(Component.literal("cv" + UUID.randomUUID()));
         h.assertTrue(world.addFreshEntity(zombie), "could not admit the vanilla zombie villager");
-        world.tickNonPassenger(zombie);
         return zombie;
     }
 
@@ -313,9 +348,47 @@ public final class ConversionOwnershipGameTests {
     }
 
     @GameTest(batch = "mca_proto_conversion", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void pendingVillagersDrainWithinBudgetWithoutIndividualMobTicks(GameTestHelper h) {
+        var level = h.getLevel();
+        var config = Config.getInstance();
+        boolean enabled = config.overwriteOriginalVillagers;
+        float fraction = config.fractionOfVanillaVillages;
+        var villagers = List.of(EntityType.VILLAGER.create(level), EntityType.VILLAGER.create(level), EntityType.VILLAGER.create(level));
+        try {
+            config.overwriteOriginalVillagers = true;
+            config.fractionOfVanillaVillages = 0;
+            for (var v : villagers) {
+                v.setPos(Vec3.atBottomCenterOf(h.absolutePos(BlockPos.ZERO.above())));
+                v.setCustomName(Component.literal("budget" + v.getUUID()));
+                h.assertTrue(level.addFreshEntity(v), "fixture could not register villager");
+            }
+            h.assertTrue(villagers.stream().noneMatch(Entity::isRemoved), "conversion ran during registration");
+            var departing = villagers.getFirst();
+            departing.discard();
+            VillageManager.get(level).tick();
+            h.assertTrue(villagers.stream().filter(Entity::isRemoved).count() == 2,
+                    "the departing villager must leave the first drain available for one replacement");
+            VillageManager.get(level).tick();
+            h.assertTrue(replacements(level, departing).isEmpty(), "a removed villager was replaced");
+            for (var v : villagers.subList(1, villagers.size())) {
+                h.assertTrue(v.isRemoved() && replacements(level, v).size() == 1,
+                        "pending villager needed a mob tick or converted twice");
+            }
+        } finally {
+            config.overwriteOriginalVillagers = enabled;
+            config.fractionOfVanillaVillages = fraction;
+            for (var v : villagers) {
+                v.discard();
+                replacements(level, v).forEach(Entity::discard);
+            }
+        }
+        h.succeed();
+    }
+
+    @GameTest(batch = "mca_proto_conversion", templateNamespace = "minecraft", template = "bastion/blocks/air")
     public static void protoChunkPreservesPendingInhabitantUntilItsOwningLevelLoads(GameTestHelper h) throws java.io.IOException {
         var level = h.getLevel();
-        var pos = h.absolutePos(new BlockPos(2, 1, 2));
+        var pos = h.absolutePos(BlockPos.ZERO.above());
         var chunk = new ProtoChunk(new ChunkPos(pos), UpgradeData.EMPTY, level, level.registryAccess().registryOrThrow(Registries.BIOME), null);
         var v = EntityType.VILLAGER.create(level);
         v.setNoAi(true);
@@ -354,7 +427,7 @@ public final class ConversionOwnershipGameTests {
             restored.setPos(Vec3.atBottomCenterOf(pos)); // GameTest locations vary between server processes.
             level.addWorldGenChunkEntities(Stream.of(restored));
             h.assertTrue(level.getEntity(restored.getUUID()) == restored, "rehydrated source not admitted");
-            process(level, restored);
+            VillageManager.get(level).tick();
             var converted = replacements(level, restored);
             h.assertTrue(converted.size() == 1 && restored.isRemoved(), "reloaded resident must convert exactly once");
             converted.forEach(Entity::discard);

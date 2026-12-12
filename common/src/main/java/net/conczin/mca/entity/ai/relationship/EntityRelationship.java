@@ -110,7 +110,7 @@ public interface EntityRelationship {
      */
     default void onResurrection() {
         FamilyTreeNode entry = getFamilyEntry();
-        entry.setDeceased(false);
+        getFamilyTree().onResurrection(entry);
 
         UUID partnerId = entry.partner();
         if (entry.getRelationshipState() != RelationshipState.WIDOW || !FamilyTreeNode.isValid(partnerId)) {

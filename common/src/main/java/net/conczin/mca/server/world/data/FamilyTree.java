@@ -146,6 +146,17 @@ public class FamilyTree extends SavedData {
                 entity instanceof Player));
     }
 
+    public void onResurrection(FamilyTreeNode parent) {
+        parent.setDeceased(false);
+        // A child born while this parent's record was pruned still has the parent's UUID.
+        UUID id = parent.id();
+        for (FamilyTreeNode child : entries.values()) {
+            if (id.equals(child.father()) || id.equals(child.mother())) {
+                parent.addChild(child.id());
+            }
+        }
+    }
+
     public void remove(UUID id) {
         entries.remove(id);
         setDirty();
