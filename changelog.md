@@ -3,17 +3,20 @@
 ## Appearance
 * Closed Eyes is back in the Villager Editor. Pick it for yourself or a villager to keep the eyes closed.
 * Fixed a bug that could make baby villagers' heads look too big.
+* Resource packs can add separate eye artwork for villagers with Heterochromia. For example, place `blue_hetero.png` next to `blue.png`.
 
 ## Villagers
 * Villagers no longer load extra terrain just to check an assigned bed. Set Home tries loaded beds first and can load one nearby saved chunk if needed. If there's no usable bed, the villager keeps their current home.
 * Villagers keep their home village when they travel through a portal. After villages merge, anyone who moves away or dies is removed from the resident list and frees up their old bed.
 * The Villager Tracker stops pointing to the last villager when you switch to someone it hasn't located.
 * Woodcutters stop when their axe breaks.
-* Converting a vanilla villager or zombie villager to MCA no longer resets their trade experience.
+* Vanilla villagers keep their inventory, including food and seeds, when MCA converts them. Villagers and zombie villagers keep their trades, trade experience and reputation.
+* MCA lets a vanilla zombie villager finish a cure already in progress. If another mod blocks an MCA villager's infection or cure, the original villager or zombie stays in the world.
+* With Lithium installed, villagers no longer stop fleeing immediately after taking damage.
 * Archers look for cave exits when they retreat, even if they have to double back. If they can't get all the way out, they can still back away safely instead of standing still. Checking for a clear shot no longer loads extra chunks.
 
 ## Families and cribs
-* New pregnancies remember both parents, even if the villager remarries, travels through a portal or becomes a zombie and is cured. The pregnancy also survives a restart.
+* New pregnancies remember both parents through remarriage, travel between dimensions, infection, curing and server restarts. A villager can still give birth after the other parent dies, even if the expecting villager had to be resurrected.
 * If your inventory is full, the crib keeps the baby item and lets you know. Live babies stay protected in cribs. A failed placement doesn't use up the crib.
 * Each accepted `/mca procreate` request can be used once. If your inventory is full, make room and try again.
 * Using divorce papers takes one sheet.
@@ -22,7 +25,7 @@
 * MCA now imports an old village journal the first time it reads or adds an entry, leaving unused journals and their original files untouched.
 * When villages merge after this update, you can read their old entries in the surviving village's journal.
 * MCA leaves your family tree, village journal and `mca.json` files alone if it can't read them. If MCA can't load your local `mca.json`, it warns you once when you start Minecraft and uses temporary defaults until you repair the file and restart.
-* Mail you've collected no longer comes back when you reopen the world.
+* Mail you've collected no longer comes back when you reopen the world. MCA also protects the original player file if it can't read the inbox or appearance data.
 * Reaper summoning picks up where it left off after a restart once the area is loaded. MCA preserves damaged ritual data while healthy villages keep saving.
 * Inn guests try another spot if their first choice hasn't loaded yet.
 * Tax chests take what fits even if other items won't fit. MCA skips invalid tax prices.
@@ -30,7 +33,7 @@
 ## Server settings and commands
 * Changing server settings now affects even villagers already waiting to convert automatically. Admin conversion commands still work. Dying villagers and zombies aren't converted into living replacements.
 * If villages share a name, the delete command shows how to find the right ID with `/mca-admin listVillages` in that dimension and remove it with `/mca-admin removeVillageWithId <id>`.
-* With OpenAI-compatible ChatAI, villagers remember what other players recently said to them. Each villager has a separate conversation. ChatAI respects the setting that turns off villager actions.
+* OpenAI-compatible ChatAI clears its local conversation history when the server stops. Players who talk to the same villager still share that villager's recent conversation. ChatAI respects the setting that turns off villager actions.
 
 # 7.8.1
 
