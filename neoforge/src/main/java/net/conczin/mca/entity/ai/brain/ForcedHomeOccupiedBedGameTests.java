@@ -150,4 +150,65 @@ public final class ForcedHomeOccupiedBedGameTests {
         helper.getLevel().setBlock(head, footState.setValue(BedBlock.PART, BedPart.HEAD), 3);
         return head;
     }
+
+    @GameTest(batch = "mca_baseline_rest", templateNamespace = "minecraft", template = "bastion/blocks/air", timeoutTicks = 80)
+    public static void forcedHomeCheckLeavesDistantChunkAsleep(GameTestHelper helper) {
+        var level = helper.getLevel();
+        BlockPos feet = helper.absolutePos(new BlockPos(3, 1, 3));
+        var villager = spawnVillager(helper, feet);
+        try {
+            var home = GlobalPos.of(level.dimension(), feet.west(320));
+            villager.getBrain().setMemory(MemoryModuleType.HOME, home);
+            villager.getBrain().setMemory(MemoryModuleTypeMCA.FORCED_HOME, true);
+            helper.assertTrue(!level.isLoaded(home.pos()), "fixture: home chunk already loaded");
+            runRestMovementAndSleepTasks(helper, villager);
+            helper.assertTrue(!level.isLoaded(home.pos()), "REST movement or sleep checks loaded the distant HOME chunk");
+            helper.assertTrue(!villager.isSleeping(), "An unloaded home must not be used for sleep");
+            helper.assertTrue(villager.getBrain().getMemoryInternal(MemoryModuleType.HOME).filter(home::equals).isPresent(),
+                    "Checking an unloaded home must not erase the assignment");
+            helper.succeed();
+        } finally {
+            villager.discard();
+        }
+    }
+
+    @GameTest(batch = "mca_baseline_rest", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void forcedHomeCanWalkTowardDistantLoadedBedWithoutSleeping(GameTestHelper helper) {
+        BlockPos feet = helper.absolutePos(new BlockPos(3, 1, 3));
+        BlockPos head = placeBed(helper, feet.west(48), Direction.WEST);
+        VillagerEntityMCA villager = spawnVillager(helper, feet);
+        try {
+            var level = helper.getLevel();
+            var home = GlobalPos.of(level.dimension(), head);
+            helper.assertTrue(level.isLoaded(head), "Fixture bed must already be loaded");
+            villager.getBrain().setMemory(MemoryModuleType.HOME, home);
+            villager.getBrain().setMemory(MemoryModuleTypeMCA.FORCED_HOME, true);
+            runRestMovementAndSleepTasks(helper, villager);
+            helper.assertTrue(!villager.isSleeping(), "A distant assigned bed is not yet a sleep position");
+            helper.assertTrue(villager.getBrain().getMemoryInternal(MemoryModuleType.HOME).filter(home::equals).isPresent()
+                            && villager.getBrain().getMemoryInternal(MemoryModuleType.WALK_TARGET)
+                            .filter(walk -> walk.getTarget().currentBlockPosition().equals(head)).isPresent(),
+                    "A distant loaded bed should still be the movement goal");
+            helper.succeed();
+        } finally {
+            villager.discard();
+        }
+    }
+
+    @GameTest(batch = "mca_baseline_rest", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void forcedHomeCanSleepWhenAssignedBedIsNearbyAndLoaded(GameTestHelper helper) {
+        BlockPos head = placeBed(helper, helper.absolutePos(new BlockPos(5, 1, 5)), Direction.EAST);
+        VillagerEntityMCA villager = spawnVillager(helper, head.north());
+        try {
+            villager.getBrain().setMemory(MemoryModuleType.HOME, GlobalPos.of(helper.getLevel().dimension(), head));
+            villager.getBrain().setMemory(MemoryModuleTypeMCA.FORCED_HOME, true);
+            runRestMovementAndSleepTasks(helper, villager);
+            helper.assertTrue(villager.isSleeping() && villager.getSleepingPos().filter(head::equals).isPresent(),
+                    "A nearby loaded bed should still start sleep");
+            helper.succeed();
+        } finally {
+            if (villager.isSleeping()) villager.stopSleeping();
+            villager.discard();
+        }
+    }
 }

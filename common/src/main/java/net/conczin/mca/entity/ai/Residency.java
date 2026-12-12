@@ -10,13 +10,17 @@ import net.conczin.mca.entity.ai.navigation.MCAGroundPathNavigation;
 import net.conczin.mca.server.world.data.GraveyardManager;
 import net.conczin.mca.server.world.data.Village;
 import net.conczin.mca.server.world.data.VillageManager;
+import net.conczin.mca.util.WorldUtils;
 import net.conczin.mca.util.network.datasync.CDataManager;
 import net.conczin.mca.util.network.datasync.CDataParameter;
 import net.conczin.mca.util.network.datasync.CParameter;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.GlobalPos;
 import net.minecraft.core.Holder;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
@@ -27,7 +31,9 @@ import net.minecraft.world.entity.ai.village.poi.PoiTypes;
 import net.minecraft.world.entity.npc.Villager;
 import net.minecraft.world.entity.npc.VillagerProfession;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.pathfinder.Path;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.Comparator;
 import java.util.Optional;
@@ -39,6 +45,7 @@ import java.util.stream.Stream;
  */
 public class Residency {
     private static final CDataParameter<Integer> VILLAGE = CParameter.create("HomeVillage", -1);
+    private static final CDataParameter<String> VILLAGE_DIMENSION = CParameter.create("HomeVillageDimension", "");
     private static final int WORKPLACE_SEARCH_RADIUS = 8;
     private final VillagerEntityMCA entity;
 
@@ -47,7 +54,7 @@ public class Residency {
     }
 
     public static <E extends Entity> CDataManager.Builder<E> createTrackedData(CDataManager.Builder<E> builder) {
-        return builder.addAll(VILLAGE);
+        return builder.addAll(VILLAGE, VILLAGE_DIMENSION);
     }
 
     public BlockPos getWorkplace() {
@@ -147,8 +154,67 @@ public class Residency {
     }
 
     public Optional<Village> getHomeVillage() {
-        VillageManager manager = VillageManager.get((ServerLevel) entity.level());
-        return manager.getOrEmpty(entity.getTrackedValue(VILLAGE));
+        int id = entity.getTrackedValue(VILLAGE);
+        if (id < 0 || !(entity.level() instanceof ServerLevel level)
+                || !villageDimension(level, id).equals(level.dimension().location().toString())) {
+            return Optional.empty();
+        }
+        return VillageManager.get(level).resolveResidentVillage(id, entity.getUUID());
+    }
+
+    private String villageDimension(ServerLevel currentLevel, int id) {
+        String dimension = entity.getTrackedValue(VILLAGE_DIMENSION);
+        if (id < 0 || !dimension.isEmpty()) return dimension;
+
+        // Old entity saves stored only the number. The bed's dimension and village
+        // assignment together can establish an owner, even while visiting another world.
+        Optional<GlobalPos> home = getHome();
+        if (home.isPresent()) {
+            GlobalPos bed = home.get();
+            ServerLevel homeLevel = currentLevel.getServer().getLevel(bed.dimension());
+            if (homeLevel != null) {
+                VillageManager manager = VillageManager.get(homeLevel);
+                if (!manager.hasUnreadableSavedData() && manager.resolveResidentVillage(id, entity.getUUID())
+                        .filter(village -> village.ownsResidentHome(entity.getUUID(), bed.pos())
+                                || (village.getResidentNames().containsKey(entity.getUUID())
+                                        && village.isWithinBorder(bed.pos(), Village.BORDER_MARGIN)
+                                        && !village.hasResidentHomeAssignment(bed.pos()))).isPresent()) {
+                    dimension = homeLevel.dimension().location().toString();
+                }
+            }
+        } else if (hasResidentRecord(currentLevel, id)) {
+            // A bedless villager can also be a resident. Don't guess if an earlier
+            // portal visit left duplicate records, or an index cannot be checked.
+            boolean ambiguous = false;
+            for (ServerLevel level : currentLevel.getServer().getAllLevels()) {
+                if (level != currentLevel && (VillageManager.get(level).hasUnreadableSavedData() || hasResidentRecord(level, id))) {
+                    ambiguous = true;
+                    break;
+                }
+            }
+            if (!ambiguous) dimension = currentLevel.dimension().location().toString();
+        }
+
+        if (!dimension.isEmpty()) entity.setTrackedValue(VILLAGE_DIMENSION, dimension);
+        return dimension;
+    }
+
+    private boolean hasResidentRecord(ServerLevel level, int id) {
+        VillageManager manager = VillageManager.get(level);
+        return !manager.hasUnreadableSavedData() && manager.resolveResidentVillage(id, entity.getUUID())
+                .filter(village -> village.getResidentNames().containsKey(entity.getUUID())).isPresent();
+    }
+
+    private boolean removeResidentFrom(ServerLevel currentLevel, int id, String dimension) {
+        if (id < 0 || dimension.isEmpty()) return true;
+        ResourceLocation location = ResourceLocation.tryParse(dimension);
+        if (location == null) return false;
+        ServerLevel source = currentLevel.getServer().getLevel(ResourceKey.create(Registries.DIMENSION, location));
+        if (source == null) return false;
+        VillageManager manager = VillageManager.get(source);
+        if (manager.hasUnreadableSavedData()) return false;
+        manager.resolveResidentVillage(id, entity.getUUID()).ifPresent(village -> village.removeResident(entity));
+        return true;
     }
 
     /**
@@ -188,30 +254,38 @@ public class Residency {
     }
 
     private void reconcileVillageMembership(boolean authoritativeHomeClaim) {
-        if (entity.requiresHome()) {
-            VillageManager manager = VillageManager.get((ServerLevel) entity.level());
-            if (manager.hasUnreadableSavedData()) return;
-            Optional<Village> current = getHomeVillage();
-            Optional<Village> target = getHome()
-                    .filter(home -> home.dimension() == entity.level().dimension())
-                    .flatMap(home -> manager.findNearestVillage(home.pos(), Village.BORDER_MARGIN))
-                    .or(() -> current.filter(village -> village.isWithinBorder(entity)))
-                    .or(() -> manager.findNearestVillage(entity));
+        if (!entity.requiresHome() || !(entity.level() instanceof ServerLevel level)) return;
+        int previousId = entity.getTrackedValue(VILLAGE);
+        String previousDimension = villageDimension(level, previousId);
+        String localDimension = level.dimension().location().toString();
+        boolean awayOrUnresolved = previousId >= 0 && !localDimension.equals(previousDimension);
+        if (awayOrUnresolved && !authoritativeHomeClaim) return;
 
-            target.ifPresent(v -> {
-                if (current.filter(existing -> existing.getId() == v.getId()).isEmpty()) {
-                    leaveVillage();
-                }
-                if (authoritativeHomeClaim) {
-                    v.updateResidentAfterClaim(entity);
-                } else if (!v.updateResident(entity)) {
-                    // A duplicate memory does not own this position's POI ticket. Forget it without
-                    // releasing the ticket retained for the canonical resident.
-                    getHome().ifPresent(this::invalidateHome);
-                }
-                entity.setTrackedValue(VILLAGE, v.getId());
-            });
+        VillageManager manager = VillageManager.get(level);
+        if (manager.hasUnreadableSavedData()) return;
+        Optional<Village> current = awayOrUnresolved ? Optional.empty() : manager.resolveResidentVillage(previousId, entity.getUUID());
+        Optional<Village> target = getHome()
+                .filter(home -> home.dimension() == level.dimension())
+                .flatMap(home -> manager.findNearestVillage(home.pos(), Village.BORDER_MARGIN));
+        if (!awayOrUnresolved) {
+            target = target.or(() -> current.filter(village -> village.isWithinBorder(entity)))
+                    .or(() -> manager.findNearestVillage(entity));
         }
+
+        target.ifPresent(v -> {
+            if (current.orElse(null) != v && !removeResidentFrom(level, previousId, previousDimension)) {
+                return;
+            }
+            if (authoritativeHomeClaim) {
+                v.updateResidentAfterClaim(entity);
+            } else if (!v.updateResident(entity)) {
+                // A duplicate memory does not own this position's POI ticket. Forget it without
+                // releasing the ticket retained for the canonical resident.
+                getHome().ifPresent(this::invalidateHome);
+            }
+            entity.setTrackedValue(VILLAGE, v.getId());
+            entity.setTrackedValue(VILLAGE_DIMENSION, localDimension);
+        });
     }
 
     /**
@@ -235,16 +309,21 @@ public class Residency {
      * Removes MCA village membership without changing HOME or its POI ticket.
      */
     public void leaveVillage() {
-        if (VillageManager.get((ServerLevel) entity.level()).hasUnreadableSavedData()) return;
-        getHomeVillage().ifPresent(village -> village.removeResident(entity));
+        if (!(entity.level() instanceof ServerLevel level)) return;
+        int id = entity.getTrackedValue(VILLAGE);
+        if (id < 0 || !removeResidentFrom(level, id, villageDimension(level, id))) return;
         entity.setTrackedValue(VILLAGE, -1);
+        entity.setTrackedValue(VILLAGE_DIMENSION, "");
     }
 
     public void tick() {
         boolean reconcileHome = (entity.tickCount == 1 || entity.tickCount % 600 == 0) && entity.requiresHome();
         boolean updateReputation = entity.tickCount % 1200 == 0;
         if (!reconcileHome && !updateReputation) return;
-        if (VillageManager.get((ServerLevel) entity.level()).hasUnreadableSavedData()) return;
+        if (!(entity.level() instanceof ServerLevel level)) return;
+        int id = entity.getTrackedValue(VILLAGE);
+        if (id >= 0 && !villageDimension(level, id).equals(level.dimension().location().toString())) return;
+        if (VillageManager.get(level).hasUnreadableSavedData()) return;
         //report buildings close by
         if (reconcileHome) {
             Optional<Village> village = getHomeVillage();
@@ -254,7 +333,7 @@ public class Residency {
                 reportBuildings();
             }
 
-            if (village.filter(v -> v.isResidentHomeCurrent(entity)).isEmpty()) {
+            if (village.filter(v -> v.getId() == id && v.isResidentHomeCurrent(entity)).isEmpty()) {
                 reconcileVillageMembership();
             }
         }
@@ -296,17 +375,15 @@ public class Residency {
     }
 
     public void setHome(ServerPlayer player) {
-        if (VillageManager.get((ServerLevel) entity.level()).hasUnreadableSavedData()) return;
+        ServerLevel level = player.serverLevel();
+        if (entity.level() != level || VillageManager.get(level).hasUnreadableSavedData()) return;
         if (!entity.requiresHome()) {
             entity.sendChatMessage(player, "interaction.sethome.temporary");
             return;
         }
 
-        reconcileVillageMembership();
-
-        ServerLevel level = (ServerLevel) player.level();
         Optional<GlobalPos> previousHome = getHome();
-        if (trySetHome(level, player.blockPosition())) {
+        if (assignReachableHome(level, player.blockPosition(), player)) {
             entity.sendChatMessage(player, getHome().equals(previousHome)
                     ? "interaction.sethome.already_assigned"
                     : "interaction.sethome.success");
@@ -320,35 +397,52 @@ public class Residency {
     }
 
     boolean trySetHome(ServerLevel level, BlockPos searchOrigin) {
+        return assignReachableHome(level, searchOrigin, null);
+    }
+
+    private boolean assignReachableHome(ServerLevel level, BlockPos searchOrigin, @Nullable ServerPlayer player) {
         PoiManager poiManager = level.getPoiManager();
-        Optional<GlobalPos> previousHome = entity.getBrain().getMemoryInternal(MemoryModuleType.HOME);
+        Optional<GlobalPos> previousHome = getHome();
         Optional<BlockPos> rememberedHome = previousHome
                 .filter(home -> home.dimension().equals(level.dimension()))
                 .map(GlobalPos::pos)
-                .filter(home -> mayReleaseHomePoiAt(level, home))
                 .filter(home -> home.distSqr(searchOrigin) <= 64.0D)
                 .filter(home -> poiManager.exists(home, type -> type.is(PoiTypes.HOME)))
-                .filter(home -> BedPoiCompatibility.isAvailableHomePoiState(level.getBlockState(home)));
-
-        Optional<BlockPos> selectedHome = Stream.concat(
-                        poiManager.findAll(
-                                type -> type.is(PoiTypes.HOME),
-                                pos -> BedPoiCompatibility.isAvailableHomePoiState(level.getBlockState(pos)),
-                                searchOrigin,
-                                8,
-                                PoiManager.Occupancy.HAS_SPACE
-                        ),
+                .filter(home -> mayReleaseHomePoiAt(level, home));
+        var candidates = Stream.concat(
+                        poiManager.findAll(type -> type.is(PoiTypes.HOME), pos -> true,
+                                searchOrigin, 8, PoiManager.Occupancy.HAS_SPACE),
                         rememberedHome.stream()
                 )
                 .distinct()
                 .sorted(Comparator.comparingDouble(pos -> pos.distSqr(searchOrigin)))
-                .filter(pos -> canReachBed(level, pos))
-                .findFirst();
-        if (selectedHome.isEmpty()) {
-            return false;
+                .toList();
+
+        BlockPos firstUnloadedBed = null;
+        for (BlockPos home : candidates) {
+            var state = WorldUtils.getLoadedBlockState(level, home);
+            if (state == null) {
+                if (firstUnloadedBed == null) firstUnloadedBed = home;
+            } else if (BedPoiCompatibility.isAvailableHomePoiState(state) && canReachBed(level, home)) {
+                return claimHome(level, poiManager, previousHome, home);
+            }
         }
 
-        BlockPos home = selectedHome.orElseThrow();
+        if (player == null || firstUnloadedBed == null) return false;
+        var chunk = new ChunkPos(firstUnloadedBed);
+        // Only the explicit Set Home interaction may wait for a saved chunk. An old POI
+        // record alone does not justify generating missing terrain.
+        if (!level.getChunkSource().chunkMap.isExistingChunkFull(chunk)) return false;
+        var loaded = level.getChunk(chunk.x, chunk.z);
+        return entity.level() == level && entity.isAlive() && entity.requiresHome()
+                && player.level() == level && player.blockPosition().equals(searchOrigin)
+                && getHome().equals(previousHome)
+                && BedPoiCompatibility.isAvailableHomePoiState(loaded.getBlockState(firstUnloadedBed))
+                && canReachBed(level, firstUnloadedBed)
+                && claimHome(level, poiManager, previousHome, firstUnloadedBed);
+    }
+
+    private boolean claimHome(ServerLevel level, PoiManager poiManager, Optional<GlobalPos> previousHome, BlockPos home) {
         boolean reusingPreviousHome = previousHome
                 .map(previous -> previous.dimension().equals(level.dimension()) && previous.pos().equals(home))
                 .orElse(false);
@@ -365,6 +459,8 @@ public class Residency {
             }
             if (claimedHome.filter(home::equals).isPresent()) {
                 onHomeClaimed();
+            } else {
+                reconcileVillageMembership();
             }
             return true;
         }

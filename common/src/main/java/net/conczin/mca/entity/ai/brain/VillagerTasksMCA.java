@@ -20,6 +20,8 @@ import net.conczin.mca.registry.EntitiesMCA;
 import net.conczin.mca.registry.ProfessionsMCA;
 import net.conczin.mca.server.world.data.VillageManager;
 import net.conczin.mca.server.world.data.villageComponents.VillageGuardsManager;
+import net.conczin.mca.util.WorldUtils;
+import net.minecraft.core.GlobalPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
@@ -633,8 +635,25 @@ public class VillagerTasksMCA {
                 //verify the bed, occupancies state and similar
                 Pair.of(3, new ConditionalTask<>(ValidateNearbyPoi.create(
                         registryEntry -> registryEntry.is(PoiTypes.HOME), MemoryModuleType.HOME),
-                        v -> !v.getBrain().hasMemoryValue(MemoryModuleTypeMCA.FORCED_HOME))),
-                Pair.of(3, new SleepInBed()),
+                        v -> !v.getBrain().hasMemoryValue(MemoryModuleTypeMCA.FORCED_HOME)
+                                && v.level() instanceof ServerLevel world
+                                && v.getBrain().getMemory(MemoryModuleType.HOME)
+                                .filter(home -> home.dimension() == world.dimension()
+                                        && home.pos().closerToCenterThan(v.position(), 16.0)
+                                        && WorldUtils.getLoadedBlockState(world, home.pos()) != null)
+                                .isPresent())),
+                Pair.of(3, new SleepInBed() {
+                    @Override
+                    protected boolean checkExtraStartConditions(ServerLevel world, LivingEntity villager) {
+                        // Vanilla reads the bed before checking distance. Keep its sleep conditions,
+                        // but do not let an assigned home cause terrain to load.
+                        return villager.getBrain().getMemory(MemoryModuleType.HOME)
+                                .filter(home -> home.dimension() == world.dimension()
+                                        && home.pos().closerToCenterThan(villager.position(), 2.0)
+                                        && WorldUtils.getLoadedBlockState(world, home.pos()) != null)
+                                .isPresent() && super.checkExtraStartConditions(world, villager);
+                    }
+                }),
                 // An already-active REST activity may linger for a tick after an
                 // archer acquires ATTACK_TARGET. Do not let its random stroll or
                 // village-seeking behavior fight the combat movement controller.
@@ -654,14 +673,14 @@ public class VillagerTasksMCA {
                 Pair.of(99, UpdateActivityFromSchedule.create()));
     }
 
-    private static boolean isForcedHomeOccupiedByOtherSleeper(ServerLevel world, VillagerEntityMCA villager, net.minecraft.core.GlobalPos home) {
+    private static boolean isForcedHomeOccupiedByOtherSleeper(ServerLevel world, VillagerEntityMCA villager, GlobalPos home) {
         if (!villager.getBrain().hasMemoryValue(MemoryModuleTypeMCA.FORCED_HOME)
                 || home.dimension() != world.dimension()) {
             return false;
         }
 
-        BlockState state = world.getBlockState(home.pos());
-        return BedPoiCompatibility.isHomePoiState(state)
+        BlockState state = WorldUtils.getLoadedBlockState(world, home.pos());
+        return state != null && BedPoiCompatibility.isHomePoiState(state)
                 && state.getValue(BedBlock.OCCUPIED)
                 && !world.getEntitiesOfClass(LivingEntity.class, new AABB(home.pos()),
                 sleeper -> sleeper != villager

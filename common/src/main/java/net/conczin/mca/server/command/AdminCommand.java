@@ -175,7 +175,8 @@ public class AdminCommand {
         if (collect.isEmpty()) {
             fail("No village with this name exists.", ctx);
         } else if (collect.size() > 1) {
-            fail("More than one village has that name. Use removeVillageWithId with the village ID.", ctx);
+            fail("More than one village has that name. Run /mca-admin listVillages in this dimension to find the village ID, "
+                    + "then use /mca-admin removeVillageWithId <id>.", ctx);
         } else if (VillageManager.get(ctx.getSource().getLevel()).removeVillage(collect.getFirst().getId())) {
             success("Village deleted.", ctx);
         } else {
@@ -361,8 +362,8 @@ public class AdminCommand {
         sendMessage(player, WHITE + " /mca-admin restoreClearedVillagers " + GOLD + " - Restores cleared villagers. ");
         sendMessage(player, WHITE + " /mca-admin diagnose " + GOLD + " - Log Structure/Floor/Room traversal diagnostics for your position.");
 
-        sendMessage(player, WHITE + " /mca-admin listVillages " + GOLD + " - Prints a list of all villages.");
-        sendMessage(player, WHITE + " /mca-admin removeVillage id" + GOLD + " - Removed a village with given ID.");
+        sendMessage(player, WHITE + " /mca-admin listVillages " + GOLD + " - List villages and IDs in the current dimension.");
+        sendMessage(player, WHITE + " /mca-admin removeVillageWithId <id> " + GOLD + " - Remove the village with this ID.");
 
         sendMessage(player, WHITE + " /mca-admin convertVanillaVillagers radius" + GOLD + " - Convert vanilla villagers in the given radius");
 
@@ -371,8 +372,7 @@ public class AdminCommand {
         sendMessage(player, WHITE + " /mca-admin resetPlayerData " + GOLD + " - Resets genetics.");
         sendMessage(player, WHITE + " /mca-admin resetMarriage " + GOLD + " - Resets your marriage.");
 
-        sendMessage(player, WHITE + " /mca-admin listVillages " + GOLD + " - List all known villages.");
-        sendMessage(player, WHITE + " /mca-admin removeVillage " + GOLD + " - Remove a given village.");
+        sendMessage(player, WHITE + " /mca-admin removeVillage <name> " + GOLD + " - Remove a village by its unique name.");
         sendMessage(player, WHITE + " /mca-admin overrideVillageRequirements <player> <true|false> " + GOLD + " - Toggles ignoring village requirements for the target player.");
 
         sendMessage(player, DARK_RED + "--- " + GOLD + "GLOBAL COMMANDS" + DARK_RED + " ---");

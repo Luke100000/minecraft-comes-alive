@@ -2,6 +2,7 @@ package net.conczin.mca.entity.ai.navigation;
 
 import net.conczin.mca.entity.ai.BedPoiCompatibility;
 import net.conczin.mca.entity.ai.PathingBlockInteraction;
+import net.conczin.mca.util.WorldUtils;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.SectionPos;
@@ -41,8 +42,8 @@ public final class BedApproachTarget implements MultiTargetPositionTracker {
     }
 
     public static Optional<BedApproachTarget> create(ServerLevel level, BlockPos bedPos) {
-        BlockState state = level.getBlockState(bedPos);
-        if (!BedPoiCompatibility.isCompatibleBedState(state)) {
+        BlockState state = WorldUtils.getLoadedBlockState(level, bedPos);
+        if (state == null || !BedPoiCompatibility.isCompatibleBedState(state)) {
             return Optional.empty();
         }
 
@@ -50,8 +51,8 @@ public final class BedApproachTarget implements MultiTargetPositionTracker {
         BlockPos head = state.getValue(BedBlock.PART) == BedPart.HEAD
                 ? bedPos
                 : bedPos.relative(facing);
-        BlockState headState = level.getBlockState(head);
-        return BedPoiCompatibility.isHomePoiState(headState) && headState.getValue(BedBlock.FACING) == facing
+        BlockState headState = head.equals(bedPos) ? state : WorldUtils.getLoadedBlockState(level, head);
+        return headState != null && BedPoiCompatibility.isHomePoiState(headState) && headState.getValue(BedBlock.FACING) == facing
                 ? Optional.of(new BedApproachTarget(head))
                 : Optional.empty();
     }
@@ -110,8 +111,14 @@ public final class BedApproachTarget implements MultiTargetPositionTracker {
 
     @Nullable
     private BlockState getBedHeadState(Mob mob) {
-        BlockState state = mob.level().getBlockState(bedHead);
-        return BedPoiCompatibility.isHomePoiState(state) ? state : null;
+        BlockState state = getBlockStateWithoutLoading(mob, bedHead);
+        return state != null && BedPoiCompatibility.isHomePoiState(state) ? state : null;
+    }
+
+    @Nullable
+    private static BlockState getBlockStateWithoutLoading(Mob mob, BlockPos pos) {
+        return mob.level() instanceof ServerLevel server ? WorldUtils.getLoadedBlockState(server, pos)
+                : mob.level().getBlockState(pos);
     }
 
     private List<BlockPos> getApproachPositions(BlockState bedState) {
@@ -135,8 +142,8 @@ public final class BedApproachTarget implements MultiTargetPositionTracker {
     private static BlockPos resolvePathTarget(Mob mob, BlockPos approach) {
         Vec3 standPosition = findSafeApproachPosition(mob, approach);
         if (standPosition == null) {
-            BlockState state = mob.level().getBlockState(approach);
-            if (state.getCollisionShape(mob.level(), approach).isEmpty()
+            BlockState state = getBlockStateWithoutLoading(mob, approach);
+            if (state == null || state.getCollisionShape(mob.level(), approach).isEmpty()
                     || state.isCollisionShapeFullBlock(mob.level(), approach)) {
                 return null;
             }
@@ -164,8 +171,8 @@ public final class BedApproachTarget implements MultiTargetPositionTracker {
 
     @Nullable
     private static Vec3 findSafeApproachPosition(Mob mob, BlockPos approach) {
-        BlockState state = mob.level().getBlockState(approach);
-        if (mob.getType().isBlockDangerous(state)) {
+        BlockState state = getBlockStateWithoutLoading(mob, approach);
+        if (state == null || mob.getType().isBlockDangerous(state)) {
             return null;
         }
         double floor = mob.level().getBlockFloorHeight(

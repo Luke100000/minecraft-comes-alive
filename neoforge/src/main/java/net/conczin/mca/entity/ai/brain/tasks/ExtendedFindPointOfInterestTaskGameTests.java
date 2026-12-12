@@ -256,4 +256,53 @@ public final class ExtendedFindPointOfInterestTaskGameTests {
         helper.getLevel().setBlock(foot.relative(facing), footState.setValue(BedBlock.PART, BedPart.HEAD), 3);
     }
 
+
+    @GameTest(batch = "mca_baseline_active_home", templateNamespace = "mca", template = "gametest/isolated_ai_arena", timeoutTicks = 80)
+    public static void homeDiscoveryKeepsExistingWalkDestination(GameTestHelper helper) {
+        helper.runAfterDelay(23, () -> {
+            var level = helper.getLevel();
+            BlockPos start = helper.absolutePos(new BlockPos(3, 1, 3));
+            BlockPos walkGoal = start.east(6);
+            BlockPos foot = start.south(4);
+            BlockPos head = foot.south();
+            prepareFloor(helper, start, walkGoal.south(6));
+            BlockState bed = Blocks.RED_BED.defaultBlockState().setValue(BedBlock.FACING, Direction.SOUTH);
+            level.setBlock(foot, bed.setValue(BedBlock.PART, BedPart.FOOT), 3);
+            level.setBlock(head, bed.setValue(BedBlock.PART, BedPart.HEAD), 3);
+            var villager = VillagerFactory.newVillager(level).withAge(0)
+                    .withPosition(Vec3.atBottomCenterOf(start)).spawn(MobSpawnType.STRUCTURE);
+            try {
+                villager.setNoAi(true);
+                villager.setOnGround(true);
+                villager.refreshBrain(level);
+                var nav = villager.getNavigation();
+                var brain = villager.getBrain();
+                brain.eraseMemory(MemoryModuleType.HOME);
+                var command = new net.minecraft.world.entity.ai.memory.WalkTarget(walkGoal, 0.5F, 0);
+                brain.setMemory(MemoryModuleType.WALK_TARGET, command);
+                var sink = new net.minecraft.world.entity.ai.behavior.MoveToTargetSink();
+                helper.assertTrue(sink.tryStart(level, villager, level.getGameTime()), "fixture: original sink rejected");
+                Path active = nav.getPath();
+                helper.assertTrue(active != null && active.canReach() && walkGoal.equals(nav.getTargetPos()),
+                        "fixture: exact path to original goal required");
+                var search = new ExtendedFindPointOfInterestTask(poi -> poi.is(PoiTypes.HOME),
+                        MemoryModuleType.HOME, false, Optional.empty(), ignored -> {}, (ignored, pos) -> pos.equals(head));
+                search.start(level, villager, level.getGameTime());
+                helper.assertTrue(brain.getMemoryInternal(MemoryModuleType.HOME).map(home -> home.pos().equals(head)).orElse(false),
+                        "fixture: second target was not acquired");
+                helper.assertTrue(nav.getPath() == active && brain.getMemoryInternal(MemoryModuleType.WALK_TARGET).orElse(null) == command,
+                        "fixture: a new walk command took over");
+                var remembered = nav.getTargetPos();
+                nav.recomputePath();
+                Path result = nav.getPath();
+                helper.assertTrue(result != null && result != active, "fixture: did not trigger a native replan");
+                helper.assertTrue(walkGoal.equals(result.getTarget()) && walkGoal.equals(remembered),
+                        "A HOME query changed the active walk: original=" + walkGoal + ", HOME=" + head
+                                + ", remembered=" + remembered + ", replanned=" + result.getTarget());
+                helper.succeed();
+            } finally {
+                villager.discard();
+            }
+        });
+    }
 }

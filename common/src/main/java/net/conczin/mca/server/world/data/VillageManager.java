@@ -187,6 +187,35 @@ public class VillageManager extends SavedData implements Iterable<Village> {
     ResourceLocation dimensionId() { return world.dimension().location(); }
 
     public Optional<Village> getOrEmpty(int id) { return Optional.ofNullable(villages.get(id)); }
+    /** Resolve a resident's reference in this dimension, including a village retired by a merge. */
+    public Optional<Village> resolveResidentVillage(int id, UUID resident) {
+        if (id < 0) return Optional.empty();
+        Village current = villages.get(id);
+        if (current != null) return Optional.of(current);
+        if (unreadableSavedData) return Optional.empty();
+
+        Village mergedOwner = null;
+        Village legacyOwner = null;
+        boolean knownMerge = false;
+        boolean ambiguousLegacyOwner = false;
+        for (Village candidate : villages.values()) {
+            boolean ownsResident = candidate.getResidentNames().containsKey(resident);
+            if (candidate.absorbedVillageIds().contains(id)) {
+                if (knownMerge) return Optional.empty();
+                knownMerge = true;
+                if (ownsResident) mergedOwner = candidate;
+            }
+            if (ownsResident) {
+                if (legacyOwner != null) ambiguousLegacyOwner = true;
+                legacyOwner = candidate;
+            }
+        }
+        // Older versions removed merged IDs without recording the survivor.
+        // Only a unique roster entry in the already-known dimension can corroborate that case.
+        if (knownMerge) return Optional.ofNullable(mergedOwner);
+        return ambiguousLegacyOwner ? Optional.empty() : Optional.ofNullable(legacyOwner);
+    }
+
 
     public boolean removeVillage(int id) {
         if (villages.remove(id) != null) {

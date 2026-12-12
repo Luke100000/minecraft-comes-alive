@@ -29,6 +29,9 @@ accessible method net/minecraft/world/level/pathfinder/WalkNodeEvaluator getMobJ
 # Reuse the vanilla live-hostile distance predicate for shelter overflow.
 accessible method net/minecraft/world/entity/ai/sensing/VillagerHostilesSensor isMatchingEntity (Lnet/minecraft/world/entity/LivingEntity;Lnet/minecraft/world/entity/LivingEntity;)Z
 
+# Check whether the candidate chunk for explicit Set Home already exists as full terrain.
+accessible method net/minecraft/server/level/ChunkMap isExistingChunkFull (Lnet/minecraft/world/level/ChunkPos;)Z
+
 # Reuse native chunk scheduling without the public API's server-thread managedBlock.
 accessible method net/minecraft/server/level/ServerChunkCache getChunkFutureMainThread (IILnet/minecraft/world/level/chunk/status/ChunkStatus;Z)Ljava/util/concurrent/CompletableFuture;
 # Await native ring-position generation interruptibly, without duplicating its generation logic.
