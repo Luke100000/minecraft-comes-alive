@@ -1,5 +1,6 @@
 package net.conczin.mca;
 
+import net.conczin.mca.entity.ai.chatAI.ChatAI;
 import net.conczin.mca.server.AsyncStructureLocator;
 import net.conczin.mca.server.ServerInteractionManager;
 import net.minecraft.resources.ResourceLocation;
@@ -52,6 +53,7 @@ public final class MCA {
     public static void stopServer(MinecraftServer server) {
         if (MCA.server == server) {
             ServerInteractionManager.getInstance().clearPendingRelationshipRequests();
+            ChatAI.clearServerSession();
             var retiring = structureLocator.retire();
             // A server that was blocked for its entire life never supersedes the older worker.
             if (retiringLocatorWorker == null || retiringLocatorWorker.isTerminated()) {
