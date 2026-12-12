@@ -398,6 +398,94 @@ public final class PathRetryLifecycleGameTests {
         helper.succeed();
     }
 
+    @GameTest(batch = "mca_active_home_retirement", templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 120)
+    public static void homeCancellationLeavesNoMovementAfterRealSinkRetires(GameTestHelper helper) {
+        observeHomeRetirement(helper, false);
+    }
+
+    @GameTest(batch = "mca_active_home_retirement", templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 120)
+    public static void replacementWalkSurvivesHomeRetirementAndArrives(GameTestHelper helper) {
+        observeHomeRetirement(helper, true);
+    }
+
+    private static void observeHomeRetirement(GameTestHelper helper, boolean replace) {
+        ServerLevel level = helper.getLevel();
+        BlockPos start = helper.absolutePos(new BlockPos(2, 1, 2));
+        BlockPos destination = start.south(6);
+        GlobalPos home = GlobalPos.of(level.dimension(), start.east(6));
+        var chunks = new ArrayList<ChunkPos>();
+        prepareFlatArea(helper, start.offset(3, 0, 3), 4, 3, chunks);
+        FORCED_CHUNKS.addAll(chunks);
+        VillagerEntityMCA villager = VillagerFactory.newVillager(level).withAge(0)
+                .withPosition(Vec3.atBottomCenterOf(start)).spawn(MobSpawnType.STRUCTURE);
+        ACTIVE_VILLAGERS.add(villager);
+        villager.refreshBrain(level);
+        villager.setOnGround(true);
+        var brain = resetMovementBrain(level, villager);
+        var sink = new WanderOrTeleportToTargetTask();
+        brain.addActivity(Activity.CORE, 1, ImmutableList.of(sink));
+        brain.setCoreActivities(ImmutableSet.of(Activity.CORE));
+        brain.setActiveActivityIfPossible(Activity.CORE);
+        brain.setMemory(MemoryModuleType.HOME, home);
+        ExtendedWalkTowardsTask.createWithoutPoiRelease(MemoryModuleType.HOME, 0.5F, 0, 200,
+                ignored -> false, ignored -> { }).trigger(level, villager, level.getGameTime());
+        WalkTarget original = brain.getMemory(MemoryModuleType.WALK_TARGET).orElseThrow();
+        WalkTarget next = new WalkTarget(destination, 0.75F, 0);
+        var navigation = (MCAGroundPathNavigation) villager.getNavigation();
+
+        var sequence = helper.startSequence()
+                .thenWaitUntil(() -> helper.assertTrue(sink.getStatus() == Behavior.Status.RUNNING
+                                && navigation.hasAdmittedWalkTarget(original) && !navigation.isDone()
+                                && brain.getMemory(MemoryModuleType.PATH).orElse(null) == navigation.getPath(),
+                        "HOME must be admitted and walking before cancellation"))
+                .thenExecute(() -> {
+                    helper.assertTrue(ExtendedWalkTowardsTask.retractOwnedMovement(villager, MemoryModuleType.HOME)
+                                    && sink.getStatus() == Behavior.Status.RUNNING && navigation.isDone()
+                                    && !brain.hasMemoryValue(MemoryModuleType.PATH)
+                                    && !brain.hasMemoryValue(MemoryModuleType.WALK_TARGET),
+                            "HOME did not release its movement before sink retirement");
+                    if (replace) brain.setMemory(MemoryModuleType.WALK_TARGET, next);
+                })
+                .thenExecuteAfter(1, () -> helper.assertTrue(sink.getStatus() == Behavior.Status.STOPPED
+                                && !brain.hasMemoryValue(MemoryModuleType.PATH) && navigation.isDone()
+                                && brain.getMemory(MemoryModuleType.WALK_TARGET).orElse(null) == (replace ? next : null)
+                                && brain.getMemory(MemoryModuleType.HOME).filter(home::equals).isPresent(),
+                        "old sink did not retire cleanly with the expected movement slot"));
+        if (!replace) {
+            sequence.thenExecuteAfter(5, () -> helper.assertTrue(navigation.isDone()
+                            && !brain.hasMemoryValue(MemoryModuleType.WALK_TARGET)
+                            && villager.blockPosition().equals(start), "cancelled trip resumed")).thenSucceed();
+            return;
+        }
+
+        // The only movement sink must admit the surviving command on the next Brain tick.
+        sequence.thenExecuteAfter(1, () -> helper.assertTrue(navigation.hasAdmittedWalkTarget(next)
+                                && !navigation.isDone() && navigation.getPath().getTarget().equals(destination)
+                                && brain.getMemory(MemoryModuleType.PATH).orElse(null) == navigation.getPath(),
+                        "surviving walk did not take ownership"))
+                .thenWaitUntil(() -> helper.assertTrue(villager.getZ() > start.getZ() + 2 && !navigation.isDone()
+                                && navigation.hasAdmittedWalkTarget(next), "villager did not walk the new path"))
+                .thenWaitUntil(() -> helper.assertTrue(villager.blockPosition().equals(destination)
+                                && brain.getMemory(MemoryModuleType.HOME).filter(home::equals).isPresent(),
+                        "villager did not arrive at the replacement destination with HOME intact"))
+                .thenSucceed();
+    }
+
+    @AfterBatch(batch = "mca_active_home_retirement")
+    public static void releaseHomeRetirement(ServerLevel level) {
+        releaseLifecycleChunks(level);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Brain<VillagerEntityMCA> resetMovementBrain(ServerLevel level, VillagerEntityMCA villager) {
+        Brain<VillagerEntityMCA> brain = (Brain<VillagerEntityMCA>) (Brain<?>) villager.getBrain();
+        brain.stopAll(level, villager);
+        brain.removeAllBehaviors();
+        return brain;
+    }
+
     @GameTest(batch = CORE_BATCH, templateNamespace = "minecraft",
             template = "bastion/blocks/air", timeoutTicks = 700)
     public static void coreSinkRetriesAndRecoversThroughRealBrain(GameTestHelper helper) {
@@ -641,10 +729,7 @@ public final class PathRetryLifecycleGameTests {
         villager.setOnGround(true);
         villager.getAttribute(Attributes.FOLLOW_RANGE).setBaseValue(8.0D);
 
-        @SuppressWarnings("unchecked")
-        Brain<VillagerEntityMCA> brain = (Brain<VillagerEntityMCA>) (Brain<?>) villager.getBrain();
-        brain.stopAll(helper.getLevel(), villager);
-        brain.removeAllBehaviors();
+        var brain = resetMovementBrain(helper.getLevel(), villager);
         WanderOrTeleportToTargetTask coreSink = new WanderOrTeleportToTargetTask();
         MoveToTargetSink playSink = new MoveToTargetSink(80, 120);
         brain.addActivity(Activity.CORE, 1, ImmutableList.of(coreSink));
@@ -947,10 +1032,7 @@ public final class PathRetryLifecycleGameTests {
         villager.refreshBrain(helper.getLevel());
         villager.setOnGround(true);
         int[] gaveUp = {0};
-        @SuppressWarnings("unchecked")
-        Brain<VillagerEntityMCA> brain = (Brain<VillagerEntityMCA>) (Brain<?>) villager.getBrain();
-        brain.stopAll(helper.getLevel(), villager);
-        brain.removeAllBehaviors();
+        var brain = resetMovementBrain(helper.getLevel(), villager);
         brain.addActivity(Activity.CORE, 1, ImmutableList.of(new WanderOrTeleportToTargetTask()));
         brain.addActivityWithConditions(Activity.REST, ImmutableList.of(
                 Pair.of(2, new ConditionalTask<>(ExtendedWalkTowardsTask.createWithoutPoiRelease(
@@ -1070,10 +1152,7 @@ public final class PathRetryLifecycleGameTests {
         villager.setOnGround(true);
         int[] gaveUp = {0};
         var jobProducer = SetWalkTargetFromBlockMemory.create(MemoryModuleType.JOB_SITE, 0.5F, 1, 100, 60);
-        @SuppressWarnings("unchecked")
-        Brain<VillagerEntityMCA> brain = (Brain<VillagerEntityMCA>) (Brain<?>) villager.getBrain();
-        brain.stopAll(helper.getLevel(), villager);
-        brain.removeAllBehaviors();
+        var brain = resetMovementBrain(helper.getLevel(), villager);
         brain.addActivity(Activity.CORE, 1, ImmutableList.of(new WanderOrTeleportToTargetTask()));
         brain.addActivityWithConditions(Activity.REST, ImmutableList.of(
                 Pair.of(2, new ConditionalTask<>(ExtendedWalkTowardsTask.createWithoutPoiRelease(
@@ -1537,10 +1616,7 @@ public final class PathRetryLifecycleGameTests {
                 .withAge(0).withPosition(Vec3.atBottomCenterOf(start)).spawn(MobSpawnType.STRUCTURE);
         ACTIVE_VILLAGERS.add(villager);
         villager.refreshBrain(helper.getLevel());
-        @SuppressWarnings("unchecked")
-        Brain<VillagerEntityMCA> brain = (Brain<VillagerEntityMCA>) (Brain<?>) villager.getBrain();
-        brain.stopAll(helper.getLevel(), villager);
-        brain.removeAllBehaviors();
+        var brain = resetMovementBrain(helper.getLevel(), villager);
         villager.setOnGround(true);
         villager.getAttribute(Attributes.FOLLOW_RANGE).setBaseValue(8.0D);
         brain.eraseMemory(MemoryModuleType.WALK_TARGET);

@@ -166,12 +166,13 @@ public class Relationship<T extends Mob & VillagerLike<T>> implements EntityRela
     }
 
     public void onDeath(DamageSource cause) {
-        boolean beRemembered = getFamilyEntry().willBeRemembered();
+        FamilyTreeNode entry = getFamilyEntry();
+        boolean beRemembered = entry.willBeRemembered();
         boolean beLoved = entity.getVillagerBrain().getMemories().values().stream().anyMatch(m -> m.getHearts() > Config.getInstance().heartsRequiredToAutoSpawnGravestone);
 
-        if (beRemembered || beLoved || !entity.isHostile()) {
-            getFamilyEntry().setDeceased(true);
-
+        boolean eligibleForBurial = beRemembered || beLoved || !entity.isHostile();
+        if (eligibleForBurial || entry.hasPendingBirths()) entry.setDeceased(true);
+        if (eligibleForBurial) {
             ServerLevel world = (ServerLevel) entity.level();
 
             // look for a gravestone
@@ -201,10 +202,8 @@ public class Relationship<T extends Mob & VillagerLike<T>> implements EntityRela
         }
 
         // the family is too small to be remembered
-        if (!beRemembered) {
-            getFamilyEntry().streamParents().forEach(uuid -> {
-                getFamilyTree().remove(uuid);
-            });
+        if (!beRemembered && !entry.hasPendingBirths()) {
+            entry.streamParents().forEach(getFamilyTree()::remove);
             getFamilyTree().remove(entity.getUUID());
         }
     }

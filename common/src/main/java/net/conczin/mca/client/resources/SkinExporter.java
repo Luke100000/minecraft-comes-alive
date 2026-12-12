@@ -206,9 +206,10 @@ public class SkinExporter {
         if (faceId == null) {
             return;
         }
-        try (NativeImage face = loadTexture(faceId)) {
+        FacePaint paint = getFacePaint(faceId, villager, false);
+        try (NativeImage face = loadTexture(paint.texture())) {
             if (face != null) {
-                paintFace(base, face, getFacePaint(faceId, villager, false));
+                paintFace(base, face, paint);
             }
         }
     }
@@ -221,8 +222,9 @@ public class SkinExporter {
         return getFacePaint(texture, villager, true);
     }
 
-    private static FacePaint getFacePaint(ResourceLocation texture, VillagerLike<?> villager, boolean staticColors) {
-        EyeDefinition definition = ClientAppearanceCatalog.eyeDefinition(texture);
+    private static FacePaint getFacePaint(ResourceLocation style, VillagerLike<?> villager, boolean staticColors) {
+        EyeDefinition definition = ClientAppearanceCatalog.eyeDefinition(style);
+        ResourceLocation texture = EyeTextureLayers.openEyeImage(style, villager);
         int height = EyeTextureLayers.effectiveHeight(texture, definition, villager);
         return getFacePaint(texture, definition, villager, height, staticColors);
     }

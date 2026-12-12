@@ -1725,9 +1725,7 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
     }
 
     public void setInventory(UpdatableInventory inventory) {
-        CompoundTag nbt = new CompoundTag();
-        InventoryUtils.saveToNBT(this.registryAccess(), inventory, nbt);
-        InventoryUtils.readFromNBT(this.registryAccess(), this.inventory, nbt);
+        this.inventory.copyFrom(inventory, registryAccess());
     }
 
     public void moveTowards(BlockPos pos, float speed, int closeEnoughDist) {
@@ -1789,17 +1787,19 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
         }
     }
 
-    @SuppressWarnings("unchecked")
-    @Override
-    @Nullable
-    public <T extends Mob> T convertTo(EntityType<T> type, boolean keepInventory) {
+    void prepareForConversion() {
         stopUsingItem();
         for (EquipmentSlot slot : EquipmentSlot.values()) {
             if (InventoryUtils.isTemporary(getItemBySlot(slot))) {
                 setItemSlot(slot, ItemStack.EMPTY);
             }
         }
+    }
 
+    @SuppressWarnings("unchecked")
+    @Override
+    @Nullable
+    public <T extends Mob> T convertTo(EntityType<T> type, boolean keepInventory) {
         T mob;
         if (!isRemoved() && type == EntityType.ZOMBIE_VILLAGER) {
             mob = (T) VillagerLike.convertPreservingUuid(this,
@@ -1807,6 +1807,7 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
                     keepInventory,
                     this::getEquipmentDropChance);
         } else {
+            prepareForConversion();
             mob = super.convertTo(type, keepInventory);
         }
 
@@ -1838,17 +1839,13 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
 
     @Override
     public void writeAdditionalConversionData(CompoundTag output) {
-        output.putString(CHAT_AI_PROMPT_KEY, getChatAIPrompt());
-        writeNicknames(output);
-        longTermMemory.writeToNbt(output);
+        writeSocialData(output);
         relations.getPregnancy().writeConception(output);
     }
 
     @Override
     public void readAdditionalConversionData(CompoundTag input) {
-        chatAIPrompt = input.getString(CHAT_AI_PROMPT_KEY);
-        readNicknames(input);
-        longTermMemory.readFromNbt(input);
+        readSocialData(input);
         relations.getPregnancy().readConception(input);
     }
 
@@ -1878,9 +1875,7 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
         getGenetics().finishEyeExpression(EyeGenetics.seed(getUUID(), 0));
         relations.clearProcreation();
         relations.readFromNbt(data);
-        longTermMemory.readFromNbt(data);
-        readNicknames(data);
-        chatAIPrompt = data.getString(CHAT_AI_PROMPT_KEY);
+        readSocialData(data);
 
         playerModel = PlayerModel.byId(data.getInt("PlayerModel"));
 
@@ -2015,14 +2010,12 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
         }
 
         relations.writeToNbt(nbt);
-        longTermMemory.writeToNbt(nbt);
-        writeNicknames(nbt);
+        writeSocialData(nbt);
 
         getTypeDataManager().save(this, nbt);
         relations.getPregnancy().writeConception(nbt);
         InventoryUtils.saveToNBT(this.registryAccess(), inventory, nbt);
 
-        nbt.putString(CHAT_AI_PROMPT_KEY, getChatAIPrompt());
         nbt.putInt("DespawnDelay", this.despawnDelay);
         nbt.putBoolean("InteractedWith", this.interactedWith);
 
@@ -2202,7 +2195,9 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
         }
     }
 
-    private void readNicknames(CompoundTag nbt) {
+    private void readSocialData(CompoundTag nbt) {
+        chatAIPrompt = nbt.getString(CHAT_AI_PROMPT_KEY);
+        longTermMemory.readFromNbt(nbt);
         nicknames.clear();
 
         CompoundTag data = nbt.getCompound(NICKNAMES_KEY);
@@ -2215,7 +2210,9 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
         }
     }
 
-    private void writeNicknames(CompoundTag nbt) {
+    private void writeSocialData(CompoundTag nbt) {
+        nbt.putString(CHAT_AI_PROMPT_KEY, getChatAIPrompt());
+        longTermMemory.writeToNbt(nbt);
         CompoundTag data = new CompoundTag();
         nicknames.forEach((playerUUID, nickname) -> data.putString(playerUUID.toString(), nickname));
         nbt.put(NICKNAMES_KEY, data);

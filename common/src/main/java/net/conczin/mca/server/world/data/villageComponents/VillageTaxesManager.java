@@ -82,13 +82,15 @@ public class VillageTaxesManager {
         boolean accrued = false;
         if (Double.isFinite(taxes) && taxes > 0.0) {
             List<TaxItem> items = validTaxItems(Config.getInstance().taxesMap);
+            List<TaxItem> candidates = new ArrayList<>(items.size());
             // Bound one village's work even with tiny positive prices or a huge budget.
             for (int draws = 0; draws < MAX_DAILY_DRAWS && taxes > 0.0; draws++) {
-                double budget = taxes;
-                List<TaxItem> candidates = items.stream()
-                        .filter(entry -> budget - entry.price() < budget
-                                && entry.price() * world.random.nextFloat() < budget)
-                        .toList();
+                candidates.clear();
+                for (TaxItem entry : items) {
+                    if (taxes - entry.price() < taxes && entry.price() * world.random.nextFloat() < taxes) {
+                        candidates.add(entry);
+                    }
+                }
                 if (candidates.isEmpty()) break;
 
                 TaxItem choice = candidates.get(world.random.nextInt(candidates.size()));

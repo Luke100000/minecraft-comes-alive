@@ -1124,8 +1124,15 @@ public final class NavigationRecoveryGameTests {
 
                 helper.getLevel().setBlockAndUpdate(landing, Blocks.SHORT_GRASS.defaultBlockState());
                 helper.assertTrue(navigation.moveTo(stale, 0.65D), "A queued stale route must be accepted for this test");
+                helper.assertTrue(navigation.getPath() == stale, "The stale route must actually be installed");
                 navigation.tick();
-                helper.assertTrue(navigation.isDone(), "Grass must not keep a stale route active during recompute cooldown");
+                // Direct movement has no Brain producer to retry it after the cooldown.
+                Path throughGrass = navigation.getPath();
+                helper.assertTrue(throughGrass != null && throughGrass != stale && throughGrass.canReach()
+                                && throughGrass.getTarget().equals(target)
+                                && villager.getMoveControl().getWantedX() > villager.getX()
+                                && villager.getMoveControl().getWantedY() == villager.getY(),
+                        "Grass must not prevent immediate ground-level recovery to the same target");
 
                 Path uphill = navigation.createPath(northBank, 0);
                 helper.assertTrue(uphill != null && uphill.canReach() && navigation.moveTo(uphill, 0.65D),

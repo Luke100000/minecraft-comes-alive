@@ -230,9 +230,7 @@ public class ZombieVillagerEntityMCA extends ZombieVillager implements VillagerL
     }
 
     public void setInventory(UpdatableInventory inventory) {
-        CompoundTag nbt = new CompoundTag();
-        InventoryUtils.saveToNBT(this.registryAccess(), inventory, nbt);
-        InventoryUtils.readFromNBT(this.registryAccess(), this.inventory, nbt);
+        this.inventory.copyFrom(inventory, registryAccess());
     }
 
     @SuppressWarnings({"unchecked", "RedundantSuppression"})
@@ -312,6 +310,8 @@ public class ZombieVillagerEntityMCA extends ZombieVillager implements VillagerL
     @Override
     public final void addAdditionalSaveData(CompoundTag nbt) {
         super.addAdditionalSaveData(nbt);
+        // A veto can leave a completed cure below zero. Vanilla reads negative times as no cure.
+        if (isConverting() && nbt.getInt("ConversionTime") < 0) nbt.putInt("ConversionTime", 0);
         getTypeDataManager().save(this, nbt);
         relations.writeToNbt(nbt);
         InventoryUtils.saveToNBT(this.registryAccess(), inventory, nbt);

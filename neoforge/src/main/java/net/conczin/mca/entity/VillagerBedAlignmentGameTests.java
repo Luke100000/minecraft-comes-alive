@@ -15,10 +15,7 @@ import net.minecraft.world.entity.Pose;
 import net.minecraft.world.entity.ai.memory.MemoryModuleType;
 import net.minecraft.world.entity.monster.Monster;
 import net.minecraft.world.entity.schedule.Activity;
-import net.minecraft.world.level.block.BedBlock;
 import net.minecraft.world.level.block.Blocks;
-import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.level.block.state.properties.BedPart;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
@@ -160,13 +157,7 @@ public final class VillagerBedAlignmentGameTests {
     }
 
     private static BlockPos placeBed(GameTestHelper helper, BlockPos relativeFoot, Direction facing) {
-        BlockPos foot = helper.absolutePos(relativeFoot);
-        BlockPos head = foot.relative(facing);
-        BlockState footState = Blocks.RED_BED.defaultBlockState()
-                .setValue(BedBlock.FACING, facing)
-                .setValue(BedBlock.PART, BedPart.FOOT);
-        helper.getLevel().setBlock(foot, footState, 3);
-        helper.getLevel().setBlock(head, footState.setValue(BedBlock.PART, BedPart.HEAD), 3);
-        return head;
+        return GameTestTerrain.placeBed(helper.getLevel(), helper.absolutePos(relativeFoot), facing,
+                Blocks.RED_BED.defaultBlockState());
     }
 }

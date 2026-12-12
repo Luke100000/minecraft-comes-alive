@@ -59,10 +59,11 @@ public class FaceLayer<T extends LivingEntity> extends VillagerLayer<T> {
         }
         int overlay = LivingEntityRenderer.getOverlayCoords(villager, 0);
         VillagerLike<?> appearance = MCAClient.resolveVillager(villager);
-        ResourceLocation skin = EyeTextureLayers.resolveTexture(appearance);
-        EyeDefinition definition = ClientAppearanceCatalog.eyeDefinition(skin);
+        ResourceLocation style = EyeTextureLayers.resolveTexture(appearance);
+        EyeDefinition definition = ClientAppearanceCatalog.eyeDefinition(style);
+        ResourceLocation skin = EyeTextureLayers.openEyeImage(style, appearance);
         int height = EyeTextureLayers.effectiveHeight(skin, definition, appearance);
-        if (isBlinking(villager, appearance, skin)) {
+        if (isBlinking(villager, appearance, style)) {
             ResourceLocation blink = getBlinkSkin(height);
             if (canUse(blink)) {
                 renderModel(transform, provider, light, OPAQUE_WHITE, blink, overlay, visibility);

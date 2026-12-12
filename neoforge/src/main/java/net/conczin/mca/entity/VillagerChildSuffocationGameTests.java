@@ -6,6 +6,7 @@ import net.conczin.mca.entity.ai.Traits;
 import net.conczin.mca.entity.ai.relationship.AgeState;
 import net.conczin.mca.entity.ai.relationship.Gender;
 import net.conczin.mca.entity.ai.relationship.RelationshipState;
+import net.conczin.mca.gametest.GameTestTerrain;
 import net.conczin.mca.registry.DataComponentsMCA;
 import net.conczin.mca.registry.ItemsMCA;
 import net.conczin.mca.item.BabyItem;
@@ -24,7 +25,9 @@ import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.MobSpawnType;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.item.context.UseOnContext;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
@@ -47,7 +50,7 @@ public final class VillagerChildSuffocationGameTests {
 
     @GameTest(batch = "mca_child_suffocation", templateNamespace = "minecraft", template = "bastion/blocks/air")
     public static void cancelledNaturalBirthKeepsPregnancyAndDoesNotRecordAChild(GameTestHelper helper) {
-        BlockPos birthPos = helper.absolutePos(new BlockPos(3, 1, 3));
+        BlockPos birthPos = birthSite(helper, 3);
         var mother = spawnAdult(helper, Gender.FEMALE, birthPos);
         var father = spawnAdult(helper, Gender.MALE, birthPos.east());
         mother.getRelationships().marry(father);
@@ -94,7 +97,7 @@ public final class VillagerChildSuffocationGameTests {
 
     @GameTest(batch = "mca_child_suffocation", templateNamespace = "minecraft", template = "bastion/blocks/air")
     public static void naturalBirthFromLowSeatedMotherDoesNotSpawnChildInsideFloor(GameTestHelper helper) {
-        BlockPos floorPos = helper.absolutePos(new BlockPos(3, 1, 3));
+        BlockPos floorPos = birthSite(helper, 3);
         BlockPos fatherPos = helper.absolutePos(new BlockPos(5, 1, 3));
         helper.getLevel().setBlock(floorPos, Blocks.STONE.defaultBlockState(), 3);
         helper.getLevel().setBlock(floorPos.east(), Blocks.STONE.defaultBlockState(), 3);
@@ -125,8 +128,22 @@ public final class VillagerChildSuffocationGameTests {
 
     @GameTest(batch = "mca_child_suffocation", templateNamespace = "minecraft", template = "bastion/blocks/air")
     public static void curedExpectingVillagerStillDeliversWithOriginalCoParent(GameTestHelper helper) {
+        checkPregnancyAfterCure(helper, false, false);
+    }
+
+    @GameTest(batch = "mca_child_suffocation", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void vanillaCureKeepsExpectingVillagersMemoriesAndInventory(GameTestHelper helper) {
+        checkPregnancyAfterCure(helper, true, false);
+    }
+
+    @GameTest(batch = "mca_child_suffocation", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void rejectedCureKeepsZombieAndRetriesAfterReload(GameTestHelper helper) {
+        checkPregnancyAfterCure(helper, true, true);
+    }
+
+    private static void checkPregnancyAfterCure(GameTestHelper helper, boolean timedCure, boolean rejectFirst) {
         var world = helper.getLevel();
-        BlockPos birthPos = helper.absolutePos(new BlockPos(2, 1, 2));
+        BlockPos birthPos = birthSite(helper, 2);
         world.setBlockAndUpdate(birthPos.below(), Blocks.STONE.defaultBlockState());
         var mother = spawnAdult(helper, Gender.FEMALE, birthPos);
         var father = spawnAdult(helper, Gender.MALE, birthPos.east());
@@ -136,16 +153,46 @@ public final class VillagerChildSuffocationGameTests {
         helper.assertTrue(pregnancy.tryStartGestation(), "fixture failed to start pregnancy");
         pregnancy.setBabyAge(Config.getInstance().babyItemGrowUpTime - 60);
         UUID id = mother.getUUID();
+        UUID player = rememberPlayer(mother);
 
         var infected = mother.convertTo(EntityType.ZOMBIE_VILLAGER, true);
         helper.assertTrue(infected instanceof ZombieVillagerEntityMCA && infected.getUUID().equals(id),
                 "fixture did not use the real identity-preserving infection");
         var save = new CompoundTag();
         helper.assertTrue(infected.save(save), "fixture could not save the pregnant zombie villager");
+        if (timedCure) save.putInt("ConversionTime", 1);
         infected.discard();
         var reloaded = (ZombieVillagerEntityMCA) EntityType.loadEntityRecursive(save, world, Function.identity());
         helper.assertTrue(reloaded != null && world.addFreshEntity(reloaded), "fixture did not reload the infected villager");
-        var restored = reloaded.convertTo(EntityType.VILLAGER, true);
+        // A persisted cure finishes on the next zombie tick. Vanilla uses convertTo(..., false),
+        // then finalizes the villager and refreshes its Brain. Keep direct conversion as a control.
+        if (rejectFirst) {
+            var attempts = new ArrayList<VillagerEntityMCA>();
+            Consumer<EntityJoinLevelEvent> veto = event -> {
+                if (event.getLevel() == world && event.getEntity() instanceof VillagerEntityMCA target && id.equals(target.getUUID())) {
+                    attempts.add(target);
+                    event.setCanceled(true);
+                }
+            };
+            NeoForge.EVENT_BUS.addListener(EntityJoinLevelEvent.class, veto);
+            try {
+                reloaded.tick();
+                reloaded.tick();
+            } finally {
+                NeoForge.EVENT_BUS.unregister(veto);
+            }
+            helper.assertTrue(!attempts.isEmpty(), "fixture did not veto a real cure");
+            helper.assertTrue(world.getEntity(id) == reloaded && !reloaded.isRemoved() && reloaded.isConverting(),
+                    "rejected cure lost the original zombie or consumed the cure");
+            var retrySave = new CompoundTag();
+            helper.assertTrue(reloaded.save(retrySave), "rejected cure could not be saved");
+            reloaded.discard();
+            reloaded = (ZombieVillagerEntityMCA) EntityType.loadEntityRecursive(retrySave, world, Function.identity());
+            helper.assertTrue(reloaded != null && world.addFreshEntity(reloaded) && reloaded.isConverting(),
+                    "reloading after a veto lost the pending cure");
+        }
+        if (timedCure) reloaded.tick();
+        var restored = timedCure ? world.getEntity(id) : reloaded.convertTo(EntityType.VILLAGER, true);
         helper.assertTrue(restored instanceof VillagerEntityMCA && restored.getUUID().equals(id),
                 "fixture did not use the real identity-preserving cure");
         var cured = (VillagerEntityMCA) restored;
@@ -155,6 +202,7 @@ public final class VillagerChildSuffocationGameTests {
         try {
             helper.assertTrue(away != null && world.getEntity(father.getUUID()) == null,
                     "fixture: the co-parent should be in another dimension");
+            assertPlayerRemembered(helper, cured, player);
             var resumed = cured.getRelationships().getPregnancy();
             helper.assertTrue(resumed.isPregnant(), "fixture: conversion did not preserve the tracked pregnancy");
             resumed.tick();
@@ -176,23 +224,45 @@ public final class VillagerChildSuffocationGameTests {
 
     @GameTest(batch = "mca_child_suffocation", templateNamespace = "minecraft", template = "bastion/blocks/air")
     public static void naturalBirthAfterSaveAndPartnerPortalKeepsOriginalParent(GameTestHelper helper) {
-        checkConceivedParent(helper, false);
+        checkConceivedParent(helper, false, false);
     }
 
     @GameTest(batch = "mca_child_suffocation", templateNamespace = "minecraft", template = "bastion/blocks/air")
     public static void naturalBirthAfterRemarriageKeepsConceptionParent(GameTestHelper helper) {
-        checkConceivedParent(helper, true);
+        checkConceivedParent(helper, true, false);
     }
 
-    private static void checkConceivedParent(GameTestHelper helper, boolean remarry) {
+    @GameTest(batch = "mca_child_suffocation", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void naturalBirthAfterRemarriageAndCoParentDeathKeepsOriginalParent(GameTestHelper helper) {
+        checkConceivedParent(helper, true, true);
+    }
+
+    private static UUID rememberPlayer(VillagerEntityMCA villager) {
+        UUID player = UUID.randomUUID();
+        villager.setChatAIPrompt("village chronicler");
+        villager.setNickname(player, "Pip");
+        villager.getLongTermMemory().remember("gift." + player, 500);
+        villager.getInventory().setItem(0, new ItemStack(Items.AMETHYST_SHARD, 3));
+        return player;
+    }
+
+    private static void assertPlayerRemembered(GameTestHelper helper, VillagerEntityMCA villager, UUID player) {
+        helper.assertTrue("village chronicler".equals(villager.getChatAIPrompt()), "lost personal prompt");
+        helper.assertTrue("Pip".equals(villager.getNickname(player)), "lost player nickname");
+        helper.assertTrue(villager.getLongTermMemory().getMemory("gift." + player) == 500, "lost or extended gift memory");
+        helper.assertTrue(villager.getInventory().countItem(Items.AMETHYST_SHARD) == 3, "lost or duplicated inventory");
+    }
+
+    private static void checkConceivedParent(GameTestHelper helper, boolean remarry, boolean coParentDies) {
         var world = helper.getLevel();
-        BlockPos birthPos = helper.absolutePos(new BlockPos(2, 1, 2));
+        BlockPos birthPos = birthSite(helper, 2);
         world.setBlockAndUpdate(birthPos.below(), Blocks.STONE.defaultBlockState());
         var mother = spawnAdult(helper, Gender.FEMALE, birthPos);
         var father = spawnAdult(helper, Gender.MALE, birthPos.east());
         mother.getGenetics().setGene(Genetics.SIZE, 0.05F);
         father.getGenetics().setGene(Genetics.SIZE, 0.05F);
         UUID conceivedWith = father.getUUID();
+        UUID player = rememberPlayer(mother);
         mother.getRelationships().marry(father);
         father.getRelationships().marry(mother);
         var pregnancy = mother.getRelationships().getPregnancy();
@@ -209,6 +279,7 @@ public final class VillagerChildSuffocationGameTests {
         VillagerEntityMCA replacement = null;
         VillagerEntityMCA away = null;
         try {
+            assertPlayerRemembered(helper, reloaded, player);
             if (remarry) {
                 replacement = spawnAdult(helper, Gender.MALE, birthPos.east(2));
                 replacement.getGenetics().setGene(Genetics.SIZE, 0.95F);
@@ -226,6 +297,34 @@ public final class VillagerChildSuffocationGameTests {
             }
 
             var resumed = reloaded.getRelationships().getPregnancy();
+            if (coParentDies) {
+                var tree = FamilyTree.get(world);
+                var unrelated = spawnAdult(helper, Gender.MALE, birthPos.west());
+                unrelated.kill();
+                helper.assertTrue(tree.getOrEmpty(unrelated.getUUID()).isEmpty(), "unreferenced villager was not pruned");
+                helper.assertTrue(!father.getRelationships().getFamilyEntry().willBeRemembered(),
+                        "fixture needs a childless, unpaired villager with generated parents");
+                father.kill();
+                helper.assertTrue(tree.getOrEmpty(conceivedWith).filter(FamilyTreeNode::isDeceased).isPresent(),
+                        "death pruned the original parent of a pending birth");
+                var vetoed = new ArrayList<UUID>();
+                Consumer<EntityJoinLevelEvent> veto = event -> {
+                    if (event.getLevel() == world && event.getEntity() instanceof VillagerEntityMCA baby
+                            && baby.getAgeState() == AgeState.TODDLER && baby.blockPosition().equals(birthPos)) {
+                        vetoed.add(baby.getUUID());
+                        event.setCanceled(true);
+                    }
+                };
+                NeoForge.EVENT_BUS.addListener(EntityJoinLevelEvent.class, veto);
+                try {
+                    resumed.tick();
+                } finally {
+                    NeoForge.EVENT_BUS.unregister(veto);
+                }
+                helper.assertTrue(vetoed.size() == 1 && resumed.isPregnant(), "rejected birth consumed the pregnancy");
+                helper.assertTrue(savedParent(helper, conceivedWith).hasPendingBirths(),
+                        "rejected birth lost the original co-parent's saved reference");
+            }
             resumed.tick();
             resumed.tick();
             var children = world.getEntitiesOfClass(VillagerEntityMCA.class, reloaded.getBoundingBox().inflate(3),
@@ -239,6 +338,10 @@ public final class VillagerChildSuffocationGameTests {
                 helper.assertTrue(entry.isParent(reloaded.getUUID()) && entry.isParent(conceivedWith)
                                 && (!remarry || !entry.isParent(replacement.getUUID())),
                         "the baby's family tree lost the conception co-parent or used the new spouse instead");
+                if (coParentDies) {
+                    helper.assertTrue(!savedParent(helper, conceivedWith).hasPendingBirths(),
+                            "successful birth did not retire the saved reference");
+                }
                 helper.assertTrue(child.getGenetics().getGene(Genetics.SIZE) < 0.151F,
                         "the child did not keep the original parents size after reload");
             } finally {
@@ -253,6 +356,13 @@ public final class VillagerChildSuffocationGameTests {
         helper.succeed();
     }
 
+    private static FamilyTreeNode savedParent(GameTestHelper helper, UUID parent) {
+        var world = helper.getLevel();
+        var tree = FamilyTree.get(world);
+        var saved = tree.save(new CompoundTag(), world.registryAccess());
+        return new FamilyTreeNode(tree, saved.getCompound(parent.toString()));
+    }
+
     @GameTest(batch = "mca_child_suffocation", templateNamespace = "minecraft", template = "bastion/blocks/air", timeoutTicks = 40)
     public static void growthUnderLowClearanceDoesNotLeaveChildSuffocating(GameTestHelper helper) {
         checkGrowthUnderLowClearance(helper, false);
@@ -264,7 +374,7 @@ public final class VillagerChildSuffocationGameTests {
     }
 
     private static void checkGrowthUnderLowClearance(GameTestHelper helper, boolean beforeFirstTick) {
-        BlockPos feet = helper.absolutePos(new BlockPos(3, 1, 3));
+        BlockPos feet = birthSite(helper, 3);
         helper.getLevel().setBlock(feet.below(), Blocks.STONE.defaultBlockState(), 3);
         helper.getLevel().setBlock(feet.east().below(), Blocks.STONE.defaultBlockState(), 3);
 
@@ -303,7 +413,7 @@ public final class VillagerChildSuffocationGameTests {
 
     @GameTest(batch = "mca_child_suffocation", templateNamespace = "minecraft", template = "bastion/blocks/air")
     public static void youngVillagerIgnoresInWallDamage(GameTestHelper helper) {
-        BlockPos feet = helper.absolutePos(new BlockPos(3, 1, 3));
+        BlockPos feet = birthSite(helper, 3);
         helper.getLevel().setBlock(feet.below(), Blocks.STONE.defaultBlockState(), 3);
 
         VillagerEntityMCA child = VillagerFactory.newVillager(helper.getLevel())
@@ -322,7 +432,7 @@ public final class VillagerChildSuffocationGameTests {
 
     @GameTest(batch = "mca_child_suffocation", templateNamespace = "minecraft", template = "bastion/blocks/air")
     public static void blockedBabyItemPlacementIsRejectedWithoutConsumingItem(GameTestHelper helper) {
-        BlockPos blockedFeet = helper.absolutePos(new BlockPos(3, 1, 3));
+        BlockPos blockedFeet = birthSite(helper, 3);
         helper.getLevel().setBlock(blockedFeet, Blocks.STONE.defaultBlockState(), 3);
 
         Player player = helper.makeMockPlayer(GameType.SURVIVAL);
@@ -351,7 +461,7 @@ public final class VillagerChildSuffocationGameTests {
 
     @GameTest(batch = "mca_child_suffocation", templateNamespace = "minecraft", template = "bastion/blocks/air")
     public static void babyItemPlacementUnderLowCeilingIsRejectedWithoutConsumingItem(GameTestHelper helper) {
-        BlockPos feet = helper.absolutePos(new BlockPos(3, 1, 3));
+        BlockPos feet = birthSite(helper, 3);
         helper.getLevel().setBlock(feet.below(), Blocks.STONE.defaultBlockState(), 3);
         helper.getLevel().setBlock(feet.above(), Blocks.STONE.defaultBlockState(), 3);
 
@@ -376,7 +486,7 @@ public final class VillagerChildSuffocationGameTests {
 
     @GameTest(batch = "mca_child_suffocation", templateNamespace = "minecraft", template = "bastion/blocks/air")
     public static void babyItemPlacementAllowsEntityOverlapWhenBlocksAreClear(GameTestHelper helper) {
-        BlockPos feet = helper.absolutePos(new BlockPos(3, 1, 3));
+        BlockPos feet = birthSite(helper, 3);
         helper.getLevel().setBlock(feet.below(), Blocks.STONE.defaultBlockState(), 3);
 
         Player player = helper.makeMockPlayer(GameType.SURVIVAL);
@@ -405,7 +515,7 @@ public final class VillagerChildSuffocationGameTests {
     @GameTest(batch = "mca_child_suffocation", templateNamespace = "minecraft", template = "bastion/blocks/air")
     public static void successfulBabyItemBirthAddsOnlyTheRealChild(GameTestHelper helper) {
         var level = helper.getLevel();
-        BlockPos feet = helper.absolutePos(new BlockPos(3, 1, 3));
+        BlockPos feet = birthSite(helper, 3);
         level.setBlock(feet.below(), Blocks.STONE.defaultBlockState(), 3);
         var mother = spawnAdult(helper, Gender.FEMALE, feet.west());
         var father = spawnAdult(helper, Gender.MALE, feet.east());
@@ -433,7 +543,7 @@ public final class VillagerChildSuffocationGameTests {
 
     @GameTest(batch = "mca_child_suffocation", templateNamespace = "minecraft", template = "bastion/blocks/air")
     public static void cancelledBabySpawnKeepsTheItem(GameTestHelper helper) {
-        BlockPos feet = helper.absolutePos(new BlockPos(3, 1, 3));
+        BlockPos feet = birthSite(helper, 3);
         BlockPos support = feet.below();
         helper.getLevel().setBlock(support, Blocks.STONE.defaultBlockState(), 3);
 
@@ -483,7 +593,7 @@ public final class VillagerChildSuffocationGameTests {
 
     @GameTest(batch = "mca_child_suffocation", templateNamespace = "minecraft", template = "bastion/blocks/air")
     public static void sirbenBabyUsesSharedPlacementAndAddsSirbenTrait(GameTestHelper helper) {
-        BlockPos feet = helper.absolutePos(new BlockPos(3, 1, 3));
+        BlockPos feet = birthSite(helper, 3);
         helper.getLevel().setBlock(feet.below(), Blocks.STONE.defaultBlockState(), 3);
 
         Player player = helper.makeMockPlayer(GameType.SURVIVAL);
@@ -506,6 +616,13 @@ public final class VillagerChildSuffocationGameTests {
         helper.assertTrue(child.getTraits().hasTrait(Traits.SIRBEN), "Sirben baby placement lost the Sirben trait");
         helper.assertTrue(!child.isInWall(), "Sirben baby placement spawned the child suffocating");
         helper.succeed();
+    }
+
+    private static BlockPos birthSite(GameTestHelper helper, int inset) {
+        BlockPos site = helper.absolutePos(new BlockPos(inset, 1, inset));
+        // The small air template can leave a parent or child outside the entity-ticking chunks.
+        GameTestTerrain.ensureEntityTickingChunks(helper, new ChunkPos(site.west()), new ChunkPos(site.east(2)), null);
+        return site;
     }
 
     private static VillagerEntityMCA spawnAdult(GameTestHelper helper, Gender gender, BlockPos feet) {

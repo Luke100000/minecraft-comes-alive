@@ -423,10 +423,13 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
                 continue;
             }
 
+            boolean risingDiagonal = candidate.y > origin.y && candidate.x != origin.x && candidate.z != origin.z;
             AABB destinationBox = null;
-            if (raisedSurface) {
+            if (raisedSurface || risingDiagonal) {
                 if (originBox == null) originBox = getDepartureBox(origin);
                 destinationBox = getMobBoxAt(candidate);
+            }
+            if (raisedSurface) {
                 var collisions = new PathingCollisionView(this.currentContext.level(), origin, candidate, this.mob);
                 if (!canSweepTo(originBox, destinationBox, collisions, overhangingDeparture)) {
                     continue;
@@ -440,11 +443,7 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
                 }
             }
 
-            if (candidate.y > origin.y && candidate.x != origin.x && candidate.z != origin.z) {
-                if (originBox == null) {
-                    originBox = getDepartureBox(origin);
-                }
-                if (destinationBox == null) destinationBox = getMobBoxAt(candidate);
+            if (risingDiagonal) {
                 BlockPos originPos = this.collisionPos.set(origin.x, origin.y, origin.z);
                 if (destinationBox.minY - originBox.minY > this.mob.maxUpStep()
                         && this.currentContext.getBlockState(originPos)
@@ -464,7 +463,7 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
                 }
             }
 
-            if (hasPassableTrapdoorEdge(origin, candidate)
+            if (hasPassableTrapdoorEdge(origin, candidate, originBox, destinationBox)
                     && hasSupportedFenceDiagonal(origin, candidate, originBox, destinationBox)) {
                 nodes[writeIndex++] = candidate;
             }
@@ -574,7 +573,8 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
         return state.is(BlockTags.FENCES) || state.is(BlockTags.WALLS);
     }
 
-    private boolean hasPassableTrapdoorEdge(Node origin, Node candidate) {
+    private boolean hasPassableTrapdoorEdge(Node origin, Node candidate,
+                                            @Nullable AABB departure, @Nullable AABB destination) {
         int dx = Math.abs(origin.x - candidate.x);
         int dz = Math.abs(origin.z - candidate.z);
         if (candidate.y > origin.y || dx > 1 || dz > 1 || dx + dz == 0) {
@@ -591,8 +591,8 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
         }
         double stepUp = uprightDoorwayStepHeight(origin, candidate);
 
-        AABB departure = getDepartureBox(origin);
-        AABB destination = getMobBoxAt(candidate);
+        if (departure == null) departure = getDepartureBox(origin);
+        if (destination == null) destination = getMobBoxAt(candidate);
         CollisionGetter collisions = new PathingCollisionView(this.currentContext.level(), origin, candidate, this.mob);
         // A descent must clear the departure panel before the body can fall to the next floor.
         double travelX = destination.minX - departure.minX;

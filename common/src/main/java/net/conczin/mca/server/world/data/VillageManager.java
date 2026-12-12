@@ -29,7 +29,6 @@ import net.minecraft.world.entity.MobSpawnType;
 import net.minecraft.world.entity.SpawnPlacements;
 import net.minecraft.world.entity.monster.AbstractIllager;
 import net.minecraft.world.entity.npc.Villager;
-import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.dimension.DimensionType;
 import net.minecraft.world.level.levelgen.Heightmap;
@@ -41,7 +40,6 @@ import java.io.File;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.*;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Predicate;
 import java.util.stream.Stream;
@@ -65,8 +63,6 @@ public class VillageManager extends SavedData implements Iterable<Village> {
     private int lastVillageId;
     private int buildingCooldown = 21;
     private boolean unreadableSavedData;
-    private boolean legacyJournalScanStarted;
-    private CompletableFuture<PrimitiveIterator.OfInt> pendingLegacyJournals;
 
     VillageManager(ServerLevel world) {
         this.world = world;
@@ -101,8 +97,7 @@ public class VillageManager extends SavedData implements Iterable<Village> {
                     if (village.repairDuplicateResidentHomes()) {
                         setDirty();
                     }
-                    if (village.getBuildings().isEmpty() && village.getStructures().isEmpty()
-                            && village.getExternalBuildingMap().isEmpty()) {
+                    if (!village.hasRegisteredSites()) {
                         MCA.LOGGER.warn("Empty village detected ({}), removing...", village.getName());
                         setDirty();
                     } else {
@@ -129,12 +124,7 @@ public class VillageManager extends SavedData implements Iterable<Village> {
     public static VillageManager get(ServerLevel world) {
         Path dataFolder = DimensionType.getStorageFolder(world.dimension(),
                 world.getServer().getWorldPath(LevelResource.ROOT)).resolve("data");
-        var manager = loadSafely(world, world.getDataStorage(), dataFolder);
-        if (world.dimension() == Level.OVERWORLD && !manager.legacyJournalScanStarted) {
-            manager.legacyJournalScanStarted = true;
-            manager.pendingLegacyJournals = CivilRegistryManager.discoverLegacy(dataFolder);
-        }
-        return manager;
+        return loadSafely(world, world.getDataStorage(), dataFolder);
     }
 
     static VillageManager loadSafely(ServerLevel world, DimensionDataStorage storage, Path dataFolder) {
@@ -267,12 +257,6 @@ public class VillageManager extends SavedData implements Iterable<Village> {
 
     public void tick() {
         SpawnQueue.getInstance().tick(world);
-        if (pendingLegacyJournals != null && pendingLegacyJournals.isDone() && world.getGameTime() % 5 == 0) {
-            // At most one archive per five ticks. Another startup can resume from each journal's own marker.
-            var ids = pendingLegacyJournals.join();
-            if (ids.hasNext()) CivilRegistryManager.overworldJournal(world, ids.nextInt());
-            if (!ids.hasNext()) pendingLegacyJournals = null;
-        }
         if (unreadableSavedData) return;
         long time = world.getGameTime();
         boolean simulating = world.tickRateManager().runsNormally();
@@ -749,6 +733,11 @@ public class VillageManager extends SavedData implements Iterable<Village> {
         building.getBlockPosStream().forEach(cache::remove);
     }
 
+    private void evictCachedStructurePositions(Structure structure) {
+        cache.remove(structure.getSource());
+        structure.getFloors().forEach(floor -> floor.geometry().cells().forEach(cell -> cache.remove(cell.feet())));
+    }
+
     private static String chooseRoomCategory(RoomWorkflow.Addition scan, String forcedType) {
         return RoomTypeResolver.resolveTypeChoice(scan.matchingTypes(), forcedType, "building");
     }
@@ -967,18 +956,14 @@ public class VillageManager extends SavedData implements Iterable<Village> {
         List<Structure> removedStructures = village.getBuildingStructures(logicalId);
         village.publishBuildingMutation(() -> village.removeLogicalBuilding(logicalId));
         removedRooms.forEach(this::evictCachedBuildingPositions);
-        for (Structure removed : removedStructures) {
-            cache.remove(removed.getSource());
-            removed.getFloors().forEach(f -> f.geometry().cells().forEach(c -> cache.remove(c.feet())));
-        }
+        removedStructures.forEach(this::evictCachedStructurePositions);
 
         cleanupOrFinalizeVillage(village);
         return BuildingEditResult.SUCCESS;
     }
 
     private void cleanupOrFinalizeVillage(Village village) {
-        if (village.getBuildings().isEmpty() && village.getExternalBuildingMap().isEmpty()
-                && village.getStructures().isEmpty()) {
+        if (!village.hasRegisteredSites()) {
             removeVillage(village.getId());
             setDirty();
         } else {
@@ -988,15 +973,11 @@ public class VillageManager extends SavedData implements Iterable<Village> {
 
     public void removeStructure(Village village, int structureId) {
         if (village == null) return;
-        village.getStructure(structureId).ifPresent(structure -> {
-            cache.remove(structure.getSource());
-            structure.getFloors().forEach(f -> f.geometry().cells().forEach(c -> cache.remove(c.feet())));
-        });
+        village.getStructure(structureId).ifPresent(this::evictCachedStructurePositions);
         village.getRooms().filter(r -> r.getStructureId() == structureId)
                 .forEach(this::evictCachedBuildingPositions);
         village.removeStructure(structureId);
-        if (village.getBuildings().isEmpty() && village.getExternalBuildingMap().isEmpty()
-                && village.getStructures().isEmpty()) removeVillage(village.getId());
+        if (!village.hasRegisteredSites()) removeVillage(village.getId());
         setDirty();
     }
 

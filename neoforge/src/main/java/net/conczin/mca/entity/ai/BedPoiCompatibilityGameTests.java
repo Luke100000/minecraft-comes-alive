@@ -1,6 +1,7 @@
 package net.conczin.mca.entity.ai;
 
 import net.conczin.mca.MCA;
+import net.conczin.mca.gametest.GameTestTerrain;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.Registries;
@@ -97,14 +98,9 @@ public final class BedPoiCompatibilityGameTests {
     }
 
     public static BlockPos placeUntaggedBedPoi(GameTestHelper helper, BlockPos foot, Direction facing) {
-        BlockPos head = foot.relative(facing);
         helper.getLevel().setBlock(foot.below(), Blocks.STONE.defaultBlockState(), 3);
-        helper.getLevel().setBlock(head.below(), Blocks.STONE.defaultBlockState(), 3);
-        BlockState footState = untaggedBed().defaultBlockState()
-                .setValue(BedBlock.FACING, facing)
-                .setValue(BedBlock.PART, BedPart.FOOT);
-        helper.getLevel().setBlock(foot, footState, 3);
-        helper.getLevel().setBlock(head, footState.setValue(BedBlock.PART, BedPart.HEAD), 3);
+        helper.getLevel().setBlock(foot.relative(facing).below(), Blocks.STONE.defaultBlockState(), 3);
+        BlockPos head = GameTestTerrain.placeBed(helper.getLevel(), foot, facing, untaggedBed().defaultBlockState());
         helper.assertTrue(helper.getLevel().getPoiManager().existsAtPosition(PoiTypes.HOME, head),
                 "MCA compatibility bridge did not register the untagged BedBlock as HOME");
         return head;

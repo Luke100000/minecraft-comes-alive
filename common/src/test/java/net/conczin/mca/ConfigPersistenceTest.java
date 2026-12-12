@@ -1,6 +1,7 @@
 package net.conczin.mca;
 
 import com.google.gson.Gson;
+import com.google.gson.JsonArray;
 import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
 import net.conczin.mca.entity.ai.relationship.AgeState;
@@ -9,6 +10,8 @@ import net.minecraft.server.Bootstrap;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -52,11 +55,42 @@ class ConfigPersistenceTest {
         }
     }
 
-    @Test
-    void nullTraitMapUsesTemporaryDefaultsWithoutReplacingConfig(@TempDir Path directory) throws Exception {
+    @ParameterizedTest
+    @ValueSource(strings = {"enabledTraits", "allowedSpawnReasons", "villagerDimensionBlacklist", "villagerTagBlacklist",
+            "moddedVillagerWhitelist", "moddedZombieVillagerWhitelist", "playerRendererBlacklist", "professionConversionsMap",
+            "villagerInteractionItemBlacklist", "validTreeSources", "maxTreeTicks", "guardsTargetEntities",
+            "inworldAIResourceNames", "elevenlabsMaleVoices", "elevenlabsFemaleVoices", "unSafeBlocksToTeleportOn",
+            "structuresInRumors", "shaderLocationsMap", "destinySpawnLocations", "destinySpawnLocationBlacklist",
+            "destinyDimensionBlacklist", "destinyLocationsToTranslationMap"})
+    void nullRequiredCollectionUsesTemporaryDefaults(String setting, @TempDir Path directory) throws Exception {
         JsonObject saved = new JsonObject();
-        saved.add("enabledTraits", JsonNull.INSTANCE);
+        saved.addProperty("configDefaultsVersion", 1);
+        saved.add(setting, JsonNull.INSTANCE);
         assertTemporaryDefaultsPreserve(directory, saved);
+    }
+
+    @Test
+    void defaultsMigrationDoesNotHideExplicitNullMap(@TempDir Path directory) throws Exception {
+        JsonObject saved = new JsonObject();
+        saved.add("playerRendererBlacklist", JsonNull.INSTANCE);
+        assertTemporaryDefaultsPreserve(directory, saved);
+    }
+
+    @Test
+    void emptyCollectionsStayEmptyAndMissingSettingsGetDefaults(@TempDir Path directory) throws Exception {
+        Path file = directory.resolve("mca.json");
+        var saved = new JsonObject();
+        saved.addProperty("version", 2);
+        saved.addProperty("configDefaultsVersion", 1);
+        saved.add("allowedSpawnReasons", new JsonArray());
+        saved.add("playerRendererBlacklist", new JsonObject());
+        Files.writeString(file, saved.toString());
+
+        var loaded = Config.loadOrCreate(file.toFile());
+        assertFalse(loaded.isUsingTemporaryDefaults());
+        assertTrue(loaded.allowedSpawnReasons.isEmpty());
+        assertTrue(loaded.playerRendererBlacklist.isEmpty());
+        assertEquals(new Config().villagerTagBlacklist, loaded.villagerTagBlacklist);
     }
 
     @Test

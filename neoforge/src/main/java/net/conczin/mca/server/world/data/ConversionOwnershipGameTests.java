@@ -1,5 +1,6 @@
 package net.conczin.mca.server.world.data;
 
+import com.mojang.authlib.GameProfile;
 import net.conczin.mca.Config;
 import net.conczin.mca.entity.VillagerEntityMCA;
 import net.conczin.mca.entity.VillagerFactory;
@@ -13,17 +14,30 @@ import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.NbtOps;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.effect.MobEffectInstance;
+import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.MobSpawnType;
+import net.minecraft.world.entity.ai.gossip.GossipContainer;
+import net.minecraft.world.entity.ai.gossip.GossipType;
 import net.minecraft.world.entity.ai.memory.MemoryModuleType;
 import net.minecraft.world.entity.ai.village.poi.PoiTypes;
+import net.minecraft.world.entity.monster.ZombieVillager;
 import net.minecraft.world.entity.npc.Villager;
 import net.minecraft.world.entity.npc.VillagerProfession;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.item.trading.ItemCost;
+import net.minecraft.world.item.trading.MerchantOffer;
+import net.minecraft.world.item.trading.MerchantOffers;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.chunk.ProtoChunk;
@@ -31,6 +45,7 @@ import net.minecraft.world.level.chunk.UpgradeData;
 import net.minecraft.world.level.chunk.storage.ChunkSerializer;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.common.util.FakePlayer;
 import net.neoforged.neoforge.event.entity.EntityJoinLevelEvent;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 
@@ -74,11 +89,17 @@ public final class ConversionOwnershipGameTests {
     public static void declinedConversionLeavesOriginalAndDoesNotRetry(GameTestHelper h) {
         var v = vanilla(h);
         var level = h.getLevel();
+        v.setVillagerData(v.getVillagerData().setProfession(VillagerProfession.FARMER));
+        var player = h.makeMockPlayer(GameType.SURVIVAL);
+        v.getGossips().add(player.getUUID(), GossipType.TRADING, 8);
+        int offers = v.getOffers().size();
+        h.assertTrue(offers > 0, "fixture farmer has no offers");
         int[] rejected = {0};
         Consumer<EntityJoinLevelEvent> veto = event -> {
             if (event.getLevel() == level && event.getEntity() instanceof VillagerEntityMCA e
                     && v.getName().getString().equals(e.getName().getString())) {
                 rejected[0]++;
+                e.getOffers().clear();
                 event.setCanceled(true);
             }
         };
@@ -87,6 +108,8 @@ public final class ConversionOwnershipGameTests {
             SpawnQueue.getInstance().convert(v);
             process(level, v);
             h.assertTrue(rejected[0] == 1, "fixture did not veto exactly one candidate");
+            h.assertTrue(v.getOffers().size() == offers && v.getPlayerReputation(player) == 8,
+                    "the rejected candidate changed the original farmer's trades or reputation");
             h.assertTrue(level.getEntity(v.getUUID()) == v && !v.isRemoved(), "rejected replacement discarded the live original");
             process(level, v);
             h.assertTrue(rejected[0] == 1 && replacements(level, v).isEmpty(), "conversion retried a veto");
@@ -204,6 +227,88 @@ public final class ConversionOwnershipGameTests {
         h.succeed();
     }
 
+    @GameTest(batch = BATCH, templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void activeVanillaCureSurvivesQueuedTakeoverAndReload(GameTestHelper h) {
+        var world = h.getLevel();
+        var zombie = pendingZombieVillager(h);
+        var player = new FakePlayer(world, new GameProfile(UUID.randomUUID(), "CureTest"));
+        player.setGameMode(GameType.SURVIVAL);
+        player.setPos(zombie.position());
+        world.addNewPlayer(player);
+        try {
+            zombie.addEffect(new MobEffectInstance(MobEffects.WEAKNESS, 200));
+            player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.GOLDEN_APPLE));
+            zombie.mobInteract(player, InteractionHand.MAIN_HAND);
+            h.assertTrue(player.getMainHandItem().isEmpty() && zombie.isConverting(), "fixture did not start a paid cure");
+
+            var saved = new CompoundTag();
+            h.assertTrue(zombie.save(saved), "could not save the pending cure");
+            zombie.discard();
+            // Keep the real starter and pending request; skip the several-minute vanilla countdown.
+            saved.putInt("ConversionTime", 40);
+            var restored = (ZombieVillager) EntityType.create(saved, world).orElseThrow();
+            h.assertTrue(world.addFreshEntity(restored), "could not reload the curing villager");
+            process(world, restored);
+            h.assertTrue(world.getEntity(restored.getUUID()) == restored && restored.isConverting(),
+                    "queued replacement interrupted a paid vanilla cure");
+            for (int tick = 0; tick < 40 && !restored.isRemoved(); tick++) world.tickNonPassenger(restored);
+            var cured = world.getEntitiesOfClass(Villager.class, zombie.getBoundingBox().inflate(2),
+                    v -> zombie.getName().equals(v.getName()));
+            h.assertTrue(cured.size() == 1 && cured.getFirst().getPlayerReputation(player) > 0,
+                    "vanilla cure did not credit the original player");
+        } finally {
+            world.removePlayerImmediately(player, Entity.RemovalReason.DISCARDED);
+            clearZombieFixture(world, zombie);
+        }
+        h.succeed();
+    }
+
+    @GameTest(batch = BATCH, templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void idleZombieVillagerConvertsWithStoredReputationAndOffers(GameTestHelper h) {
+        var world = h.getLevel();
+        var zombie = pendingZombieVillager(h);
+        try {
+            var gossip = new GossipContainer();
+            gossip.add(UUID.randomUUID(), GossipType.TRADING, 8);
+            zombie.setGossips(gossip.store(NbtOps.INSTANCE));
+            var offers = new MerchantOffers();
+            offers.add(new MerchantOffer(new ItemCost(Items.PAPER, 2), new ItemStack(Items.EMERALD), 12, 1, 0.05F));
+            offers.getFirst().increaseUses();
+            zombie.setTradeOffers(offers);
+            zombie.setVillagerXp(17);
+
+            VillageManager.get(world).tick();
+            var replacements = world.getEntitiesOfClass(ZombieVillagerEntityMCA.class, zombie.getBoundingBox().inflate(2),
+                    v -> v.getName().equals(zombie.getName()));
+            h.assertTrue(zombie.isRemoved() && replacements.size() == 1, "non-curing zombie villager did not convert exactly once");
+            var converted = replacements.getFirst();
+            h.assertTrue(zombie.gossips.equals(converted.gossips), "zombie villager lost stored reputation");
+            h.assertTrue(converted.getVillagerXp() == 17 && converted.tradeOffers != null
+                            && converted.tradeOffers.size() == 1 && converted.tradeOffers.getFirst().getUses() == 1,
+                    "zombie villager lost XP or stored trades");
+        } finally {
+            clearZombieFixture(world, zombie);
+        }
+        h.succeed();
+    }
+
+    private static ZombieVillager pendingZombieVillager(GameTestHelper h) {
+        var world = h.getLevel();
+        var zombie = EntityType.ZOMBIE_VILLAGER.create(world);
+        zombie.setNoAi(true);
+        zombie.setNoGravity(true);
+        zombie.setPos(Vec3.atBottomCenterOf(h.absolutePos(new BlockPos(2, 1, 2))));
+        zombie.setCustomName(Component.literal("cv" + UUID.randomUUID()));
+        h.assertTrue(world.addFreshEntity(zombie), "could not admit the vanilla zombie villager");
+        world.tickNonPassenger(zombie);
+        return zombie;
+    }
+
+    private static void clearZombieFixture(ServerLevel world, ZombieVillager zombie) {
+        world.getEntitiesOfClass(Mob.class, zombie.getBoundingBox().inflate(2),
+                mob -> zombie.getName().equals(mob.getName())).forEach(Entity::discard);
+    }
+
     @GameTest(batch = "mca_proto_conversion", templateNamespace = "minecraft", template = "bastion/blocks/air")
     public static void protoChunkPreservesPendingInhabitantUntilItsOwningLevelLoads(GameTestHelper h) throws java.io.IOException {
         var level = h.getLevel();
@@ -317,11 +422,20 @@ public final class ConversionOwnershipGameTests {
     @GameTest(batch = BATCH, templateNamespace = "minecraft", template = "bastion/blocks/air")
     public static void positionedConsoleCanConvertNearbyVillager(GameTestHelper h) {
         var v = vanilla(h);
+        var player = h.makeMockPlayer(GameType.SURVIVAL);
+        v.setVillagerData(v.getVillagerData().setProfession(VillagerProfession.FARMER));
+        v.getGossips().add(player.getUUID(), GossipType.TRADING, 8);
+        v.setVillagerXp(17);
+        v.getOffers().getFirst().increaseUses();
         try {
             command(h.getLevel(), v.position(), "convertVanillaVillagers 1");
             process(h.getLevel(), v);
             h.assertTrue(v.isRemoved() && replacements(h.getLevel(), v).size() == 1,
                     "positioned nonentity command source did not convert its nearby villager");
+            var converted = replacements(h.getLevel(), v).getFirst();
+            h.assertTrue(converted.getPlayerReputation(player) == 8, "converted farmer lost trading reputation");
+            h.assertTrue(converted.getVillagerXp() == 17 && converted.getOffers().getFirst().getUses() == 1,
+                    "converted farmer lost trade XP or offer uses");
         } finally {
             v.discard();
             replacements(h.getLevel(), v).forEach(Entity::discard);

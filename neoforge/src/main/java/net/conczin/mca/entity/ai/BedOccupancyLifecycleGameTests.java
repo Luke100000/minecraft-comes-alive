@@ -3,6 +3,9 @@ package net.conczin.mca.entity.ai;
 import net.conczin.mca.Config;
 import net.conczin.mca.entity.VillagerEntityMCA;
 import net.conczin.mca.entity.VillagerFactory;
+import net.conczin.mca.entity.ZombieVillagerEntityMCA;
+import net.conczin.mca.util.InventoryUtils;
+import net.conczin.mca.gametest.GameTestTerrain;
 import net.conczin.mca.registry.ProfessionsMCA;
 import net.conczin.mca.server.SpawnQueue;
 import net.minecraft.core.BlockPos;
@@ -14,6 +17,7 @@ import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.MobSpawnType;
 import net.minecraft.world.entity.ai.behavior.WakeUp;
@@ -22,15 +26,19 @@ import net.minecraft.world.entity.ai.village.poi.PoiTypes;
 import net.minecraft.world.entity.npc.Villager;
 import net.minecraft.world.entity.npc.VillagerProfession;
 import net.minecraft.world.entity.schedule.Activity;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.BedBlock;
 import net.minecraft.world.level.block.Blocks;
-import net.minecraft.world.level.block.state.properties.BedPart;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
+import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.entity.EntityJoinLevelEvent;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.function.Consumer;
 
 @PrefixGameTestTemplate(false)
 public final class BedOccupancyLifecycleGameTests {
@@ -138,6 +146,54 @@ public final class BedOccupancyLifecycleGameTests {
         helper.succeed();
     }
 
+    @GameTest(batch = BATCH, templateNamespace = "mca", template = "gametest/isolated_ai_arena")
+    public static void rejectedInfectionKeepsSleepingResidentAndEquipmentUntilAccepted(GameTestHelper helper) {
+        var world = helper.getLevel();
+        BlockPos head = placeBed(helper);
+        var source = spawnResident(helper, head, VillagerProfession.NONE);
+        UUID id = source.getUUID();
+        var coat = new ItemStack(Items.LEATHER_CHESTPLATE);
+        var prop = InventoryUtils.temporary(new ItemStack(Items.FISHING_ROD));
+        source.setItemSlot(EquipmentSlot.CHEST, coat);
+        source.setItemSlot(EquipmentSlot.OFFHAND, prop);
+        source.startSleeping(head);
+        var attempts = new ArrayList<ZombieVillagerEntityMCA>();
+        Consumer<EntityJoinLevelEvent> veto = event -> {
+            if (event.getLevel() == world && event.getEntity() instanceof ZombieVillagerEntityMCA target && id.equals(target.getUUID())) {
+                attempts.add(target);
+                event.setCanceled(true);
+            }
+        };
+        NeoForge.EVENT_BUS.addListener(EntityJoinLevelEvent.class, veto);
+        Mob refused;
+        try {
+            refused = source.convertTo(EntityType.ZOMBIE_VILLAGER, true);
+        } finally {
+            NeoForge.EVENT_BUS.unregister(veto);
+        }
+        helper.assertTrue(attempts.size() == 1, "fixture did not veto one infection through the regular join event");
+        helper.assertTrue(refused == null && !source.isRemoved() && world.getEntity(id) == source,
+                "rejected infection lost its source or returned an unregistered replacement");
+        helper.assertTrue(source.isSleeping() && source.getBrain().getMemory(MemoryModuleType.HOME)
+                        .filter(home -> home.pos().equals(head)).isPresent() && world.getPoiManager().getFreeTickets(head) == 0,
+                "rejected infection woke its source or released HOME");
+        assertOccupied(helper, head, true, "rejected infection freed the bed");
+        helper.assertTrue(source.getItemBySlot(EquipmentSlot.CHEST) == coat && !coat.isEmpty()
+                        && source.getItemBySlot(EquipmentSlot.OFFHAND) == prop && !prop.isEmpty(),
+                "rejected infection moved equipment or removed temporary items");
+
+        Mob accepted = source.convertTo(EntityType.ZOMBIE_VILLAGER, true);
+        helper.assertTrue(accepted != null && world.getEntity(id) == accepted && source.isRemoved(),
+                "infection did not replace exactly the original villager on retry");
+        ACTORS.add(accepted);
+        helper.assertTrue(accepted.getItemBySlot(EquipmentSlot.CHEST).is(Items.LEATHER_CHESTPLATE)
+                        && accepted.getItemBySlot(EquipmentSlot.OFFHAND).isEmpty(),
+                "retry failed to transfer only real equipment");
+        helper.assertTrue(world.getPoiManager().getFreeTickets(head) == 1, "successful retry left HOME claimed");
+        assertOccupied(helper, head, false, "successful retry left the bed occupied");
+        helper.succeed();
+    }
+
     private static void checkWake(GameTestHelper helper, VillagerProfession profession) {
         BlockPos head = placeBed(helper);
         VillagerEntityMCA resident = spawnResident(helper, head, profession);
@@ -174,15 +230,11 @@ public final class BedOccupancyLifecycleGameTests {
 
     private static BlockPos placeBed(GameTestHelper helper) {
         BlockPos foot = helper.absolutePos(new BlockPos(6, 2, 6));
-        BlockPos head = foot.east();
         for (BlockPos pos : BlockPos.betweenClosed(foot.offset(-4, -1, -3), foot.offset(4, 2, 3))) {
             helper.getLevel().setBlock(pos, pos.getY() == foot.getY() - 1
                     ? Blocks.STONE.defaultBlockState() : Blocks.AIR.defaultBlockState(), 3);
         }
-        var state = Blocks.WHITE_BED.defaultBlockState().setValue(BedBlock.FACING, Direction.EAST);
-        helper.getLevel().setBlock(foot, state.setValue(BedBlock.PART, BedPart.FOOT), 3);
-        helper.getLevel().setBlock(head, state.setValue(BedBlock.PART, BedPart.HEAD), 3);
-        return head;
+        return GameTestTerrain.placeBed(helper.getLevel(), foot, Direction.EAST, Blocks.WHITE_BED.defaultBlockState());
     }
 
     private static void assertOccupied(GameTestHelper helper, BlockPos head, boolean expected, String message) {

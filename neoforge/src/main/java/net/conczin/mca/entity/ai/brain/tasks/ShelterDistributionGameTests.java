@@ -1083,10 +1083,10 @@ public final class ShelterDistributionGameTests {
             for (int x = 6; x <= 10; x++) for (int z = 0; z <= 4; z++) {
                 put(helper.getLevel(), center.offset(x, 3, z), Blocks.AIR.defaultBlockState());
             }
-            helper.startSequence().thenIdle(41).thenExecute(() -> {
+            helper.startSequence().thenIdle(39).thenExecute(() -> {
                 helper.assertTrue(manager.getIndoorRooms().resolveHouse(first).orElseThrow().membershipKnown(),
-                        "registered house was revalidated before the 300-tick cache expiry");
-            }).thenIdle(260).thenExecute(() -> {
+                        "registered house was revalidated before the 40-tick cache expiry");
+            }).thenIdle(2).thenExecute(() -> {
                 var before = village.save();
                 var house = manager.getIndoorRooms().resolveHouse(first).orElseThrow();
                 helper.assertTrue(!house.membershipKnown(), "stale registered house imposed a guessed partial cap");

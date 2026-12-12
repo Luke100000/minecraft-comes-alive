@@ -8,13 +8,26 @@ import net.conczin.mca.entity.ai.Traits;
 import net.conczin.mca.entity.ai.relationship.Gender;
 import net.conczin.mca.resources.EyeDefinition;
 import net.conczin.mca.util.network.datasync.CParameter;
-import net.minecraft.nbt.CompoundTag;
 import net.minecraft.core.RegistryAccess;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.packs.PackLocationInfo;
+import net.minecraft.server.packs.PackType;
+import net.minecraft.server.packs.PathPackResources;
+import net.minecraft.server.packs.repository.PackSource;
+import net.minecraft.server.packs.resources.MultiPackResourceManager;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
 import java.lang.reflect.Proxy;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+
 import static org.junit.jupiter.api.Assertions.*;
 
 class EyeTextureLayersTest {
@@ -56,6 +69,39 @@ class EyeTextureLayersTest {
         assertEquals(0xFF445566, EyeTextureLayers.getStaticEyeColor(villager, false));
         snapshot.putInt("EyeColor", -1);
         assertEquals(0xFFE8A0A0, EyeTextureLayers.getStaticEyeColor(villager, false));
+    }
+
+    @Test void fixedColorAlternateMustBeVisibleAndBelongToAnExistingStyle(@TempDir Path root) throws Exception {
+        var style = ResourceLocation.parse("pack:skins/face/normal/painted.png");
+        var alternate = ResourceLocation.parse("pack:skins/face/normal/painted_hetero.png");
+        var info = new PackLocationInfo("eyes", Component.literal("Eyes"), PackSource.DEFAULT, Optional.empty());
+        var base = root.resolve("assets/pack/" + style.getPath());
+        var sibling = root.resolve("assets/pack/" + alternate.getPath());
+        Files.createDirectories(base.getParent());
+        var definition = new EyeDefinition(style, Gender.NEUTRAL, 1, Map.of());
+        ClientAppearanceCatalog.installServerSnapshot(Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of(style, definition));
+        try (var pack = new MultiPackResourceManager(PackType.CLIENT_RESOURCES, List.of(new PathPackResources(info, root)));
+             var image = new NativeImage(64, 64, true)) {
+            image.writeToFile(sibling);
+            image.setPixelRGBA(10, 13, 0xFF0099EE);
+            image.writeToFile(base);
+            assertEquals(style, EyeTextureLayers.findHeterochromiaImage(style, pack), "A transparent alternate hides both eyes");
+            image.setPixelRGBA(13, 13, 0xFFEE7733);
+            image.writeToFile(sibling);
+            EyeTextureLayers.clearTextureCaches();
+            assertEquals(alternate, EyeTextureLayers.findHeterochromiaImage(style, pack));
+            ClientAppearanceCatalog.clear();
+            assertEquals(style, EyeTextureLayers.findHeterochromiaImage(style, pack), "No style before the new server sends its catalogue");
+
+            var separate = new EyeDefinition(alternate, Gender.NEUTRAL, 1, Map.of());
+            ClientAppearanceCatalog.installServerSnapshot(Map.of(), Map.of(), Map.of(), Map.of(), Map.of(),
+                    Map.of(style, definition, alternate, separate));
+            EyeTextureLayers.clearTextureCaches();
+            assertEquals(style, EyeTextureLayers.findHeterochromiaImage(style, pack), "Another eye style owns this artwork");
+        } finally {
+            EyeTextureLayers.clearTextureCaches();
+            ClientAppearanceCatalog.clear();
+        }
     }
 
     @Test void permanentlyClosedEyesDoNotUseTheBlinkOverride() {

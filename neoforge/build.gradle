@@ -146,6 +146,7 @@ tasks.named('processResources', ProcessResources) {
 
 tasks.named('jar') {
     exclude '**/*GameTests*.class'
+    exclude 'net/conczin/mca/server/world/data/VillageIndexGameTestFixture*.class'
     exclude 'net/conczin/mca/gametest/**'
     exclude 'net/conczin/mca/benchmark/**'
     exclude 'data/mca/gametest/**'

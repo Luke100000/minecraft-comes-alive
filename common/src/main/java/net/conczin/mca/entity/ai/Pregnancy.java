@@ -61,6 +61,10 @@ public class Pregnancy {
     }
 
     public void setPregnant(boolean pregnant) {
+        if (conception != null && conception.hasUUID("OtherParent") && mother.level() instanceof ServerLevel level) {
+            FamilyTree.get(level).getOrEmpty(conception.getUUID("OtherParent"))
+                    .ifPresent(parent -> parent.setPendingBirth(mother.getUUID(), pregnant));
+        }
         if (!pregnant) conception = null;
         mother.setTrackedValue(HAS_BABY, pregnant);
     }
@@ -118,9 +122,9 @@ public class Pregnancy {
         }
 
         setBabyAge(0);
-        setPregnant(false);
         child.getRelationships().getFamilyEntry().clearParentsAndDiscardPlaceholders();
         recordBirth(child, father);
+        setPregnant(false);
         child.moveToSafePositionIfSuffocating();
     }
 

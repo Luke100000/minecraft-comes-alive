@@ -14,6 +14,7 @@ import net.conczin.mca.entity.ai.relationship.Gender;
 import net.conczin.mca.server.world.data.Nationality;
 import net.minecraft.core.Holder;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.nbt.NbtOps;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.Mob;
@@ -111,10 +112,11 @@ public final class SpawnQueue {
                     .withName(source.hasCustomName() ? source.getName().getString() : null)
                     .withGender(Gender.getRandom()).withAge(source.getAge()).withPosition(source)
                     .withType(source.getVillagerData().getType())
-                    .withProfession(source.getVillagerData().getProfession(), source.getVillagerData().getLevel(), source.getOffers())
+                    .withProfession(source.getVillagerData().getProfession(), source.getVillagerData().getLevel())
                     .build();
         } else if (mob instanceof ZombieVillager source && !(mob instanceof ZombieVillagerEntityMCA)) {
-            if (Config.getInstance().fractionOfVanillaZombies >= source.getRandom().nextFloat()) return;
+            // The player has already spent the apple. Vanilla owns the timer and cure credit.
+            if (source.isConverting() || Config.getInstance().fractionOfVanillaZombies >= source.getRandom().nextFloat()) return;
             replacement = ZombieVillagerFactory.newVillager(level)
                     .withName(source.hasCustomName() ? source.getName().getString() : null)
                     .withGender(Gender.getRandom()).withPosition(source).withType(source.getVillagerData().getType())
@@ -143,8 +145,13 @@ public final class SpawnQueue {
 
     private void copySpawnProperties(PathfinderMob villager, PathfinderMob entity) {
         if (villager instanceof Villager replacement && entity instanceof Villager original) {
+            // getOffers() can generate trades. Only touch the source after admission succeeds.
+            replacement.setOffers(original.getOffers().copy());
+            replacement.setGossips(original.getGossips().store(NbtOps.INSTANCE));
             replacement.setVillagerXp(original.getVillagerXp());
         } else if (villager instanceof ZombieVillager replacement && entity instanceof ZombieVillager original) {
+            if (original.gossips != null) replacement.setGossips(original.gossips.copy());
+            if (original.tradeOffers != null) replacement.setTradeOffers(original.tradeOffers.copy());
             replacement.setVillagerXp(original.getVillagerXp());
         }
 

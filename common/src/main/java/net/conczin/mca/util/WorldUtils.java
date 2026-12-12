@@ -1,9 +1,11 @@
 package net.conczin.mca.util;
 
 import com.mojang.datafixers.util.Pair;
+import net.minecraft.SharedConstants;
 import net.minecraft.core.*;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.Tag;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.FullChunkStatus;
 import net.minecraft.server.level.ServerChunkCache;
@@ -26,6 +28,8 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -84,6 +88,18 @@ public interface WorldUtils {
             }
             return data;
         }, loader, null), dataId);
+    }
+
+    // Vanilla unwraps a missing or mistyped data field to {}. Recheck only ambiguous empty loads.
+    static void requireDataEnvelope(DimensionDataStorage storage, String dataId) {
+        try {
+            int version = SharedConstants.getCurrentVersion().getDataVersion().getVersion();
+            if (!storage.readTagFromDisk(dataId, null, version).contains("data", Tag.TAG_COMPOUND)) {
+                throw new IllegalArgumentException(dataId + " has no data compound");
+            }
+        } catch (IOException e) {
+            throw new UncheckedIOException("Cannot verify empty saved data: " + dataId, e);
+        }
     }
 
     static void spawnEntity(Level world, Mob entity, MobSpawnType reason) {

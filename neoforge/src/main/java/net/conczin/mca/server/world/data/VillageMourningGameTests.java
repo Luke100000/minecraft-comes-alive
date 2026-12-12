@@ -1323,13 +1323,17 @@ public final class VillageMourningGameTests {
         VillagerEntityMCA meet = spawnVillager(helper, new BlockPos(3, 1, 1), "Burst Meet Probe");
         VillagerEntityMCA work = spawnVillager(helper, new BlockPos(4, 1, 1), "Burst Work Probe");
         VillagerEntityMCA rest = spawnVillager(helper, new BlockPos(5, 1, 1), "Burst Rest Probe");
+        List<VillagerEntityMCA> residents = List.of(idle, meet, work, rest);
+        residents.forEach(VillageMourningGameTests::makeAwake);
         GlobalPos poi = GlobalPos.of(helper.getLevel().dimension(), helper.absolutePos(new BlockPos(2, 1, 2)));
         meet.getBrain().setMemory(MemoryModuleType.MEETING_POINT, poi);
         meet.getBrain().setActiveActivityIfPossible(Activity.MEET);
         work.getBrain().setMemory(MemoryModuleType.JOB_SITE, poi);
         work.getBrain().setActiveActivityIfPossible(Activity.WORK);
         rest.getBrain().setActiveActivityIfPossible(Activity.REST);
-        List<VillagerEntityMCA> residents = List.of(idle, meet, work, rest);
+        helper.assertTrue(idle.getBrain().isActive(Activity.IDLE) && meet.getBrain().isActive(Activity.MEET)
+                        && work.getBrain().isActive(Activity.WORK) && rest.getBrain().isActive(Activity.REST),
+                "fixture must establish all four activities before the mourning burst");
         long now = helper.getLevel().getGameTime();
         helper.getLevel().setDayTime(6_000L);
         Village due = withNextMourningTime(villageWithGraveyard(helper, grave), now, helper.getLevel());

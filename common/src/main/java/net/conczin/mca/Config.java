@@ -958,9 +958,7 @@ public final class Config extends CommonConfig {
      */
     private static <K, V> Map<K, V> mergeDefaults(Map<K, V> current, Map<K, V> defaults) {
         Map<K, V> merged = new LinkedHashMap<>(defaults);
-        if (current != null) {
-            merged.putAll(current);
-        }
+        merged.putAll(current);
         return merged;
     }
 
@@ -989,6 +987,12 @@ public final class Config extends CommonConfig {
                     path, VERSION);
             return temporaryDefaults(path);
         }
+        // Missing keys keep their initialized defaults. Reject explicit nulls before a migration
+        // can hide them or the writer can drop them from the original file.
+        if (!config.hasRequiredCollections()) {
+            MCA.LOGGER.error("MCA could not use {}: a required list or map is null.", path);
+            return temporaryDefaults(path);
+        }
         if (config.configDefaultsVersion < DEFAULTS_VERSION) {
             Config defaults = new Config();
             config.professionConversionsMap = mergeDefaults(config.professionConversionsMap, defaults.professionConversionsMap);
@@ -1003,6 +1007,18 @@ public final class Config extends CommonConfig {
             MCA.LOGGER.error("MCA could not use invalid settings in {}.", path, e);
             return temporaryDefaults(path);
         }
+    }
+
+    private boolean hasRequiredCollections() {
+        return villagerDimensionBlacklist != null && allowedSpawnReasons != null && villagerTagBlacklist != null
+                && moddedVillagerWhitelist != null && moddedZombieVillagerWhitelist != null
+                && villagerInteractionItemBlacklist != null && unSafeBlocksToTeleportOn != null
+                && validTreeSources != null && maxTreeTicks != null && guardsTargetEntities != null
+                && structuresInRumors != null && professionConversionsMap != null
+                && playerRendererBlacklist != null && shaderLocationsMap != null
+                && inworldAIResourceNames != null && elevenlabsMaleVoices != null && elevenlabsFemaleVoices != null
+                && destinySpawnLocations != null && destinySpawnLocationBlacklist != null
+                && destinyDimensionBlacklist != null && destinyLocationsToTranslationMap != null;
     }
 
     private static Config temporaryDefaults(Path path) {

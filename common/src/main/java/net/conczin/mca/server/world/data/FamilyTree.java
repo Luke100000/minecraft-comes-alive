@@ -5,11 +5,9 @@ import net.conczin.mca.entity.ai.relationship.EntityRelationship;
 import net.conczin.mca.entity.ai.relationship.Gender;
 import net.conczin.mca.util.NbtHelper;
 import net.conczin.mca.util.WorldUtils;
-import net.minecraft.SharedConstants;
 import net.minecraft.Util;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
-import net.minecraft.nbt.Tag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
@@ -19,8 +17,6 @@ import net.minecraft.world.level.storage.LevelResource;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
-import java.io.IOException;
-import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.util.*;
 import java.util.stream.Stream;
@@ -47,25 +43,12 @@ public class FamilyTree extends SavedData {
 
     static FamilyTree loadSafely(ServerLevel overworld, DimensionDataStorage storage, Path directory) {
         return WorldUtils.loadDataSafely(storage, directory, DATA_ID, () -> new FamilyTree(overworld), (data, registries) -> {
-            if (data.isEmpty()) requireEmptyDataEnvelope(storage);
+            if (data.isEmpty()) WorldUtils.requireDataEnvelope(storage, DATA_ID);
             return new FamilyTree(data, registries);
         }, failed -> {
             failed.unreadableSavedData = true;
             MCA.LOGGER.error("Cannot load data/{}.dat. The original family tree will not be overwritten. Repair it and restart to recover.", DATA_ID);
         });
-    }
-
-    private static void requireEmptyDataEnvelope(DimensionDataStorage storage) {
-        // Vanilla unwraps both a missing/wrong-type entry and a legitimately empty tree to {}.
-        // Only the ambiguous empty result needs a second read, once at storage load.
-        try {
-            int version = SharedConstants.getCurrentVersion().getDataVersion().getVersion();
-            if (!storage.readTagFromDisk(DATA_ID, null, version).contains("data", Tag.TAG_COMPOUND)) {
-                throw new IllegalArgumentException("Family tree save has no data compound");
-            }
-        } catch (IOException e) {
-            throw new UncheckedIOException("Cannot verify the empty family tree save", e);
-        }
     }
 
     @Override
@@ -76,7 +59,7 @@ public class FamilyTree extends SavedData {
 
     @Override
     public CompoundTag save(CompoundTag nbt, HolderLookup.Provider provider) {
-        return NbtHelper.fromMap(nbt, entries, UUID::toString, FamilyTreeNode::save);
+        return NbtHelper.fromMap(nbt, entries, UUID::toString, FamilyTreeNode::saveForStorage);
     }
 
     public Optional<FamilyTreeNode> getOrEmpty(@Nullable UUID id) {

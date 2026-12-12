@@ -725,14 +725,6 @@ public interface VillagerLike<E extends Entity & VillagerLike<E>> extends CTrack
             return null;
         }
 
-        // Discard does not wake a sleeper or release its HOME. Finish that lifecycle
-        // before copying position so the replacement also starts at the safe wake-up spot.
-        if (source.isSleeping()) {
-            source.stopSleeping();
-        }
-        if (source instanceof Villager villager) {
-            villager.releasePoi(MemoryModuleType.HOME);
-        }
         Entity vehicle = source.getVehicle();
         converted.copyPosition(source);
         converted.setBaby(source.isBaby());
@@ -745,12 +737,16 @@ public interface VillagerLike<E extends Entity & VillagerLike<E>> extends CTrack
             converted.setPersistenceRequired();
         }
         converted.setInvulnerable(source.isInvulnerable());
+        var transferred = new java.util.ArrayList<ItemStack>();
         if (keepEquipment) {
             converted.setCanPickUpLoot(source.canPickUpLoot());
             for (EquipmentSlot slot : EquipmentSlot.values()) {
+                if (source instanceof VillagerEntityMCA villager && villager.isUsingRecoveryFood()
+                        && slot == villager.getDominantSlot()) continue;
                 ItemStack stack = source.getItemBySlot(slot);
                 if (!stack.isEmpty() && !InventoryUtils.isTemporary(stack)) {
-                    converted.setItemSlot(slot, stack.copyAndClear());
+                    transferred.add(stack);
+                    converted.setItemSlot(slot, stack.copy());
                     converted.setDropChance(slot, (float) dropChanceGetter.applyAsDouble(slot));
                 }
             }
@@ -758,8 +754,17 @@ public interface VillagerLike<E extends Entity & VillagerLike<E>> extends CTrack
 
         converted.setUUID(source.getUUID());
 
-        source.discard();
-        source.level().addFreshEntity(converted);
+        if (!VillagerReplacement.admit(source, converted, () -> {
+            if (source instanceof VillagerEntityMCA villager) villager.prepareForConversion();
+            // The replacement must start at the safe wake-up spot, but only after admission.
+            if (source.isSleeping()) {
+                source.stopSleeping();
+                converted.copyPosition(source);
+            }
+            if (source instanceof Villager villager) villager.releasePoi(MemoryModuleType.HOME);
+            transferred.forEach(stack -> stack.setCount(0));
+            source.discard();
+        })) return null;
         if (vehicle != null) {
             converted.startRiding(vehicle, true);
         }

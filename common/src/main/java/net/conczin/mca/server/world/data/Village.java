@@ -132,7 +132,11 @@ public class Village implements Iterable<Building> {
         logicalBuildings.putAll(data.logicalBuildings());
         quarantinedBuildingData = reconcileLoadedBuildingData() || data.quarantinedData();
         validateBuildingData();
-        if (!buildings.isEmpty() || !externalBuildings.isEmpty() || !structures.isEmpty()) calculateDimensions();
+        if (hasRegisteredSites()) calculateDimensions();
+    }
+
+    final boolean hasRegisteredSites() {
+        return !buildings.isEmpty() || !externalBuildings.isEmpty() || !structures.isEmpty();
     }
 
     boolean hasQuarantinedBuildingData() {

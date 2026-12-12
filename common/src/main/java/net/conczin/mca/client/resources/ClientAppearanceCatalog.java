@@ -157,6 +157,10 @@ public final class ClientAppearanceCatalog {
         }
     }
 
+    static boolean containsEye(ResourceLocation id) {
+        return eyes.containsKey(id);
+    }
+
     public static EyeDefinition eyeDefinition(ResourceLocation id) {
         return EyeStyles.DEFAULT.equals(id) ? eyes.getOrDefault(id, BUNDLED_FALLBACK_EYE) : eyes.get(id);
     }

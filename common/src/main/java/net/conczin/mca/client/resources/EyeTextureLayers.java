@@ -1,6 +1,7 @@
 package net.conczin.mca.client.resources;
 
 import com.mojang.blaze3d.platform.NativeImage;
+import net.conczin.mca.MCA;
 import net.conczin.mca.entity.VillagerLike;
 import net.conczin.mca.entity.ai.Genetics;
 import net.conczin.mca.entity.ai.Traits;
@@ -11,9 +12,11 @@ import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.packs.resources.ResourceProvider;
 import net.minecraft.util.FastColor;
 import net.minecraft.util.Mth;
 
+import java.io.IOException;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -23,6 +26,7 @@ public final class EyeTextureLayers {
     private static final int IRIS_MARKER_ALPHA = 254;
     private static final Map<ResourceLocation, HeightRange> HEIGHT_RANGES = new ConcurrentHashMap<>();
     private static final Map<ResourceLocation, Boolean> TEXTURE_EXISTS = new ConcurrentHashMap<>();
+    private static final Map<ResourceLocation, ResourceLocation> HETEROCHROMIA_IMAGES = new ConcurrentHashMap<>();
 
     private EyeTextureLayers() {
     }
@@ -36,9 +40,54 @@ public final class EyeTextureLayers {
         var player = client.player;
         return ClientAppearanceCatalog.resolveEyeForRendering(
                 villager.getEyeTexture(), villager.getGenetics().getGender(),
-                id -> TEXTURE_EXISTS.computeIfAbsent(id, path -> client.getResourceManager().getResource(path).isPresent()),
+                id -> textureExists(id, client.getResourceManager()),
                 player == null ? null : id -> player.sendSystemMessage(
                         Component.translatable("chat.mca.missing_eye_texture", id.toString()).withStyle(ChatFormatting.YELLOW)));
+    }
+
+    private static boolean textureExists(ResourceLocation id, ResourceProvider resources) {
+        return TEXTURE_EXISTS.computeIfAbsent(id, path -> resources.getResource(path).isPresent());
+    }
+
+    /** Keep the selected style for identity and tones; only the image and its bounds can vary. */
+    public static ResourceLocation openEyeImage(ResourceLocation style, VillagerLike<?> villager) {
+        if (EyeStyles.CLOSED_EYES.equals(style) || !villager.getTraits().hasTrait(Traits.HETEROCHROMIA)
+                || !style.equals(villager.getEyeTexture())) {
+            return style;
+        }
+        return findHeterochromiaImage(style, Minecraft.getInstance().getResourceManager());
+    }
+
+    static ResourceLocation findHeterochromiaImage(ResourceLocation style, ResourceProvider resources) {
+        if (!ClientAppearanceCatalog.containsEye(style)) {
+            return style;
+        }
+        return HETEROCHROMIA_IMAGES.computeIfAbsent(style, id -> loadHeterochromiaImage(id, resources));
+    }
+
+    private static ResourceLocation loadHeterochromiaImage(ResourceLocation style, ResourceProvider resources) {
+        String path = style.getPath();
+        if (!path.endsWith(".png") || path.endsWith("_hetero.png") || !textureExists(style, resources)) {
+            return style;
+        }
+        ResourceLocation alternate = style.withPath(path.substring(0, path.length() - 4) + "_hetero.png");
+        if (ClientAppearanceCatalog.containsEye(alternate)) {
+            return style;
+        }
+        var resource = resources.getResource(alternate);
+        if (resource.isEmpty()) {
+            return style;
+        }
+        try (var stream = resource.get().open(); var image = NativeImage.read(stream)) {
+            if (skinScale(image) == 0) {
+                throw new IOException("Expected a square multiple of 64 pixels");
+            }
+            findBounds(image);
+            return alternate;
+        } catch (IOException | RuntimeException e) {
+            MCA.LOGGER.warn("Ignoring invalid eye artwork {} for {}", alternate, style, e);
+            return style;
+        }
     }
 
     public static int getStaticEyeColor(VillagerLike<?> villager, boolean left) {
@@ -203,6 +252,7 @@ public final class EyeTextureLayers {
     public static void clearTextureCaches() {
         HEIGHT_RANGES.clear();
         TEXTURE_EXISTS.clear();
+        HETEROCHROMIA_IMAGES.clear();
     }
 
     private static HeightRange heightRange(ResourceLocation id) {

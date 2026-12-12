@@ -717,7 +717,8 @@ public final class TombstoneBlockGameTests {
     @GameTest(batch = "mca_tombstone_grave_index", templateNamespace = "minecraft", template = "bastion/blocks/air")
     public static void resurrectionReloadRetainsExactCompletionBoundary(GameTestHelper helper) {
         ServerLevel level = helper.getLevel();
-        BlockPos grave = helper.absolutePos(new BlockPos(1, 1, 1));
+        // The one-block template guarantees entity tracking here for the same-tick UUID lookup.
+        BlockPos grave = helper.absolutePos(BlockPos.ZERO.above());
         BlockState state = BlocksMCA.CROSS_HEADSTONE.defaultBlockState();
         level.setBlock(grave, state, 3);
         TombstoneBlock.Data data = TombstoneBlock.Data.of(level.getBlockEntity(grave)).orElseThrow();
@@ -794,7 +795,7 @@ public final class TombstoneBlockGameTests {
     @GameTest(batch = "mca_tombstone_grave_index", templateNamespace = "minecraft", template = "bastion/blocks/air")
     public static void curedResurrectionClearsGraveAndRestoresLivingVillager(GameTestHelper helper) {
         ServerLevel level = helper.getLevel();
-        BlockPos grave = helper.absolutePos(new BlockPos(1, 1, 1));
+        BlockPos grave = helper.absolutePos(BlockPos.ZERO.above());
         level.setBlock(grave, BlocksMCA.CROSS_HEADSTONE.defaultBlockState(), 3);
         TombstoneBlock.Data data = TombstoneBlock.Data.of(level.getBlockEntity(grave)).orElseThrow();
         ZombieVillagerEntityMCA deceased = EntitiesMCA.MALE_ZOMBIE_VILLAGER.create(level);

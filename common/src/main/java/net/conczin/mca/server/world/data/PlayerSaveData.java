@@ -116,13 +116,12 @@ public class PlayerSaveData extends SavedData implements EntityRelationship {
 
     static PlayerSaveData loadSafely(ServerLevel world, UUID uuid, DimensionDataStorage storage, Path dataFolder) {
         ServerLevel overworld = world.getServer().overworld();
-        String dataId = "mca_player_" + uuid;
         return WorldUtils.loadDataSafely(
                 storage,
                 dataFolder,
-                dataId,
+                dataId(uuid),
                 () -> new PlayerSaveData(overworld, uuid),
-                (nbt, provider) -> new PlayerSaveData(overworld, uuid, nbt),
+                (nbt, provider) -> read(overworld, uuid, storage, nbt),
                 data -> {
                     data.unreadableSavedData = true;
                     MCA.LOGGER.error("MCA player data {} could not be loaded. Original save will not be overwritten.", uuid);
@@ -130,8 +129,26 @@ public class PlayerSaveData extends SavedData implements EntityRelationship {
         );
     }
 
+    private static String dataId(UUID uuid) {
+        return "mca_player_" + uuid;
+    }
+
+    private static PlayerSaveData read(ServerLevel world, UUID uuid, DimensionDataStorage storage, CompoundTag nbt) {
+        if (nbt.isEmpty()) WorldUtils.requireDataEnvelope(storage, dataId(uuid));
+        // Vanilla's typed getters would silently replace malformed values with empty data.
+        if (nbt.contains("entityData") && !nbt.contains("entityData", Tag.TAG_COMPOUND)) {
+            throw new IllegalArgumentException("Invalid entityData in " + dataId(uuid));
+        }
+        Tag inbox = nbt.get("inbox");
+        if (inbox != null && (!(inbox instanceof ListTag letters)
+                || !letters.isEmpty() && letters.getElementType() != Tag.TAG_COMPOUND)) {
+            throw new IllegalArgumentException("Invalid inbox in " + dataId(uuid));
+        }
+        return new PlayerSaveData(world, uuid, nbt);
+    }
+
     public static String getRelativeSavePath(UUID uuid) {
-        return "data/mca_player_" + uuid + ".dat";
+        return "data/" + dataId(uuid) + ".dat";
     }
 
     public boolean hasUnreadableSavedData() {
@@ -149,11 +166,12 @@ public class PlayerSaveData extends SavedData implements EntityRelationship {
     @SuppressWarnings("DataFlowIssue")
     public static Optional<PlayerSaveData> getIfPresent(ServerLevel world, UUID uuid) {
         ServerLevel overworld = world.getServer().overworld();
-        return Optional.ofNullable(overworld.getDataStorage().get(new SavedData.Factory<>(
+        var storage = overworld.getDataStorage();
+        return Optional.ofNullable(storage.get(new SavedData.Factory<>(
                 () -> null,
-                (nbt, provider) -> new PlayerSaveData(overworld, uuid, nbt),
+                (nbt, provider) -> read(overworld, uuid, storage, nbt),
                 null
-        ), "mca_player_" + uuid));
+        ), dataId(uuid))).filter(data -> !data.hasUnreadableSavedData());
     }
 
     public static void showMailNotification(ServerPlayer player) {

@@ -25,10 +25,12 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.datafix.DataFixers;
 import net.minecraft.world.entity.LightningBolt;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.storage.DimensionDataStorage;
+import net.minecraft.world.level.storage.LevelResource;
 import net.minecraft.world.phys.AABB;
 import net.neoforged.neoforge.common.IOUtilities;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
@@ -52,17 +54,14 @@ public final class SavedDataDiskRecoveryGameTests {
     @GameTest(batch = "mca_saved_data_recovery", templateNamespace = "minecraft", template = "bastion/blocks/air")
     public static void existingPlayerDataReloadsFromFreshStorage(GameTestHelper helper) throws IOException {
         ServerLevel world = helper.getLevel().getServer().overworld();
-        Path folder = Files.createTempDirectory("mca-player-reload-");
         UUID uuid = UUID.randomUUID();
-        folder.toFile().deleteOnExit();
-        folder.resolve("mca_player_" + uuid + ".dat").toFile().deleteOnExit();
-        DimensionDataStorage first = new DimensionDataStorage(folder.toFile(), DataFixers.getDataFixer(), world.registryAccess());
+        Path folder = temporaryData("mca-player-reload-", "mca_player_" + uuid + ".dat");
+        DimensionDataStorage first = storage(world, folder);
         PlayerSaveData initial = PlayerSaveData.loadSafely(world, uuid, first, folder);
         initial.setChatAIPrompt("persisted-value");
-        first.save();
-        IOUtilities.waitUntilIOWorkerComplete();
+        save(first);
 
-        DimensionDataStorage second = new DimensionDataStorage(folder.toFile(), DataFixers.getDataFixer(), world.registryAccess());
+        DimensionDataStorage second = storage(world, folder);
         PlayerSaveData reloaded = PlayerSaveData.loadSafely(world, uuid, second, folder);
         helper.assertTrue("persisted-value".equals(reloaded.getChatAIPrompt()),
                 "MCA player data was not loaded from disk with the current loader");
@@ -72,31 +71,119 @@ public final class SavedDataDiskRecoveryGameTests {
     @GameTest(batch = "mca_saved_data_recovery", templateNamespace = "minecraft", template = "bastion/blocks/air")
     public static void unreadablePlayerDataIsNeverOverwritten(GameTestHelper helper) throws IOException {
         ServerLevel world = helper.getLevel().getServer().overworld();
-        Path folder = Files.createTempDirectory("mca-player-corrupt-");
         UUID uuid = UUID.randomUUID();
-        Path file = folder.resolve("mca_player_" + uuid + ".dat");
+        String filename = "mca_player_" + uuid + ".dat";
+        Path folder = temporaryData("mca-player-corrupt-", filename);
+        Path file = folder.resolve(filename);
         byte[] original = {0x1f, (byte) 0x8b, 0x08, 0x00, 0x11};
-        folder.toFile().deleteOnExit();
-        file.toFile().deleteOnExit();
         Files.write(file, original);
-        DimensionDataStorage storage = new DimensionDataStorage(folder.toFile(), DataFixers.getDataFixer(), world.registryAccess());
+        DimensionDataStorage storage = storage(world, folder);
         PlayerSaveData player = PlayerSaveData.loadSafely(world, uuid, storage, folder);
         player.setChatAIPrompt("do-not-replace-existing-save");
-        storage.save();
-        IOUtilities.waitUntilIOWorkerComplete();
+        save(storage);
         helper.assertTrue(Arrays.equals(original, Files.readAllBytes(file)),
                 "Unreadable MCA player data must retain its original bytes");
         helper.succeed();
     }
 
     @GameTest(batch = "mca_saved_data_recovery", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void offlineLookupFirstPreservesMalformedPlayerSave(GameTestHelper helper) throws IOException {
+        checkPlayerEnvelope(helper, new CompoundTag(), true, false);
+        helper.succeed();
+    }
+
+    @GameTest(batch = "mca_saved_data_recovery", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void loginFirstPreservesMalformedPlayerSave(GameTestHelper helper) throws IOException {
+        var root = new CompoundTag();
+        root.putString("data", "damaged");
+        checkPlayerEnvelope(helper, root, false, false);
+        helper.succeed();
+    }
+
+    @GameTest(batch = "mca_saved_data_recovery", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void emptyPlayerDataRemainsWritableInEitherLookupOrder(GameTestHelper helper) throws IOException {
+        var root = new CompoundTag();
+        var data = new CompoundTag();
+        root.put("data", data);
+        checkPlayerEnvelope(helper, root, true, true);
+        checkPlayerEnvelope(helper, root, false, true);
+        data.put("entityData", new CompoundTag());
+        data.put("inbox", new ListTag());
+        checkPlayerEnvelope(helper, root, true, true);
+        checkPlayerEnvelope(helper, root, false, true);
+        helper.succeed();
+    }
+
+    @GameTest(batch = "mca_saved_data_recovery", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void malformedPlayerAppearanceIsNeverReplaced(GameTestHelper helper) throws IOException {
+        checkMalformedPlayerField(helper, "entityData", StringTag.valueOf("damaged"));
+        helper.succeed();
+    }
+
+    @GameTest(batch = "mca_saved_data_recovery", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void malformedInboxIsNeverReplaced(GameTestHelper helper) throws IOException {
+        checkMalformedPlayerField(helper, "inbox", new CompoundTag());
+        helper.succeed();
+    }
+
+    @GameTest(batch = "mca_saved_data_recovery", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void malformedInboxEntriesAreNeverDropped(GameTestHelper helper) throws IOException {
+        var letters = new ListTag();
+        letters.add(StringTag.valueOf("not a letter compound"));
+        checkMalformedPlayerField(helper, "inbox", letters);
+        helper.succeed();
+    }
+
+    private static void checkMalformedPlayerField(GameTestHelper helper, String key, Tag value) throws IOException {
+        var root = new CompoundTag();
+        var data = new CompoundTag();
+        data.put(key, value);
+        root.put("data", data);
+        checkPlayerEnvelope(helper, root, true, false);
+        checkPlayerEnvelope(helper, root, false, false);
+    }
+
+    private static void checkPlayerEnvelope(GameTestHelper helper, CompoundTag root, boolean offlineFirst,
+                                            boolean writable) throws IOException {
+        var server = helper.getLevel().getServer();
+        var world = server.overworld();
+        var nether = server.getLevel(Level.NETHER);
+        helper.assertTrue(nether != null, "fixture requires the Nether");
+        UUID id = UUID.randomUUID();
+        Path file = server.getWorldPath(LevelResource.ROOT).resolve(PlayerSaveData.getRelativeSavePath(id));
+        Files.createDirectories(file.getParent());
+        Files.createFile(file);
+        try {
+            NbtUtils.addCurrentDataVersion(root);
+            NbtIo.writeCompressed(root, file);
+            byte[] original = Files.readAllBytes(file);
+            var first = offlineFirst ? PlayerSaveData.getIfPresent(nether, id).orElse(null) : null;
+            var player = PlayerSaveData.get(world, id);
+            var offline = PlayerSaveData.getIfPresent(nether, id).orElse(null);
+            player.setChatAIPrompt("after login");
+            player.save(file.toFile(), world.registryAccess());
+            IOUtilities.waitUntilIOWorkerComplete();
+            var reopened = PlayerSaveData.loadSafely(world, id, storage(world, file.getParent()), file.getParent());
+            if (writable) {
+                helper.assertTrue(offline == player && (!offlineFirst || first == player), "optional record was lost");
+                helper.assertTrue("after login".equals(reopened.getChatAIPrompt()), "valid empty save became read-only");
+            } else {
+                helper.assertTrue(Arrays.equals(original, Files.readAllBytes(file)), "malformed player save was overwritten");
+                helper.assertTrue(first == null && offline == null, "offline lookup exposed a substitute record");
+                helper.assertTrue(player.hasUnreadableSavedData() && reopened.hasUnreadableSavedData(),
+                        "player save lost its unreadable guard");
+            }
+        } finally {
+            Files.deleteIfExists(file);
+        }
+    }
+
+    @GameTest(batch = "mca_saved_data_recovery", templateNamespace = "minecraft", template = "bastion/blocks/air")
     public static void existingVillageDataReloadsFromFreshStorage(GameTestHelper helper) throws IOException {
         ServerLevel world = helper.getLevel().getServer().overworld();
-        Path folder = Files.createTempDirectory("mca-village-reload-");
+        Path folder = temporaryData("mca-village-reload-", "mca_villages.dat");
         Path savedFile = folder.resolve("mca_villages.dat");
-        folder.toFile().deleteOnExit();
-        savedFile.toFile().deleteOnExit();
-        DimensionDataStorage first = new DimensionDataStorage(folder.toFile(), DataFixers.getDataFixer(), world.registryAccess());
+        DimensionDataStorage first = storage(world, folder);
         CompoundTag initialData = new CompoundTag();
         initialData.putInt("lastVillageId", 37);
         initialData.putInt("lastBuildingId", 42);
@@ -104,11 +191,10 @@ public final class SavedDataDiskRecoveryGameTests {
         VillageManager initial = new VillageManager(world, initialData);
         first.set("mca_villages", initial);
         initial.setDirty();
-        first.save();
-        IOUtilities.waitUntilIOWorkerComplete();
+        save(first);
         helper.assertTrue(Files.isRegularFile(savedFile), "MCA village data was not written to disk");
 
-        DimensionDataStorage second = new DimensionDataStorage(folder.toFile(), DataFixers.getDataFixer(), world.registryAccess());
+        DimensionDataStorage second = storage(world, folder);
         VillageManager reloaded = VillageManager.loadSafely(world, second, folder);
         helper.assertTrue(!reloaded.hasUnreadableSavedData(),
                 "Saved MCA village data was unreadable with the current loader");
@@ -359,18 +445,13 @@ public final class SavedDataDiskRecoveryGameTests {
 
     private static <T extends SkinListEntry> void assertCustomSkinReloads(GameTestHelper helper,
             String dataId, T entry, BiFunction<String, JsonObject, T> parser) throws IOException {
-        Path folder = Files.createTempDirectory("mca-skin-reload-");
-        folder.toFile().deleteOnExit();
-        folder.resolve(dataId + ".dat").toFile().deleteOnExit();
-        DimensionDataStorage first = new DimensionDataStorage(folder.toFile(), DataFixers.getDataFixer(),
-                helper.getLevel().registryAccess());
+        Path folder = temporaryData("mca-skin-reload-", dataId + ".dat");
+        DimensionDataStorage first = storage(helper.getLevel(), folder);
         CustomClothingManager.Storage<T> original = CustomClothingManager.loadSafely(first, folder, dataId, parser);
         original.addEntry(entry.getIdentifier(), entry);
-        first.save();
-        IOUtilities.waitUntilIOWorkerComplete();
+        save(first);
 
-        DimensionDataStorage second = new DimensionDataStorage(folder.toFile(), DataFixers.getDataFixer(),
-                helper.getLevel().registryAccess());
+        DimensionDataStorage second = storage(helper.getLevel(), folder);
         CustomClothingManager.Storage<T> reloaded = CustomClothingManager.loadSafely(second, folder, dataId, parser);
         helper.assertTrue(reloaded.getEntries().containsKey(entry.getIdentifier()),
                 "MCA custom skin data " + dataId + " was not loaded from disk");
@@ -463,32 +544,28 @@ public final class SavedDataDiskRecoveryGameTests {
     @GameTest(batch = "mca_saved_data_recovery", templateNamespace = "minecraft", template = "bastion/blocks/air")
     public static void failedFamilyReadCannotReplaceOriginal(GameTestHelper helper) throws IOException {
         ServerLevel world = helper.getLevel().getServer().overworld();
-        Path folder = Files.createTempDirectory("mca-family-tree-recovery-");
+        Path folder = temporaryData("mca-family-tree-recovery-", "MCA-FamilyTree.dat");
         Path file = folder.resolve("MCA-FamilyTree.dat");
-        folder.toFile().deleteOnExit();
-        file.toFile().deleteOnExit();
         byte[] unreadable = {0x1f, (byte) 0x8b, 0x08, 0x00, 0x11};
 
         // Create a genuine family save, then use a fresh storage to simulate a failed read.
         UUID originalId = UUID.randomUUID();
-        var originalStorage = new DimensionDataStorage(folder.toFile(), DataFixers.getDataFixer(), world.registryAccess());
+        var originalStorage = storage(world, folder);
         FamilyTree.loadSafely(world, originalStorage, folder).getOrCreate(originalId, "Original", Gender.FEMALE);
-        originalStorage.save();
-        IOUtilities.waitUntilIOWorkerComplete();
+        save(originalStorage);
         byte[] healthy = Files.readAllBytes(file);
         Files.write(file, unreadable);
 
-        var failedStorage = new DimensionDataStorage(folder.toFile(), DataFixers.getDataFixer(), world.registryAccess());
+        var failedStorage = storage(world, folder);
         FamilyTree failed = FamilyTree.loadSafely(world, failedStorage, folder);
         UUID temporaryId = UUID.randomUUID();
         failed.getOrCreate(temporaryId, "Session only", Gender.FEMALE);
-        failedStorage.save();
-        IOUtilities.waitUntilIOWorkerComplete();
+        save(failedStorage);
         helper.assertTrue(Arrays.equals(unreadable, Files.readAllBytes(file)),
                 "FamilyTree replaced the unreadable file after a normal family update and save");
 
         Files.write(file, healthy);
-        var recoveredStorage = new DimensionDataStorage(folder.toFile(), DataFixers.getDataFixer(), world.registryAccess());
+        var recoveredStorage = storage(world, folder);
         FamilyTree recovered = FamilyTree.loadSafely(world, recoveredStorage, folder);
         helper.assertTrue(recovered.getOrEmpty(originalId).filter(node -> "Original".equals(node.getName())).isPresent()
                         && recovered.getOrEmpty(temporaryId).isEmpty(),

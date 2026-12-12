@@ -6,6 +6,7 @@ import net.conczin.mca.entity.VillagerFactory;
 import net.conczin.mca.entity.ai.Genetics;
 import net.conczin.mca.entity.ai.PathingBlockInteraction;
 import net.conczin.mca.entity.ai.Traits;
+import net.conczin.mca.entity.ai.brain.VillagerTasksMCA;
 import net.conczin.mca.entity.ai.brain.tasks.ExtendedWalkTowardsTask;
 import net.conczin.mca.entity.ai.brain.tasks.WanderOrTeleportToTargetTask;
 import net.conczin.mca.entity.ai.relationship.Gender;
@@ -1338,6 +1339,33 @@ public final class NavigationPhysicalSafetyGameTests {
                 villager.discard();
                 helper.succeed();
             }
+        });
+    }
+
+    @GameTest(batch = "mca_stale_schedule_panic", templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 80)
+    public static void queuedIdleUpdateCannotCancelPanicFromFreshDamage(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        BlockPos start = helper.absolutePos(new BlockPos(16, 1, 16));
+        GameTestTerrain.prepareFlatArea(helper, start, 14);
+        var villager = VillagerFactory.newVillager(level).withAge(0)
+                .withPosition(Vec3.atBottomCenterOf(start)).spawn(MobSpawnType.COMMAND);
+        var brain = villager.getBrain();
+        var queued = VillagerTasksMCA.getIdlePackage(0.5F).stream()
+                .filter(task -> task.getFirst() == 99).findFirst().orElseThrow().getSecond();
+        helper.assertTrue(villager.hurt(level.damageSources().hotFloor(), 1.0F), "Expected actual hot-floor damage");
+
+        // One sensor interval later, a cached IDLE task may run after the higher-priority panic trigger.
+        helper.runAtTickTime(25, () -> {
+            helper.assertTrue(brain.hasMemoryValue(MemoryModuleType.HURT_BY) && brain.isActive(Activity.PANIC),
+                    "Expected the live Brain to react to the injury");
+            queued.tryStart(level, villager, level.getGameTime());
+            helper.assertTrue(brain.isActive(Activity.PANIC), "A stale schedule task cancelled panic during the injury");
+        });
+        helper.succeedWhen(() -> {
+            helper.assertTrue(helper.getTick() > 25 && !brain.hasMemoryValue(MemoryModuleType.HURT_BY)
+                    && !brain.isActive(Activity.PANIC), "Villager must still calm down after danger clears");
+            villager.discard();
         });
     }
 

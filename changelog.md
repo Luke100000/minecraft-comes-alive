@@ -19,6 +19,7 @@
 * Using divorce papers takes one sheet.
 
 ## Villages and saves
+* MCA now imports an old village journal the first time it reads or adds an entry, leaving unused journals and their original files untouched.
 * When villages merge after this update, you can read their old entries in the surviving village's journal.
 * MCA leaves your family tree, village journal and `mca.json` files alone if it can't read them. If MCA can't load your local `mca.json`, it warns you once when you start Minecraft and uses temporary defaults until you repair the file and restart.
 * Mail you've collected no longer comes back when you reopen the world.
@@ -29,7 +30,7 @@
 ## Server settings and commands
 * Changing server settings now affects even villagers already waiting to convert automatically. Admin conversion commands still work. Dying villagers and zombies aren't converted into living replacements.
 * If villages share a name, the delete command shows how to find the right ID with `/mca-admin listVillages` in that dimension and remove it with `/mca-admin removeVillageWithId <id>`.
-* OpenAI-compatible ChatAI keeps each player's recent conversations separate. ChatAI respects the setting that turns off villager actions.
+* With OpenAI-compatible ChatAI, villagers remember what other players recently said to them. Each villager has a separate conversation. ChatAI respects the setting that turns off villager actions.
 
 # 7.8.1
 

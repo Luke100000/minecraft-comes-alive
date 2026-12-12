@@ -1,11 +1,9 @@
 package net.conczin.mca.server.world.data;
 
-import it.unimi.dsi.fastutil.ints.IntArrayList;
 import net.conczin.mca.MCA;
 import net.conczin.mca.util.NbtHelper;
 import net.conczin.mca.util.WorldUtils;
 import net.minecraft.SharedConstants;
-import net.minecraft.Util;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
@@ -30,9 +28,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.PrimitiveIterator;
 import java.util.WeakHashMap;
-import java.util.concurrent.CompletableFuture;
 
 public class CivilRegistryManager extends SavedData {
     private static final String LEGACY_PREFIX = "mca_civil_registry_";
@@ -58,8 +54,7 @@ public class CivilRegistryManager extends SavedData {
     }
 
     public static CivilRegistryManager get(ServerLevel world, Village village) {
-        if (world.dimension() == Level.OVERWORLD) return overworldJournal(world, village.getId());
-        return loadJournal(world, village.getId());
+        return journal(world, village.getId());
     }
 
     public List<CivilRegistryManager> openReader(ServerPlayer player, Village village) {
@@ -78,7 +73,7 @@ public class CivilRegistryManager extends SavedData {
         history.add(this);
         // Older files have no per-entry dates. Preserve each archive's order, after the active journal.
         for (int id : village.absorbedVillageIds()) {
-            history.add(world.dimension() == Level.OVERWORLD ? overworldJournal(world, id) : loadJournal(world, id));
+            history.add(journal(world, id));
         }
         return history;
     }
@@ -97,9 +92,10 @@ public class CivilRegistryManager extends SavedData {
 
     // The old single global store has no source dimension. Treat its contents as Overworld history
     // by compatibility policy, without copying any current Nether/End entries or writing to the archive.
-    static CivilRegistryManager overworldJournal(ServerLevel world, int id) {
+    private static CivilRegistryManager journal(ServerLevel world, int id) {
         var current = loadJournal(world, id);
-        if (current.unreadableDestination || current.legacyImported || current.checkedThisSession) return current;
+        if (world.dimension() != Level.OVERWORLD || current.unreadableDestination
+                || current.legacyImported || current.checkedThisSession) return current;
         current.checkedThisSession = true;
         String oldKey = LEGACY_PREFIX + id;
         Path directory = world.getServer().getWorldPath(LevelResource.ROOT).resolve("data");
@@ -116,27 +112,6 @@ public class CivilRegistryManager extends SavedData {
             MCA.LOGGER.error("Cannot import {}. The legacy journal remains untouched; retry after repair and restart.", oldKey, e);
         }
         return current;
-    }
-
-    /** Enumerate only names off-thread; registries and SavedData are accessed on the level thread. */
-    static CompletableFuture<PrimitiveIterator.OfInt> discoverLegacy(Path directory) {
-        return CompletableFuture.supplyAsync(() -> {
-            var ids = new IntArrayList();
-            try (var files = Files.newDirectoryStream(directory, LEGACY_PREFIX + "*.dat")) {
-                for (Path file : files) {
-                    String name = file.getFileName().toString();
-                    try {
-                        int id = Integer.parseInt(name.substring(LEGACY_PREFIX.length(), name.length() - 4));
-                        if (name.equals(LEGACY_PREFIX + id + ".dat") && Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) ids.add(id);
-                    } catch (NumberFormatException ignored) {
-                        // Not a village-number file. Never touch unrelated records.
-                    }
-                }
-            } catch (IOException | RuntimeException e) {
-                MCA.LOGGER.warn("Could not enumerate all legacy civil journals. Individual journals can still import on access.", e);
-            }
-            return ids.iterator();
-        }, Util.ioPool());
     }
 
     @Override

@@ -4,6 +4,7 @@ import com.mojang.datafixers.util.Pair;
 import net.conczin.mca.entity.VillagerEntityMCA;
 import net.conczin.mca.entity.VillagerFactory;
 import net.conczin.mca.entity.ai.MemoryModuleTypeMCA;
+import net.conczin.mca.gametest.GameTestTerrain;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.GlobalPos;
@@ -16,11 +17,10 @@ import net.minecraft.world.entity.ai.memory.MemoryModuleType;
 import net.minecraft.world.entity.ai.memory.WalkTarget;
 import net.minecraft.world.level.block.BedBlock;
 import net.minecraft.world.level.block.Blocks;
-import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.level.block.state.properties.BedPart;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
+
 @PrefixGameTestTemplate(false)
 public final class ForcedHomeOccupiedBedGameTests {
     private ForcedHomeOccupiedBedGameTests() {
@@ -140,15 +140,9 @@ public final class ForcedHomeOccupiedBedGameTests {
     }
 
     private static BlockPos placeBed(GameTestHelper helper, BlockPos foot, Direction facing) {
-        BlockPos head = foot.relative(facing);
         helper.getLevel().setBlock(foot.below(), Blocks.STONE.defaultBlockState(), 3);
-        helper.getLevel().setBlock(head.below(), Blocks.STONE.defaultBlockState(), 3);
-        BlockState footState = Blocks.RED_BED.defaultBlockState()
-                .setValue(BedBlock.FACING, facing)
-                .setValue(BedBlock.PART, BedPart.FOOT);
-        helper.getLevel().setBlock(foot, footState, 3);
-        helper.getLevel().setBlock(head, footState.setValue(BedBlock.PART, BedPart.HEAD), 3);
-        return head;
+        helper.getLevel().setBlock(foot.relative(facing).below(), Blocks.STONE.defaultBlockState(), 3);
+        return GameTestTerrain.placeBed(helper.getLevel(), foot, facing, Blocks.RED_BED.defaultBlockState());
     }
 
     @GameTest(batch = "mca_baseline_rest", templateNamespace = "minecraft", template = "bastion/blocks/air", timeoutTicks = 80)
@@ -197,9 +191,15 @@ public final class ForcedHomeOccupiedBedGameTests {
 
     @GameTest(batch = "mca_baseline_rest", templateNamespace = "minecraft", template = "bastion/blocks/air")
     public static void forcedHomeCanSleepWhenAssignedBedIsNearbyAndLoaded(GameTestHelper helper) {
-        BlockPos head = placeBed(helper, helper.absolutePos(new BlockPos(5, 1, 5)), Direction.EAST);
+        BlockPos foot = helper.absolutePos(new BlockPos(5, 1, 5));
+        // The small air template does not clear a previous test's blocks at this offset.
+        for (BlockPos pos : BlockPos.betweenClosed(foot.north(), foot.east().above(2))) {
+            helper.getLevel().setBlock(pos, Blocks.AIR.defaultBlockState(), 3);
+        }
+        BlockPos head = placeBed(helper, foot, Direction.EAST);
         VillagerEntityMCA villager = spawnVillager(helper, head.north());
         try {
+            helper.assertTrue(helper.getLevel().noCollision(villager), "Fixture must leave the sleeper room to stand");
             villager.getBrain().setMemory(MemoryModuleType.HOME, GlobalPos.of(helper.getLevel().dimension(), head));
             villager.getBrain().setMemory(MemoryModuleTypeMCA.FORCED_HOME, true);
             runRestMovementAndSleepTasks(helper, villager);

@@ -874,10 +874,17 @@ public final class ResidencySetHomeGameTests {
 
     @GameTest(batch = "mca_home_boundary_release", templateNamespace = "mca", template = "gametest/isolated_ai_arena")
     public static void nearerVillageCannotReleaseUnloadedResidentsHome(GameTestHelper helper) {
+        // Earlier batches can leave a registered bell close enough to absorb the second village.
+        var empty = new CompoundTag();
+        empty.put("villages", new ListTag());
+        VillageIndexGameTestFixture.withIndex(helper.getLevel(), empty, index -> checkBoundaryClaim(helper, index));
+        helper.succeed();
+    }
+
+    private static void checkBoundaryClaim(GameTestHelper helper, VillageManager manager) {
         prepareClaimVillage(helper);
         placeFloor(helper, 49, 56, 2, 8);
         ServerLevel level = helper.getLevel();
-        VillageManager manager = VillageManager.get(level);
         BlockPos foot = helper.absolutePos(new BlockPos(51, 1, 5));
         BlockPos head = placeBed(helper, foot, Direction.EAST);
         Village originalVillage = manager.findNearestVillage(head, Village.BORDER_MARGIN).orElseThrow();
@@ -903,10 +910,7 @@ public final class ResidencySetHomeGameTests {
                     "nearer village allowed release of an unloaded resident's bed");
         } finally {
             stale.discard();
-            manager.removeVillage(originalVillage.getId());
-            manager.removeVillage(nearerVillage.getId());
         }
-        helper.succeed();
     }
 
     @GameTest(templateNamespace = "minecraft", template = "bastion/blocks/air")

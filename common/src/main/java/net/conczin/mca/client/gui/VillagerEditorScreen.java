@@ -1274,8 +1274,9 @@ public class VillagerEditorScreen extends Screen implements AppearanceCatalogUpd
     private int addEyeHeightChanger(int y) {
         int current = villager.getEyeHeightOffset();
         Gender gender = villager.getGenetics().getGender();
-        ResourceLocation eye = EyeTextureLayers.resolveTexture(villager);
-        var definition = ClientAppearanceCatalog.eyeDefinition(eye);
+        ResourceLocation style = EyeTextureLayers.resolveTexture(villager);
+        var definition = ClientAppearanceCatalog.eyeDefinition(style);
+        ResourceLocation eye = EyeTextureLayers.openEyeImage(style, villager);
         int defaultHeight = EyeTextureLayers.defaultHeight(definition, gender);
         int height = EyeTextureLayers.effectiveHeight(eye, definition, gender, current);
         int displayedOffset = EyeTextureLayers.displayedHeightOffset(defaultHeight, current, height);

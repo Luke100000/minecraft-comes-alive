@@ -1,10 +1,14 @@
 package net.conczin.mca.gametest;
 
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.block.BedBlock;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BedPart;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
@@ -13,6 +17,15 @@ import java.util.concurrent.TimeUnit;
 
 public final class GameTestTerrain {
     private GameTestTerrain() {
+    }
+
+    /** Place both halves at absolute positions; callers own the support and POI checks. */
+    public static BlockPos placeBed(ServerLevel level, BlockPos foot, Direction facing, BlockState bed) {
+        BlockPos head = foot.relative(facing);
+        BlockState oriented = bed.setValue(BedBlock.FACING, facing);
+        level.setBlock(foot, oriented.setValue(BedBlock.PART, BedPart.FOOT), 3);
+        level.setBlock(head, oriented.setValue(BedBlock.PART, BedPart.HEAD), 3);
+        return head;
     }
 
     /** Wait for queued roof lighting before checking the behavior under test. */

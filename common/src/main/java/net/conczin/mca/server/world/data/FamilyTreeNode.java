@@ -9,6 +9,7 @@ import net.conczin.mca.util.NbtHelper;
 import net.minecraft.Util;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.NbtUtils;
 import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
@@ -38,6 +39,8 @@ public final class FamilyTreeNode {
     private final boolean isPlayer;
     private final UUID id;
     private final Set<UUID> children = new HashSet<>();
+    // Other parents carrying a child conceived with this villager, even after remarriage.
+    private Set<UUID> pendingBirths = Collections.emptySet();
     private transient final FamilyTree rootNode;
     private Gender gender;
     private String name;
@@ -71,6 +74,9 @@ public final class FamilyTreeNode {
                 nbt.getUUID("mother")
         );
         children.addAll(NbtHelper.toList(nbt.getList("children", Tag.TAG_COMPOUND), c -> ((CompoundTag) c).getUUID("uuid")));
+        if (rootNode != null && nbt.contains("pendingBirths")) {
+            pendingBirths = new HashSet<>(NbtHelper.toList(nbt.get("pendingBirths"), NbtUtils::loadUUID));
+        }
         if (nbt.contains("profession", Tag.TAG_STRING)) {
             profession = nbt.getString("profession");
         }
@@ -624,6 +630,22 @@ public final class FamilyTreeNode {
             return true;
         }
         return !getParents().allMatch(FamilyTreeNode::probablyGenerated);
+    }
+
+    public boolean hasPendingBirths() {
+        return !pendingBirths.isEmpty();
+    }
+
+    public void setPendingBirth(UUID expectingParent, boolean pending) {
+        if (pending && pendingBirths.isEmpty()) pendingBirths = new HashSet<>();
+        if (pending ? pendingBirths.add(expectingParent) : pendingBirths.remove(expectingParent)) markDirty();
+    }
+
+    // Pending births prevent pruning but are neither children nor client-visible relationships.
+    CompoundTag saveForStorage() {
+        CompoundTag nbt = save();
+        if (hasPendingBirths()) nbt.put("pendingBirths", NbtHelper.fromList(pendingBirths, NbtUtils::createUUID));
+        return nbt;
     }
 
     public CompoundTag save() {

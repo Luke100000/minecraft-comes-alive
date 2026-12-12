@@ -99,14 +99,13 @@ public final class EditorAuthorizationGameTests {
             manager.procreate(spouse);
             helper.assertTrue(sender.getInventory().items.stream().anyMatch(stack -> stack.getItem() instanceof BabyItem),
                     "accepting a fresh request must still deliver a baby to the requester");
-            long originalDeadline = requests.getLong(outgoing);
-            int babies = sender.getInventory().items.stream().filter(stack -> stack.getItem() instanceof BabyItem)
-                    .mapToInt(ItemStack::getCount).sum();
+            helper.assertTrue(!requests.containsKey(outgoing), "successful acceptance must consume the fresh request");
             manager.procreate(spouse);
-            helper.assertTrue(requests.getLong(outgoing) == originalDeadline
-                            && sender.getInventory().items.stream().filter(stack -> stack.getItem() instanceof BabyItem)
-                            .mapToInt(ItemStack::getCount).sum() == babies + 1,
-                    "successful acceptance must preserve the existing request and its original deadline");
+            helper.assertTrue(requests.containsKey(incoming) && !requests.containsKey(outgoing),
+                    "the spouse's next command must start a new request in the opposite direction");
+            helper.assertTrue(sender.getInventory().items.stream().filter(stack -> stack.getItem() instanceof BabyItem)
+                            .mapToInt(ItemStack::getCount).sum() == 1 && spouse.getInventory().isEmpty(),
+                    "the accepted request must deliver exactly one baby");
         } finally {
             requests.removeLong(outgoing);
             requests.removeLong(incoming);
