@@ -31,7 +31,7 @@
   ],
   "client": [
     "client.MixinArmorFeatureRenderer",
-    "client.MixinAbstractClientPlayer",
+    "client.MixinClientLevel",
     "client.MixinEntity",
     "client.MixinGameRenderer",
     "client.MixinHeldItemFeatureRenderer",
