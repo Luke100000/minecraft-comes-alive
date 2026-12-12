@@ -27,11 +27,9 @@ import org.jetbrains.annotations.Nullable;
 
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
@@ -46,8 +44,6 @@ public final class DynamicSkinCache {
     private static final Map<PlayerBodyKey, Optional<PlayerBodySkin>> PLAYER_BODY_CACHE =
             new LinkedHashMap<>(RECENT_PLAYER_APPEARANCES, 0.75F, true);
 
-    private static final Set<SkinKey> INCOMPLETE_CACHE = new HashSet<>();
-    private static final Set<SkinKey> INCOMPLETE_FACE_CACHE = new HashSet<>();
     private static final Map<ResourceLocation, Object> SLIM_TEXTURE_PENDING = new HashMap<>();
     private static final Map<ResourceLocation, Long> SLIM_TEXTURE_FAILED = new MaxSizeHashMap<>(256);
     private static final long SLIM_RETRY_NANOS = TimeUnit.SECONDS.toNanos(30);
@@ -61,28 +57,21 @@ public final class DynamicSkinCache {
             return remove;
         }
     };
-    private static final Map<SkinKey, ResourceLocation> CACHE = new MaxSizeHashMap<>(128) {
-        @Override
-        protected boolean removeEldestEntry(Map.Entry<SkinKey, ResourceLocation> eldest) {
-            boolean remove = super.removeEldestEntry(eldest);
-            if (remove) {
-                releaseAfterRender(eldest.getValue());
-                INCOMPLETE_CACHE.remove(eldest.getKey());
+    private static final Map<SkinKey, CachedTexture> STITCHED_SKINS = textureCache();
+    private static final Map<SkinKey, CachedTexture> CROPPED_FACES = textureCache();
+
+    record CachedTexture(ResourceLocation id, boolean incomplete) {}
+
+    private static Map<SkinKey, CachedTexture> textureCache() {
+        return new MaxSizeHashMap<>(128) {
+            @Override
+            protected boolean removeEldestEntry(Map.Entry<SkinKey, CachedTexture> eldest) {
+                if (!super.removeEldestEntry(eldest)) return false;
+                releaseAfterRender(eldest.getValue().id());
+                return true;
             }
-            return remove;
-        }
-    };
-    private static final Map<SkinKey, ResourceLocation> FACE_CACHE = new MaxSizeHashMap<>(128) {
-        @Override
-        protected boolean removeEldestEntry(Map.Entry<SkinKey, ResourceLocation> eldest) {
-            boolean remove = super.removeEldestEntry(eldest);
-            if (remove) {
-                releaseAfterRender(eldest.getValue());
-                INCOMPLETE_FACE_CACHE.remove(eldest.getKey());
-            }
-            return remove;
-        }
-    };
+        };
+    }
 
     private DynamicSkinCache() {
     }
@@ -92,16 +81,14 @@ public final class DynamicSkinCache {
         LIBRARY_HAIR.clear();
         PLAYER_BODY_CACHE.values().forEach(value -> value.map(PlayerBodySkin::texture).ifPresent(DynamicSkinCache::releaseDynamicTexture));
         PLAYER_BODY_CACHE.clear();
-        CACHE.values().forEach(DynamicSkinCache::releaseDynamicTexture);
-        FACE_CACHE.values().forEach(DynamicSkinCache::releaseDynamicTexture);
+        STITCHED_SKINS.values().forEach(texture -> releaseDynamicTexture(texture.id()));
+        CROPPED_FACES.values().forEach(texture -> releaseDynamicTexture(texture.id()));
         SLIM_TEXTURE_CACHE.values().forEach(DynamicSkinCache::releaseDynamicTexture);
-        CACHE.clear();
-        FACE_CACHE.clear();
+        STITCHED_SKINS.clear();
+        CROPPED_FACES.clear();
         SLIM_TEXTURE_CACHE.clear();
         SLIM_TEXTURE_PENDING.clear();
         SLIM_TEXTURE_FAILED.clear();
-        INCOMPLETE_CACHE.clear();
-        INCOMPLETE_FACE_CACHE.clear();
     }
 
     /**
@@ -131,21 +118,14 @@ public final class DynamicSkinCache {
             return true;
         });
         String sourceId = source.toString();
-        invalidateDerivedSkins(CACHE, INCOMPLETE_CACHE, sourceId);
-        invalidateDerivedSkins(FACE_CACHE, INCOMPLETE_FACE_CACHE, sourceId);
+        invalidateDerivedSkins(STITCHED_SKINS, sourceId);
+        invalidateDerivedSkins(CROPPED_FACES, sourceId);
     }
 
-    private static void invalidateDerivedSkins(
-            Map<SkinKey, ResourceLocation> cache,
-            Set<SkinKey> incomplete,
-            String sourceId
-    ) {
+    private static void invalidateDerivedSkins(Map<SkinKey, CachedTexture> cache, String sourceId) {
         cache.entrySet().removeIf(entry -> {
-            if (!entry.getKey().references(sourceId)) {
-                return false;
-            }
-            releaseDynamicTexture(entry.getValue());
-            incomplete.remove(entry.getKey());
+            if (!entry.getKey().references(sourceId)) return false;
+            releaseDynamicTexture(entry.getValue().id());
             return true;
         });
     }
@@ -380,66 +360,47 @@ public final class DynamicSkinCache {
             return DefaultPlayerSkin.getDefaultTexture();
         }
 
-        SkinKey key = SkinKey.from(entity, villager);
-        boolean missingAssets = isMissingImmersiveLibraryAssets(villager);
-        ResourceLocation cachedId = CACHE.get(key);
-        if (cachedId != null) {
-            if (!missingAssets && INCOMPLETE_CACHE.remove(key)) {
-                releaseDynamicTexture(cachedId);
-                CACHE.remove(key);
-            } else {
-                return cachedId;
-            }
-        }
-
-        ResourceLocation generated = generateStitchedSkin(entity, villager, key);
-        CACHE.put(key, generated);
-        if (missingAssets) {
-            INCOMPLETE_CACHE.add(key);
-        } else {
-            INCOMPLETE_CACHE.remove(key);
-        }
-        return generated;
+        return stitchedSkin(villager, SkinKey.from(entity, villager), isMissingImmersiveLibraryAssets(villager));
     }
 
-    public static ResourceLocation getOrCreateCroppedFace(Entity entity) {
-        if (!(entity instanceof VillagerLike<?> villager)) {
-            return null;
-        }
+    private static ResourceLocation stitchedSkin(VillagerLike<?> villager, SkinKey key, boolean missingAssets) {
+        ResourceLocation cached = lookup(STITCHED_SKINS, key, missingAssets);
+        if (cached != null) return cached;
+
+        ResourceLocation id = generateStitchedSkin(villager, key);
+        STITCHED_SKINS.put(key, new CachedTexture(id, missingAssets));
+        return id;
+    }
+
+    public static @Nullable ResourceLocation getOrCreateCroppedFace(Entity entity) {
+        if (!(entity instanceof VillagerLike<?> villager)) return null;
 
         SkinKey key = SkinKey.from(entity, villager);
         boolean missingAssets = isMissingImmersiveLibraryAssets(villager);
+        ResourceLocation cached = lookup(CROPPED_FACES, key, missingAssets);
+        if (cached != null || !Minecraft.getInstance().isSameThread()) return cached;
 
-        ResourceLocation cachedId = FACE_CACHE.get(key);
-        if (cachedId != null) {
-            if (!missingAssets && INCOMPLETE_FACE_CACHE.remove(key)) {
-                releaseDynamicTexture(cachedId);
-                FACE_CACHE.remove(key);
-            } else {
-                return cachedId;
-            }
-        }
-
-        if (!Minecraft.getInstance().isSameThread()) {
-            return null;
-        }
-
-        ResourceLocation generated = generateCroppedFace(entity, key);
-        if (generated == null) {
-            return null;
-        }
-        FACE_CACHE.put(key, generated);
-        if (missingAssets) {
-            INCOMPLETE_FACE_CACHE.add(key);
-        } else {
-            INCOMPLETE_FACE_CACHE.remove(key);
-        }
-        return generated;
+        ResourceLocation face = generateCroppedFace(villager, key, missingAssets);
+        if (face != null) CROPPED_FACES.put(key, new CachedTexture(face, missingAssets));
+        return face;
     }
 
-    private static ResourceLocation generateStitchedSkin(Entity entity, VillagerLike<?> villager, SkinKey key) {
+    private static @Nullable ResourceLocation lookup(Map<SkinKey, CachedTexture> cache, SkinKey key, boolean missingAssets) {
+        CachedTexture texture = cache.get(key);
+        if (texture == null) return null;
+        if (!texture.incomplete() || missingAssets) return texture.id();
+
+        // A map icon lookup can read a cached result off-thread. Only the client can replace it.
+        if (Minecraft.getInstance().isSameThread()) {
+            cache.remove(key);
+            releaseDynamicTexture(texture.id());
+        }
+        return null;
+    }
+
+    private static ResourceLocation generateStitchedSkin(VillagerLike<?> villager, SkinKey key) {
         try {
-            String clothesVariant = villager.isBurned() ? "burnt" : entity instanceof ZombieVillagerEntityMCA ? "zombie" : "normal";
+            String clothesVariant = key.burned() ? "burnt" : key.zombie() ? "zombie" : "normal";
             ResourceLocation id = MCA.locate("dynamic/stitched/" + key.id());
             Minecraft.getInstance().getTextureManager().register(id, new DynamicTexture(SkinExporter.createSkin(villager, clothesVariant)));
             return id;
@@ -449,9 +410,9 @@ public final class DynamicSkinCache {
         }
     }
 
-    private static ResourceLocation generateCroppedFace(Entity entity, SkinKey key) {
+    private static @Nullable ResourceLocation generateCroppedFace(VillagerLike<?> villager, SkinKey key, boolean missingAssets) {
         try {
-            ResourceLocation stitchedId = getOrCreateStitchedSkin(entity);
+            ResourceLocation stitchedId = stitchedSkin(villager, key, missingAssets);
             AbstractTexture texture = Minecraft.getInstance().getTextureManager().getTexture(stitchedId);
             if (!(texture instanceof DynamicTexture dynamicTexture) || dynamicTexture.getPixels() == null) {
                 return null;
