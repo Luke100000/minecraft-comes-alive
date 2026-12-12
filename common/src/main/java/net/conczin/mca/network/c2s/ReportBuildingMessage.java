@@ -48,11 +48,7 @@ public class ReportBuildingMessage implements Message {
                 }
             }
             case AUTO_SCAN -> villages.findNearestVillage(player).ifPresent(Village::toggleAutoScan);
-            case FULL_SCAN -> villages.findNearestVillage(player).ifPresent(buildings ->
-                    buildings.getBuildings().values().stream().toList().forEach(b ->
-                            villages.processBuilding(b.getCenter(), true, b.isStrictScan())
-                    )
-            );
+            case FULL_SCAN -> villages.findNearestVillage(player).ifPresent(villages::refreshBuildings);
             case FORCE_TYPE, REMOVE -> {
                 BlockPos playerPos = player.blockPosition();
                 Optional<Village> village = villages.findNearestVillage(player);

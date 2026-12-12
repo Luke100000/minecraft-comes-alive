@@ -3,6 +3,10 @@
 * Backup your world before using.
 * Some addons may not work/crash, if so either use 7.6.28-beta or 7.7.0-beta.2
 
+# 7.7.5
+
+* Fixed buildings disappearing on pressing Refresh.
+
 # 7.7.4
 
 * Fixed a crash when updating player dimensions [#1461](https://github.com/Luke100000/minecraft-comes-alive/issues/1461), thanks Octidote!

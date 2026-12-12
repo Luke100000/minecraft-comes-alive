@@ -379,6 +379,22 @@ public class VillageManager extends SavedData implements Iterable<Village> {
         return Building.validationResult.SUCCESS;
     }
 
+    public void refreshBuildings(Village village) {
+        for (Building building : List.copyOf(village.getBuildings().values())) {
+            if (building.isTypeForced()) {
+                Building.validationResult result = building.validateBuilding(world, getBlockedSet(village));
+                // Restricted access is a player choice, not a type inferred from furniture.
+                if (result == Building.validationResult.SUCCESS
+                        || (result == Building.validationResult.INVALID_TYPE && "blocked".equals(building.getType()))) {
+                    village.calculateDimensions();
+                    setDirty();
+                    continue;
+                }
+            }
+            processBuilding(building.getSourceBlock(), true, building.isStrictScan());
+        }
+    }
+
     //processed a building at given position
     public Building.validationResult processBuilding(BlockPos pos, boolean enforce, boolean strictScan) {
         return processBuilding(pos, enforce, strictScan, null);
