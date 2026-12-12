@@ -14,6 +14,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.IntArrayTag;
+import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.NbtUtils;
 import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
@@ -25,9 +26,11 @@ import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.Comparator;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -35,25 +38,63 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 public class ReaperSpawner {
+    private static final int SUMMON_DURATION = 100;
     private static final Direction[] HORIZONTALS = new Direction[]{
             Direction.NORTH, Direction.SOUTH, Direction.EAST, Direction.WEST
     };
 
-    private final Object lock = new Object();
-
     private final Map<Long, ActiveSummon> activeSummons = new ConcurrentHashMap<>();
-
+    private final ListTag quarantinedSummons = new ListTag();
+    @Nullable private final Tag unreadableSummonCollection;
     private final VillageManager manager;
 
     public ReaperSpawner(VillageManager manager) {
-        this.manager = manager;
+        this(manager, (Tag) null);
     }
 
     public ReaperSpawner(VillageManager manager, CompoundTag nbt) {
+        this(manager, (Tag) nbt);
+    }
+
+    public ReaperSpawner(VillageManager manager, @Nullable Tag saved) {
         this.manager = manager;
-        NbtHelper.toList(nbt.getList("summons", Tag.TAG_COMPOUND), n -> new ActiveSummon((CompoundTag) n)).forEach(summon ->
-                activeSummons.put(summon.position.spawnPosition.asLong(), summon)
-        );
+        if (saved == null) {
+            unreadableSummonCollection = null;
+            return;
+        }
+        if (!(saved instanceof CompoundTag nbt)
+                || !isSummonList(nbt.get("summons")) || !isSummonList(nbt.get("quarantinedSummons"))) {
+            unreadableSummonCollection = saved.copy();
+            MCA.LOGGER.error("Invalid Reaper ritual collection in mca_villages.dat. Rituals are disabled; the original ritual data will be preserved.");
+            return;
+        }
+        unreadableSummonCollection = null;
+
+        if (nbt.get("quarantinedSummons") instanceof ListTag quarantine) {
+            quarantinedSummons.addAll(quarantine.copy());
+        }
+        if (nbt.get("summons") instanceof ListTag summons) {
+            for (int i = 0; i < summons.size(); i++) {
+                CompoundTag entry = summons.getCompound(i);
+                try {
+                    ActiveSummon summon = new ActiveSummon(entry);
+                    if (activeSummons.putIfAbsent(summon.position.spawnPosition.asLong(), summon) != null) {
+                        throw new IllegalArgumentException("Duplicate Reaper spawn position");
+                    }
+                } catch (IllegalArgumentException e) {
+                    MCA.LOGGER.warn("Preserving malformed Reaper ritual #{} without resuming it: {}", i, e.getMessage());
+                    quarantinedSummons.add(entry.copy());
+                }
+            }
+        }
+    }
+
+    private static boolean isSummonList(Tag tag) {
+        return tag == null || tag instanceof ListTag list && (list.isEmpty() || list.getElementType() == Tag.TAG_COMPOUND);
+    }
+
+    public boolean hasUnreadableSummonCollection() {
+        return unreadableSummonCollection != null;
     }
 
     private void warn(Level world, BlockPos pos, String phrase) {
@@ -63,7 +104,7 @@ public class ReaperSpawner {
     }
 
     public void trySpawnReaper(ServerLevel world, BlockPos pos) {
-        if (!Config.getInstance().allowGrimReaper) {
+        if (!Config.getInstance().allowGrimReaper || hasUnreadableSummonCollection() || manager.hasUnreadableSavedData()) {
             return;
         }
 
@@ -106,23 +147,27 @@ public class ReaperSpawner {
     }
 
     private void start(SummonPosition pos) {
-        activeSummons.computeIfAbsent(pos.spawnPosition.asLong(), ActiveSummon::new).start(pos);
+        activeSummons.computeIfAbsent(pos.spawnPosition.asLong(), ignored -> new ActiveSummon(pos));
         manager.setDirty();
     }
 
     public void tick(ServerLevel world) {
-        boolean empty = activeSummons.isEmpty();
-        activeSummons.values().removeIf(summon -> {
+        if (hasUnreadableSummonCollection()) return;
+        boolean advanced = false;
+        for (Iterator<ActiveSummon> iterator = activeSummons.values().iterator(); iterator.hasNext();) {
+            ActiveSummon summon = iterator.next();
+            // Entity-ticking chunks have fully loaded neighbors for block updates
+            // and entity spawning. An absent altar is not an extinguished altar.
+            if (!summon.position.isReady(world)) continue;
+            advanced = true;
             try {
-                return summon.tick(world);
-            } catch (Exception e) {
+                if (summon.tick(world)) iterator.remove();
+            } catch (RuntimeException e) {
                 MCA.LOGGER.error("Exception ticking summon", e);
-                return true;
+                iterator.remove();
             }
-        });
-        if (!empty) {
-            manager.setDirty();
         }
+        if (advanced) manager.setDirty();
     }
 
     private boolean isNightTime(Level world) {
@@ -151,12 +196,17 @@ public class ReaperSpawner {
         }).map(BlockPos::immutable).collect(Collectors.toSet());
     }
 
+    public void saveTo(CompoundTag parent) {
+        parent.put("reapers", unreadableSummonCollection == null ? writeNbt() : unreadableSummonCollection.copy());
+    }
+
     public CompoundTag writeNbt() {
-        synchronized (lock) {
-            CompoundTag nbt = new CompoundTag();
-            nbt.put("summons", NbtHelper.fromList(activeSummons.values(), ActiveSummon::write));
-            return nbt;
+        CompoundTag nbt = new CompoundTag();
+        nbt.put("summons", NbtHelper.fromList(activeSummons.values(), ActiveSummon::write));
+        if (!quarantinedSummons.isEmpty()) {
+            nbt.put("quarantinedSummons", quarantinedSummons.copy());
         }
+        return nbt;
     }
 
     static class SummonPosition {
@@ -165,9 +215,24 @@ public class ReaperSpawner {
         public final Set<BlockPos> totems;
 
         public SummonPosition(CompoundTag tag) {
-            spawnPosition = NbtUtils.readBlockPos(tag, "spawnPosition").orElse(BlockPos.ZERO);
-            fire = NbtUtils.readBlockPos(tag, "fire").orElse(BlockPos.ZERO);
-            totems = new HashSet<>(NbtHelper.toList(tag.getCompound("totems"), v -> readBlockPos(((IntArrayTag) v).getAsIntArray())));
+            spawnPosition = NbtUtils.readBlockPos(tag, "spawnPosition")
+                    .orElseThrow(() -> new IllegalArgumentException("Invalid Reaper spawn position"));
+            fire = NbtUtils.readBlockPos(tag, "fire")
+                    .orElseThrow(() -> new IllegalArgumentException("Invalid Reaper altar position"));
+            if (!spawnPosition.equals(fire.above(10)) || !(tag.get("totems") instanceof ListTag list)
+                    || list.getElementType() != Tag.TAG_INT_ARRAY || list.size() < 3 || list.size() > HORIZONTALS.length) {
+                throw new IllegalArgumentException("Invalid Reaper totem list");
+            }
+            totems = new HashSet<>();
+            for (Tag totem : list) {
+                if (!(totem instanceof IntArrayTag coords) || coords.size() != 3) {
+                    throw new IllegalArgumentException("Invalid Reaper totem position");
+                }
+                int[] xyz = coords.getAsIntArray();
+                if (!totems.add(new BlockPos(xyz[0], xyz[1], xyz[2]))) {
+                    throw new IllegalArgumentException("Duplicate Reaper totem position");
+                }
+            }
         }
 
         public SummonPosition(BlockPos fire, Set<BlockPos> totems) {
@@ -176,8 +241,11 @@ public class ReaperSpawner {
             this.totems = totems;
         }
 
-        public static BlockPos readBlockPos(int[] aint) {
-            return aint.length == 3 ? new BlockPos(aint[0], aint[1], aint[2]) : BlockPos.ZERO;
+
+        boolean isReady(ServerLevel world) {
+            // The saved spawn position is ten blocks above the fire in the same chunk.
+            return WorldUtils.isChunkLoaded(world, fire)
+                    && totems.stream().allMatch(totem -> WorldUtils.isChunkLoaded(world, totem));
         }
 
         public boolean isCancelled(Level world) {
@@ -199,31 +267,26 @@ public class ReaperSpawner {
 
     static class ActiveSummon {
         private int ticks;
-        private SummonPosition position;
+        private final SummonPosition position;
 
-        ActiveSummon(long l) {
-            // nop
+        ActiveSummon(SummonPosition position) {
+            this.position = position;
+            ticks = SUMMON_DURATION;
         }
 
         ActiveSummon(CompoundTag nbt) {
             ticks = nbt.getInt("ticks");
-            position = new SummonPosition(nbt.getCompound("position"));
-        }
-
-        public void start(SummonPosition pos) {
-            if (ticks <= 0) {
-                position = pos;
-                ticks = 100;
+            if (!nbt.contains("ticks", Tag.TAG_INT) || ticks <= 0 || ticks > SUMMON_DURATION
+                    || !nbt.contains("position", Tag.TAG_COMPOUND)) {
+                throw new IllegalArgumentException("Invalid Reaper ritual state or time remaining");
             }
+            position = new SummonPosition(nbt.getCompound("position"));
         }
 
         /**
          * Updates this summoning instance. Returns true once complete.
          */
         public boolean tick(ServerLevel world) {
-            if (ticks <= 0 || position == null) {
-                return true;
-            }
 
             if (position.isCancelled(world)) {
                 position.totems.forEach(totem -> {
@@ -231,8 +294,7 @@ public class ReaperSpawner {
                         world.setBlockAndUpdate(totem, Blocks.FIRE.defaultBlockState());
                     }
                 });
-                position = null;
-                ticks = 0;
+
                 return true;
             }
 

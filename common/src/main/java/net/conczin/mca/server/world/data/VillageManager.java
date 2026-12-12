@@ -79,8 +79,7 @@ public class VillageManager extends SavedData implements Iterable<Village> {
         this.indoorRooms = new IndoorRoomCache(world);
         lastBuildingId = nbt.getInt("lastBuildingId");
         lastVillageId = nbt.getInt("lastVillageId");
-        reapers = nbt.contains("reapers", Tag.TAG_COMPOUND)
-                ? new ReaperSpawner(this, nbt.getCompound("reapers")) : new ReaperSpawner(this);
+        reapers = new ReaperSpawner(this, nbt.get("reapers"));
         Tag savedVillages = nbt.get("villages");
         if (!(savedVillages instanceof ListTag villageList)
                 || (!villageList.isEmpty() && villageList.getElementType() != Tag.TAG_COMPOUND)) {
@@ -187,6 +186,7 @@ public class VillageManager extends SavedData implements Iterable<Village> {
     ResourceLocation dimensionId() { return world.dimension().location(); }
 
     public Optional<Village> getOrEmpty(int id) { return Optional.ofNullable(villages.get(id)); }
+
     /** Resolve a resident's reference in this dimension, including a village retired by a merge. */
     public Optional<Village> resolveResidentVillage(int id, UUID resident) {
         if (id < 0) return Optional.empty();
@@ -215,7 +215,6 @@ public class VillageManager extends SavedData implements Iterable<Village> {
         if (knownMerge) return Optional.ofNullable(mergedOwner);
         return ambiguousLegacyOwner ? Optional.empty() : Optional.ofNullable(legacyOwner);
     }
-
 
     public boolean removeVillage(int id) {
         if (villages.remove(id) != null) {
@@ -250,7 +249,7 @@ public class VillageManager extends SavedData implements Iterable<Village> {
         nbt.putInt("lastBuildingId", lastBuildingId);
         nbt.putInt("lastVillageId", lastVillageId);
         nbt.put("villages", NbtHelper.fromList(villages.values(), Village::save));
-        nbt.put("reapers", reapers.writeNbt());
+        reapers.saveTo(nbt);
         return nbt;
     }
 

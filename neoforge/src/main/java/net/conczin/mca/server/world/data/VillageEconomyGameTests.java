@@ -3,9 +3,12 @@ package net.conczin.mca.server.world.data;
 import com.mojang.authlib.GameProfile;
 import io.netty.buffer.Unpooled;
 import net.conczin.mca.Config;
+import net.conczin.mca.entity.VillagerEntityMCA;
 import net.conczin.mca.network.c2s.SaveVillageMessage;
 import net.conczin.mca.network.s2c.CivilRegistryResponse;
+import net.conczin.mca.registry.ProfessionsMCA;
 import net.conczin.mca.resources.Rank;
+import net.conczin.mca.server.world.data.villageComponents.VillageInnManager;
 import net.conczin.mca.server.world.data.villageComponents.VillageTaxesManager;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
@@ -20,12 +23,18 @@ import net.minecraft.world.Container;
 import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.entity.ChestBlockEntity;
+import net.minecraft.world.phys.AABB;
 import net.neoforged.neoforge.common.util.FakePlayerFactory;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
+import java.util.stream.Stream;
 @PrefixGameTestTemplate(false)
 public class VillageEconomyGameTests {
     private static void deliver(Village v, Container inventory) throws ReflectiveOperationException {
@@ -73,6 +82,160 @@ public class VillageEconomyGameTests {
         deliver(restored,chest);
         h.assertTrue(restored.storageBuffer.isEmpty() && chest.getItem(1).getCount()==3 && new Village(restored.save(),world).storageBuffer.isEmpty(),"second delivery must not repeat the first");
         h.succeed();
+    }
+
+    @GameTest(batch = "mca_inn_unavailable", templateNamespace = "minecraft", template = "bastion/blocks/air", timeoutTicks = 180)
+    public static void innCanSpawnOnLoadedFloorDespiteUnavailableCandidates(GameTestHelper helper) {
+        var world = helper.getLevel();
+        var anchor = helper.absolutePos(new BlockPos(1, 1, 1));
+        var active = new ChunkPos(anchor);
+        var floor = active.getMiddleBlockPosition(anchor.getY() + 12);
+        boolean forced = world.setChunkForced(active.x, active.z, true);
+        helper.startSequence().thenWaitUntil(() ->
+                helper.assertTrue(world.isPositionEntityTicking(floor.above()), "fixture waiting on inn ticking chunk"))
+                .thenExecute(() -> {
+                    try {
+                        checkInnCandidates(helper, floor);
+                    } finally {
+                        if (forced) world.setChunkForced(active.x, active.z, false);
+                    }
+                }).thenSucceed();
+    }
+
+    private static void checkInnCandidates(GameTestHelper helper, BlockPos floor) {
+        var world = helper.getLevel();
+        world.setBlockAndUpdate(floor, Blocks.JUKEBOX.defaultBlockState());
+        world.setBlockAndUpdate(floor.above(), Blocks.AIR.defaultBlockState());
+        world.setBlockAndUpdate(floor.above(2), Blocks.AIR.defaultBlockState());
+        var remote = new ChunkPos(floor.offset(160, 0, 160));
+        helper.assertTrue(world.isPositionEntityTicking(floor.above())
+                        && world.getChunkSource().getChunkNow(remote.x, remote.z) == null,
+                "fixture needs a ticking floor and genuinely unavailable terrain within the default inn radius");
+
+        var config = Config.getInstance();
+        float previousChance = config.adventurerAtInnChancePerMinute;
+        boolean adventurers = config.innSpawnsAdventurers;
+        boolean traders = config.innSpawnsWanderingTraders;
+        boolean cultists = config.innSpawnsCultists;
+        boolean notifications = config.innArrivalNotification;
+        var nearby = new AABB(floor).inflate(3);
+        var available = new Building(floor);
+        available.addBlock(Blocks.JUKEBOX, floor);
+        var unavailable = new Building(floor);
+        for (int offset = 1; offset <= 8; offset++) {
+            unavailable.addBlock(Blocks.SMOKER,
+                    new BlockPos(remote.getMinBlockX() + offset, floor.getY(), remote.getMinBlockZ() + 1));
+        }
+        var mixed = new Building(floor);
+        unavailable.getBlockPosStream().forEach(pos -> mixed.addBlock(Blocks.SMOKER, pos));
+        mixed.addBlock(Blocks.JUKEBOX, floor);
+        try {
+            config.adventurerAtInnChancePerMinute = 1.0F;
+            config.innSpawnsAdventurers = true;
+            config.innSpawnsWanderingTraders = false;
+            config.innSpawnsCultists = false;
+            config.innArrivalNotification = false;
+
+            helper.assertTrue(runInn(world, nearby, available) == 1, "fixture: available floor could not spawn one adventurer");
+            helper.assertTrue(runInn(world, nearby, unavailable) == 0, "an inn with no available floor should not spawn");
+            // Production shuffles the candidate list. Every permutation has one usable floor;
+            // eight attempts make the RED sensitive without changing the RNG or adding test-only hooks.
+            for (int attempt = 0; attempt < 8; attempt++) {
+                helper.assertTrue(runInn(world, nearby, mixed) == 1,
+                        "an unavailable candidate stopped the search before reaching the usable floor");
+                helper.assertTrue(world.getChunkSource().getChunkNow(remote.x, remote.z) == null,
+                        "inn visitor search woke unavailable terrain");
+            }
+        } finally {
+            config.adventurerAtInnChancePerMinute = previousChance;
+            config.innSpawnsAdventurers = adventurers;
+            config.innSpawnsWanderingTraders = traders;
+            config.innSpawnsCultists = cultists;
+            config.innArrivalNotification = notifications;
+        }
+    }
+
+    private static int runInn(ServerLevel world, AABB nearby, Building room) {
+        // Isolate room recognition: use the same indexed furnishing positions an already-scanned inn exposes.
+        var village = new Village(34, world) {
+            @Override
+            public Stream<Building> getBuildingsOfType(String type) {
+                return type.equals("inn") ? Stream.of(room) : Stream.empty();
+            }
+        };
+        new VillageInnManager(village).updateInn(world);
+        var visitors = world.getEntitiesOfClass(VillagerEntityMCA.class, nearby,
+                villager -> villager.getProfession() == ProfessionsMCA.ADVENTURER);
+        visitors.forEach(VillagerEntityMCA::discard);
+        return visitors.size();
+    }
+
+    @GameTest(batch = "mca_economy_review", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void packedTaxChestAcceptsLaterMatchingStackWithoutLosingBlockedItems(GameTestHelper helper) throws Exception {
+        var world = helper.getLevel();
+        var village = new Village(33, world);
+        var pos = helper.absolutePos(new BlockPos(1, 1, 1));
+        world.setBlockAndUpdate(pos, Blocks.CHEST.defaultBlockState());
+        var chest = (ChestBlockEntity) world.getBlockEntity(pos);
+        for (int slot = 0; slot < chest.getContainerSize(); slot++) {
+            chest.setItem(slot, new ItemStack(Items.STONE, 64));
+        }
+        chest.setItem(0, new ItemStack(Items.EMERALD, 63));
+        village.storageBuffer.add(new ItemStack(Items.POTATO, 4));
+        village.storageBuffer.add(new ItemStack(Items.EMERALD, 2));
+
+        deliver(village, chest);
+        helper.assertTrue(chest.getItem(0).is(Items.EMERALD) && chest.getItem(0).getCount() == 64,
+                "one unmatched pending potato stack blocked the emerald that could fit");
+        helper.assertTrue(village.storageBuffer.size() == 2 && village.storageBuffer.getFirst().is(Items.POTATO)
+                        && village.storageBuffer.getFirst().getCount() == 4
+                        && village.storageBuffer.getLast().is(Items.EMERALD) && village.storageBuffer.getLast().getCount() == 1,
+                "the blocked items or the partial emerald remainder did not survive delivery");
+
+        var villageAfterReload = new Village(village.save(), world);
+        var chestAfterReload = (ChestBlockEntity) BlockEntity.loadStatic(pos, world.getBlockState(pos),
+                chest.saveWithFullMetadata(world.registryAccess()), world.registryAccess());
+        helper.assertTrue(chestAfterReload != null && chestAfterReload.getItem(0).getCount() == 64,
+                "the delivered emerald did not survive chest save and reopen");
+        chestAfterReload.setItem(1, ItemStack.EMPTY);
+        deliver(villageAfterReload, chestAfterReload);
+        helper.assertTrue(chestAfterReload.getItem(1).is(Items.POTATO) && chestAfterReload.getItem(1).getCount() == 4
+                        && villageAfterReload.storageBuffer.size() == 1
+                        && villageAfterReload.storageBuffer.getFirst().is(Items.EMERALD)
+                        && villageAfterReload.storageBuffer.getFirst().getCount() == 1,
+                "reopening lost, duplicated or unfairly skipped the oldest item when space became available");
+        helper.succeed();
+    }
+
+    @GameTest(batch = "mca_economy_review", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void unavailableTaxItemDoesNotBreakCollection(GameTestHelper helper) {
+        var world = helper.getLevel();
+        var village = new Village(32, world) {
+            @Override
+            public int getPopulation() {
+                return 10;
+            }
+        };
+        village.setTaxes(0.5F);
+        var config = Config.getInstance();
+        var previousPrices = config.taxesMap;
+        var previousFactor = config.taxesFactor;
+        try {
+            config.taxesFactor = 1.0F;
+            // A normal datapack configuration can refer to an item from a mod no longer installed.
+            config.taxesMap = Map.of("missing_mod:old_item", 1.0F);
+            new VillageTaxesManager(village).taxes(world);
+            helper.assertTrue(village.storageBuffer.isEmpty(), "Unknown tax item reached the buffer");
+
+            config.taxesMap = Map.of("minecraft:emerald", 1.0F, "minecraft:dirt", 0.0F);
+            new VillageTaxesManager(village).taxes(world);
+            helper.assertTrue(village.storageBuffer.size() == 1 && village.storageBuffer.getFirst().is(Items.EMERALD),
+                    "A valid tax entry should still accrue a real item");
+            helper.succeed();
+        } finally {
+            config.taxesMap = previousPrices;
+            config.taxesFactor = previousFactor;
+        }
     }
 
     @GameTest(batch="mca_economy_review", templateNamespace="minecraft", template="bastion/blocks/air")

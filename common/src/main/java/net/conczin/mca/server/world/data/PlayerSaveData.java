@@ -408,6 +408,7 @@ public class PlayerSaveData extends SavedData implements EntityRelationship {
             Letter letter = inbox.removeFirst();
             ItemStack stack = new ItemStack(ItemsMCA.LETTER, 1);
             stack.set(DataComponentsMCA.BOOK_PAGES, letter.pages());
+            setDirty();
             return stack;
         } else {
             return null;
