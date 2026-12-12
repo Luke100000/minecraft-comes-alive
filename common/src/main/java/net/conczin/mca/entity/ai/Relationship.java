@@ -18,6 +18,8 @@ import net.conczin.mca.server.world.data.GraveyardManager;
 import net.conczin.mca.util.WorldUtils;
 import net.conczin.mca.util.network.datasync.CDataManager;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.core.SectionPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceLocation;
@@ -27,15 +29,16 @@ import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.damagesource.DamageTypes;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.Mob;
-import net.minecraft.world.entity.ai.behavior.BlockPosTracker;
-import net.minecraft.world.entity.ai.memory.MemoryModuleType;
-import net.minecraft.world.entity.ai.memory.WalkTarget;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.level.chunk.LevelChunk;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import java.util.Comparator;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.function.BiPredicate;
@@ -44,6 +47,8 @@ import java.util.function.BiPredicate;
  * I know you, you know me, we're all a big happy family.
  */
 public class Relationship<T extends Mob & VillagerLike<T>> implements EntityRelationship {
+    private static final int WITNESS_MOURNER_LIMIT = 2;
+
     public static final Predicate IS_MARRIED = (villager, player) -> villager.getRelationships().isMarriedTo(player);
     public static final Predicate IS_ENGAGED = (villager, player) -> villager.getRelationships().isEngagedWith(player);
     public static final Predicate IS_PROMISED = (villager, player) -> villager.getRelationships().isPromisedTo(player);
@@ -53,9 +58,11 @@ public class Relationship<T extends Mob & VillagerLike<T>> implements EntityRela
     public static final Predicate IS_FAMILY = IS_MARRIED.or(IS_RELATIVE);
     public static final Predicate IS_PARENT = (villager, player) -> villager.getRelationships().getFamilyEntry().isParent(player);
     public static final Predicate IS_KID = (villager, player) -> FamilyTree.get(villager.getRelationships().getWorld()).getOrEmpty(player).filter(n -> n.isParent(villager.getRelationships().getUUID())).isPresent();
-    public static final Predicate IS_ORPHAN = (villager, player) -> villager.getRelationships().getFamilyEntry().getParents().allMatch(FamilyTreeNode::isDeceased);
+    public static final Predicate IS_ORPHAN = (villager, player) -> FamilyTree.get(villager.getRelationships().getWorld())
+            .isOrphan(villager.getRelationships().getFamilyEntry());
     protected final T entity;
     private final GiftSaturation giftSaturation = new GiftSaturation();
+    @Nullable CompoundTag conception;
 
     public Relationship(T entity) {
         this.entity = entity;
@@ -102,25 +109,56 @@ public class Relationship<T extends Mob & VillagerLike<T>> implements EntityRela
         return BlocksMCA.CROSS_HEADSTONE.defaultBlockState();
     }
 
+    @Nullable
+    private static LevelChunk loadedBurialChunk(ServerLevel world, BlockPos pos) {
+        return world.getChunkSource().getChunkNow(SectionPos.blockToSectionCoord(pos.getX()), SectionPos.blockToSectionCoord(pos.getZ()));
+    }
+
+    private static boolean burialUpdatesStayLoaded(ServerLevel world, BlockPos pos, BlockState tombstone) {
+        // A tombstone notifies the neighbors of itself and the block it faces. A comparator update
+        // can also read one block past an adjacent conductor. Keep native notifications intact.
+        int x = SectionPos.sectionRelative(pos.getX()), z = SectionPos.sectionRelative(pos.getZ());
+        if (x >= 2 && x <= 13 && z >= 2 && z <= 13) return true;
+        BlockPos front = pos.relative(tombstone.getValue(BlockStateProperties.HORIZONTAL_FACING));
+        for (Direction side : Direction.Plane.HORIZONTAL) {
+            BlockPos neighbor = pos.relative(side);
+            LevelChunk adjacent = loadedBurialChunk(world, neighbor);
+            if (adjacent == null || loadedBurialChunk(world, front.relative(side)) == null) return false;
+            if (loadedBurialChunk(world, neighbor.relative(side)) == null
+                    && adjacent.getBlockState(neighbor).isRedstoneConductor(world, neighbor)) return false;
+        }
+        return true;
+    }
+
+    @Nullable
+    private static TombstoneBlock.Data emptyBurialSite(ServerLevel world, BlockPos pos, @Nullable LevelChunk chunk) {
+        if (chunk == null) return null;
+        BlockState state = chunk.getBlockState(pos);
+        if (!(state.getBlock() instanceof TombstoneBlock) || !state.is(TagsMCA.Blocks.TOMBSTONES)) return null;
+        // Even LevelChunk.getBlockEntity(CHECK) may unpack saved data. Selection only inspects live graves.
+        if (!(chunk.getBlockEntities().get(pos) instanceof TombstoneBlock.Data grave) || grave.isRemoved() || grave.hasEntity()) return null;
+        return burialUpdatesStayLoaded(world, pos, state) ? grave : null;
+    }
+
+    private static boolean tryPlaceTombstone(ServerLevel world, BlockPos pos, BlockState state) {
+        LevelChunk chunk = loadedBurialChunk(world, pos);
+        return chunk != null && chunk.getBlockState(pos).isAir() && burialUpdatesStayLoaded(world, pos, state)
+                && state.canSurvive(world, pos) && world.setBlockAndUpdate(pos, state);
+    }
+
     private Optional<BlockPos> placeTombstone(ServerLevel world, BlockPos entityPos) {
         BlockState state = getConfiguredTombstoneState();
         int range = 2;
         for (int y = -range; y <= range; y++) {
             // prefer center
             BlockPos pos = entityPos.offset(0, y, 0);
-            if (world.getBlockState(pos).isAir() && state.canSurvive(world, pos)) {
-                world.setBlockAndUpdate(pos, state);
-                return Optional.ofNullable(pos);
-            }
+            if (tryPlaceTombstone(world, pos, state)) return Optional.of(pos);
 
             for (int x = -range; x <= range; x++) {
                 for (int z = -range; z <= range; z++) {
                     if (x != 0 || z != 0) {
                         pos = entityPos.offset(x, y, z);
-                        if (world.getBlockState(pos).isAir() && state.canSurvive(world, pos)) {
-                            world.setBlockAndUpdate(pos, state);
-                            return Optional.ofNullable(pos);
-                        }
+                        if (tryPlaceTombstone(world, pos, state)) return Optional.of(pos);
                     }
                 }
             }
@@ -128,17 +166,43 @@ public class Relationship<T extends Mob & VillagerLike<T>> implements EntityRela
         return Optional.empty();
     }
 
+    public void readConception(CompoundTag data) {
+        conception = entity.getTrackedValue(Pregnancy.HAS_BABY) && data.contains(Pregnancy.CONCEPTION_NBT_KEY)
+                ? data.getCompound(Pregnancy.CONCEPTION_NBT_KEY).copy() : null;
+    }
+
+    public void writeConception(CompoundTag data) {
+        if (conception != null) data.put(Pregnancy.CONCEPTION_NBT_KEY, conception.copy());
+    }
+
+    void updatePendingBirth(boolean pending) {
+        if (conception != null && conception.hasUUID("OtherParent") && entity.level() instanceof ServerLevel level) {
+            FamilyTree.get(level).getOrEmpty(conception.getUUID("OtherParent"))
+                    .ifPresent(parent -> parent.setPendingBirth(entity.getUUID(), pending));
+        }
+    }
+
+    @Override
+    public void onResurrection() {
+        EntityRelationship.super.onResurrection();
+        updatePendingBirth(true);
+    }
+
     public void onDeath(DamageSource cause) {
-        boolean beRemembered = getFamilyEntry().willBeRemembered();
+        // The grave keeps the conception data. Only a living parent needs the pruning hold.
+        updatePendingBirth(false);
+        FamilyTreeNode entry = getFamilyEntry();
+        boolean beRemembered = entry.willBeRemembered();
         boolean beLoved = entity.getVillagerBrain().getMemories().values().stream().anyMatch(m -> m.getHearts() > Config.getInstance().heartsRequiredToAutoSpawnGravestone);
 
-        if (beRemembered || beLoved || !entity.isHostile()) {
-            getFamilyEntry().setDeceased(true);
-
+        boolean eligibleForBurial = beRemembered || beLoved || !entity.isHostile();
+        if (eligibleForBurial || entry.hasPendingBirths()) entry.setDeceased(true);
+        if (eligibleForBurial) {
             ServerLevel world = (ServerLevel) entity.level();
 
             // look for a gravestone
-            Optional<BlockPos> nearest = GraveyardManager.get(world).findNearest(entity.blockPosition(), GraveyardManager.TombstoneState.EMPTY, 10);
+            Optional<BlockPos> nearest = GraveyardManager.get(world).findNearest(entity.blockPosition(),
+                    GraveyardManager.TombstoneState.EMPTY, 10, pos -> emptyBurialSite(world, pos, loadedBurialChunk(world, pos)) != null);
 
             // if no one was found, try to place one
             if ((beRemembered || beLoved) && nearest.isEmpty()) {
@@ -147,9 +211,11 @@ public class Relationship<T extends Mob & VillagerLike<T>> implements EntityRela
 
             // fill it and yeet the villager into depression
             nearest.ifPresentOrElse(pos -> {
-                if (entity.level().getBlockState(pos).is(TagsMCA.Blocks.TOMBSTONES) && entity.level().getBlockEntity(pos) instanceof TombstoneBlock.Data tombstone) {
-                    onTragedy(cause, pos);
+                var tombstone = emptyBurialSite(world, pos, loadedBurialChunk(world, pos));
+                if (tombstone != null) {
+                    // Save the tombstone before onTragedy, so it keeps the pre-death mood.
                     tombstone.setEntity(entity);
+                    onTragedy(cause, pos);
                 } else {
                     onTragedy(cause, null);
                 }
@@ -161,23 +227,35 @@ public class Relationship<T extends Mob & VillagerLike<T>> implements EntityRela
         }
 
         // the family is too small to be remembered
-        if (!beRemembered) {
-            getFamilyEntry().streamParents().forEach(uuid -> {
-                getFamilyTree().remove(uuid);
-            });
+        if (!beRemembered && !entry.hasPendingBirths()) {
+            entry.streamParents().forEach(getFamilyTree()::remove);
             getFamilyTree().remove(entity.getUUID());
         }
     }
 
     public void onTragedy(DamageSource cause, @Nullable BlockPos burialSite) {
+        List<VillagerEntityMCA> witnesses = List.of();
+
         // The death of a villager negatively modifies the mood of nearby strangers
         if (!entity.isHostile()) {
-            WorldUtils
-                    .getCloseEntities(entity.level(), entity, 32, VillagerEntityMCA.class)
-                    .forEach(villager -> villager.getRelationships().onTragedy(cause, burialSite, RelationshipType.STRANGER, entity));
+            witnesses = WorldUtils.getCloseEntities(entity.level(), entity, 32, VillagerEntityMCA.class);
+            witnesses.forEach(villager ->
+                    villager.getRelationships().onTragedy(cause, burialSite, RelationshipType.STRANGER, entity));
         }
 
         onTragedy(cause, burialSite, RelationshipType.SELF, entity);
+
+        if (Config.getInstance().enableMourning && burialSite != null) {
+            witnesses.stream()
+                    .filter(VillagerEntityMCA::isAlive)
+                    .filter(villager -> !villager.getUUID().equals(entity.getUUID()))
+                    .filter(villager -> villager.getBrain()
+                            .getMemoryInternal(MemoryModuleTypeMCA.MOURNING_SITE).isEmpty())
+                    .filter(villager -> !Mourning.isTemporarilyBlocked(villager))
+                    .sorted(Comparator.comparingDouble(entity::distanceToSqr))
+                    .limit(WITNESS_MOURNER_LIMIT)
+                    .forEach(villager -> Mourning.start(villager, burialSite));
+        }
     }
 
     @Override
@@ -193,14 +271,18 @@ public class Relationship<T extends Mob & VillagerLike<T>> implements EntityRela
             }
         }
 
-        if (burialSite != null && type != RelationshipType.STRANGER) {
-            entity.getVillagerBrain().setGrieving();
-            entity.getBrain().setMemory(MemoryModuleTypeMCA.MOURNING_SITE, burialSite);
-            entity.getBrain().eraseMemory(MemoryModuleTypeMCA.MOURNING_POSITION);
-            entity.getBrain().eraseMemory(MemoryModuleType.PATH);
-            entity.getBrain().eraseMemory(MemoryModuleType.WALK_TARGET);
-            entity.getBrain().setMemory(MemoryModuleType.LOOK_TARGET, new BlockPosTracker(burialSite));
-            entity.getBrain().setActiveActivityIfPossible(ActivitiesMCA.GRIEVE);
+        // CHILD is the callback a parent receives when their child dies; PARENT is the callback
+        // a child receives when their parent dies. Both directions should trigger family mourning.
+        boolean familyMourning = type == RelationshipType.CHILD
+                || type == RelationshipType.PARENT
+                || type == RelationshipType.SIBLING
+                || type == RelationshipType.SPOUSE;
+        if (Config.getInstance().enableMourning
+                && burialSite != null
+                && familyMourning
+                && !entity.getUUID().equals(with.getUUID())
+                && entity instanceof VillagerEntityMCA villager) {
+            Mourning.start(villager, burialSite);
         }
 
         EntityRelationship.super.onTragedy(cause, burialSite, type, with);

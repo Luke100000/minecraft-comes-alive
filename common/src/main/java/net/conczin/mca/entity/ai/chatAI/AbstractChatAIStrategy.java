@@ -1,5 +1,6 @@
 package net.conczin.mca.entity.ai.chatAI;
 
+import net.conczin.mca.MCA;
 import net.conczin.mca.entity.VillagerEntityMCA;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
@@ -34,7 +35,8 @@ abstract class AbstractChatAIStrategy implements ChatAIStrategy {
     }
 
     protected final boolean isConversationValid(ServerPlayer player, VillagerEntityMCA villager) {
-        return !player.isRemoved()
+        return player.getServer() != null && MCA.getServer().orElse(null) == player.getServer()
+                && !player.isRemoved()
                 && !villager.isRemoved()
                 && player.level() == villager.level();
     }

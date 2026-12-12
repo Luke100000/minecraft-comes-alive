@@ -1,7 +1,9 @@
 package net.conczin.mca;
 
+import net.conczin.mca.client.gui.BlueprintScreen;
 import net.conczin.mca.client.gui.SkinLibraryScreen;
-import net.conczin.mca.client.resources.ClientSkinCatalog;
+import net.conczin.mca.client.render.DynamicSkinCache;
+import net.conczin.mca.client.resources.ClientAppearanceCatalog;
 import net.conczin.mca.client.tts.SpeechManager;
 import net.conczin.mca.entity.PlayerDimensions;
 import net.conczin.mca.entity.VillagerEntityMCA;
@@ -9,27 +11,45 @@ import net.conczin.mca.entity.VillagerLike;
 import net.conczin.mca.network.Network;
 import net.conczin.mca.network.c2s.ConfigRequest;
 import net.conczin.mca.network.c2s.PlayerDataRequest;
+import net.conczin.mca.registry.EntitiesMCA;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.components.toasts.SystemToast;
+import net.minecraft.network.chat.Component;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
 
 import java.util.*;
 
 public class MCAClient {
-    public static final Map<UUID, VillagerLike<?>> playerData = new HashMap<>();
-    public static final Set<UUID> playerDataRequests = new HashSet<>();
+    private static final Map<UUID, VillagerLike<?>> playerData = new HashMap<>();
+    private static final Set<UUID> playerDataRequests = new HashSet<>();
     private static final DestinyManager destinyManager = new DestinyManager();
-    public static VillagerEntityMCA fallbackVillager;
+    private static VillagerEntityMCA fallbackVillager;
+    private static boolean checkedLocalConfig;
 
     public static DestinyManager getDestinyManager() {
         return destinyManager;
     }
 
     public static void onLogin() {
+        Config.setServerConfig(null);
         playerData.clear();
         playerDataRequests.clear();
-        ClientSkinCatalog.clear();
+        fallbackVillager = null;
+        ClientAppearanceCatalog.clear();
         Network.sendToServer(new ConfigRequest());
-        ClientSkinCatalog.sync();
+        Player player = Minecraft.getInstance().player;
+        if (player != null) {
+            getPlayerData(player.getUUID());
+        }
+    }
+
+    public static void onLogout() {
+        playerData.clear();
+        playerDataRequests.clear();
+        fallbackVillager = null;
+        ClientAppearanceCatalog.clear();
+        DynamicSkinCache.clear();
     }
 
     public static Optional<VillagerLike<?>> getPlayerData(UUID uuid) {
@@ -37,11 +57,28 @@ public class MCAClient {
             return Optional.empty();
         }
 
+        return getOrRequestPlayerData(uuid);
+    }
+
+    private static Optional<VillagerLike<?>> getOrRequestPlayerData(UUID uuid) {
         if (!playerDataRequests.contains(uuid) && Minecraft.getInstance().getConnection() != null) {
             playerDataRequests.add(uuid);
             Network.sendToServer(new PlayerDataRequest(uuid));
         }
         return Optional.ofNullable(playerData.get(uuid));
+    }
+
+    public static VillagerLike<?> resolveVillager(Entity entity) {
+        if (entity instanceof VillagerLike<?> villager) {
+            return villager;
+        }
+        if (fallbackVillager == null) {
+            fallbackVillager = Objects.requireNonNull(
+                    EntitiesMCA.MALE_VILLAGER.create(entity.level()),
+                    "Failed to create fallback MCA villager"
+            );
+        }
+        return playerData.getOrDefault(entity.getUUID(), fallbackVillager);
     }
 
     public static boolean useExpandedPersonalityTranslations() {
@@ -57,23 +94,26 @@ public class MCAClient {
     }
 
     public static boolean useGeneticsRenderer(UUID uuid) {
-        return isPlayerRendererAllowed() && getGeneticsPlayerData(uuid).isPresent();
+        return getRenderedGeneticsPlayerData(uuid).isPresent();
     }
 
-    public static boolean useVillagerRenderer(UUID uuid) {
-        return isPlayerRendererAllowed() && getGeneticsPlayerData(uuid)
-                .filter(data -> data.getPlayerModel() == VillagerLike.PlayerModel.VILLAGER)
-                .isPresent();
+    public static Optional<VillagerLike<?>> getRenderedGeneticsPlayerData(UUID uuid) {
+        if (!isPlayerRendererAllowed()) {
+            return Optional.empty();
+        }
+        return getOrRequestPlayerData(uuid).filter(data -> data.getPlayerModel() != VillagerLike.PlayerModel.VANILLA);
     }
 
-    public static boolean renderArms(UUID uuid, String key) {
-        return useVillagerRenderer(uuid) &&
-               Config.getInstance().playerRendererBlacklist.entrySet().stream()
-                       .filter(entry -> entry.getValue().equals("arms") || entry.getValue().equals(key))
-                       .noneMatch(entry -> MCA.platformHelper.isModLoaded(entry.getKey()));
+    public static Optional<VillagerLike<?>> getRenderedVillagerPlayerData(UUID uuid) {
+        if (!isPlayerRendererAllowed()) {
+            return Optional.empty();
+        }
+        return getOrRequestPlayerData(uuid).filter(data -> data.getPlayerModel() == VillagerLike.PlayerModel.VILLAGER);
     }
 
     public static void tickClient(Minecraft client) {
+        showLocalConfigWarning(client);
+        BlueprintScreen.maintainSessionState(client);
         destinyManager.tick(client);
 
         if (KeyBindings.SKIN_LIBRARY.consumeClick()) {
@@ -81,6 +121,19 @@ public class MCAClient {
         }
 
         SpeechManager.INSTANCE.tick(client);
+    }
+
+    private static void showLocalConfigWarning(Minecraft client) {
+        if (checkedLocalConfig || !client.isGameLoadFinished() || client.getOverlay() != null) {
+            return;
+        }
+
+        checkedLocalConfig = true;
+        if (Config.getInstance().isUsingTemporaryDefaults()) {
+            client.getToasts().addToast(SystemToast.multiline(client, new SystemToast.SystemToastId(10_000L),
+                    Component.translatable("mca.config.unreadable.title"),
+                    Component.translatable("mca.config.unreadable.message")));
+        }
     }
 
     public static void addPlayerData(UUID uuid, VillagerEntityMCA villager) {
@@ -121,24 +174,25 @@ public class MCAClient {
     }
 
     public static boolean isPlayerRendererAllowed() {
-        return Config.getInstance().enableVillagerPlayerModel &&
-               Config.getInstance().playerRendererBlacklist.entrySet().stream()
-                       .filter(entry -> entry.getValue().equals("all") || entry.getValue().equals("block_player"))
-                       .noneMatch(entry -> MCA.platformHelper.isModLoaded(entry.getKey()));
+        return Config.getInstance().enableVillagerPlayerModel && !isRendererBlocked("all", "block_player");
     }
 
     public static boolean isVillagerRendererAllowed() {
-        return !Config.getInstance().forceVillagerPlayerModel &&
-               Config.getInstance().playerRendererBlacklist.entrySet().stream()
-                       .filter(entry -> entry.getValue().equals("all") || entry.getValue().equals("block_villager"))
-                       .noneMatch(entry -> MCA.platformHelper.isModLoaded(entry.getKey()));
+        return !Config.getInstance().forceVillagerPlayerModel && !isRendererBlocked("all", "block_villager");
     }
 
     public static boolean areShadersAllowed(String key) {
-        return Config.getInstance().enablePlayerShaders &&
-               Config.getInstance().playerRendererBlacklist.entrySet().stream()
-                       .filter(entry -> entry.getValue().equals("shaders") || entry.getValue().equals(key))
-                       .noneMatch(entry -> MCA.platformHelper.isModLoaded(entry.getKey()));
+        return Config.getInstance().enablePlayerShaders && !isRendererBlocked("shaders", key);
+    }
+
+    private static boolean isRendererBlocked(String category, String key) {
+        for (var entry : Config.getInstance().playerRendererBlacklist.entrySet()) {
+            String value = entry.getValue();
+            if ((value.equals(category) || value.equals(key)) && MCA.platformHelper.isModLoaded(entry.getKey())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public static boolean areShadersAllowed() {

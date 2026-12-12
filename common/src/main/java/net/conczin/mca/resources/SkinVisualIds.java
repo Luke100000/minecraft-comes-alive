@@ -8,6 +8,7 @@ import net.minecraft.resources.ResourceLocation;
 public final class SkinVisualIds {
     private static final String LEGACY_HAIR_NAMESPACE = "mca";
     private static final String LEGACY_HAIR_PATH_PREFIX = "skins/hair/";
+    private static final String EYE_TEXTURE_PATH_PREFIX = "skins/face/";
 
     private SkinVisualIds() {
     }
@@ -23,6 +24,17 @@ public final class SkinVisualIds {
         return skin != null && SkinSelection.matchesGender(skin, gender);
     }
 
+    public static boolean isEyeTexture(String identifier) {
+        ResourceLocation id = ResourceLocation.tryParse(identifier);
+        return isEyeTexturePath(id) && EyeCatalog.getInstance().contains(id);
+    }
+
+    public static boolean isEyeTexturePath(ResourceLocation id) {
+        return id != null
+                && id.getPath().startsWith(EYE_TEXTURE_PATH_PREFIX)
+                && id.getPath().endsWith(".png");
+    }
+
     public static boolean isClothing(String identifier) {
         ClothingList list = ClothingList.getInstance();
         return isImmersiveLibraryId(identifier)
@@ -32,24 +44,24 @@ public final class SkinVisualIds {
     public static boolean isClothing(String identifier, Gender gender) {
         ClothingList list = ClothingList.getInstance();
         Clothing clothing = getKnownClothing(identifier, list);
-        return isImmersiveLibraryId(identifier)
-                || clothing != null && SkinSelection.matchesGender(clothing, gender);
+        return matchesKnownClothing(identifier, gender, clothing);
+    }
+
+    static boolean matchesKnownClothing(String identifier, Gender gender, Clothing clothing) {
+        return clothing == null
+                ? isImmersiveLibraryId(identifier)
+                : SkinSelection.matchesGender(clothing, gender);
     }
 
     public static boolean isHairStyle(String identifier) {
-        HairStyleList list = HairStyleList.getInstance();
         return isImmersiveLibraryId(identifier)
-                || list != null && list.get(identifier) != null
-                || CustomClothingManager.getHair().getEntries().containsKey(identifier);
+                || getKnownHairStyle(identifier) != null;
     }
 
     public static boolean isHairStyle(String identifier, Gender gender) {
-        HairStyleList list = HairStyleList.getInstance();
-        HairStyle style = list == null ? null : list.get(identifier);
-        Hair customHair = CustomClothingManager.getHair().getEntries().get(identifier);
+        HairStyle style = getKnownHairStyle(identifier);
         return isImmersiveLibraryId(identifier)
-                || style != null && SkinSelection.matchesGender(style, gender)
-                || customHair != null && SkinSelection.matchesGender(customHair, gender);
+                || style != null && SkinSelection.matchesGender(style, gender);
     }
 
     public static boolean isHairLayer(String identifier, LayeredHair.Category category) {
@@ -82,8 +94,18 @@ public final class SkinVisualIds {
     }
 
     private static Clothing getKnownClothing(String identifier, ClothingList list) {
-        Clothing clothing = list == null ? null : list.clothing.get(identifier);
-        return clothing == null ? CustomClothingManager.getClothing().getEntries().get(identifier) : clothing;
+        return list == null
+                ? CustomClothingManager.getClothing().getEntries().get(identifier)
+                : list.getEffective(identifier);
+    }
+
+    private static HairStyle getKnownHairStyle(String identifier) {
+        HairStyleList list = HairStyleList.getInstance();
+        HairStyle explicit = list == null ? null : list.get(identifier);
+        if (explicit != null) {
+            return explicit;
+        }
+        return HairStyleList.resolveEffectiveStyle(CustomClothingManager.getHair().getEntries().get(identifier), null);
     }
 
     private static boolean isKnownLayeredHair(String identifier, LayeredHair.Category category, LayeredHairList list) {

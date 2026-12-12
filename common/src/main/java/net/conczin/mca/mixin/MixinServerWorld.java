@@ -1,6 +1,11 @@
 package net.conczin.mca.mixin;
 
+import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
+import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import net.conczin.mca.entity.ai.navigation.MCAGroundPathNavigation;
 import net.conczin.mca.server.SpawnQueue;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.resources.ResourceKey;
@@ -9,6 +14,7 @@ import net.minecraft.util.profiling.ProfilerFiller;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.WorldGenLevel;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.dimension.DimensionType;
 import net.minecraft.world.level.storage.WritableLevelData;
 import org.spongepowered.asm.mixin.Mixin;
@@ -24,13 +30,29 @@ abstract class MixinServerWorld extends Level implements WorldGenLevel {
         super(writableLevelData, resourceKey, registryAccess, holder, supplier, bl, bl2, l, i);
     }
 
-    @Inject(method = "addEntity(Lnet/minecraft/world/entity/Entity;)Z",
-            at = @At("HEAD"),
-            cancellable = true
-    )
+    @Inject(method = "addEntity(Lnet/minecraft/world/entity/Entity;)Z", at = @At("HEAD"))
     private void onAddEntity(Entity entity, CallbackInfoReturnable<Boolean> info) {
-        if (SpawnQueue.getInstance().addVillager(entity)) {
-            info.setReturnValue(false);
+        SpawnQueue.getInstance().prepare(entity);
+    }
+
+    @WrapMethod(method = "sendBlockUpdated")
+    private void mca$checkPathAfterBlockChange(BlockPos changed, BlockState before, BlockState after,
+                                               int flags, Operation<Void> original) {
+        MCAGroundPathNavigation.duringBlockUpdate((ServerLevel) (Object) this, changed, before, after,
+                () -> original.call(changed, before, after, flags));
+    }
+
+    @ModifyExpressionValue(
+            method = "sendBlockUpdated",
+            at = @At(
+                    value = "INVOKE",
+                    target = "Lnet/minecraft/world/phys/shapes/Shapes;joinIsNotEmpty(Lnet/minecraft/world/phys/shapes/VoxelShape;Lnet/minecraft/world/phys/shapes/VoxelShape;Lnet/minecraft/world/phys/shapes/BooleanOp;)Z"
+            )
+    )
+    private boolean mca$recordCollisionShapeChanged(boolean changed) {
+        if (changed) {
+            MCAGroundPathNavigation.markCurrentBlockUpdateChangedCollision();
         }
+        return changed;
     }
 }

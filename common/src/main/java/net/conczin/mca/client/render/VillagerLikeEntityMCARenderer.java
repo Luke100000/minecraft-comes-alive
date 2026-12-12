@@ -2,16 +2,20 @@ package net.conczin.mca.client.render;
 
 import com.mojang.blaze3d.vertex.PoseStack;
 import net.conczin.mca.Config;
+import net.conczin.mca.MCA;
 import net.conczin.mca.client.gui.VillagerEditorScreen;
-import net.conczin.mca.client.model.VillagerEntityBaseModelMCA;
-import net.conczin.mca.client.model.VillagerEntityModelMCA;
+import net.conczin.mca.client.model.MCAArmorModel;
+import net.conczin.mca.client.model.MCAModelLayers;
+import net.conczin.mca.client.model.VillagerOverlayModel;
+import net.conczin.mca.client.model.VillagerPlayerModel;
 import net.conczin.mca.entity.Infectable;
 import net.conczin.mca.entity.VillagerLike;
 import net.conczin.mca.entity.ai.relationship.AgeState;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
-import net.minecraft.client.model.geom.builders.CubeDeformation;
-import net.minecraft.client.model.geom.builders.LayerDefinition;
+import net.minecraft.client.model.PlayerModel;
+import net.minecraft.client.model.geom.ModelLayerLocation;
+import net.minecraft.client.model.geom.ModelPart;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.entity.EntityRendererProvider;
@@ -26,38 +30,72 @@ import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 import org.joml.Matrix4f;
 
-public class VillagerLikeEntityMCARenderer<T extends Mob & VillagerLike<T>> extends HumanoidMobRenderer<T, VillagerEntityModelMCA<T>> {
-    private static final double CARRIED_NAME_TAG_Y = 0.63;
+public abstract class VillagerLikeEntityMCARenderer<T extends Mob & VillagerLike<T>> extends HumanoidMobRenderer<T, PlayerModel<T>> {
+    private final PlayerModel<T> wideModel;
+    private final PlayerModel<T> slimModel;
 
-    public VillagerLikeEntityMCARenderer(EntityRendererProvider.Context ctx, VillagerEntityModelMCA<T> model) {
+    protected VillagerLikeEntityMCARenderer(EntityRendererProvider.Context ctx, PlayerModel<T> model, PlayerModel<T> slimModel) {
         super(ctx, model, 0.5F);
-        addLayer(new HumanoidArmorLayer<>(this, createArmorModel(0.3f), createArmorModel(0.55f), ctx.getModelManager()));
+        this.wideModel = model;
+        this.slimModel = slimModel;
+        addLayer(new HumanoidArmorLayer<>(
+                this,
+                new MCAArmorModel<>(ctx.bakeLayer(MCAModelLayers.VILLAGER_INNER_ARMOR)),
+                new MCAArmorModel<>(ctx.bakeLayer(MCAModelLayers.VILLAGER_OUTER_ARMOR)),
+                ctx.getModelManager()
+        ));
     }
 
-    private VillagerEntityBaseModelMCA<T> createArmorModel(float modelSize) {
-        return new VillagerEntityBaseModelMCA<>(
-                LayerDefinition.create(
-                                VillagerEntityBaseModelMCA.getModelData(new CubeDeformation(modelSize)), 64, 32)
-                        .bakeRoot()
-        );
+    @Override
+    public void render(T villager, float yaw, float tickDelta, PoseStack matrices, MultiBufferSource buffers, int light) {
+        PlayerModel<T> previousModel = model;
+        PlayerModel<T> selectedModel = DynamicSkinCache.isSlimVillagerReady(villager) ? slimModel : wideModel;
+        model = selectedModel;
+        var villagerModel = selectedModel instanceof VillagerPlayerModel<?> typed ? typed : null;
+        if (villagerModel != null) villagerModel.restoreHeadScale();
+        ModelPartScale headScale = ModelPartScale.capture(selectedModel.head);
+        ModelPartScale hatScale = ModelPartScale.capture(selectedModel.hat);
+        try {
+            super.render(villager, yaw, tickDelta, matrices, buffers, light);
+        } finally {
+            if (villagerModel != null) villagerModel.restoreHeadScale();
+            headScale.restore(selectedModel.head);
+            hatScale.restore(selectedModel.hat);
+            model = previousModel;
+        }
+    }
+
+    public boolean isUsingSlimModel() {
+        return model == slimModel;
+    }
+
+    private record ModelPartScale(float x, float y, float z) {
+        static ModelPartScale capture(ModelPart part) {
+            return new ModelPartScale(part.xScale, part.yScale, part.zScale);
+        }
+
+        void restore(ModelPart part) {
+            part.xScale = x;
+            part.yScale = y;
+            part.zScale = z;
+        }
+    }
+
+    protected VillagerOverlayModel<T> createOverlay(
+            EntityRendererProvider.Context ctx,
+            ModelLayerLocation layer
+    ) {
+        return new VillagerOverlayModel<>(ctx.bakeLayer(layer), false);
     }
 
     @Override
     protected void scale(T villager, PoseStack matrices, float tickDelta) {
-        float height = villager.getRawVerticalScaleFactor();
-        float width = villager.getRawHorizontalScaleFactor();
+        float height = villager.getVisualVerticalScaleFactor();
+        float width = villager.getVisualHorizontalScaleFactor();
         matrices.scale(width, height, width);
         if (villager.getAgeState() == AgeState.BABY && !villager.isPassenger()) {
             matrices.translate(0, 0.6F, 0);
         }
-    }
-
-    @Nullable
-    @Override
-    protected RenderType getRenderType(T entity, boolean showBody, boolean translucent, boolean showOutlines) {
-        //setting the type to null prevents it from rendering
-        //we need a skin layer anyway because of the color
-        return null;
     }
 
     @Override
@@ -90,7 +128,7 @@ public class VillagerLikeEntityMCARenderer<T extends Mob & VillagerLike<T>> exte
         boolean visibleThroughWalls = !villager.isDiscrete();
         int yOffset = "deadmau5".equals(displayName.getString()) ? -10 : 0;
         poseStack.pushPose();
-        poseStack.translate(attachment.x, CARRIED_NAME_TAG_Y + 0.5, attachment.z);
+        poseStack.translate(attachment.x, villager.getVisualNameTagHeight() + 0.5, attachment.z);
         poseStack.mulPose(this.entityRenderDispatcher.cameraOrientation());
         poseStack.scale(0.025F, -0.025F, 0.025F);
         Matrix4f matrix = poseStack.last().pose();
@@ -107,8 +145,28 @@ public class VillagerLikeEntityMCARenderer<T extends Mob & VillagerLike<T>> exte
     }
 
     @Override
-    public ResourceLocation getTextureLocation(T mobEntity) {
-        return DynamicSkinCache.getOrCreateStitchedSkin(mobEntity);
+    public ResourceLocation getTextureLocation(T villager) {
+        // Consumers of the renderer's public texture need the assembled appearance.
+        return DynamicSkinCache.getOrCreateStitchedSkin(villager);
+    }
+
+    @Nullable
+    @Override
+    protected RenderType getRenderType(T villager, boolean showBody, boolean translucent, boolean showOutline) {
+        // Match vanilla's render type selection using the base texture for the first pass.
+        ResourceLocation skin = getBaseTexture(villager);
+        if (translucent) {
+            return RenderType.itemEntityTranslucentCull(skin);
+        }
+        if (showBody) {
+            return model.renderType(skin);
+        }
+        return showOutline ? RenderType.outline(skin) : null;
+    }
+
+    private ResourceLocation getBaseTexture(T villager) {
+        ResourceLocation skin = DynamicSkinCache.getSkinTexture(villager, isUsingSlimModel());
+        return skin != null ? skin : MCA.locate("skins/empty.png");
     }
 
     @Override

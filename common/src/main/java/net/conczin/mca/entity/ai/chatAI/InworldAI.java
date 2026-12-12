@@ -51,6 +51,7 @@ public class InworldAI extends AbstractChatAIStrategy {
         String playerName = player.getName().getString();
         String playerGender = PlayerSaveData.get(player).getGender().getDataName();
         String apiToken = Config.getInstance().inworldAIToken;
+        boolean toolsEnabledAtRequest = Config.getInstance().villagerChatAIUseTools;
 
         return CompletableFuture
                 .supplyAsync(() -> sessionModule.getResponse(playerId, playerName, playerGender, apiToken, msg, event))
@@ -62,11 +63,12 @@ public class InworldAI extends AbstractChatAIStrategy {
                         }
                         return Optional.empty();
                     }
-                    return applyResponse(optionalResponse, player, villager);
+                    return applyResponse(optionalResponse, player, villager, toolsEnabledAtRequest);
                 }, server);
     }
 
-    private Optional<String> applyResponse(Optional<Interaction> optionalResponse, ServerPlayer player, VillagerEntityMCA villager) {
+    private Optional<String> applyResponse(Optional<Interaction> optionalResponse, ServerPlayer player,
+                                           VillagerEntityMCA villager, boolean toolsEnabledAtRequest) {
         if (!isConversationValid(player, villager)) {
             return Optional.empty();
         }
@@ -77,8 +79,8 @@ public class InworldAI extends AbstractChatAIStrategy {
             // Use response data to update heart level
             relationshipModule.updateRelationship(response, player, villager);
 
-            // Use response data to update move state
-            triggerModule.processTriggers(response, player, villager);
+            // The common dispatcher also checks the setting again when applying a trigger.
+            if (toolsEnabledAtRequest) triggerModule.processTriggers(response, player, villager);
 
             // Answer, or be silent if there is no answer (e.g., on triggers)
             String answer = String.join("", response.textList());

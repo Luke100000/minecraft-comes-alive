@@ -15,16 +15,14 @@ import java.util.Map;
 
 public class BodySkinList extends SimpleJsonResourceReloadListener {
     public static final ResourceLocation ID = MCA.locate("skins/body");
-    private static BodySkinList INSTANCE;
     public final HashMap<String, BodySkin> skins = new HashMap<>();
 
     public BodySkinList() {
         super(Resources.GSON, ID.getPath());
-        INSTANCE = this;
     }
 
     public static BodySkinList getInstance() {
-        return INSTANCE;
+        return MCA.getServer().map(ServerAppearanceCatalog::current).map(ServerAppearanceCatalog::bodySkins).orElse(null);
     }
 
     @Override
@@ -34,7 +32,7 @@ public class BodySkinList extends SimpleJsonResourceReloadListener {
     }
 
     private void addEntries(ResourceLocation id, JsonElement file) {
-        SkinCatalogLoader.addBodySkins(skins, id, file);
+        AppearanceCatalogLoader.addBodySkins(skins, id, file);
     }
 
     public BodySkin get(String identifier) {
@@ -43,7 +41,7 @@ public class BodySkinList extends SimpleJsonResourceReloadListener {
 
     public WeightedPool<String> getPool(Gender gender) {
         return skins.values().stream()
-                .filter(s -> s.getGender() == Gender.NEUTRAL || gender == Gender.NEUTRAL || s.getGender() == gender)
+                .filter(s -> SkinSelection.matchesGender(s, gender))
                 .sorted((a, b) -> SkinListEntry.compareIdentifiers(a.getIdentifier(), b.getIdentifier()))
                 .collect(() -> new WeightedPool.Mutable<>(""),
                         (list, entry) -> list.add(entry.getIdentifier(), entry.getChance()),

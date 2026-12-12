@@ -1,26 +1,93 @@
 package net.conczin.mca.client.resources;
 
 import com.mojang.blaze3d.platform.NativeImage;
+import net.conczin.mca.MCA;
 import net.conczin.mca.entity.VillagerLike;
 import net.conczin.mca.entity.ai.Genetics;
 import net.conczin.mca.entity.ai.Traits;
+import net.conczin.mca.entity.ai.relationship.Gender;
+import net.conczin.mca.resources.EyeDefinition;
+import net.conczin.mca.resources.EyeStyles;
+import net.minecraft.ChatFormatting;
+import net.minecraft.client.Minecraft;
+import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.packs.resources.ResourceProvider;
 import net.minecraft.util.FastColor;
 import net.minecraft.util.Mth;
 
-public final class EyeTextureLayers {
-    private static final int SCLERA_MIN_CHANNEL = 160;
-    private static final int SCLERA_MAX_CHANNEL_SPREAD = 32;
-    private static final int IRIS_MIN_CHANNEL = 32;
-    private static final int NATURAL_DYE = 0xFFFFFFFF;
+import java.io.IOException;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
-    private static final int ALBINISM_EYE_COLOR = 0xFFE8A0A0;
-    private static final int BLUE_EYE_COLOR = 0xFF3A98E8;
-    private static final int GREEN_EYE_COLOR = 0xFF4CB346;
-    private static final int HAZEL_EYE_COLOR = 0xFFC29B35;
-    private static final int BROWN_EYE_COLOR = 0xFF7C4825;
-    public static final int DETAILS_TINT = 0xFF808080;
+public final class EyeTextureLayers {
+    public static final ResourceLocation BLINK_TEXTURE = EyeStyles.CLOSED_EYES;
+    private static final int NATURAL_DYE = 0xFFFFFFFF;
+    private static final int IRIS_MARKER_ALPHA = 254;
+    private static final Map<ResourceLocation, HeightRange> HEIGHT_RANGES = new ConcurrentHashMap<>();
+    private static final Map<ResourceLocation, Boolean> TEXTURE_EXISTS = new ConcurrentHashMap<>();
+    private static final Map<ResourceLocation, ResourceLocation> HETEROCHROMIA_IMAGES = new ConcurrentHashMap<>();
 
     private EyeTextureLayers() {
+    }
+
+    public static boolean shouldRenderBlink(ResourceLocation style, int time, boolean sleeping, boolean dying) {
+        return !EyeStyles.CLOSED_EYES.equals(style) && (time % 50 == 1 || time % 57 == 1 || sleeping || dying);
+    }
+
+    public static ResourceLocation resolveTexture(VillagerLike<?> villager) {
+        var client = Minecraft.getInstance();
+        var player = client.player;
+        return ClientAppearanceCatalog.resolveEyeForRendering(
+                villager.getEyeTexture(), villager.getGenetics().getGender(),
+                id -> textureExists(id, client.getResourceManager()),
+                player == null ? null : id -> player.sendSystemMessage(
+                        Component.translatable("chat.mca.missing_eye_texture", id.toString()).withStyle(ChatFormatting.YELLOW)));
+    }
+
+    private static boolean textureExists(ResourceLocation id, ResourceProvider resources) {
+        return TEXTURE_EXISTS.computeIfAbsent(id, path -> resources.getResource(path).isPresent());
+    }
+
+    /** Keep the selected style for identity and tones; only the image and its bounds can vary. */
+    public static ResourceLocation openEyeImage(ResourceLocation style, VillagerLike<?> villager) {
+        if (EyeStyles.CLOSED_EYES.equals(style) || !villager.getTraits().hasTrait(Traits.HETEROCHROMIA)
+                || !style.equals(villager.getEyeTexture())) {
+            return style;
+        }
+        return findHeterochromiaImage(style, Minecraft.getInstance().getResourceManager());
+    }
+
+    static ResourceLocation findHeterochromiaImage(ResourceLocation style, ResourceProvider resources) {
+        if (!ClientAppearanceCatalog.containsEye(style)) {
+            return style;
+        }
+        return HETEROCHROMIA_IMAGES.computeIfAbsent(style, id -> loadHeterochromiaImage(id, resources));
+    }
+
+    private static ResourceLocation loadHeterochromiaImage(ResourceLocation style, ResourceProvider resources) {
+        String path = style.getPath();
+        if (!path.endsWith(".png") || path.endsWith("_hetero.png") || !textureExists(style, resources)) {
+            return style;
+        }
+        ResourceLocation alternate = style.withPath(path.substring(0, path.length() - 4) + "_hetero.png");
+        if (ClientAppearanceCatalog.containsEye(alternate)) {
+            return style;
+        }
+        var resource = resources.getResource(alternate);
+        if (resource.isEmpty()) {
+            return style;
+        }
+        try (var stream = resource.get().open(); var image = NativeImage.read(stream)) {
+            if (skinScale(image) == 0) {
+                throw new IOException("Expected a square multiple of 64 pixels");
+            }
+            findBounds(image);
+            return alternate;
+        } catch (IOException | RuntimeException e) {
+            MCA.LOGGER.warn("Ignoring invalid eye artwork {} for {}", alternate, style, e);
+            return style;
+        }
     }
 
     public static int getStaticEyeColor(VillagerLike<?> villager, boolean left) {
@@ -29,22 +96,85 @@ public final class EyeTextureLayers {
         return dye != NATURAL_DYE ? dye : getGeneticEyeColor(villager, left && heterochromia);
     }
 
-    private static int getGeneticEyeColor(VillagerLike<?> villager, boolean shifted) {
-        if (villager.getTraits().hasTrait(Traits.ALBINISM)) {
-            return ALBINISM_EYE_COLOR;
+    public static int getBaseEyeColor(VillagerLike<?> villager, boolean left, float tickDelta) {
+        if (!villager.getTraits().hasTrait(Traits.RAINBOW_EYES)) {
+            return getStaticEyeColor(villager, left);
         }
 
-        float eyeColor = Mth.frac(villager.getGenetics().getGene(Genetics.FACE) + (shifted ? 0.43F : 0.0F));
-        if (eyeColor < 0.35F) {
-            return FastColor.ARGB32.lerp(eyeColor / 0.35F, BLUE_EYE_COLOR, GREEN_EYE_COLOR);
-        }
-        if (eyeColor < 0.70F) {
-            return FastColor.ARGB32.lerp((eyeColor - 0.35F) / 0.35F, GREEN_EYE_COLOR, HAZEL_EYE_COLOR);
-        }
-        return FastColor.ARGB32.lerp((eyeColor - 0.70F) / 0.30F, HAZEL_EYE_COLOR, BROWN_EYE_COLOR);
+        int offset = left && villager.getTraits().hasTrait(Traits.HETEROCHROMIA)
+                ? VillagerAppearance.RAINBOW_HALF_CYCLE_TICKS
+                : 0;
+        return VillagerAppearance.rainbowColor(villager.asEntity(), offset, tickDelta);
     }
 
-    public static int applyBrightness(int argb, float brightness) {
+    private static int getGeneticEyeColor(VillagerLike<?> villager, boolean shifted) {
+        return villager.getGenetics().getNaturalEyeColor(shifted);
+    }
+
+    public static DecodedPixel decodePixel(int pixel) {
+        int alpha = FastColor.ABGR32.alpha(pixel);
+        if (alpha == 0) {
+            return null;
+        }
+        if (alpha != IRIS_MARKER_ALPHA) {
+            return DecodedPixel.fixed(pixel);
+        }
+
+        int red = FastColor.ABGR32.red(pixel);
+        int green = FastColor.ABGR32.green(pixel);
+        int blue = FastColor.ABGR32.blue(pixel);
+        if (activeChannels(red, green, blue) != 1) {
+            return DecodedPixel.fixed(pixel);
+        }
+
+        Tone tone;
+        int intensity;
+        if (red > 0) {
+            tone = Tone.SHADOW;
+            intensity = red;
+        } else if (green > 0) {
+            tone = Tone.PRIMARY;
+            intensity = green;
+        } else {
+            tone = Tone.HIGHLIGHT;
+            intensity = blue;
+        }
+        int neutralPixel = 0xFF000000 | (intensity << 16) | (intensity << 8) | intensity;
+        return DecodedPixel.tint(tone, neutralPixel);
+    }
+
+    public static EyeDefinition.Tones resolveTones(EyeDefinition definition, VillagerLike<?> villager, boolean left, float tickDelta) {
+        return resolveTones(definition, getBaseEyeColor(villager, left, tickDelta),
+                villager.getGenetics().getGene(Genetics.EYE_BRIGHTNESS));
+    }
+
+    public static EyeDefinition.Tones resolveTones(EyeDefinition definition, int selectedArgb, float brightness) {
+        EyeDefinition.Tones tones = definition.tones(selectedArgb);
+        return new EyeDefinition.Tones(
+                applyBrightness(tones.shadow(), brightness),
+                applyBrightness(tones.primary(), brightness),
+                applyBrightness(tones.highlight(), brightness)
+        );
+    }
+
+    public static int multiplyPixel(int packedAbgr, int tintArgb) {
+        int tintRed = (tintArgb >>> 16) & 0xFF;
+        int tintGreen = (tintArgb >>> 8) & 0xFF;
+        int tintBlue = tintArgb & 0xFF;
+        int tintAlpha = (tintArgb >>> 24) & 0xFF;
+
+        int alpha = ((packedAbgr >>> 24) & 0xFF) * tintAlpha / 255;
+        int red = (packedAbgr & 0xFF) * tintRed / 255;
+        int green = ((packedAbgr >>> 8) & 0xFF) * tintGreen / 255;
+        int blue = ((packedAbgr >>> 16) & 0xFF) * tintBlue / 255;
+        return (alpha << 24) | (blue << 16) | (green << 8) | red;
+    }
+
+    private static int activeChannels(int red, int green, int blue) {
+        return (red > 0 ? 1 : 0) + (green > 0 ? 1 : 0) + (blue > 0 ? 1 : 0);
+    }
+
+    private static int applyBrightness(int argb, float brightness) {
         float factor = 0.5F + Mth.clamp(brightness, 0.0F, 1.0F);
         int alpha = (argb >>> 24) & 0xFF;
         int red = scaleChannel((argb >>> 16) & 0xFF, factor);
@@ -66,7 +196,7 @@ public final class EyeTextureLayers {
         for (int x = 0; x < image.getWidth(); x++) {
             for (int y = 0; y < image.getHeight(); y++) {
                 int pixel = image.getPixelRGBA(x, y);
-                int alpha = (pixel >> 24) & 0xFF;
+                int alpha = FastColor.ABGR32.alpha(pixel);
                 if (alpha == 0) {
                     continue;
                 }
@@ -83,39 +213,113 @@ public final class EyeTextureLayers {
         return new Bounds(minX, minY, maxX, maxY);
     }
 
-    public static boolean isInSide(int x, int splitX, Side side) {
-        return switch (side) {
-            case FULL -> true;
-            case LEFT -> x >= splitX;
-            case RIGHT -> x < splitX;
-        };
+    public static int defaultHeight(EyeDefinition definition, Gender gender) {
+        return definition != null && definition.gender() == Gender.NEUTRAL && gender == Gender.MALE ? -1 : 0;
     }
 
-    public static boolean isScleraPixel(int alpha, int red, int green, int blue) {
-        if (alpha == 1) {
-            return true;
-        }
-        if (alpha != 255) {
-            return false;
-        }
-
-        int min = Math.min(red, Math.min(green, blue));
-        int max = Math.max(red, Math.max(green, blue));
-        return min >= SCLERA_MIN_CHANNEL && max - min <= SCLERA_MAX_CHANNEL_SPREAD;
+    public static int effectiveHeight(ResourceLocation eye, EyeDefinition definition, VillagerLike<?> villager) {
+        return effectiveHeight(eye, definition, villager.getGenetics().getGender(), villager.getEyeHeightOffset());
     }
 
-    public static boolean isPixelForLayer(Layer layer, int alpha, int red, int green, int blue) {
-        if (alpha == 0) {
-            return false;
+    public static int effectiveHeight(ResourceLocation eye, EyeDefinition definition, Gender gender, int offset) {
+        if (definition == null) {
+            return 0;
         }
+        int defaultHeight = defaultHeight(definition, gender);
+        int requested = VillagerLike.normalizeEyeHeight(offset);
+        if (defaultHeight + requested == 0) {
+            return 0;
+        }
+        return effectiveHeight(heightRange(eye), heightRange(BLINK_TEXTURE), defaultHeight, requested);
+    }
 
-        boolean sclera = isScleraPixel(alpha, red, green, blue);
-        int max = Math.max(red, Math.max(green, blue));
-        return switch (layer) {
-            case SCLERA -> sclera;
-            case IRIS -> !sclera && max >= IRIS_MIN_CHANNEL;
-            case DETAILS -> !sclera && max < IRIS_MIN_CHANNEL;
-        };
+    public static int effectiveHeight(NativeImage open, NativeImage blink, int defaultHeight, int requested) {
+        return effectiveHeight(heightRange(open), heightRange(blink), defaultHeight, requested);
+    }
+
+    public static int displayedHeightOffset(int defaultHeight, int requestedOffset, int effectiveHeight) {
+        return effectiveHeight == defaultHeight + requestedOffset ? requestedOffset : 0;
+    }
+
+    private static int effectiveHeight(HeightRange open, HeightRange blink, int defaultHeight, int requested) {
+        int height = defaultHeight + VillagerLike.normalizeEyeHeight(requested);
+        if (open.contains(height) && blink.contains(height)) {
+            return height;
+        }
+        return open.contains(defaultHeight) && blink.contains(defaultHeight) ? defaultHeight : 0;
+    }
+
+    public static void clearTextureCaches() {
+        HEIGHT_RANGES.clear();
+        TEXTURE_EXISTS.clear();
+        HETEROCHROMIA_IMAGES.clear();
+    }
+
+    private static HeightRange heightRange(ResourceLocation id) {
+        return HEIGHT_RANGES.computeIfAbsent(id, key -> {
+            try (NativeImage source = SkinExporter.loadTexture(key)) {
+                return heightRange(source);
+            }
+        });
+    }
+
+    static int skinScale(NativeImage image) {
+        int size = image.getWidth();
+        return size == image.getHeight() && size >= 64 && size % 64 == 0 ? size / 64 : 0;
+    }
+
+    private static HeightRange heightRange(NativeImage source) {
+        int scale = source == null ? 0 : skinScale(source);
+        if (scale == 0) {
+            return new HeightRange(0, 0);
+        }
+        int top = 8 * scale;
+        int bottom = 16 * scale;
+        int minY = bottom;
+        int maxY = top - 1;
+        for (int x = top; x < bottom; x++) {
+            for (int y = top; y < bottom; y++) {
+                if (FastColor.ABGR32.alpha(source.getPixelRGBA(x, y)) != 0) {
+                    minY = Math.min(minY, y);
+                    maxY = Math.max(maxY, y);
+                }
+            }
+        }
+        return maxY < minY ? new HeightRange(0, 0)
+                : new HeightRange(-(minY - top) / scale, (bottom - 1 - maxY) / scale);
+    }
+
+    /** Translate front-head artwork without altering other UV faces or the authored pixel values. */
+    public static NativeImage translate(NativeImage source, int height) {
+        int scale = skinScale(source);
+        int offset = height * scale;
+        int start = 8 * scale;
+        int end = 16 * scale;
+        NativeImage translated = new NativeImage(source.getWidth(), source.getHeight(), true);
+        boolean completed = false;
+        try {
+            for (int x = 0; x < source.getWidth(); x++) {
+                for (int y = 0; y < source.getHeight(); y++) {
+                    boolean onFrontFace = x >= start && x < end && y >= start && y < end;
+                    int sourceY = onFrontFace ? y - offset : y;
+                    if (!onFrontFace || (sourceY >= start && sourceY < end)) {
+                        translated.setPixelRGBA(x, y, source.getPixelRGBA(x, sourceY));
+                    }
+                }
+            }
+            completed = true;
+            return translated;
+        } finally {
+            if (!completed) {
+                translated.close();
+            }
+        }
+    }
+
+    private record HeightRange(int min, int max) {
+        boolean contains(int height) {
+            return height >= min && height <= max;
+        }
     }
 
     public enum Side {
@@ -124,10 +328,25 @@ public final class EyeTextureLayers {
         RIGHT
     }
 
-    public enum Layer {
-        SCLERA,
-        IRIS,
-        DETAILS
+    public enum PixelKind {
+        FIXED,
+        TINT
+    }
+
+    public enum Tone {
+        SHADOW,
+        PRIMARY,
+        HIGHLIGHT
+    }
+
+    public record DecodedPixel(PixelKind kind, Tone tone, int pixel) {
+        private static DecodedPixel fixed(int pixel) {
+            return new DecodedPixel(PixelKind.FIXED, null, pixel);
+        }
+
+        private static DecodedPixel tint(Tone tone, int pixel) {
+            return new DecodedPixel(PixelKind.TINT, tone, pixel);
+        }
     }
 
     public record Bounds(int minX, int minY, int maxX, int maxY) {

@@ -1,5 +1,8 @@
 package net.conczin.mca;
 
+import net.conczin.mca.entity.ai.chatAI.ChatAI;
+import net.conczin.mca.server.AsyncStructureLocator;
+import net.conczin.mca.server.ServerInteractionManager;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.entity.EntityType;
@@ -11,18 +14,17 @@ import org.apache.logging.log4j.Logger;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 
 public final class MCA {
     public static final String MOD_ID = "mca";
     public static final Logger LOGGER = LogManager.getLogger();
 
-    public static volatile ExecutorService executorService = createExecutorService();
     public static Map<String, String> storage = new HashMap<>();
     public static String language;
     public static PlatformHelper platformHelper = new PlatformHelper();
     private static MinecraftServer server;
+    private static AsyncStructureLocator structureLocator;
+    private static AsyncStructureLocator.RetiringWorker retiringLocatorWorker;
 
     public static ResourceLocation locate(String id) {
         return ResourceLocation.fromNamespaceAndPath(MOD_ID, id);
@@ -36,26 +38,42 @@ public final class MCA {
         return Optional.ofNullable(server);
     }
 
-    public static void setServer(MinecraftServer server) {
+    public static void startServer(MinecraftServer server) {
+        if (retiringLocatorWorker != null && retiringLocatorWorker.isTerminated()) {
+            retiringLocatorWorker = null;
+        }
+        if (retiringLocatorWorker != null) {
+            LOGGER.warn("Previous structure locator has not terminated; starting the server with "
+                    + "structure lookups unavailable until the old worker exits");
+        }
+        structureLocator = new AsyncStructureLocator(server, retiringLocatorWorker);
         MCA.server = server;
     }
 
-    private static ExecutorService createExecutorService() {
-        return Executors.newSingleThreadExecutor(runnable -> {
-            Thread thread = new Thread(runnable, "MCA-Structure-Locator");
-            thread.setDaemon(true);
-            return thread;
-        });
-    }
-
-    public static synchronized void startExecutorService() {
-        if (executorService.isShutdown()) {
-            executorService = createExecutorService();
+    public static void stopServer(MinecraftServer server) {
+        if (MCA.server == server) {
+            ServerInteractionManager.getInstance().clearPendingRelationshipRequests();
+            ChatAI.clearServerSession();
+            var retiring = structureLocator.retire();
+            // A server that was blocked for its entire life never supersedes the older worker.
+            if (retiringLocatorWorker == null || retiringLocatorWorker.isTerminated()) {
+                retiringLocatorWorker = retiring.isTerminated() ? null : retiring;
+            }
+            structureLocator = null;
+            MCA.server = null;
         }
     }
 
-    public static synchronized void shutdownExecutorService() {
-        executorService.shutdownNow();
+    public static void finishServerStop(MinecraftServer server) {
+        // A failed startup/crashed run can reach STOPPED without the normal STOPPING hook.
+        stopServer(server);
+        if (MCA.server == null && retiringLocatorWorker != null && retiringLocatorWorker.finishStopping(server)) {
+            retiringLocatorWorker = null;
+        }
+    }
+
+    public static AsyncStructureLocator getStructureLocator() {
+        return structureLocator;
     }
 
     public interface RegisterHelper<T> {

@@ -1,5 +1,6 @@
 package net.conczin.mca.server.world.data;
 
+import net.conczin.mca.MCA;
 import net.conczin.mca.entity.ai.relationship.EntityRelationship;
 import net.conczin.mca.entity.ai.relationship.Gender;
 import net.conczin.mca.util.NbtHelper;
@@ -11,19 +12,20 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.saveddata.SavedData;
+import net.minecraft.world.level.storage.DimensionDataStorage;
+import net.minecraft.world.level.storage.LevelResource;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
-import java.text.Normalizer;
+import java.nio.file.Path;
 import java.util.*;
-import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 public class FamilyTree extends SavedData {
     private static final String DATA_ID = "MCA-FamilyTree";
-    private static final Pattern COMBINING_MARKS = Pattern.compile("\\p{M}");
 
     private final Map<UUID, FamilyTreeNode> entries;
+    private boolean unreadableSavedData;
 
     FamilyTree(ServerLevel world) {
         entries = new HashMap<>();
@@ -34,42 +36,102 @@ public class FamilyTree extends SavedData {
     }
 
     public static FamilyTree get(ServerLevel world) {
-        return WorldUtils.loadData(world.getServer().overworld(), FamilyTree::new, FamilyTree::new, DATA_ID);
+        ServerLevel overworld = world.getServer().overworld();
+        return loadSafely(overworld, overworld.getDataStorage(),
+                overworld.getServer().getWorldPath(LevelResource.ROOT).resolve("data"));
+    }
+
+    static FamilyTree loadSafely(ServerLevel overworld, DimensionDataStorage storage, Path directory) {
+        return WorldUtils.loadDataSafely(storage, directory, DATA_ID, () -> new FamilyTree(overworld), (data, registries) -> {
+            if (data.isEmpty()) WorldUtils.requireDataEnvelope(storage, DATA_ID);
+            return new FamilyTree(data, registries);
+        }, failed -> {
+            failed.unreadableSavedData = true;
+            MCA.LOGGER.error("Cannot load data/{}.dat. The original family tree will not be overwritten. Repair it and restart to recover.", DATA_ID);
+        });
+    }
+
+    @Override
+    public boolean isDirty() {
+        // Keep the session usable, but never save a substitute tree over an unreadable original.
+        return !unreadableSavedData && super.isDirty();
     }
 
     @Override
     public CompoundTag save(CompoundTag nbt, HolderLookup.Provider provider) {
-        return NbtHelper.fromMap(nbt, entries, UUID::toString, FamilyTreeNode::save);
+        return NbtHelper.fromMap(nbt, entries, UUID::toString, FamilyTreeNode::saveForStorage);
+    }
+
+    public boolean hasUnreadableSavedData() {
+        return unreadableSavedData;
     }
 
     public Optional<FamilyTreeNode> getOrEmpty(@Nullable UUID id) {
         return id == null ? Optional.empty() : Optional.ofNullable(entries.get(id));
     }
 
+    public boolean isOrphan(FamilyTreeNode node) {
+        return node.streamParents()
+                .map(this::getOrEmpty)
+                .flatMap(Optional::stream)
+                .allMatch(FamilyTreeNode::isDeceased);
+    }
+
     public Stream<FamilyTreeNode> getAllWithName(String name) {
-        return entries.values().stream().filter(n -> n.getName().toLowerCase(Locale.ROOT).equals(name.toLowerCase(Locale.ROOT)));
+        String query = name.toLowerCase(Locale.ROOT);
+        return entries.values().stream().filter(n -> n.getName().toLowerCase(Locale.ROOT).equals(query));
     }
 
     public Stream<FamilyTreeNode> getAllWithNameContaining(String name) {
-        String query = normalizeNameSearch(name.trim());
+        String query = FamilyTreeNode.normalizeSearchName(name.trim());
         if (query.isEmpty()) {
             return Stream.empty();
         }
 
         return entries.values().stream()
-                .map(n -> new NameSearchResult(n, normalizeNameSearch(n.getName())))
+                .map(n -> new NameSearchResult(n, n.normalizedSearchName()))
                 .filter(result -> result.normalizedName().contains(query))
-                .sorted(Comparator
-                        .comparingInt((NameSearchResult result) -> result.normalizedName().startsWith(query) ? 0 : 1)
-                        .thenComparing(NameSearchResult::normalizedName)
-                        .thenComparing(result -> result.node().id()))
+                .sorted(nameSearchOrder(query))
                 .map(NameSearchResult::node);
     }
 
-    private static String normalizeNameSearch(String name) {
-        String normalized = Normalizer.normalize(name, Normalizer.Form.NFD);
-        return COMBINING_MARKS.matcher(normalized).replaceAll("")
-                .toLowerCase(Locale.ROOT);
+    public List<FamilyTreeNode> getAllWithNameContaining(String name, int limit) {
+        if (limit <= 0) {
+            return List.of();
+        }
+
+        String query = FamilyTreeNode.normalizeSearchName(name.trim());
+        if (query.isEmpty()) {
+            return List.of();
+        }
+
+        Comparator<NameSearchResult> order = nameSearchOrder(query);
+        PriorityQueue<NameSearchResult> bestMatches = new PriorityQueue<>(limit, order.reversed());
+        for (FamilyTreeNode node : entries.values()) {
+            String normalizedName = node.normalizedSearchName();
+            if (!normalizedName.contains(query)) {
+                continue;
+            }
+
+            NameSearchResult result = new NameSearchResult(node, normalizedName);
+            if (bestMatches.size() < limit) {
+                bestMatches.offer(result);
+            } else if (order.compare(result, bestMatches.peek()) < 0) {
+                bestMatches.poll();
+                bestMatches.offer(result);
+            }
+        }
+
+        List<NameSearchResult> ordered = new ArrayList<>(bestMatches);
+        ordered.sort(order);
+        return ordered.stream().map(NameSearchResult::node).toList();
+    }
+
+    private static Comparator<NameSearchResult> nameSearchOrder(String query) {
+        return Comparator
+                .comparingInt((NameSearchResult result) -> result.normalizedName().startsWith(query) ? 0 : 1)
+                .thenComparing(NameSearchResult::normalizedName)
+                .thenComparing(result -> result.node().id());
     }
 
     private record NameSearchResult(FamilyTreeNode node, String normalizedName) {
@@ -84,9 +146,27 @@ public class FamilyTree extends SavedData {
                 entity instanceof Player));
     }
 
+    public void onResurrection(FamilyTreeNode parent) {
+        parent.setDeceased(false);
+        // A child born while this parent's record was pruned still has the parent's UUID.
+        UUID id = parent.id();
+        for (FamilyTreeNode child : entries.values()) {
+            if (id.equals(child.father()) || id.equals(child.mother())) {
+                parent.addChild(child.id());
+            }
+        }
+    }
+
     public void remove(UUID id) {
         entries.remove(id);
         setDirty();
+    }
+
+    public void removeUnspawnedChild(UUID id) {
+        getOrEmpty(id).ifPresent(entry -> {
+            entry.clearParentsAndDiscardPlaceholders();
+            remove(id);
+        });
     }
 
     @NotNull

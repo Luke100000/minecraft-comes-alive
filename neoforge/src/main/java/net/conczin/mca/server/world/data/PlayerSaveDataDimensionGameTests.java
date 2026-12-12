@@ -1,0 +1,891 @@
+package net.conczin.mca.server.world.data;
+
+import net.conczin.mca.entity.VillagerEntityMCA;
+import net.conczin.mca.gametest.GameTestTerrain;
+import net.conczin.mca.registry.EntitiesMCA;
+import net.conczin.mca.util.WorldUtils;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.core.GlobalPos;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.network.chat.Component;
+import net.minecraft.gametest.framework.GameTest;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.ai.memory.MemoryModuleType;
+import net.minecraft.world.entity.ai.village.poi.PoiTypes;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.dimension.DimensionType;
+import net.minecraft.world.level.portal.DimensionTransition;
+import net.minecraft.world.level.storage.LevelResource;
+import net.minecraft.world.phys.Vec3;
+import net.neoforged.neoforge.common.util.FakePlayerFactory;
+import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.util.Arrays;
+import java.util.UUID;
+import java.util.Optional;
+import java.util.function.Function;
+import net.conczin.mca.network.c2s.CivilRegistryPageRequest;
+import net.conczin.mca.network.s2c.CivilRegistryResponse;
+
+@PrefixGameTestTemplate(false)
+public final class PlayerSaveDataDimensionGameTests {
+    private PlayerSaveDataDimensionGameTests() {
+    }
+
+    @GameTest(batch = "mca_player_save_data_dimension", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void sameVillageIdKeepsSeparateCivilJournals(GameTestHelper helper) {
+        ServerLevel overworld = helper.getLevel().getServer().overworld();
+        ServerLevel nether = helper.getLevel().getServer().getLevel(Level.NETHER);
+        int id = Math.toIntExact(1_000_000L + overworld.getGameTime() % 100_000_000L);
+        CivilRegistryManager oldJournal = WorldUtils.loadData(overworld, CivilRegistryManager::new,
+                CivilRegistryManager::new, "mca_civil_registry_" + id);
+        oldJournal.addText(Component.literal("unattributed legacy entry"));
+        CivilRegistryManager home = new Village(id, overworld).getCivilRegistry().orElseThrow();
+        CivilRegistryManager away = new Village(id, nether).getCivilRegistry().orElseThrow();
+        helper.assertTrue(home != away, "equal village numbers in different dimensions share a journal");
+        helper.assertTrue(home != oldJournal && away != oldJournal,
+                "a previously shared journal cannot safely be attributed to either dimension");
+        home.addText(Component.literal("overworld resident"));
+        away.addText(Component.literal("nether resident"));
+        helper.assertTrue(home.getPage(0, 1).getFirst().getString().equals("overworld resident")
+                        && away.getPage(0, 1).getFirst().getString().equals("nether resident")
+                        && oldJournal.getPage(0, 1).getFirst().getString().equals("unattributed legacy entry"),
+                "new journal writes must not change another dimension or the archived journal");
+        helper.succeed();
+    }
+
+    @GameTest(batch = "mca_player_save_data_dimension", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void lastSeenVillageSurvivesRoundTripWithoutCrossDimensionLookup(GameTestHelper helper) {
+        ServerLevel overworld = helper.getLevel().getServer().overworld();
+        ServerLevel nether = helper.getLevel().getServer().getLevel(Level.NETHER);
+        int id = 19;
+        VillageManager home = loadVillage(overworld, id);
+        VillageManager away = loadVillage(nether, id);
+        var original = home.getOrEmpty(id).orElseThrow();
+        helper.assertTrue(away.getOrEmpty(id).isPresent(), "fixture needs a different same-ID village");
+        UUID playerId = UUID.randomUUID();
+        var data = new PlayerSaveData(overworld, playerId);
+        data.setLastSeenVillage(FakePlayerFactory.getMinecraft(overworld), original, original);
+        var saved = data.save(new CompoundTag(), overworld.registryAccess());
+        var restored = new PlayerSaveData(overworld, playerId, saved);
+        helper.assertTrue(restored.getLastSeenVillage(home).orElse(null) == original,
+                "dimension-qualified membership was lost during save/load");
+        helper.assertTrue(restored.getLastSeenVillage(away).isEmpty(),
+                "last-seen village was reinterpreted in a different dimension");
+        helper.succeed();
+    }
+
+    @GameTest(batch = "mca_player_save_data_dimension", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void legacyVillageNumberIsPreservedWithoutGuessingItsDimension(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        int id = 23;
+        VillageManager manager = loadVillage(level, id);
+        UUID playerId = UUID.randomUUID();
+        CompoundTag legacy = new PlayerSaveData(level, playerId).save(new CompoundTag(), level.registryAccess());
+        legacy.putInt("lastSeenVillage", id);
+        var data = new PlayerSaveData(level, playerId, legacy);
+        helper.assertTrue(data.getLastSeenVillage(manager).isEmpty(),
+                "a legacy number alone does not establish a village's dimension");
+        helper.assertTrue(data.save(new CompoundTag(), level.registryAccess()).getInt("lastSeenVillage") == id,
+                "an unrelated save must preserve the historic village number");
+        helper.succeed();
+    }
+
+    @GameTest(batch = "mca_player_save_data_dimension", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void newClaimMovesOneResidentBetweenTwoLocalVillages(GameTestHelper h) {
+        var level = h.getLevel();
+        var original = h.absolutePos(new BlockPos(2, 2, 2));
+        var target = original.east(90);
+        VillageIndexGameTestFixture.withIndex(level, twoVillageMergeSnapshot(level, original, 401, 402), index -> {
+            var first = index.getOrEmpty(401).orElseThrow();
+            var second = index.getOrEmpty(402).orElseThrow();
+            var resident = java.util.Objects.requireNonNull(EntitiesMCA.MALE_VILLAGER.create(level));
+            resident.setAge(0);
+            resident.setPos(Vec3.atBottomCenterOf(original));
+            h.assertTrue(level.addFreshEntity(resident), "fixture could not load resident");
+            try {
+                var id = resident.getUUID();
+                completeHomeClaim(h, resident, level, original);
+                h.assertTrue(first.ownsResidentHome(id, original), "fixture failed to record the first bed");
+                resident.releasePoi(MemoryModuleType.HOME);
+                completeHomeClaim(h, resident, level, target);
+                h.assertTrue(!first.getResidentNames().containsKey(id) && !first.ownsResidentHome(id, original)
+                                && second.getResidentNames().containsKey(id) && second.ownsResidentHome(id, target)
+                                && resident.getResidency().getHomeVillage().orElse(null) == second,
+                        "local reassignment must move both membership and the bed index, not duplicate either");
+            } finally {
+                resident.discard();
+                level.getPoiManager().remove(original);
+                level.getPoiManager().remove(target);
+            }
+        });
+        h.succeed();
+    }
+
+    @GameTest(batch = "mca_player_save_data_dimension", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void villagerVisitsSameIdVillageAndMovesOnlyAfterNewHomeClaim(GameTestHelper h) {
+        var home = h.getLevel();
+        var away = java.util.Objects.requireNonNull(home.getServer().getLevel(Level.NETHER));
+        var originalBed = h.absolutePos(new BlockPos(1, 1, 1));
+        var newBed = new BlockPos(7, 80, 7);
+        VillageIndexGameTestFixture.withIndex(home, residentVillageSnapshot(home, originalBed), homeIndex ->
+                VillageIndexGameTestFixture.withIndex(away, residentVillageSnapshot(away, newBed), awayIndex -> {
+                    var homeVillage = homeIndex.getOrEmpty(0).orElseThrow();
+                    var awayVillage = awayIndex.getOrEmpty(0).orElseThrow();
+                    var resident = java.util.Objects.requireNonNull(EntitiesMCA.MALE_VILLAGER.create(home));
+                    resident.setPos(Vec3.atBottomCenterOf(originalBed));
+                    resident.setAge(0);
+                    h.assertTrue(home.addFreshEntity(resident), "fixture: failed to load resident");
+                    VillagerEntityMCA visitor = null;
+                    VillagerEntityMCA returned = null;
+                    VillagerEntityMCA moving = null;
+                    try {
+                        completeHomeClaim(h, resident, home, originalBed);
+                        var uuid = resident.getUUID();
+                        h.assertTrue(resident.getResidency().getHomeVillage().orElse(null) == homeVillage
+                                        && homeVillage.ownsResidentHome(uuid, originalBed),
+                                "fixture: resident did not join the origin village");
+                        visitor = transferResident(h, resident, away, newBed);
+                        h.assertTrue(visitor.getResidency().getHomeVillage().isEmpty(),
+                                "on arrival a Nether village with the same numeric ID was mistaken for home");
+                        visitor.getResidency().reconcileVillageMembership();
+                        h.assertTrue(homeVillage.ownsResidentHome(uuid, originalBed)
+                                        && !awayVillage.getResidentNames().containsKey(uuid),
+                                "an ordinary portal visit moved or duplicated actual membership");
+
+                        returned = transferResident(h, visitor, home, originalBed);
+                        h.assertTrue(returned.getResidency().getHomeVillage().orElse(null) == homeVillage
+                                        && homeVillage.ownsResidentHome(uuid, originalBed),
+                                "the original home was lost after returning through the portal");
+                        var snapshot = new CompoundTag();
+                        h.assertTrue(returned.save(snapshot), "fixture: returned resident was not saved");
+                        var reloaded = (VillagerEntityMCA) EntityType.loadEntityRecursive(snapshot, home, Function.identity());
+                        h.assertTrue(reloaded != null && reloaded.getResidency().getHomeVillage().orElse(null) == homeVillage,
+                                "ordinary entity reload lost the original membership");
+                        reloaded.discard();
+
+                        moving = transferResident(h, returned, away, newBed);
+                        completeHomeClaim(h, moving, away, newBed);
+                        h.assertTrue(moving.getResidency().getHomeVillage().orElse(null) == awayVillage
+                                        && awayVillage.ownsResidentHome(uuid, newBed)
+                                        && !homeVillage.getResidentNames().containsKey(uuid)
+                                        && !homeVillage.ownsResidentHome(uuid, originalBed),
+                                "a completed local bed claim after transfer did not move the single membership");
+                    } finally {
+                        resident.discard();
+                        if (visitor != null) visitor.discard();
+                        if (returned != null) returned.discard();
+                        if (moving != null) moving.discard();
+                        home.getPoiManager().remove(originalBed);
+                        away.getPoiManager().remove(newBed);
+                    }
+                }));
+        h.succeed();
+    }
+
+    @GameTest(batch = "mca_player_save_data_dimension", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void setHomeMovesLegacyResidentBeforeFirstTick(GameTestHelper h) {
+        var level = h.getLevel();
+        var origin = java.util.Objects.requireNonNull(level.getServer().getLevel(Level.NETHER));
+        var oldBed = new BlockPos(7, 80, 7);
+        var foot = h.absolutePos(new BlockPos(5, 1, 5));
+        for (var pos : BlockPos.betweenClosed(foot.west(3).north(), foot.east(2).south())) {
+            level.setBlock(pos.below(), Blocks.STONE.defaultBlockState(), 3);
+            level.setBlock(pos, Blocks.AIR.defaultBlockState(), 3);
+            level.setBlock(pos.above(), Blocks.AIR.defaultBlockState(), 3);
+        }
+        var bed = GameTestTerrain.placeBed(level, foot, Direction.EAST, Blocks.RED_BED.defaultBlockState());
+        VillageIndexGameTestFixture.withIndex(origin, residentVillageSnapshot(origin, oldBed), previous ->
+                VillageIndexGameTestFixture.withIndex(level, residentVillageSnapshot(level, bed), current -> {
+                    var original = java.util.Objects.requireNonNull(EntitiesMCA.MALE_VILLAGER.create(origin));
+                    original.setAge(0);
+                    original.setPos(Vec3.atBottomCenterOf(oldBed));
+                    var id = original.getUUID();
+                    var oldVillage = previous.getOrEmpty(0).orElseThrow();
+                    var newVillage = current.getOrEmpty(0).orElseThrow();
+                    try {
+                        completeHomeClaim(h, original, origin, oldBed);
+                        var tag = new CompoundTag();
+                        h.assertTrue(original.save(tag) && oldVillage.ownsResidentHome(id, oldBed), "fixture: missing old claim");
+                        tag.remove("HomeVillageDimension");
+                        var visitor = (VillagerEntityMCA) EntityType.loadEntityRecursive(tag, level, Function.identity());
+                        h.assertTrue(visitor != null, "fixture: failed to load legacy visitor");
+                        visitor.setPos(Vec3.atBottomCenterOf(foot.west()));
+                        visitor.setOnGround(true);
+                        h.assertTrue(level.addFreshEntity(visitor), "fixture: failed to admit visitor");
+                        var player = FakePlayerFactory.get(level, new com.mojang.authlib.GameProfile(UUID.randomUUID(), "home-move"));
+                        player.setPos(visitor.position());
+                        try {
+                            visitor.getResidency().setHome(player);
+                            h.assertTrue(visitor.getResidency().getHome().equals(Optional.of(GlobalPos.of(level.dimension(), bed)))
+                                            && newVillage.ownsResidentHome(id, bed) && newVillage.getResidentNames().containsKey(id),
+                                    "Set Home did not move the resident and bed claim to the new village");
+                            h.assertTrue(!oldVillage.getResidentNames().containsKey(id) && !oldVillage.ownsResidentHome(id, oldBed),
+                                    "Set Home left the legacy resident on the old roster or bed index");
+                        } finally {
+                            visitor.discard();
+                        }
+                    } finally {
+                        original.discard();
+                        origin.getPoiManager().remove(oldBed);
+                        level.getPoiManager().remove(bed);
+                    }
+                }));
+        h.succeed();
+    }
+
+    @GameTest(batch = "mca_player_save_data_dimension", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void legacyResidentHomeNeedsOwnershipInSavedBedDimension(GameTestHelper h) {
+        var home = h.getLevel();
+        var away = java.util.Objects.requireNonNull(home.getServer().getLevel(Level.NETHER));
+        var originalBed = h.absolutePos(new BlockPos(1, 1, 1));
+        VillageIndexGameTestFixture.withIndex(home, residentVillageSnapshot(home, originalBed), homeIndex ->
+                VillageIndexGameTestFixture.withIndex(away, residentVillageSnapshot(away, originalBed), awayIndex -> {
+                    // Use the real entity and village serializers, then remove dimension metadata to model an old save.
+                    var resident = java.util.Objects.requireNonNull(EntitiesMCA.MALE_VILLAGER.create(home));
+                    resident.setPos(Vec3.atBottomCenterOf(originalBed));
+                    resident.setAge(0);
+                    var originVillage = homeIndex.getOrEmpty(0).orElseThrow();
+                    var uuid = resident.getUUID();
+                    try {
+                        completeHomeClaim(h, resident, home, originalBed);
+                        var snapshot = new CompoundTag();
+                        h.assertTrue(resident.save(snapshot), "fixture: legacy resident was not saved");
+                        snapshot.remove("HomeVillageDimension");
+                        var sameDimension = (VillagerEntityMCA) EntityType.loadEntityRecursive(snapshot.copy(), home, Function.identity());
+                        var differentDimension = (VillagerEntityMCA) EntityType.loadEntityRecursive(snapshot.copy(), away, Function.identity());
+                        h.assertTrue(sameDimension != null && differentDimension != null,
+                                "fixture: vanilla failed to reload legacy resident");
+                        try {
+                            h.assertTrue(sameDimension.getResidency().getHomeVillage().orElse(null) == originVillage,
+                                    "an older resident with corroborating bed ownership should keep its home");
+                            h.assertTrue(differentDimension.getResidency().getHomeVillage().isEmpty()
+                                            && originVillage.ownsResidentHome(uuid, originalBed)
+                                            && !awayIndex.getOrEmpty(0).orElseThrow().getResidentNames().containsKey(uuid),
+                                    "a legacy village number must not become a different dimension's home");
+                            // The oldest village format could remember a resident without the later bed index.
+                            resident.getBrain().eraseMemory(MemoryModuleType.HOME);
+                            originVillage.updateResident(resident);
+                            var unindexed = (VillagerEntityMCA) EntityType.loadEntityRecursive(snapshot.copy(), home, Function.identity());
+                            h.assertTrue(unindexed != null && unindexed.getResidency().getHomeVillage().orElse(null) == originVillage,
+                                    "a saved bed in the dimension of this villager's existing resident record should keep its home");
+                            unindexed.discard();
+
+                            // A bedless legacy resident needs exactly one corroborating roster, not just a matching number.
+                            var bedlessSave = new CompoundTag();
+                            h.assertTrue(resident.save(bedlessSave), "fixture: bedless resident was not saved");
+                            bedlessSave.remove("HomeVillageDimension");
+                            var other = awayIndex.getOrEmpty(0).orElseThrow();
+                            other.updateResident(resident);
+                            var bedless = (VillagerEntityMCA) EntityType.loadEntityRecursive(bedlessSave, home, Function.identity());
+                            try {
+                                h.assertTrue(bedless.getResidency().getHome().isEmpty() && bedless.getResidency().getHomeVillage().isEmpty(),
+                                        "duplicate rosters must not silently choose the current dimension");
+                                other.removeResident(uuid);
+                                VillageIndexGameTestFixture.withIndex(away, new CompoundTag(), unreadable ->
+                                        h.assertTrue(bedless.getResidency().getHomeVillage().isEmpty(),
+                                                "an unreadable dimension cannot rule out a competing roster"));
+                                h.assertTrue(bedless.getResidency().getHomeVillage().orElse(null) == originVillage,
+                                        "an unambiguous bedless resident did not recover its village before ticking");
+                                var repaired = new CompoundTag();
+                                h.assertTrue(bedless.save(repaired) && home.dimension().location().toString().equals(repaired.getString("HomeVillageDimension")),
+                                        "a confirmed legacy membership was not persisted");
+                            } finally {
+                                bedless.discard();
+                            }
+
+                            originVillage.removeResident(uuid);
+                            var unresolved = (VillagerEntityMCA) EntityType.loadEntityRecursive(snapshot.copy(), home, Function.identity());
+                            h.assertTrue(unresolved != null && unresolved.getResidency().getHomeVillage().isEmpty(),
+                                    "a historic bed and number without a corroborating claim assigned an unrelated village");
+                            unresolved.discard();
+                        } finally {
+                            sameDimension.discard();
+                            differentDimension.discard();
+                        }
+                    } finally {
+                        resident.discard();
+                        home.getPoiManager().remove(originalBed);
+                    }
+                }));
+        h.succeed();
+    }
+
+    @GameTest(batch = "mca_absorbed_village", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void travellingResidentLeavesAbsorbedVillageAfterReload(GameTestHelper h) {
+        checkAbsorbedResidentCleanup(h, false);
+    }
+
+    @GameTest(batch = "mca_absorbed_village", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void travellingResidentDeathRepairsPreFixMergeAfterReload(GameTestHelper h) {
+        checkAbsorbedResidentCleanup(h, true);
+    }
+
+    private static void checkAbsorbedResidentCleanup(GameTestHelper h, boolean legacyDeath) {
+        var origin = h.getLevel();
+        var away = java.util.Objects.requireNonNull(origin.getServer().getLevel(Level.NETHER));
+        var anchor = h.absolutePos(new BlockPos(2, 2, 2));
+        var originalBed = anchor.east(90);
+        var bridge = anchor.east(30);
+        var newBed = new BlockPos(7, 80, 7);
+        int survivorId = 401, absorbedId = 402;
+        VillageIndexGameTestFixture.withIndex(origin, twoVillageMergeSnapshot(origin, anchor, survivorId, absorbedId), index ->
+                VillageIndexGameTestFixture.withIndex(away, residentVillageSnapshot(away, newBed), destination -> {
+                    var resident = java.util.Objects.requireNonNull(EntitiesMCA.MALE_VILLAGER.create(origin));
+                    resident.setPos(Vec3.atBottomCenterOf(originalBed));
+                    resident.setAge(0);
+                    h.assertTrue(origin.addFreshEntity(resident), "fixture could not admit the resident");
+                    VillagerEntityMCA traveler = null;
+                    try {
+                        var id = resident.getUUID();
+                        completeHomeClaim(h, resident, origin, originalBed);
+                        h.assertTrue(index.getOrEmpty(absorbedId).orElseThrow().ownsResidentHome(id, originalBed),
+                                "fixture: resident did not claim the bed in the old village");
+                        traveler = transferResident(h, resident, away, newBed);
+                        mergeViaTownBell(h, index, bridge, survivorId, absorbedId);
+                        var savedIndex = index.save(new CompoundTag(), origin.registryAccess());
+                        if (legacyDeath) {
+                            // Older worlds had already dropped the village ID without recording the merge.
+                            savedIndex.getList("villages", 10).getCompound(0).remove("absorbedVillageIds");
+                        }
+                        VillagerEntityMCA visiting = traveler;
+                        VillageIndexGameTestFixture.withIndex(origin, savedIndex, reopened -> {
+                            var survivor = reopened.getOrEmpty(survivorId).orElseThrow();
+                            h.assertTrue(survivor.ownsResidentHome(id, originalBed)
+                                            && visiting.getResidency().getHomeVillage().isEmpty(),
+                                    "fixture: after reopen a visit must retain actual origin membership");
+                            if (legacyDeath) {
+                                visiting.kill();
+                                h.assertTrue(visiting.isDeadOrDying(), "fixture: the visit must end in an actual death");
+                                h.assertTrue(!destination.getOrEmpty(0).orElseThrow().getResidentNames().containsKey(id),
+                                        "a cross-dimension death must not create local residency");
+                            } else {
+                                completeHomeClaim(h, visiting, away, newBed);
+                                h.assertTrue(destination.getOrEmpty(0).orElseThrow().ownsResidentHome(id, newBed),
+                                        "fixture: the new village did not confirm the real POI claim");
+                            }
+                            h.assertTrue(!survivor.getResidentNames().containsKey(id)
+                                            && !survivor.ownsResidentHome(id, originalBed),
+                                    "leaving the old village left a ghost resident and bed after the merge");
+                        });
+                    } finally {
+                        resident.discard();
+                        if (traveler != null) traveler.discard();
+                        origin.getPoiManager().remove(originalBed);
+                        away.getPoiManager().remove(newBed);
+                        origin.setBlock(bridge, Blocks.AIR.defaultBlockState(), 3);
+                        origin.setBlock(bridge.below(), Blocks.AIR.defaultBlockState(), 3);
+                    }
+                }));
+        h.succeed();
+    }
+
+    private static CompoundTag twoVillageMergeSnapshot(ServerLevel world, BlockPos anchor, int survivorId, int absorbedId) {
+        var existing = new ListTag();
+        for (int id : new int[]{survivorId, absorbedId}) {
+            var village = new Village(id, world);
+            var site = new ExternalBuilding(id == survivorId ? anchor : anchor.east(90));
+            site.setId(id);
+            site.setType("graveyard");
+            village.registerExternalBuilding(site);
+            village.calculateDimensions();
+            CompoundTag record = village.save();
+            if (id == survivorId) {
+                // Older saved roster, whose other members are away or in unloaded entities.
+                var residents = record.getCompound("residentNames");
+                residents.putString(UUID.randomUUID().toString(), "Established Resident 1");
+                residents.putString(UUID.randomUUID().toString(), "Established Resident 2");
+            }
+            existing.add(record);
+        }
+        var snapshot = new CompoundTag();
+        snapshot.putInt("lastVillageId", Math.max(survivorId, absorbedId) + 1);
+        snapshot.putInt("lastBuildingId", Math.max(survivorId, absorbedId) + 1);
+        snapshot.put("villages", existing);
+        return snapshot;
+    }
+
+    private static void mergeViaTownBell(GameTestHelper h, VillageManager index, BlockPos bridge, int survivor, int absorbed) {
+        var level = h.getLevel();
+        h.assertTrue(!index.getOrEmpty(survivor).orElseThrow().getBox().inflatedBy(Village.MERGE_MARGIN)
+                        .intersects(index.getOrEmpty(absorbed).orElseThrow().getBox()),
+                "fixture: the old villages already overlap before the new building");
+        level.setBlock(bridge.below(), Blocks.STONE.defaultBlockState(), 3);
+        level.setBlock(bridge, Blocks.BELL.defaultBlockState(), 3);
+        h.assertTrue(index.processGroupedBuilding(bridge, "town_center") == Building.validationResult.SUCCESS
+                        && index.getOrEmpty(survivor).isPresent() && index.getOrEmpty(absorbed).isEmpty(),
+                "fixture: normal registration of the new town center did not merge the two villages");
+    }
+
+    private static CompoundTag residentVillageSnapshot(ServerLevel world, BlockPos villageCenter) {
+        var village = new Village(0, world);
+        var site = new ExternalBuilding(villageCenter);
+        site.setId(0);
+        site.setType("graveyard");
+        village.registerExternalBuilding(site);
+        village.setName("Fixture in " + world.dimension().location());
+        village.calculateDimensions();
+        var list = new ListTag();
+        list.add(village.save());
+        var snapshot = new CompoundTag();
+        snapshot.putInt("lastVillageId", 1);
+        snapshot.putInt("lastBuildingId", 1);
+        snapshot.put("villages", list);
+        return snapshot;
+    }
+
+    private static void completeHomeClaim(GameTestHelper h, VillagerEntityMCA villager, ServerLevel level, BlockPos pos) {
+        var poi = level.getPoiManager();
+        var homeType = level.registryAccess().registryOrThrow(Registries.POINT_OF_INTEREST_TYPE).getHolderOrThrow(PoiTypes.HOME);
+        poi.add(pos, homeType);
+        h.assertTrue(poi.take(type -> type.is(PoiTypes.HOME), (type, candidate) -> candidate.equals(pos), pos, 1).isPresent(),
+                "fixture: could not acquire the bed POI");
+        villager.getBrain().setMemory(MemoryModuleType.HOME, GlobalPos.of(level.dimension(), pos));
+        villager.getResidency().onHomeClaimed();
+    }
+
+    private static VillagerEntityMCA transferResident(GameTestHelper h, VillagerEntityMCA villager, ServerLevel target, BlockPos pos) {
+        var copy = villager.changeDimension(new DimensionTransition(target, Vec3.atBottomCenterOf(pos), Vec3.ZERO,
+                0.0f, 0.0f, DimensionTransition.DO_NOTHING));
+        h.assertTrue(copy instanceof VillagerEntityMCA && copy != villager && copy.level() == target
+                        && copy.getUUID().equals(villager.getUUID()),
+                "fixture: vanilla dimension transition failed to move the villager");
+        return (VillagerEntityMCA) copy;
+    }
+
+    // Exercise the real names used by older saves, in this GameTest's disposable dimension data.
+    private static Path journalFile(ServerLevel world, String key) {
+        return DimensionType.getStorageFolder(world.dimension(), world.getServer().getWorldPath(LevelResource.ROOT))
+                .resolve("data").resolve(key + ".dat");
+    }
+
+    private static void writeJournal(Path file, String... encodedEntries) throws IOException {
+        var entries = new ListTag();
+        for (String encoded : encodedEntries) entries.add(net.minecraft.nbt.StringTag.valueOf(encoded));
+        var data = new CompoundTag();
+        data.put("entries", entries);
+        var root = new CompoundTag();
+        root.put("data", data);
+        net.minecraft.nbt.NbtUtils.addCurrentDataVersion(root);
+        net.minecraft.nbt.NbtIo.writeCompressed(root, file);
+    }
+
+    private static java.util.List<String> lines(CivilRegistryManager journal) {
+        return journal.getPage(0, Integer.MAX_VALUE).stream().map(Component::getString).toList();
+    }
+
+    private static void reloadJournal(ServerLevel world, String key) {
+        var fresh = new net.minecraft.world.level.storage.DimensionDataStorage(journalFile(world, key).getParent().toFile(),
+                net.minecraft.util.datafix.DataFixers.getDataFixer(), world.registryAccess());
+        var factory = new net.minecraft.world.level.saveddata.SavedData.Factory<>(() -> new CivilRegistryManager(world),
+                CivilRegistryManager::new, null);
+        world.getDataStorage().set(key, fresh.get(factory, key));
+    }
+
+    @GameTest(batch = "mca_journal_migration", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void legacyJournalImportsOnceToOverworldBehindExistingEntries(GameTestHelper h) throws IOException {
+        var home = h.getLevel().getServer().overworld();
+        var away = home.getServer().getLevel(Level.NETHER);
+        int id = 1_000_000_000 + Math.floorMod(UUID.randomUUID().hashCode(), 1_000_000_000);
+        String oldKey = "mca_civil_registry_" + id, newKey = "mca_village_journal_" + id;
+        Path legacy = journalFile(home, oldKey), modern = journalFile(home, newKey);
+        Files.createFile(legacy);
+        try {
+            Files.createFile(modern);
+            writeJournal(legacy, "\"older\"", "\"older\""); // identical text can be two distinct events
+            writeJournal(modern, "\"current\"");
+            byte[] original = Files.readAllBytes(legacy);
+            var nether = new Village(id, away).getCivilRegistry().orElseThrow();
+            nether.addText(Component.literal("nether only"));
+            var entry = new Village(id, home);
+            var current = entry.getCivilRegistry().orElseThrow();
+            var expected = java.util.List.of("current", "older", "older");
+            h.assertTrue(lines(current).equals(expected), "older entries went missing or moved ahead of newer history: " + lines(current));
+            h.assertTrue(lines(entry.getCivilRegistry().orElseThrow()).equals(expected), "opening the same journal twice duplicated history");
+            h.assertTrue(lines(nether).equals(java.util.List.of("nether only")), "same village ID leaked history into the Nether");
+            current.save(modern.toFile(), home.registryAccess());
+            net.neoforged.neoforge.common.IOUtilities.waitUntilIOWorkerComplete();
+            reloadJournal(home, newKey);
+            var restored = entry.getCivilRegistry().orElseThrow();
+            h.assertTrue(restored != current && lines(restored).equals(expected), "fresh disk load lost or reimported old entries");
+            h.assertTrue(Arrays.equals(original, Files.readAllBytes(legacy)), "migration changed the original legacy file");
+        } finally {
+            Files.deleteIfExists(legacy);
+            Files.deleteIfExists(modern);
+        }
+        h.succeed();
+    }
+
+    @GameTest(batch = "mca_journal_migration", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void malformedLegacyJournalStaysUntouchedAndCanBeRecovered(GameTestHelper h) throws IOException {
+        var home = h.getLevel().getServer().overworld();
+        int id = 1_000_000_000 + Math.floorMod(UUID.randomUUID().hashCode(), 1_000_000_000);
+        String oldKey = "mca_civil_registry_" + id, newKey = "mca_village_journal_" + id;
+        Path legacy = journalFile(home, oldKey), modern = journalFile(home, newKey);
+        Files.createFile(legacy);
+        try {
+            writeJournal(legacy, "\"partial entry\"", "{"); // do not append a partially parseable journal
+            byte[] original = Files.readAllBytes(legacy);
+            var entry = new Village(id, home);
+            var current = entry.getCivilRegistry().orElseThrow();
+            h.assertTrue(lines(current).isEmpty(), "a partial journal was imported");
+            current.addText(Component.literal("still current"));
+            current.save(modern.toFile(), home.registryAccess());
+            net.neoforged.neoforge.common.IOUtilities.waitUntilIOWorkerComplete();
+            h.assertTrue(Arrays.equals(original, Files.readAllBytes(legacy)), "malformed original was overwritten");
+            writeJournal(legacy, "\"recovered\""); // operator repairs this fixture before the next start
+            reloadJournal(home, oldKey);
+            reloadJournal(home, newKey);
+            h.assertTrue(lines(entry.getCivilRegistry().orElseThrow()).equals(java.util.List.of("still current", "recovered")),
+                    "repairing the original did not make its old entries available");
+        } finally {
+            Files.deleteIfExists(legacy);
+            Files.deleteIfExists(modern);
+        }
+        h.succeed();
+    }
+
+    @GameTest(batch = "mca_unopened_journal", templateNamespace = "minecraft", template = "bastion/blocks/air", timeoutTicks = 200)
+    public static void legacyJournalWaitsForFirstAccess(GameTestHelper h) throws IOException {
+        var home = h.getLevel().getServer().overworld();
+        int id = 1_000_000_000 + Math.floorMod(UUID.randomUUID().hashCode(), 1_000_000_000);
+        String oldKey = "mca_civil_registry_" + id, newKey = "mca_village_journal_" + id;
+        var legacy = journalFile(home, oldKey);
+        Files.createFile(legacy);
+        writeJournal(legacy, "\"unvisited\"");
+        var prior = VillageManager.get(home);
+        // Simulate startup with an existing legacy file and no access to this village.
+        home.getDataStorage().set("mca_villages", new VillageManager(home));
+        h.runAfterDelay(120, () -> {
+            try {
+                var factory = new net.minecraft.world.level.saveddata.SavedData.Factory<>(() -> new CivilRegistryManager(home),
+                        CivilRegistryManager::new, null);
+                h.assertTrue(home.getDataStorage().get(factory, newKey) == null,
+                        "ticking the Overworld imported an unused journal");
+                var journal = new Village(id, home).getCivilRegistry().orElseThrow();
+                journal.addText(Component.literal("new event"));
+                journal.save(journalFile(home, newKey).toFile(), home.registryAccess());
+                net.neoforged.neoforge.common.IOUtilities.waitUntilIOWorkerComplete();
+                reloadJournal(home, newKey);
+                var reopened = new Village(id, home).getCivilRegistry().orElseThrow();
+                h.assertTrue(lines(reopened).equals(java.util.List.of("new event", "unvisited")),
+                        "first write did not preserve the legacy history");
+                h.succeed();
+            } finally {
+                home.getDataStorage().set("mca_villages", prior);
+                try {
+                    Files.deleteIfExists(legacy);
+                    Files.deleteIfExists(journalFile(home, newKey));
+                } catch (IOException e) {
+                    throw new java.io.UncheckedIOException(e);
+                }
+            }
+        });
+    }
+
+    @GameTest(batch = "mca_journal_migration", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void unreadableDestinationIsNotOverwrittenByLegacyImport(GameTestHelper h) throws IOException {
+        var world = h.getLevel().getServer().overworld();
+        int id = 1_000_000_000 + Math.floorMod(UUID.randomUUID().hashCode(), 1_000_000_000);
+        var legacy = journalFile(world, "mca_civil_registry_" + id);
+        var modern = journalFile(world, "mca_village_journal_" + id);
+        Files.createFile(legacy);
+        try {
+            writeJournal(legacy, "\"legacy\"");
+            byte[] original = {0x1f, (byte) 0x8b, 0x08, 0x00, 0x11};
+            Files.write(modern, original, StandardOpenOption.CREATE_NEW);
+            byte[] archive = Files.readAllBytes(legacy);
+            var current = new Village(id, world).getCivilRegistry().orElseThrow();
+            current.addText(Component.literal("must not overwrite"));
+            current.save(modern.toFile(), world.registryAccess());
+            net.neoforged.neoforge.common.IOUtilities.waitUntilIOWorkerComplete();
+            h.assertTrue(Arrays.equals(original, Files.readAllBytes(modern)) && Arrays.equals(archive, Files.readAllBytes(legacy)),
+                    "attempting migration overwrote one side of an unreadable journal");
+        } finally {
+            Files.deleteIfExists(legacy);
+            Files.deleteIfExists(modern);
+        }
+        h.succeed();
+    }
+
+    @GameTest(batch = "mca_journal_migration", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void unreadableNetherJournalSurvivesNewEntriesAndSave(GameTestHelper h) throws IOException {
+        var world = h.getLevel().getServer().getLevel(Level.NETHER);
+        int id = 1_000_000_000 + Math.floorMod(UUID.randomUUID().hashCode(), 1_000_000_000);
+        String key = "mca_village_journal_" + id;
+        Path file = journalFile(world, key);
+        Files.createDirectories(file.getParent());
+        Files.createFile(file);
+        try {
+            writeJournal(file, "\"recoverable entry\"", "{");
+            byte[] original = Files.readAllBytes(file);
+            var village = new Village(id, world);
+            var journal = village.getCivilRegistry().orElseThrow();
+            journal.addText(Component.literal("must not overwrite"));
+            journal.save(file.toFile(), world.registryAccess());
+            net.neoforged.neoforge.common.IOUtilities.waitUntilIOWorkerComplete();
+            h.assertTrue(Arrays.equals(original, Files.readAllBytes(file)),
+                    "a new entry overwrote an unreadable journal in the Nether");
+
+            writeJournal(file, "\"recovered history\"");
+            reloadJournal(world, key);
+            h.assertTrue(lines(village.getCivilRegistry().orElseThrow()).equals(java.util.List.of("recovered history")),
+                    "repairing the original journal did not make its history available on reload");
+        } finally {
+            world.getDataStorage().set(key, null);
+            Files.deleteIfExists(file);
+        }
+        h.succeed();
+    }
+
+    @GameTest(batch = "mca_journal_reader", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void registryCannotContinueIntoAnotherSameLengthVillage(GameTestHelper h) {
+        var level = h.getLevel();
+        var previous = VillageManager.get(level);
+        int id = 2_000_000 + Math.floorMod(UUID.randomUUID().hashCode(), 90_000_000);
+        var manager = loadVillage(level, id, id + 1, id + 2);
+        level.getDataStorage().set("mca_villages", manager);
+        var a = manager.getOrEmpty(id).orElseThrow();
+        var b = manager.getOrEmpty(id + 1).orElseThrow();
+        var player = FakePlayerFactory.get(level, new com.mojang.authlib.GameProfile(UUID.randomUUID(), "registry-reader"));
+        var data = PlayerSaveData.get(player);
+        var result = new java.util.concurrent.atomic.AtomicReference<CivilRegistryResponse>();
+        try {
+            for (int i = 0; i < 15; i++) {
+                a.getCivilRegistry().orElseThrow().addText(Component.literal("A " + i));
+                b.getCivilRegistry().orElseThrow().addText(Component.literal("B " + i));
+            }
+            net.conczin.mca.network.Network.registerSender((target, payload) -> {
+                if (target == player && payload instanceof CivilRegistryResponse page) result.set(page);
+            });
+            data.setLastSeenVillage(player, a, a);
+            var opening = new CivilRegistryPageRequest(1, 0, -1, Optional.empty());
+            opening.handleServer(player);
+            var first = result.getAndSet(null);
+            h.assertTrue(first != null && first.lines().size() == 14 && first.lines().getFirst().getString().equals("A 14"),
+                    "fixture did not open village A");
+            var continuation = new CivilRegistryPageRequest(2, 14, first.snapshotSize(), first.journal());
+            data.setLastSeenVillage(player, b, b);
+            continuation.handleServer(player);
+            var second = result.getAndSet(null);
+            h.assertTrue(second != null && second.journal().isEmpty() && second.lines().isEmpty(),
+                    "old book appended an entry from village B after the server moved the association");
+            opening.handleServer(player);
+            var reopened = result.getAndSet(null);
+            h.assertTrue(reopened.journal().orElseThrow().village() == b.getId()
+                    && reopened.lines().getFirst().getString().equals("B 14"), "a fresh book must open the current village");
+            data.setLastSeenVillage(player, a, a);
+            continuation.handleServer(player);
+            h.assertTrue(result.getAndSet(null).lines().getFirst().getString().equals("A 0"), "unchanged association should finish A");
+            // The numeric ID alone is not an identity: a continuation from another dimension must stop.
+            var differentDimension = new CivilRegistryResponse.JournalId(Level.NETHER.location(), a.getId());
+            new CivilRegistryPageRequest(3, 14, first.snapshotSize(), Optional.of(differentDimension)).handleServer(player);
+            var foreign = result.getAndSet(null);
+            h.assertTrue(foreign.journal().isEmpty() && foreign.lines().isEmpty(), "a different dimension matched a numeric ID");
+            // An actual journal may be empty; an absent authoritative association is a different status.
+            var empty = manager.getOrEmpty(id + 2).orElseThrow();
+            data.setLastSeenVillage(player, empty, empty);
+            opening.handleServer(player);
+            var emptyPage = result.getAndSet(null);
+            h.assertTrue(emptyPage.journal().orElseThrow().village() == empty.getId() && emptyPage.lines().isEmpty(),
+                    "a valid empty journal must carry its identity and no fake event");
+            data.setLastSeenVillage(player, null, null);
+            opening.handleServer(player);
+            var noVillage = result.getAndSet(null);
+            h.assertTrue(noVillage.journal().isEmpty() && noVillage.lines().isEmpty(), "no village must not be encoded as an event");
+        } finally {
+            net.conczin.mca.network.Network.registerSender(net.neoforged.neoforge.network.PacketDistributor::sendToPlayer);
+            level.getDataStorage().set("mca_villages", previous);
+        }
+        h.succeed();
+    }
+
+    @GameTest(batch = "mca_absorbed_journal", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void mergedVillageBookReopensOriginalArchiveWithoutRewritingIt(GameTestHelper h) throws IOException {
+        var world = h.getLevel();
+        var anchor = h.absolutePos(new BlockPos(2, 2, 2));
+        var bridge = anchor.east(30);
+        int survivorId = 100_000_000 + Math.floorMod(UUID.randomUUID().hashCode(), 90_000_000);
+        int absorbedId = survivorId + 1;
+        String oldKey = "mca_village_journal_" + absorbedId;
+        String survivorKey = "mca_village_journal_" + survivorId;
+        Path oldFile = journalFile(world, oldKey);
+        var opening = new CivilRegistryPageRequest(1, 0, -1, Optional.empty());
+        var player = FakePlayerFactory.get(world, new com.mojang.authlib.GameProfile(UUID.randomUUID(), "merge-reader"));
+        var otherReader = FakePlayerFactory.get(world, new com.mojang.authlib.GameProfile(UUID.randomUUID(), "other-merge-reader"));
+        var data = PlayerSaveData.get(player);
+        var otherData = PlayerSaveData.get(otherReader);
+        int unrelatedId = survivorId + 2;
+        String unrelatedKey = "mca_village_journal_" + unrelatedId;
+        var response = new java.util.concurrent.atomic.AtomicReference<CivilRegistryResponse>();
+        try {
+            writeJournal(oldFile, "\"old settlement entry\"", "\"older settlement entry\"");
+            byte[] original = Files.readAllBytes(oldFile);
+            net.conczin.mca.network.Network.registerSender((target, payload) -> {
+                if ((target == player || target == otherReader) && payload instanceof CivilRegistryResponse page) response.set(page);
+            });
+            var indexSnapshot = twoVillageMergeSnapshot(world, anchor, survivorId, absorbedId);
+            var unmerged = new Village(unrelatedId, world);
+            var otherSite = new ExternalBuilding(anchor.east(300));
+            otherSite.setId(unrelatedId);
+            otherSite.setType("graveyard");
+            unmerged.registerExternalBuilding(otherSite);
+            unmerged.calculateDimensions();
+            indexSnapshot.getList("villages", 10).add(unmerged.save());
+            indexSnapshot.putInt("lastVillageId", unrelatedId + 1);
+            indexSnapshot.putInt("lastBuildingId", unrelatedId + 1);
+            VillageIndexGameTestFixture.withIndex(world, indexSnapshot, index -> {
+                var survivor = index.getOrEmpty(survivorId).orElseThrow();
+                var independent = index.getOrEmpty(unrelatedId).orElseThrow();
+                for (int i = 0; i < 15; i++) {
+                    survivor.getCivilRegistry().orElseThrow().addText(Component.literal("Current " + i));
+                }
+                data.setLastSeenVillage(player, null, survivor);
+                otherData.setLastSeenVillage(otherReader, null, independent);
+                for (int i = 0; i < 15; i++) {
+                    independent.getCivilRegistry().orElseThrow().addText(Component.literal("Independent " + i));
+                }
+                opening.handleServer(otherReader);
+                var otherOpening = response.getAndSet(null);
+                h.assertTrue(otherOpening != null && otherOpening.snapshotSize() == 15,
+                        "fixture: unrelated player must have their own open journal");
+                opening.handleServer(player);
+                var beforeMerge = response.getAndSet(null);
+                h.assertTrue(beforeMerge != null && beforeMerge.snapshotSize() == 15
+                                && beforeMerge.lines().size() == 14,
+                        "fixture: open book did not capture the original 15-entry journal");
+                mergeViaTownBell(h, index, bridge, survivorId, absorbedId);
+                var saved = index.save(new CompoundTag(), world.registryAccess());
+                VillageIndexGameTestFixture.withIndex(world, saved, reopened -> {
+                    var current = reopened.getOrEmpty(survivorId).orElseThrow();
+                    data.setLastSeenVillage(player, null, current);
+                    new CivilRegistryPageRequest(2, 14, beforeMerge.snapshotSize(), beforeMerge.journal()).handleServer(player);
+                    var stale = response.getAndSet(null);
+                    // Reopen only after requesting the next page of the original book.
+                    opening.handleServer(player);
+                    var first = response.getAndSet(null);
+                    h.assertTrue(first != null && first.snapshotSize() == 17 && first.lines().size() == 14,
+                            "the in-game book lost the absorbed archive after village save/reopen");
+                    h.assertTrue(stale != null && stale.journal().isEmpty() && stale.lines().isEmpty(),
+                            "an open pre-merge journal must not silently shift its paging boundary");
+                    new CivilRegistryPageRequest(4, 14, otherOpening.snapshotSize(), otherOpening.journal())
+                            .handleServer(otherReader);
+                    var otherTail = response.getAndSet(null);
+                    h.assertTrue(otherTail != null && otherTail.lines().stream().map(Component::getString).toList().equals(
+                                    java.util.List.of("Independent 0")),
+                            "the merge invalidated an unrelated player's open journal");
+                    current.getCivilRegistry().orElseThrow().addText(Component.literal("New after reopening"));
+                    new CivilRegistryPageRequest(3, 14, first.snapshotSize(), first.journal()).handleServer(player);
+                    var tail = response.getAndSet(null);
+                    h.assertTrue(tail != null && tail.lines().stream().map(Component::getString).toList().equals(
+                                    java.util.List.of("Current 0", "old settlement entry", "older settlement entry")),
+                            "the village book removed, reordered, or duplicated the archived entries");
+                });
+            });
+            h.assertTrue(Arrays.equals(original, Files.readAllBytes(oldFile)),
+                    "reopening the surviving journal changed the archived bytes");
+        } finally {
+            net.conczin.mca.network.Network.registerSender(net.neoforged.neoforge.network.PacketDistributor::sendToPlayer);
+            world.getDataStorage().set(oldKey, null);
+            world.getDataStorage().set(survivorKey, null);
+            world.getDataStorage().set(unrelatedKey, null);
+            Files.deleteIfExists(oldFile);
+            world.setBlock(bridge, Blocks.AIR.defaultBlockState(), 3);
+            world.setBlock(bridge.below(), Blocks.AIR.defaultBlockState(), 3);
+        }
+        h.succeed();
+    }
+
+    private static VillageManager loadVillage(ServerLevel level, int... ids) {
+        var villages = new ListTag();
+        for (int id : ids) {
+            Village village = new Village(id, level);
+            var site = new ExternalBuilding(new BlockPos(4, 70, 4));
+            site.setId(1);
+            site.setType("graveyard");
+            village.registerExternalBuilding(site);
+            villages.add(village.save());
+        }
+        var tag = new CompoundTag();
+        tag.put("villages", villages);
+        return new VillageManager(level, tag);
+    }
+
+    @GameTest(batch = "mca_player_save_data_dimension", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void optionalOfflinePlayerLookupUsesOverworldRecordInAllDimensions(GameTestHelper helper) {
+        ServerLevel overworld = helper.getLevel().getServer().overworld();
+        ServerLevel nether = helper.getLevel().getServer().getLevel(Level.NETHER);
+        ServerLevel end = helper.getLevel().getServer().getLevel(Level.END);
+        helper.assertTrue(nether != null && end != null, "fixture requires Nether and End levels");
+
+        UUID offlinePlayerId = UUID.randomUUID();
+        PlayerSaveData canonical = PlayerSaveData.get(overworld, offlinePlayerId);
+        canonical.setChatAIPrompt("saved-offline-relative");
+
+        for (ServerLevel level : new ServerLevel[]{overworld, nether, end}) {
+            PlayerSaveData found = PlayerSaveData.getIfPresent(level, offlinePlayerId).orElse(null);
+            helper.assertTrue(found == canonical,
+                    "lookup from " + level.dimension().location() + " did not find the canonical saved player record");
+            helper.assertTrue("saved-offline-relative".equals(found.getChatAIPrompt()),
+                    "offline player record lost its saved data");
+        }
+        helper.succeed();
+    }
+
+    @GameTest(batch = "mca_player_save_data_dimension", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void missingOfflinePlayerRemainsAbsentFromEachDimension(GameTestHelper helper) {
+        ServerLevel overworld = helper.getLevel().getServer().overworld();
+        ServerLevel nether = helper.getLevel().getServer().getLevel(Level.NETHER);
+        ServerLevel end = helper.getLevel().getServer().getLevel(Level.END);
+        helper.assertTrue(nether != null && end != null, "fixture requires Nether and End levels");
+
+        UUID absentPlayerId = UUID.randomUUID();
+        for (ServerLevel level : new ServerLevel[]{overworld, nether, end}) {
+            helper.assertTrue(PlayerSaveData.getIfPresent(level, absentPlayerId).isEmpty(),
+                    "optional lookup created a saved player record in " + level.dimension().location());
+        }
+
+        PlayerSaveData created = PlayerSaveData.get(overworld, absentPlayerId);
+        created.setChatAIPrompt("newly-created-relative");
+        for (ServerLevel level : new ServerLevel[]{overworld, nether, end}) {
+            helper.assertTrue(PlayerSaveData.getIfPresent(level, absentPlayerId).orElse(null) == created,
+                    "an earlier missing lookup hid the newly created player record");
+        }
+        helper.succeed();
+    }
+
+    @GameTest(batch = "mca_player_save_data_dimension", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void optionalCorruptLookupPreservesOriginalSave(GameTestHelper helper) throws IOException {
+        ServerLevel overworld = helper.getLevel().getServer().overworld();
+        UUID playerId = UUID.randomUUID();
+        Path file = overworld.getServer().getWorldPath(LevelResource.ROOT)
+                .resolve(PlayerSaveData.getRelativeSavePath(playerId));
+        byte[] original = {0x1f, (byte) 0x8b, 0x08, 0x00, 0x11};
+        Files.createDirectories(file.getParent());
+        Files.write(file, original, StandardOpenOption.CREATE_NEW);
+        try {
+            helper.assertTrue(PlayerSaveData.getIfPresent(overworld, playerId).isEmpty(),
+                    "a corrupt save must not become an optional player record");
+            PlayerSaveData loaded = PlayerSaveData.get(overworld, playerId);
+            helper.assertTrue(loaded.hasUnreadableSavedData(),
+                    "the required lookup lost the unreadable-save guard after the optional lookup");
+            loaded.setChatAIPrompt("do-not-replace-existing-save");
+            loaded.save(file.toFile(), overworld.registryAccess());
+            helper.assertTrue(Arrays.equals(original, Files.readAllBytes(file)),
+                    "an optional lookup allowed the corrupt original save to be overwritten");
+        } finally {
+            Files.deleteIfExists(file);
+        }
+        helper.succeed();
+    }
+}

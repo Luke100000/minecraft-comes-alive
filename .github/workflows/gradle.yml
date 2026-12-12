@@ -4,6 +4,27 @@ on:
   push:
     tags:
       - '*\+*'
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Existing release tag whose uploads need to be retried
+        required: true
+        type: string
+      loader:
+        description: Build to upload again
+        required: true
+        type: choice
+        options:
+          - fabric
+          - neoforge
+      destination:
+        description: Site to upload to again
+        required: true
+        type: choice
+        options:
+          - curseforge
+          - modrinth
+          - github
 
 jobs:
   validate-tag:
@@ -17,8 +38,10 @@ jobs:
       - name: Validate release tag
         id: validate
         shell: bash
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
         run: |
-          tag="${GITHUB_REF_NAME}"
+          tag="${RELEASE_TAG}"
           tag_pattern='^[0-9]+[.][0-9]+[.][0-9]+(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?[+][0-9]+([.][0-9]+){1,2}$'
 
           if [[ ! "${tag}" =~ ${tag_pattern} ]]; then
@@ -51,13 +74,32 @@ jobs:
       - name: Checkout Commit
         uses: actions/checkout@v6
         with:
+          ref: refs/tags/${{ needs.validate-tag.outputs.tag }}
           fetch-depth: 0
           fetch-tags: true
-      - name: Set up JDK 21
+      - name: Extract latest release notes
+        env:
+          RELEASE_VERSION: ${{ needs.validate-tag.outputs.version }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import re
+          from pathlib import Path
+
+          changelog = Path("changelog.md").read_text(encoding="utf-8-sig")
+          sections = re.split(r"(?m)(?=^# )", changelog)[1:11]
+          heading, _, body = sections[0].partition("\n") if sections else ("", "", "")
+          if heading.removeprefix("# ").strip() != os.environ["RELEASE_VERSION"] or not body.strip():
+              raise SystemExit("The first changelog section must match the release version and contain notes.")
+          output = Path("build/release-changelog.md")
+          output.parent.mkdir(parents=True, exist_ok=True)
+          output.write_text("".join(sections).rstrip() + "\n", encoding="utf-8")
+          PY
+      - name: Set up JDK 25
         uses: actions/setup-java@v5
         with:
           distribution: temurin
-          java-version: 21
+          java-version: 25
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v6
         with:
@@ -66,18 +108,21 @@ jobs:
       - name: Build Artifacts with Gradle
         run: ./gradlew build --configuration-cache --console=plain --non-interactive
       - name: Publish to Maven
+        if: github.event_name == 'push'
         run: ./gradlew publish --console=plain --non-interactive
       - name: "Upload Fabric"
+        if: github.event_name == 'push' || inputs.loader == 'fabric'
         uses: Kir-Antipov/mc-publish@v3.3.1
         with:
           modrinth-id: ${{ env.MODRINTH_ID }}
-          modrinth-token: ${{ env.MODRINTH_TOKEN }}
+          modrinth-token: ${{ (github.event_name == 'push' || inputs.destination == 'modrinth') && env.MODRINTH_TOKEN || '' }}
           curseforge-id: ${{ env.CURSEFORGE_ID }}
-          curseforge-token: ${{ env.CURSEFORGE_TOKEN }}
-          github-token: ${{ secrets.GITHUB_TOKEN }}
+          curseforge-token: ${{ (github.event_name == 'push' || inputs.destination == 'curseforge') && env.CURSEFORGE_TOKEN || '' }}
+          github-token: ${{ (github.event_name == 'push' || inputs.destination == 'github') && secrets.GITHUB_TOKEN || '' }}
+          github-tag: ${{ needs.validate-tag.outputs.tag }}
           environment: client | server
           name: "[Fabric ${{needs.validate-tag.outputs.minecraft_version}}] MCAR - ${{needs.validate-tag.outputs.version}}"
-          changelog-file: changelog.md
+          changelog-file: build/release-changelog.md
           version-type: ${{ contains(needs.validate-tag.outputs.version, 'beta') && 'beta' || contains(needs.validate-tag.outputs.version, 'alpha') && 'alpha' || 'release' }}
           files: "fabric/build/libs/mca-fabric-${{needs.validate-tag.outputs.tag}}.jar"
           loaders: |
@@ -89,17 +134,19 @@ jobs:
 
           fail-mode: skip
       - name: "Upload NeoForge"
+        if: github.event_name == 'push' || inputs.loader == 'neoforge'
         uses: Kir-Antipov/mc-publish@v3.3.1
         with:
           modrinth-id: ${{ env.MODRINTH_ID }}
-          modrinth-token: ${{ env.MODRINTH_TOKEN }}
+          modrinth-token: ${{ (github.event_name == 'push' || inputs.destination == 'modrinth') && env.MODRINTH_TOKEN || '' }}
           curseforge-id: ${{ env.CURSEFORGE_ID }}
-          curseforge-token: ${{ env.CURSEFORGE_TOKEN }}
-          github-token: ${{ secrets.GITHUB_TOKEN }}
+          curseforge-token: ${{ (github.event_name == 'push' || inputs.destination == 'curseforge') && env.CURSEFORGE_TOKEN || '' }}
+          github-token: ${{ (github.event_name == 'push' || inputs.destination == 'github') && secrets.GITHUB_TOKEN || '' }}
+          github-tag: ${{ needs.validate-tag.outputs.tag }}
           environment: client | server
 
           name: "[NeoForge ${{needs.validate-tag.outputs.minecraft_version}}] MCAR - ${{needs.validate-tag.outputs.version}}"
-          changelog-file: changelog.md
+          changelog-file: build/release-changelog.md
           version-type: ${{ contains(needs.validate-tag.outputs.version, 'beta') && 'beta' || contains(needs.validate-tag.outputs.version, 'alpha') && 'alpha' || 'release' }}
           files: "neoforge/build/libs/mca-neoforge-${{needs.validate-tag.outputs.tag}}.jar"
           loaders: |
