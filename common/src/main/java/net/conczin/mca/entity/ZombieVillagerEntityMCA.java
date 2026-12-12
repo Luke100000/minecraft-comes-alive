@@ -16,6 +16,7 @@ import net.conczin.mca.registry.TagsMCA;
 import net.conczin.mca.util.InventoryUtils;
 import net.conczin.mca.util.network.datasync.CDataManager;
 import net.minecraft.ChatFormatting;
+import net.conczin.mca.entity.ai.Pregnancy;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.syncher.EntityDataAccessor;
@@ -52,6 +53,7 @@ public class ZombieVillagerEntityMCA extends ZombieVillager implements VillagerL
 
     private String chatAIPrompt = "";
     private CompoundTag nicknameData = new CompoundTag();
+    private CompoundTag conceptionData;
     private CompoundTag longTermMemoryData = new CompoundTag();
     private int burned;
 
@@ -265,6 +267,9 @@ public class ZombieVillagerEntityMCA extends ZombieVillager implements VillagerL
         output.putString(VillagerEntityMCA.CHAT_AI_PROMPT_KEY, chatAIPrompt);
         output.put(VillagerEntityMCA.NICKNAMES_KEY, nicknameData.copy());
         output.put(LongTermMemory.NBT_KEY, longTermMemoryData.copy());
+        if (conceptionData != null) {
+            output.put(Pregnancy.CONCEPTION_NBT_KEY, conceptionData.copy());
+        }
     }
 
     @Override
@@ -272,6 +277,8 @@ public class ZombieVillagerEntityMCA extends ZombieVillager implements VillagerL
         chatAIPrompt = input.getString(VillagerEntityMCA.CHAT_AI_PROMPT_KEY);
         nicknameData = input.getCompound(VillagerEntityMCA.NICKNAMES_KEY).copy();
         longTermMemoryData = input.getCompound(LongTermMemory.NBT_KEY).copy();
+        conceptionData = input.contains(Pregnancy.CONCEPTION_NBT_KEY)
+                ? input.getCompound(Pregnancy.CONCEPTION_NBT_KEY).copy() : null;
     }
 
     @Override
@@ -285,9 +292,7 @@ public class ZombieVillagerEntityMCA extends ZombieVillager implements VillagerL
         }
         getGenetics().finishEyeExpression(EyeGenetics.seed(getUUID(), 0));
         relations.readFromNbt(data);
-        chatAIPrompt = data.getString(VillagerEntityMCA.CHAT_AI_PROMPT_KEY);
-        nicknameData = data.getCompound(VillagerEntityMCA.NICKNAMES_KEY).copy();
-        longTermMemoryData = data.getCompound(LongTermMemory.NBT_KEY).copy();
+        readAdditionalConversionData(data);
 
         updateAttributes();
 
@@ -310,9 +315,7 @@ public class ZombieVillagerEntityMCA extends ZombieVillager implements VillagerL
         getTypeDataManager().save(this, nbt);
         relations.writeToNbt(nbt);
         InventoryUtils.saveToNBT(this.registryAccess(), inventory, nbt);
-        nbt.putString(VillagerEntityMCA.CHAT_AI_PROMPT_KEY, chatAIPrompt);
-        nbt.put(VillagerEntityMCA.NICKNAMES_KEY, nicknameData.copy());
-        nbt.put(LongTermMemory.NBT_KEY, longTermMemoryData.copy());
+        writeAdditionalConversionData(nbt);
     }
 
     @Override

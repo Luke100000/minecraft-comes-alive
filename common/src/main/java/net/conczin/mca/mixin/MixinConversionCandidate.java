@@ -31,7 +31,7 @@ abstract class MixinConversionCandidate implements ConversionCandidate {
     @Inject(method = "tick", at = @At("TAIL"))
     private void mca$scheduleWhenLoaded(CallbackInfo ci) {
         Mob mob = (Mob) (Object) this;
-        if (mca$pending != null && !mob.isRemoved() && mob.level() instanceof ServerLevel level) {
+        if (mca$pending != null && mob.isAlive() && mob.level() instanceof ServerLevel level) {
             SpawnQueue.getInstance().schedule(level, mob);
         }
     }

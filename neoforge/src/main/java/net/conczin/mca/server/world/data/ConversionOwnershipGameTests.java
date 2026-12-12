@@ -3,6 +3,7 @@ package net.conczin.mca.server.world.data;
 import net.conczin.mca.Config;
 import net.conczin.mca.entity.VillagerEntityMCA;
 import net.conczin.mca.entity.VillagerFactory;
+import net.conczin.mca.entity.ZombieVillagerEntityMCA;
 import net.conczin.mca.server.SpawnQueue;
 import net.minecraft.commands.CommandSource;
 import net.minecraft.core.BlockPos;
@@ -16,6 +17,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.MobSpawnType;
 import net.minecraft.world.entity.ai.memory.MemoryModuleType;
 import net.minecraft.world.entity.ai.village.poi.PoiTypes;
@@ -63,7 +65,7 @@ public final class ConversionOwnershipGameTests {
                 e -> e.getName().getString().equals(v.getName().getString()));
     }
 
-    private static void process(ServerLevel level, Villager source) {
+    private static void process(ServerLevel level, Mob source) {
         if (!source.isRemoved()) level.tickNonPassenger(source);
         VillageManager.get(level).tick();
     }
@@ -136,6 +138,72 @@ public final class ConversionOwnershipGameTests {
         h.succeed();
     }
 
+    @GameTest(batch = BATCH, templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void queuedAdminConversionDoesNotReplaceDyingVillager(GameTestHelper h) {
+        var world = h.getLevel();
+        var v = vanilla(h);
+        try {
+            command(world, v.position(), "convertVanillaVillagers 1");
+            v.hurt(world.damageSources().genericKill(), Float.MAX_VALUE);
+            h.assertTrue(!v.isAlive() && !v.isRemoved() && world.getEntity(v.getUUID()) == v,
+                    "fixture expected a dead villager still waiting for vanilla death removal");
+            process(world, v);
+            h.assertTrue(replacements(world, v).isEmpty(), "conversion gave a dying villager a living replacement");
+            h.assertTrue(!v.isRemoved(), "conversion interrupted the vanilla death lifecycle");
+        } finally {
+            replacements(world, v).forEach(Entity::discard);
+            v.discard();
+        }
+        h.succeed();
+    }
+
+    @GameTest(batch = BATCH, templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void queuedAutomaticConversionDoesNotReplaceDyingZombie(GameTestHelper h) {
+        assertAutomaticZombieConversion(h, true);
+    }
+
+    @GameTest(batch = BATCH, templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void queuedAutomaticConversionStillReplacesLivingZombie(GameTestHelper h) {
+        assertAutomaticZombieConversion(h, false);
+    }
+
+    private static void assertAutomaticZombieConversion(GameTestHelper h, boolean dying) {
+        var world = h.getLevel();
+        var zombie = EntityType.ZOMBIE.create(world);
+        zombie.setNoAi(true);
+        zombie.setCustomName(Component.literal("auto" + UUID.randomUUID()));
+        zombie.setPos(Vec3.atBottomCenterOf(h.absolutePos(new BlockPos(2, 1, 2))));
+        var config = Config.getInstance();
+        boolean previous = config.overwriteAllZombiesWithZombieVillagers;
+        var area = zombie.getBoundingBox().inflate(2);
+        try {
+            config.overwriteAllZombiesWithZombieVillagers = true;
+            h.assertTrue(world.addFreshEntity(zombie), "fixture could not admit the vanilla zombie");
+            SpawnQueue.getInstance().prepare(zombie);
+            world.tickNonPassenger(zombie); // Publish its automatic request while it is still alive.
+            h.assertTrue(zombie.isAlive() && world.getEntity(zombie.getUUID()) == zombie,
+                    "fixture zombie did not survive the scheduling tick");
+            if (dying) {
+                zombie.hurt(world.damageSources().genericKill(), Float.MAX_VALUE);
+                h.assertTrue(!zombie.isAlive() && !zombie.isRemoved(),
+                        "fixture expected a dead zombie still waiting for vanilla death removal");
+            }
+
+            VillageManager.get(world).tick();
+            long replaced = world.getEntitiesOfClass(ZombieVillagerEntityMCA.class, area,
+                    e -> e.getName().getString().equals(zombie.getName().getString())).size();
+            h.assertTrue(replaced == (dying ? 0 : 1),
+                    dying ? "conversion gave a dying zombie a living replacement" : "living zombie did not convert");
+            h.assertTrue(zombie.isRemoved() != dying, "automatic conversion bypassed the original zombie's lifecycle");
+        } finally {
+            config.overwriteAllZombiesWithZombieVillagers = previous;
+            world.getEntitiesOfClass(ZombieVillagerEntityMCA.class, area,
+                    e -> e.getName().getString().equals(zombie.getName().getString())).forEach(Entity::discard);
+            zombie.discard();
+        }
+        h.succeed();
+    }
+
     @GameTest(batch = "mca_proto_conversion", templateNamespace = "minecraft", template = "bastion/blocks/air")
     public static void protoChunkPreservesPendingInhabitantUntilItsOwningLevelLoads(GameTestHelper h) throws java.io.IOException {
         var level = h.getLevel();
@@ -193,6 +261,43 @@ public final class ConversionOwnershipGameTests {
         h.succeed();
     }
 
+    @GameTest(batch = BATCH, templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void savedAutomaticConversionRespectsSettingsButAdminCanOverride(GameTestHelper h) {
+        var level = h.getLevel();
+        var original = vanilla(h);
+        var config = Config.getInstance();
+        boolean oldFlag = config.overwriteOriginalVillagers;
+        float oldFraction = config.fractionOfVanillaVillages;
+        Villager restored = null;
+        try {
+            config.overwriteOriginalVillagers = true;
+            config.fractionOfVanillaVillages = 0;
+            SpawnQueue.getInstance().prepare(original);
+            var saved = new CompoundTag();
+            h.assertTrue(original.saveAsPassenger(saved), "fixture could not serialize the marked villager");
+            original.discard();
+
+            config.overwriteOriginalVillagers = false;
+            restored = (Villager) EntityType.create(saved, level).orElseThrow();
+            h.assertTrue(level.addFreshEntity(restored), "fixture could not admit the reloaded villager");
+            process(level, restored);
+            h.assertTrue(level.getEntity(restored.getUUID()) == restored && replacements(level, restored).isEmpty(),
+                    "a saved automatic request converted a villager after conversion was disabled");
+
+            command(level, restored.position(), "convertVanillaVillagers 1");
+            process(level, restored);
+            h.assertTrue(restored.isRemoved() && replacements(level, restored).size() == 1,
+                    "an explicit admin request must still convert exactly once");
+        } finally {
+            config.overwriteOriginalVillagers = oldFlag;
+            config.fractionOfVanillaVillages = oldFraction;
+            original.discard();
+            if (restored != null) restored.discard();
+            replacements(level, original).forEach(Entity::discard);
+        }
+        h.succeed();
+    }
+
     private static final class Messages implements CommandSource {
         final List<String> lines = new ArrayList<>();
         public void sendSystemMessage(Component text) { lines.add(text.getString()); }
@@ -244,8 +349,9 @@ public final class ConversionOwnershipGameTests {
             var output = command(level, Vec3.ZERO, "removeVillage AuditTwins").lines;
             h.assertTrue(manager.getOrEmpty(21).isPresent() && manager.getOrEmpty(22).isPresent(), "ambiguous delete removed a village");
             h.assertTrue(output.size() == 1 && !output.getFirst().contains("deleted") && !output.getFirst().contains("No village")
-                            && output.getFirst().toLowerCase(java.util.Locale.ROOT).contains("id"),
-                    "ambiguous delete should ask for an ID, not report deleted/missing: " + output);
+                            && output.getFirst().contains("/mca-admin listVillages")
+                            && output.getFirst().contains("/mca-admin removeVillageWithId <id>"),
+                    "ambiguous delete should explain how to find and select the intended ID: " + output);
         });
         h.succeed();
     }

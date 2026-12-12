@@ -117,6 +117,39 @@ public final class PlayerMarriageGameTests {
     }
 
     @GameTest(templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void eachProcreationRequestDeliversOnlyOneBaby(GameTestHelper helper) {
+        var requester = player(helper, "one-request");
+        var accepter = player(helper, "one-acceptance");
+        var level = helper.getLevel();
+        var manager = ServerInteractionManager.getInstance();
+        level.addNewPlayer(requester);
+        level.addNewPlayer(accepter);
+        try {
+            PlayerSaveData.get(requester).marry(accepter);
+            PlayerSaveData.get(accepter).marry(requester);
+            manager.procreate(requester);
+            manager.procreate(accepter);
+            helper.assertTrue(countBabies(requester) == 1, "the first consent must deliver a baby");
+            manager.procreate(accepter);
+            helper.assertTrue(countBabies(requester) == 1 && countBabies(accepter) == 0,
+                    "a repeat acceptance must not reuse the original request");
+            manager.procreate(requester);
+            helper.assertTrue(countBabies(requester) == 1 && countBabies(accepter) == 1,
+                    "both players opting in again should still deliver to the new requester");
+        } finally {
+            level.removePlayerImmediately(requester, Entity.RemovalReason.DISCARDED);
+            level.removePlayerImmediately(accepter, Entity.RemovalReason.DISCARDED);
+        }
+        helper.succeed();
+    }
+
+    private static int countBabies(ServerPlayer player) {
+        return player.getInventory().items.stream()
+                .filter(stack -> stack.getItem() instanceof BabyItem)
+                .mapToInt(ItemStack::getCount).sum();
+    }
+
+    @GameTest(templateNamespace = "minecraft", template = "bastion/blocks/air")
     public static void divorceClearsOfflineReciprocalPartner(GameTestHelper helper) {
         var first = player(helper, "divorce-online");
         var absent = player(helper, "divorce-offline");

@@ -76,6 +76,7 @@ import net.conczin.mca.network.VillagerTrackerGameTests;
 import net.conczin.mca.network.WhistleAuthorizationGameTests;
 import net.conczin.mca.server.DestinyLocationResolverGameTests;
 import net.conczin.mca.server.PlayerMarriageGameTests;
+import net.conczin.mca.server.VillagerLifecycleMaintenanceGameTests;
 import net.conczin.mca.server.command.AdminCooldownGameTests;
 import net.conczin.mca.server.world.data.ConversionOwnershipGameTests;
 import net.conczin.mca.server.world.data.VillageEconomyGameTests;
@@ -190,6 +191,7 @@ public final class McaGameTestsRegistration {
             VillagerTrackerGameTests.class,
             DestinyLocationResolverGameTests.class,
             PlayerMarriageGameTests.class,
+            VillagerLifecycleMaintenanceGameTests.class,
             AdminCooldownGameTests.class,
             ConversionOwnershipGameTests.class,
             VillageEconomyGameTests.class,

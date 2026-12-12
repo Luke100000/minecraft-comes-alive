@@ -657,6 +657,13 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
     }
 
     @Override
+    public boolean isInvulnerableTo(DamageSource source) {
+        return super.isInvulnerableTo(source)
+                || (getVehicle() instanceof CribEntity
+                        && !source.is(DamageTypeTags.BYPASSES_INVULNERABILITY) && !source.isCreativePlayer());
+    }
+
+    @Override
     public final boolean hurt(DamageSource source, float damageAmount) {
         if (isBaby() && source.is(DamageTypes.IN_WALL)) {
             return false;
@@ -1834,6 +1841,7 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
         output.putString(CHAT_AI_PROMPT_KEY, getChatAIPrompt());
         writeNicknames(output);
         longTermMemory.writeToNbt(output);
+        relations.getPregnancy().writeConception(output);
     }
 
     @Override
@@ -1841,6 +1849,7 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
         chatAIPrompt = input.getString(CHAT_AI_PROMPT_KEY);
         readNicknames(input);
         longTermMemory.readFromNbt(input);
+        relations.getPregnancy().readConception(input);
     }
 
     @Override
@@ -1863,6 +1872,7 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
         }
 
         getTypeDataManager().load(this, data);
+        relations.getPregnancy().readConception(data);
         restoreGenderAfterLoad();
         restoreAgeAfterLoad(data);
         getGenetics().finishEyeExpression(EyeGenetics.seed(getUUID(), 0));
@@ -2009,6 +2019,7 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
         writeNicknames(nbt);
 
         getTypeDataManager().save(this, nbt);
+        relations.getPregnancy().writeConception(nbt);
         InventoryUtils.saveToNBT(this.registryAccess(), inventory, nbt);
 
         nbt.putString(CHAT_AI_PROMPT_KEY, getChatAIPrompt());

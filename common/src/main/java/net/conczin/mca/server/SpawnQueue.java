@@ -50,28 +50,35 @@ public final class SpawnQueue {
     }
 
     public void prepare(Entity entity) {
-        if (!(entity instanceof Villager || entity instanceof Zombie) || !(entity.level() instanceof ServerLevel)) return;
-        if (entity instanceof VillagerEntityMCA || entity instanceof ZombieVillagerEntityMCA) return;
-        var config = Config.getInstance();
-        if (config.villagerDimensionBlacklist.contains(entity.level().dimension().location().toString())) return;
+        if (!(entity instanceof Villager || entity instanceof Zombie) || !(entity.level() instanceof ServerLevel)
+                || !(entity instanceof ConversionCandidate candidate)) return;
         MobSpawnType reason = entity instanceof IVillagerEntity source ? source.mca$getSpawnReason() : MobSpawnType.NATURAL;
-        if (entity instanceof IVillagerEntity && !config.allowedSpawnReasons.contains(reason.name().toLowerCase(Locale.ROOT))) return;
-        boolean eligible;
+        if (canConvertAutomatically(entity, reason)) {
+            candidate.mca$requestConversion(reason, false);
+        }
+    }
+
+    private static boolean canConvertAutomatically(Entity entity, MobSpawnType reason) {
+        if (entity instanceof VillagerEntityMCA || entity instanceof ZombieVillagerEntityMCA) return false;
+        var config = Config.getInstance();
+        if (config.villagerDimensionBlacklist.contains(entity.level().dimension().location().toString())
+                || entity instanceof IVillagerEntity && !config.allowedSpawnReasons.contains(reason.name().toLowerCase(Locale.ROOT))) {
+            return false;
+        }
         if (entity instanceof Villager) {
-            eligible = config.overwriteOriginalVillagers && (entity.getClass() == Villager.class
+            return config.overwriteOriginalVillagers && (entity.getClass() == Villager.class
                     || config.moddedVillagerWhitelist.contains(BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()).toString()))
                     && config.villagerTagBlacklist.stream().noneMatch(entity.getTags()::contains);
-        } else if (entity instanceof ZombieVillager) {
-            eligible = config.overwriteOriginalZombieVillagers && (entity.getClass() == ZombieVillager.class
-                    || config.moddedZombieVillagerWhitelist.contains(BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()).toString()));
-        } else {
-            eligible = config.overwriteAllZombiesWithZombieVillagers && entity.getClass() == Zombie.class;
         }
-        if (eligible) ((ConversionCandidate) entity).mca$requestConversion(reason, false);
+        if (entity instanceof ZombieVillager) {
+            return config.overwriteOriginalZombieVillagers && (entity.getClass() == ZombieVillager.class
+                    || config.moddedZombieVillagerWhitelist.contains(BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()).toString()));
+        }
+        return config.overwriteAllZombiesWithZombieVillagers && entity.getClass() == Zombie.class;
     }
 
     public void convert(Villager source) {
-        if (!(source.level() instanceof ServerLevel level) || source.isRemoved() || level.getEntity(source.getUUID()) != source) return;
+        if (!(source.level() instanceof ServerLevel level) || !source.isAlive() || level.getEntity(source.getUUID()) != source) return;
         ((ConversionCandidate) source).mca$requestConversion(((IVillagerEntity) source).mca$getSpawnReason(), true);
         schedule(level, source);
     }
@@ -94,7 +101,9 @@ public final class SpawnQueue {
     }
 
     public void attempt(Mob mob, MobSpawnType reason, boolean explicit) {
-        if (!(mob.level() instanceof ServerLevel level) || mob.isRemoved() || level.getEntity(mob.getUUID()) != mob) return;
+        if (!(mob.level() instanceof ServerLevel level) || !mob.isAlive() || level.getEntity(mob.getUUID()) != mob) return;
+        // Saved automatic work can outlive the configuration or tags that first allowed it.
+        if (!explicit && !canConvertAutomatically(mob, reason)) return;
         PathfinderMob replacement;
         if (mob instanceof Villager source && !(mob instanceof VillagerEntityMCA)) {
             if (!explicit && !shouldGetConverted(source)) return;
@@ -133,6 +142,12 @@ public final class SpawnQueue {
     }
 
     private void copySpawnProperties(PathfinderMob villager, PathfinderMob entity) {
+        if (villager instanceof Villager replacement && entity instanceof Villager original) {
+            replacement.setVillagerXp(original.getVillagerXp());
+        } else if (villager instanceof ZombieVillager replacement && entity instanceof ZombieVillager original) {
+            replacement.setVillagerXp(original.getVillagerXp());
+        }
+
         if (villager instanceof ZombieVillagerEntityMCA zombieVillager && entity instanceof Zombie zombie && zombie.isBaby()) {
             zombieVillager.setBaby(true);
             zombieVillager.setAgeState(AgeState.TODDLER);

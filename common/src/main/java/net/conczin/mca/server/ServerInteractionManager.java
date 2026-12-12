@@ -387,7 +387,8 @@ public class ServerInteractionManager {
         senderData.getPartner().filter(e -> e instanceof Player).map(Player.class::cast).ifPresentOrElse(spouse -> {
             // If the spouse is online and has previously sent a procreation request that hasn't expired, we can continue.
             // Otherwise, we notify the spouse that they must also enter the command.
-            if (!procreateMap.containsKey(Pair.of(spouse.getUUID(), sender.getUUID()))) {
+            var incoming = Pair.of(spouse.getUUID(), sender.getUUID());
+            if (!procreateMap.containsKey(incoming)) {
                 procreateMap.put(Pair.of(sender.getUUID(), spouse.getUUID()), now + 10000);
                 infoMessage(spouse, Component.translatable("server.procreationRequest", sender.getScoreboardName()));
             } else {
@@ -398,6 +399,7 @@ public class ServerInteractionManager {
                     failMessage(spouse, Component.translatable("server.procreationInventoryFull", spouse.getName()));
                     return;
                 }
+                procreateMap.removeLong(incoming);
                 successMessage(sender, Component.translatable("server.procreationSuccessful"));
                 successMessage(spouse, Component.translatable("server.procreationSuccessful"));
             }

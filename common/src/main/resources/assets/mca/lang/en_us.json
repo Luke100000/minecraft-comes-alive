@@ -24,6 +24,7 @@
   "entity.mca.male_zombie_villager": "Male Zombie Villager",
   "entity.mca.female_zombie_villager": "Female Zombie Villager",
   "entity.mca.crib": "Crib",
+  "interaction.crib.inventory_full": "Your inventory is full.",
 
   "entity.mca.ancient_cultist": "Ancient Cultist",
 

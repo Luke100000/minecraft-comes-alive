@@ -5,6 +5,7 @@ import net.conczin.mca.entity.ai.Genetics;
 import net.conczin.mca.entity.ai.Traits;
 import net.conczin.mca.entity.ai.relationship.AgeState;
 import net.conczin.mca.entity.ai.relationship.Gender;
+import net.conczin.mca.entity.ai.relationship.RelationshipState;
 import net.conczin.mca.registry.DataComponentsMCA;
 import net.conczin.mca.registry.ItemsMCA;
 import net.conczin.mca.item.BabyItem;
@@ -19,12 +20,15 @@ import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
+import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.MobSpawnType;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.context.UseOnContext;
 import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.portal.DimensionTransition;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.common.NeoForge;
@@ -34,6 +38,7 @@ import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.function.Function;
 import java.util.function.Consumer;
 @PrefixGameTestTemplate(false)
 public final class VillagerChildSuffocationGameTests {
@@ -115,6 +120,136 @@ public final class VillagerChildSuffocationGameTests {
         VillagerEntityMCA child = children.getFirst();
 
         helper.assertTrue(!child.isInWall(), "newborn child inherited the seated mother's low position and spawned inside the floor");
+        helper.succeed();
+    }
+
+    @GameTest(batch = "mca_child_suffocation", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void curedExpectingVillagerStillDeliversWithOriginalCoParent(GameTestHelper helper) {
+        var world = helper.getLevel();
+        BlockPos birthPos = helper.absolutePos(new BlockPos(2, 1, 2));
+        world.setBlockAndUpdate(birthPos.below(), Blocks.STONE.defaultBlockState());
+        var mother = spawnAdult(helper, Gender.FEMALE, birthPos);
+        var father = spawnAdult(helper, Gender.MALE, birthPos.east());
+        mother.getRelationships().marry(father);
+        father.getRelationships().marry(mother);
+        var pregnancy = mother.getRelationships().getPregnancy();
+        helper.assertTrue(pregnancy.tryStartGestation(), "fixture failed to start pregnancy");
+        pregnancy.setBabyAge(Config.getInstance().babyItemGrowUpTime - 60);
+        UUID id = mother.getUUID();
+
+        var infected = mother.convertTo(EntityType.ZOMBIE_VILLAGER, true);
+        helper.assertTrue(infected instanceof ZombieVillagerEntityMCA && infected.getUUID().equals(id),
+                "fixture did not use the real identity-preserving infection");
+        var save = new CompoundTag();
+        helper.assertTrue(infected.save(save), "fixture could not save the pregnant zombie villager");
+        infected.discard();
+        var reloaded = (ZombieVillagerEntityMCA) EntityType.loadEntityRecursive(save, world, Function.identity());
+        helper.assertTrue(reloaded != null && world.addFreshEntity(reloaded), "fixture did not reload the infected villager");
+        var restored = reloaded.convertTo(EntityType.VILLAGER, true);
+        helper.assertTrue(restored instanceof VillagerEntityMCA && restored.getUUID().equals(id),
+                "fixture did not use the real identity-preserving cure");
+        var cured = (VillagerEntityMCA) restored;
+        var nether = java.util.Objects.requireNonNull(world.getServer().getLevel(Level.NETHER));
+        var away = father.changeDimension(new DimensionTransition(nether, new Vec3(7.5, 80, 7.5),
+                Vec3.ZERO, 0, 0, DimensionTransition.DO_NOTHING));
+        try {
+            helper.assertTrue(away != null && world.getEntity(father.getUUID()) == null,
+                    "fixture: the co-parent should be in another dimension");
+            var resumed = cured.getRelationships().getPregnancy();
+            helper.assertTrue(resumed.isPregnant(), "fixture: conversion did not preserve the tracked pregnancy");
+            resumed.tick();
+            var toddlers = world.getEntitiesOfClass(VillagerEntityMCA.class, cured.getBoundingBox().inflate(3),
+                    child -> child.getAgeState() == AgeState.TODDLER);
+            try {
+                helper.assertTrue(toddlers.size() == 1 && !resumed.isPregnant()
+                                && toddlers.getFirst().getRelationships().getFamilyEntry().isParent(father.getUUID()),
+                        "the cured villager lost the conception parent or could not deliver while that villager was away");
+            } finally {
+                toddlers.forEach(VillagerEntityMCA::discard);
+            }
+        } finally {
+            if (away != null) away.discard();
+            cured.discard();
+        }
+        helper.succeed();
+    }
+
+    @GameTest(batch = "mca_child_suffocation", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void naturalBirthAfterSaveAndPartnerPortalKeepsOriginalParent(GameTestHelper helper) {
+        checkConceivedParent(helper, false);
+    }
+
+    @GameTest(batch = "mca_child_suffocation", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void naturalBirthAfterRemarriageKeepsConceptionParent(GameTestHelper helper) {
+        checkConceivedParent(helper, true);
+    }
+
+    private static void checkConceivedParent(GameTestHelper helper, boolean remarry) {
+        var world = helper.getLevel();
+        BlockPos birthPos = helper.absolutePos(new BlockPos(2, 1, 2));
+        world.setBlockAndUpdate(birthPos.below(), Blocks.STONE.defaultBlockState());
+        var mother = spawnAdult(helper, Gender.FEMALE, birthPos);
+        var father = spawnAdult(helper, Gender.MALE, birthPos.east());
+        mother.getGenetics().setGene(Genetics.SIZE, 0.05F);
+        father.getGenetics().setGene(Genetics.SIZE, 0.05F);
+        UUID conceivedWith = father.getUUID();
+        mother.getRelationships().marry(father);
+        father.getRelationships().marry(mother);
+        var pregnancy = mother.getRelationships().getPregnancy();
+        helper.assertTrue(pregnancy.tryStartGestation(), "fixture failed to conceive with the original parent");
+        pregnancy.setBabyAge(Config.getInstance().babyItemGrowUpTime - 60);
+        var save = new CompoundTag();
+        helper.assertTrue(mother.save(save), "fixture could not save expecting villager");
+        mother.discard();
+
+        var reloaded = (VillagerEntityMCA) EntityType.loadEntityRecursive(save, world, Function.identity());
+        helper.assertTrue(reloaded != null && world.addFreshEntity(reloaded)
+                        && reloaded.getRelationships().getPregnancy().isPregnant(),
+                "fixture failed to rejoin with the persisted pregnancy");
+        VillagerEntityMCA replacement = null;
+        VillagerEntityMCA away = null;
+        try {
+            if (remarry) {
+                replacement = spawnAdult(helper, Gender.MALE, birthPos.east(2));
+                replacement.getGenetics().setGene(Genetics.SIZE, 0.95F);
+                reloaded.getRelationships().endRelationShip(RelationshipState.SINGLE);
+                reloaded.getRelationships().marry(replacement);
+                replacement.getRelationships().marry(reloaded);
+                helper.assertTrue(reloaded.getRelationships().isMarriedTo(replacement.getUUID()),
+                        "fixture did not perform a real remarriage");
+            } else {
+                var nether = java.util.Objects.requireNonNull(world.getServer().getLevel(Level.NETHER));
+                away = (VillagerEntityMCA) father.changeDimension(new DimensionTransition(nether, new Vec3(7.5, 80, 7.5),
+                        Vec3.ZERO, 0, 0, DimensionTransition.DO_NOTHING));
+                helper.assertTrue(away != null && world.getEntity(conceivedWith) == null,
+                        "fixture did not move the co-parent out of the expecting villager's dimension");
+            }
+
+            var resumed = reloaded.getRelationships().getPregnancy();
+            resumed.tick();
+            resumed.tick();
+            var children = world.getEntitiesOfClass(VillagerEntityMCA.class, reloaded.getBoundingBox().inflate(3),
+                    child -> child.getAgeState() == AgeState.TODDLER);
+            helper.assertTrue(children.size() == 1 && !resumed.isPregnant(),
+                    "the completed pregnancy restarted or did not deliver exactly once when the original parent was unavailable");
+            var child = children.getFirst();
+            try {
+                var tree = FamilyTree.get(world);
+                var entry = tree.getOrEmpty(child.getUUID()).orElseThrow();
+                helper.assertTrue(entry.isParent(reloaded.getUUID()) && entry.isParent(conceivedWith)
+                                && (!remarry || !entry.isParent(replacement.getUUID())),
+                        "the baby's family tree lost the conception co-parent or used the new spouse instead");
+                helper.assertTrue(child.getGenetics().getGene(Genetics.SIZE) < 0.151F,
+                        "the child did not keep the original parents size after reload");
+            } finally {
+                child.discard();
+            }
+        } finally {
+            if (away != null) away.discard();
+            if (replacement != null) replacement.discard();
+            reloaded.discard();
+            father.discard();
+        }
         helper.succeed();
     }
 
