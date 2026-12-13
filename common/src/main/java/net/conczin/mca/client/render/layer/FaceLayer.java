@@ -10,6 +10,7 @@ import net.conczin.mca.entity.VillagerLike;
 import net.conczin.mca.entity.ai.Genetics;
 import net.conczin.mca.entity.ai.Traits;
 import net.conczin.mca.resources.EyeDefinition;
+import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.model.PlayerModel;
 import net.minecraft.client.player.AbstractClientPlayer;
@@ -27,6 +28,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 
 public class FaceLayer<T extends LivingEntity> extends VillagerLayer<T> {
     private static final int OPAQUE_WHITE = 0xFFFFFFFF;
@@ -238,12 +240,12 @@ public class FaceLayer<T extends LivingEntity> extends VillagerLayer<T> {
             for (ToneMask mask : masks) {
                 int rightColor = mask.color(rightTones, brightness);
                 int leftColor = leftTones == rightTones ? rightColor : mask.color(leftTones, brightness);
-                if (leftColor == rightColor || !mask.left || !mask.right) {
-                    draw.draw(mask.full, mask.left ? leftColor : rightColor);
-                } else {
-                    mask.split();
+                if (leftColor != rightColor && mask.left && mask.right && mask.ensureSplit()) {
                     draw.draw(mask.leftId, leftColor);
                     draw.draw(mask.rightId, rightColor);
+                } else {
+                    // A failed split can still draw both eyes in the primary colour.
+                    draw.draw(mask.full, mask.right ? rightColor : leftColor);
                 }
             }
         }
@@ -268,6 +270,7 @@ public class FaceLayer<T extends LivingEntity> extends VillagerLayer<T> {
         final boolean right;
         ResourceLocation leftId;
         ResourceLocation rightId;
+        long retryAfterNanos;
 
         ToneMask(TextureManager textures, EyeLayerKey key, EyeTextureLayers.Tone tone, ResourceLocation full,
                  int splitX, boolean left, boolean right) {
@@ -289,21 +292,30 @@ public class FaceLayer<T extends LivingEntity> extends VillagerLayer<T> {
             return EyeTextureLayers.applyBrightness(base, brightness);
         }
 
-        void split() {
-            if (leftId != null) return;
-            NativeImage source = ((DynamicTexture) textures.getTexture(full)).getPixels();
+        boolean ensureSplit() {
+            if (leftId != null) return true;
+            if (retryAfterNanos != 0 && Util.getNanos() - retryAfterNanos < 0) return false;
+
             String material = tone.name().toLowerCase(Locale.ROOT);
             var leftTexture = eyeTextureId(key.id(), material, EyeTextureLayers.Side.LEFT, key.height());
             var rightTexture = eyeTextureId(key.id(), material, EyeTextureLayers.Side.RIGHT, key.height());
-            registerHalf(textures, leftTexture, source, splitX, source.getWidth() - splitX);
             try {
+                NativeImage source = ((DynamicTexture) textures.getTexture(full)).getPixels();
+                registerHalf(textures, leftTexture, source, splitX, source.getWidth() - splitX);
                 registerHalf(textures, rightTexture, source, 0, splitX);
-            } catch (RuntimeException | Error failure) {
-                textures.release(leftTexture);
-                throw failure;
+                leftId = leftTexture;
+                rightId = rightTexture;
+                return true;
+            } catch (RuntimeException failure) {
+                retryAfterNanos = Util.getNanos() + TimeUnit.SECONDS.toNanos(30);
+                MCA.LOGGER.warn("Could not split eye mask {}; keeping the full mask until retry", full, failure);
+                return false;
+            } finally {
+                if (leftId == null) {
+                    textures.release(leftTexture);
+                    textures.release(rightTexture);
+                }
             }
-            leftId = leftTexture;
-            rightId = rightTexture;
         }
 
         private static void registerHalf(TextureManager textures, ResourceLocation id, NativeImage source, int start, int width) {
