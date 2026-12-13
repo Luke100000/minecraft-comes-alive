@@ -259,10 +259,8 @@ public class SkinExporter {
     }
 
     private static FacePaint getFacePaint(ResourceLocation style, VillagerLike<?> villager, boolean staticColors) {
-        EyeDefinition definition = ClientAppearanceCatalog.eyeDefinition(style);
-        ResourceLocation texture = EyeTextureLayers.openEyeImage(style, villager);
-        int height = EyeTextureLayers.effectiveHeight(texture, definition, villager);
-        return getFacePaint(texture, definition, villager, height, staticColors);
+        var artwork = EyeTextureLayers.resolveArtwork(style, villager);
+        return getFacePaint(artwork.texture(), artwork.definition(), villager, artwork.height(), staticColors);
     }
 
     private static FacePaint getFacePaint(ResourceLocation texture, @Nullable EyeDefinition definition,

@@ -15,6 +15,7 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.packs.resources.ResourceProvider;
 import net.minecraft.util.FastColor;
 import net.minecraft.util.Mth;
+import org.jetbrains.annotations.Nullable;
 
 import java.io.IOException;
 import java.util.Map;
@@ -47,6 +48,14 @@ public final class EyeTextureLayers {
 
     private static boolean textureExists(ResourceLocation id, ResourceProvider resources) {
         return TEXTURE_EXISTS.computeIfAbsent(id, path -> resources.getResource(path).isPresent());
+    }
+
+    public record Artwork(ResourceLocation texture, @Nullable EyeDefinition definition, int height) {}
+
+    public static Artwork resolveArtwork(ResourceLocation style, VillagerLike<?> villager) {
+        EyeDefinition definition = ClientAppearanceCatalog.eyeDefinition(style);
+        ResourceLocation texture = openEyeImage(style, villager);
+        return new Artwork(texture, definition, effectiveHeight(texture, definition, villager));
     }
 
     /** Keep the selected style for identity and tones; only the image and its bounds can vary. */

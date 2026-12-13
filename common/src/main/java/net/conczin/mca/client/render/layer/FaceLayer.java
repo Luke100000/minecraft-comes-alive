@@ -5,15 +5,14 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import net.conczin.mca.MCA;
 import net.conczin.mca.client.model.VillagerOverlayModel;
 import net.conczin.mca.client.render.DynamicSkinCache;
-import net.conczin.mca.client.resources.ClientAppearanceCatalog;
 import net.conczin.mca.client.resources.EyeTextureLayers;
 import net.conczin.mca.entity.VillagerLike;
 import net.conczin.mca.entity.ai.Genetics;
 import net.conczin.mca.entity.ai.Traits;
 import net.conczin.mca.resources.EyeDefinition;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.client.model.PlayerModel;
+import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.entity.LivingEntityRenderer;
 import net.minecraft.client.renderer.entity.RenderLayerParent;
@@ -54,23 +53,22 @@ public class FaceLayer<T extends LivingEntity> extends VillagerLayer<T> {
         model.head.visible = true;
         int overlay = LivingEntityRenderer.getOverlayCoords(villager, 0);
         ResourceLocation style = EyeTextureLayers.resolveTexture(appearance);
-        EyeDefinition definition = ClientAppearanceCatalog.eyeDefinition(style);
-        ResourceLocation skin = EyeTextureLayers.openEyeImage(style, appearance);
-        int height = EyeTextureLayers.effectiveHeight(skin, definition, appearance);
+        var artwork = EyeTextureLayers.resolveArtwork(style, appearance);
         if (isBlinking(villager, appearance, style)) {
-            ResourceLocation blink = getBlinkSkin(height);
+            ResourceLocation blink = getBlinkSkin(artwork.height());
             if (canUse(blink)) {
                 renderModel(transform, provider, light, OPAQUE_WHITE, blink, overlay, visibility);
             }
             return;
         }
 
+        ResourceLocation skin = artwork.texture();
         if (canUse(skin)) {
-            if (definition == null) {
+            if (artwork.definition() == null) {
                 renderModel(transform, provider, light, OPAQUE_WHITE, skin, overlay, visibility);
             } else {
-                EyeLayerTextures layers = getOrGenerateEyeLayers(skin, height);
-                renderEyes(transform, provider, light, appearance, tickDelta, visibility, overlay, definition, layers);
+                EyeLayerTextures layers = getOrGenerateEyeLayers(skin, artwork.height());
+                renderEyes(transform, provider, light, appearance, tickDelta, visibility, overlay, artwork.definition(), layers);
             }
         }
 
