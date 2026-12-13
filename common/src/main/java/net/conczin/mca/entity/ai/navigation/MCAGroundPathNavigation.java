@@ -75,6 +75,8 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
     // has already consumed the changed terrain by recomputing its path.
     private BlockPos pendingProducerRetryInvalidation;
     private boolean recomputingPath;
+    @Nullable
+    private BlockPos recomputingExactTarget;
     private boolean probingPath;
     private Detour detour;
     @Nullable
@@ -424,19 +426,20 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
         Path ordinary = super.createPath(targets, radiusOffset, above, reachRange, ordinaryPathLength);
         if (ordinary != null && ordinary.canReach()) {
             clearFailedExtendedSearch();
-        }
-        // Distant journeys start bounded. Only a nearby, unhelpful partial can
-        // escalate during the very same request.
-        if (!distant && (ordinary == null || ordinary.canReach() || isUsefulPartialPath(ordinary, targets)
-                || extendedPathLength <= ordinaryPathLength)) {
             return ordinary;
         }
+        if (ordinary == null || extendedPathLength <= ordinaryPathLength) {
+            return ordinary;
+        }
+        // A detour can start by walking away from its goal. A shorter search from that
+        // flank can point back to the start, so recheck the same exact goal before downgrading.
+        boolean recheckExact = ordinary.getTarget().equals(this.recomputingExactTarget);
+        if (!recheckExact && !distant && isUsefulPartialPath(ordinary, targets)) return ordinary;
         if (suppressExtended) {
             PathRequestDiagnostics.recordSuppressedExtendedSearch(this.mob);
-        }
-        if (distant || suppressExtended) {
             return ordinary;
         }
+        if (distant && !recheckExact) return ordinary;
         return preferEscalatedPath(ordinary,
                 runExtendedSearch(target, targets, radiusOffset, above, reachRange, extendedPathLength, ordinary));
     }
@@ -766,6 +769,8 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
         }
         Path previous = this.path;
         this.recomputingPath = true;
+        this.recomputingExactTarget = previous != null && !previous.isDone() && previous.canReach()
+                ? previous.getTarget() : null;
         try {
             if (immediately && this.targetPos != null) {
                 // An invalidated route with no Brain producer cannot wait for a retry.
@@ -777,6 +782,7 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
                 super.recomputePath();
             }
         } finally {
+            this.recomputingExactTarget = null;
             this.recomputingPath = false;
         }
         continueSharedPathStep(previous);

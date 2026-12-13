@@ -1,3 +1,9 @@
+# 7.8.3
+
+* Adjusted villager and player armor so chestplates fit better and clip less at the back.
+* Improved pathfinding so villagers are less likely to turn back and retrace their steps.
+* Fixed a bug with spouse death.
+
 # 7.8.2
 
 * We recommend backing up your world before updating.
