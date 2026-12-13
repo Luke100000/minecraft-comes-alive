@@ -8,6 +8,7 @@ import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.Bootstrap;
+import net.minecraft.world.entity.Pose;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import sun.misc.Unsafe;
@@ -16,6 +17,7 @@ import java.lang.reflect.Field;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrowsExactly;
 
 class VillagerEditorGalleryRenderingTest {
@@ -40,10 +42,14 @@ class VillagerEditorGalleryRenderingTest {
     void galleryAppliesTheCardAndRestoresTheSkinIfDrawingStops() throws Exception {
         TestScreen screen = gallery(List.of("test:card"));
         RecordingGraphics graphics = allocate(RecordingGraphics.class);
+        TestVillager preview = (TestVillager) screen.villagerVisualization;
+        preview.setPose(Pose.SLEEPING);
+        preview.sleeping = true;
 
         assertThrowsExactly(StopBeforeDrawing.class, () -> screen.render(graphics, 0, 0, 0));
 
-        TestVillager preview = (TestVillager) screen.villagerVisualization;
+        assertEquals(Pose.STANDING, preview.getPose());
+        assertFalse(preview.isSleeping());
         assertEquals("test:card", preview.skinAtDraw);
         assertEquals("test:base", preview.getSkin());
         assertEquals(0.0F, preview.yBodyRot, "Failed draws must restore the gallery model's pose");
@@ -95,9 +101,32 @@ class VillagerEditorGalleryRenderingTest {
     private static final class TestVillager extends VillagerEntityMCA {
         private String skin;
         private String skinAtDraw;
+        // allocateInstance skips the constructor that normally creates SynchedEntityData.
+        private Pose pose;
+        private boolean sleeping;
 
         private TestVillager() {
             super(null, null, Gender.MALE);
+        }
+
+        @Override
+        public Pose getPose() {
+            return pose;
+        }
+
+        @Override
+        public void setPose(Pose pose) {
+            this.pose = pose;
+        }
+
+        @Override
+        public boolean isSleeping() {
+            return sleeping;
+        }
+
+        @Override
+        public void clearSleepingPos() {
+            sleeping = false;
         }
 
         @Override
