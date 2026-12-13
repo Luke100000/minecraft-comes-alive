@@ -15,6 +15,7 @@ import net.conczin.mca.entity.ai.Genetics;
 import net.conczin.mca.entity.ai.Traits;
 import net.conczin.mca.resources.data.skin.LayeredHair;
 import net.conczin.mca.util.MaxSizeHashMap;
+import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.client.renderer.texture.AbstractTexture;
@@ -49,7 +50,11 @@ public final class DynamicSkinCache {
     // face cache remains authoritative for eviction and source invalidation.
     private static final Map<Entity, SkinKey> PUBLISHED_FACES = new MapMaker().weakKeys().makeMap();
 
-    record CachedTexture(ResourceLocation id, boolean incomplete) {}
+    record CachedTexture(ResourceLocation id, boolean incomplete, @Nullable Long retryAfter) {
+        CachedTexture(ResourceLocation id, boolean incomplete) {
+            this(id, incomplete, null);
+        }
+    }
 
     private static Map<SkinKey, CachedTexture> textureCache() {
         return new MaxSizeHashMap<>(128) {
@@ -303,9 +308,9 @@ public final class DynamicSkinCache {
         ResourceLocation cached = lookup(STITCHED_SKINS, key, missingAssets);
         if (cached != null) return cached;
 
-        ResourceLocation id = generateStitchedSkin(villager, key);
-        STITCHED_SKINS.put(key, new CachedTexture(id, missingAssets));
-        return id;
+        CachedTexture generated = generateStitchedSkin(villager, key, missingAssets);
+        STITCHED_SKINS.put(key, generated);
+        return generated.id();
     }
 
     public static @Nullable ResourceLocation getOrCreateCroppedFace(Entity entity) {
@@ -337,6 +342,7 @@ public final class DynamicSkinCache {
     private static @Nullable ResourceLocation lookup(Map<SkinKey, CachedTexture> cache, SkinKey key, boolean missingAssets) {
         CachedTexture texture = cache.get(key);
         if (texture == null) return null;
+        if (texture.retryAfter() != null && Util.getNanos() - texture.retryAfter() >= 0) return null;
         if (!texture.incomplete() || missingAssets) return texture.id();
 
         cache.remove(key);
@@ -344,21 +350,22 @@ public final class DynamicSkinCache {
         return null;
     }
 
-    private static ResourceLocation generateStitchedSkin(VillagerLike<?> villager, SkinKey key) {
+    private static CachedTexture generateStitchedSkin(VillagerLike<?> villager, SkinKey key, boolean missingAssets) {
         try {
             String clothesVariant = key.burned() ? "burnt" : key.zombie() ? "zombie" : "normal";
             ResourceLocation id = MCA.locate("dynamic/stitched/" + key.id());
             registerTexture(id, SkinExporter.createCachedSkin(villager, clothesVariant, key.skin(), key.skinColor(), key.hairColor()));
-            return id;
+            return new CachedTexture(id, missingAssets);
         } catch (Exception exception) {
             MCA.LOGGER.error("Failed to generate dynamic MCA skin texture", exception);
-            return DefaultPlayerSkin.getDefaultTexture();
+            return new CachedTexture(DefaultPlayerSkin.getDefaultTexture(), missingAssets, Util.getNanos() + BAKE_RETRY_NANOS);
         }
     }
 
     private static @Nullable ResourceLocation generateCroppedFace(VillagerLike<?> villager, SkinKey key, boolean missingAssets) {
         try {
             ResourceLocation stitchedId = stitchedSkin(villager, key, missingAssets);
+            if (DefaultPlayerSkin.getDefaultTexture().equals(stitchedId)) return null;
             AbstractTexture texture = Minecraft.getInstance().getTextureManager().getTexture(stitchedId);
             if (!(texture instanceof DynamicTexture dynamicTexture) || dynamicTexture.getPixels() == null) {
                 return null;
