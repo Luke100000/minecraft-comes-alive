@@ -16,6 +16,7 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.server.packs.resources.ResourceProvider;
 import net.minecraft.util.ARGB;
 import net.minecraft.util.Mth;
+import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
 import java.util.Map;
@@ -51,6 +52,14 @@ public final class EyeTextureLayers {
 
     private static boolean textureExists(Identifier id, ResourceProvider resources) {
         return TEXTURE_EXISTS.computeIfAbsent(id, path -> resources.getResource(path).isPresent());
+    }
+
+    public record Artwork(Identifier texture, @Nullable EyeDefinition definition, int height) {}
+
+    public static Artwork resolveArtwork(Identifier style, VillagerLike<?> villager) {
+        EyeDefinition definition = ClientAppearanceCatalog.eyeDefinition(style);
+        Identifier texture = openEyeImage(style, villager);
+        return new Artwork(texture, definition, effectiveHeight(texture, definition, villager));
     }
 
     /** Keep the selected style for identity and tones; only the image and its bounds can vary. */
@@ -102,9 +111,8 @@ public final class EyeTextureLayers {
 
     public static Appearance capture(VillagerLike<?> villager) {
         Identifier style = resolveTexture(villager);
-        Identifier texture = openEyeImage(style, villager);
-        EyeDefinition definition = ClientAppearanceCatalog.eyeDefinition(style);
-        return capture(villager, style, texture, definition, effectiveHeight(texture, definition, villager));
+        var artwork = resolveArtwork(style, villager);
+        return capture(villager, style, artwork.texture(), artwork.definition(), artwork.height());
     }
 
     static Appearance capture(VillagerLike<?> villager, Identifier texture, EyeDefinition definition, int height) {

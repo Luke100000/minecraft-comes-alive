@@ -46,6 +46,11 @@ public abstract class MixinPlayerRenderer extends LivingEntityRenderer<LivingEnt
         }
         try (var appearance = new PlayerRenderState(player)) {
             original.call(entity, state, partialTicks);
+            if (player instanceof PlayerRenderState.AccountPreview) {
+                state.nameTag = null;
+                state.scoreText = null;
+                state.nameTagAttachment = null;
+            }
             VillagerRenderStateHooks.extract(player, state);
             VillagerRenderStateHooks.extractScaledBounds(player, state);
             var baked = PlayerRenderState.skin(player);
