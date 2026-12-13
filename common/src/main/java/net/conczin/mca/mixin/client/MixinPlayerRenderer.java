@@ -16,6 +16,7 @@ import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.entity.EntityRendererProvider;
 import net.minecraft.client.renderer.entity.LivingEntityRenderer;
 import net.minecraft.client.renderer.entity.player.PlayerRenderer;
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
@@ -36,6 +37,17 @@ public abstract class MixinPlayerRenderer extends LivingEntityRenderer<AbstractC
         }
 
         VillagerLayer.install(ctx, this, layers, MCAModelLayers.VILLAGER_FACE, MCAModelLayers.VILLAGER_HAIR, slim);
+    }
+
+    @Inject(
+            method = "renderNameTag(Lnet/minecraft/client/player/AbstractClientPlayer;Lnet/minecraft/network/chat/Component;Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;IF)V",
+            at = @At("HEAD"), cancellable = true
+    )
+    private void mca$hideEditorPreviewNameTag(AbstractClientPlayer player, Component name, PoseStack matrices,
+                                              MultiBufferSource buffers, int light, float partialTick, CallbackInfo ci) {
+        if (player instanceof PlayerRenderState.AccountPreview) {
+            ci.cancel();
+        }
     }
 
     // Include setModelProperties so the outfit and all layers use the same baked skin.

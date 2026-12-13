@@ -35,16 +35,16 @@ public final class MCALayerDefinitions {
         register.accept(MCAModelLayers.ZOMBIE_VILLAGER_HAIR,
                 () -> LayerDefinition.create(MCAModelGeometry.overlayData(new CubeDeformation(ZOMBIE_VILLAGER_HAIR_DILATION), false), 64, 64));
 
-        register.accept(MCAModelLayers.VILLAGER_INNER_ARMOR,
-                () -> LayerDefinition.create(MCAModelGeometry.armorData(new CubeDeformation(0.3F)), 64, 32));
-        register.accept(MCAModelLayers.VILLAGER_OUTER_ARMOR,
-                () -> LayerDefinition.create(MCAModelGeometry.armorData(new CubeDeformation(0.55F)), 64, 32));
+        Supplier<LayerDefinition> innerArmor =
+                () -> LayerDefinition.create(MCAModelGeometry.armorData(new CubeDeformation(0.5F)), 64, 32);
+        Supplier<LayerDefinition> outerArmor =
+                () -> LayerDefinition.create(MCAModelGeometry.armorData(new CubeDeformation(1.0F)), 64, 32);
+        register.accept(MCAModelLayers.VILLAGER_INNER_ARMOR, innerArmor);
+        register.accept(MCAModelLayers.VILLAGER_OUTER_ARMOR, outerArmor);
+        register.accept(MCAModelLayers.PLAYER_INNER_ARMOR, innerArmor);
+        register.accept(MCAModelLayers.PLAYER_OUTER_ARMOR, outerArmor);
 
         register.accept(MCAModelLayers.PLAYER_ATTACHMENTS,
                 () -> LayerDefinition.create(MCAModelGeometry.attachmentData(CubeDeformation.NONE), 64, 64));
-        register.accept(MCAModelLayers.PLAYER_INNER_ARMOR,
-                () -> LayerDefinition.create(MCAModelGeometry.armorData(new CubeDeformation(0.5F)), 64, 32));
-        register.accept(MCAModelLayers.PLAYER_OUTER_ARMOR,
-                () -> LayerDefinition.create(MCAModelGeometry.armorData(new CubeDeformation(1.0F)), 64, 32));
     }
 }
