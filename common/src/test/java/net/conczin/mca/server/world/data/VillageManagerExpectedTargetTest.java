@@ -1,9 +1,9 @@
 package net.conczin.mca.server.world.data;
 
-import net.minecraft.SharedConstants;
 import com.google.gson.JsonObject;
 import net.conczin.mca.resources.BuildingTypes;
 import net.conczin.mca.resources.data.BuildingType;
+import net.minecraft.SharedConstants;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Vec3i;
 import net.minecraft.server.Bootstrap;

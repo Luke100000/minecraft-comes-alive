@@ -1,6 +1,7 @@
 package net.conczin.mca.entity.ai;
 
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.world.Difficulty;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.FlyingMob;
@@ -13,7 +14,6 @@ import net.minecraft.world.entity.boss.enderdragon.EnderDragon;
 import net.minecraft.world.entity.monster.Blaze;
 import net.minecraft.world.entity.monster.Vex;
 import net.minecraft.world.item.*;
-import net.minecraft.core.component.DataComponents;
 import net.minecraft.world.item.component.ChargedProjectiles;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.ClipContext;

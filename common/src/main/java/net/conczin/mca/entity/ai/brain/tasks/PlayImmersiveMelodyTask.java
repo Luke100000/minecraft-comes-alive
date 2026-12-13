@@ -15,7 +15,9 @@ import net.minecraft.world.entity.ai.memory.MemoryModuleType;
 import net.minecraft.world.entity.schedule.Activity;
 import net.minecraft.world.item.ItemStack;
 
-import java.util.*;
+import java.util.Comparator;
+import java.util.Optional;
+import java.util.UUID;
 
 /**
  * Lets a small group of socializing villagers briefly play a server-known melody.

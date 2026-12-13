@@ -1,11 +1,6 @@
 package net.conczin.mca.client.gui;
 
-import java.util.ArrayList;
-import java.util.ArrayDeque;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.UUID;
+import java.util.*;
 
 final class FamilyTreeTransition {
     private final Map<UUID, FamilyTreeLayout.Bounds> previousCards = new HashMap<>();

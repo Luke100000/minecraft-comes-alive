@@ -2,15 +2,19 @@ package net.conczin.mca.client.book;
 
 import net.conczin.mca.network.Network;
 import net.conczin.mca.network.c2s.CivilRegistryPageRequest;
-import net.minecraft.SharedConstants;
 import net.conczin.mca.network.s2c.CivilRegistryResponse;
-import net.minecraft.world.level.Level;
-import net.minecraft.server.Bootstrap;
+import net.minecraft.SharedConstants;
 import net.minecraft.network.chat.Component;
+import net.minecraft.server.Bootstrap;
+import net.minecraft.world.level.Level;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
-import java.util.*;
-import static org.junit.jupiter.api.Assertions.*;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
 
 class CivilRegistryPagingTest {
     private static final Optional<CivilRegistryResponse.JournalId> VILLAGE =

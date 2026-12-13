@@ -2,8 +2,8 @@ package net.conczin.mca.server.world.data;
 
 import net.conczin.mca.datafix.McaDataFixers;
 import net.conczin.mca.resources.EyeStyles;
-import net.minecraft.core.RegistryAccess;
 import net.minecraft.SharedConstants;
+import net.minecraft.core.RegistryAccess;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.IntTag;
 import net.minecraft.server.Bootstrap;

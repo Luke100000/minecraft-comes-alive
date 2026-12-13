@@ -2,8 +2,8 @@ package net.conczin.mca.entity.ai.brain.tasks.chore;
 
 import net.conczin.mca.MCA;
 import net.conczin.mca.entity.VillagerEntityMCA;
-import net.conczin.mca.entity.ai.Chore;
 import net.conczin.mca.entity.ai.ActivitiesMCA;
+import net.conczin.mca.entity.ai.Chore;
 import net.conczin.mca.entity.ai.navigation.PersistentPathTarget;
 import net.conczin.mca.util.InventoryUtils;
 import net.minecraft.core.BlockPos;

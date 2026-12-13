@@ -8,12 +8,7 @@ import net.conczin.mca.resources.EyeStyles;
 import net.conczin.mca.resources.data.skin.*;
 import net.minecraft.resources.ResourceLocation;
 
-import java.util.List;
-import java.util.HashMap;
-import java.util.HashSet;
-import java.util.Map;
-import java.util.Optional;
-import java.util.Set;
+import java.util.*;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 

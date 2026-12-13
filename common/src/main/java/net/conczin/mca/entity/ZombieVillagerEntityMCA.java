@@ -2,11 +2,7 @@ package net.conczin.mca.entity;
 
 import net.conczin.mca.Config;
 import net.conczin.mca.datafix.McaDataFixers;
-import net.conczin.mca.entity.ai.Genetics;
-import net.conczin.mca.entity.ai.EyeGenetics;
-import net.conczin.mca.entity.ai.LongTermMemory;
-import net.conczin.mca.entity.ai.Relationship;
-import net.conczin.mca.entity.ai.Traits;
+import net.conczin.mca.entity.ai.*;
 import net.conczin.mca.entity.ai.brain.VillagerBrain;
 import net.conczin.mca.entity.ai.relationship.AgeState;
 import net.conczin.mca.entity.ai.relationship.CompassionateEntity;

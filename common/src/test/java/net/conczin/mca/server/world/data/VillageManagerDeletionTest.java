@@ -1,9 +1,9 @@
 package net.conczin.mca.server.world.data;
 
 import net.minecraft.SharedConstants;
-import net.minecraft.server.Bootstrap;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.Tag;
+import net.minecraft.server.Bootstrap;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 

@@ -8,6 +8,7 @@ import net.conczin.mca.resources.data.skin.Clothing;
 import net.conczin.mca.resources.data.skin.HairStyle;
 import net.conczin.mca.resources.data.skin.LayeredHair;
 import net.minecraft.resources.ResourceLocation;
+
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.Reader;

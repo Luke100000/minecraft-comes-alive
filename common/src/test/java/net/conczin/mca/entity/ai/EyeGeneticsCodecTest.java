@@ -2,6 +2,7 @@ package net.conczin.mca.entity.ai;
 
 import net.minecraft.nbt.CompoundTag;
 import org.junit.jupiter.api.Test;
+
 import static org.junit.jupiter.api.Assertions.*;
 
 class EyeGeneticsCodecTest {

@@ -9,6 +9,7 @@ import net.conczin.mca.network.s2c.CivilRegistryResponse;
 import net.conczin.mca.network.s2c.CivilRegistryResponse.JournalId;
 import net.conczin.mca.util.localization.FlowingText;
 import net.minecraft.network.chat.Component;
+
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
