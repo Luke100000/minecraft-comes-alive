@@ -1,4 +1,4 @@
-# Unreleased
+# 8.2.2
 
 * We recommend backing up your world before updating.
 
@@ -53,8 +53,6 @@
 * If several villages share a name, the delete command now tells you how to remove the right one. Run `/mca-admin listVillages` in that dimension, then use `/mca-admin removeVillageWithId <id>`.
 * Fixed ChatAI remembering recent conversations after leaving and reopening a world.
 * Disabling villager actions in ChatAI now takes effect even if you're still waiting for a reply.
-
-# 7.8.1
 
 # 8.2.1
 
