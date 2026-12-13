@@ -10,6 +10,7 @@ import net.conczin.mca.client.gui.immersive_library.types.Content;
 import net.conczin.mca.client.gui.immersive_library.types.LiteContent;
 import net.conczin.mca.client.gui.immersive_library.types.User;
 import net.conczin.mca.client.gui.widget.*;
+import net.conczin.mca.client.render.DynamicSkinCache;
 import net.conczin.mca.client.resources.*;
 import net.conczin.mca.entity.VillagerEntityMCA;
 import net.conczin.mca.entity.VillagerLike;
@@ -81,7 +82,7 @@ public class SkinLibraryScreen extends Screen implements AppearanceCatalogUpdate
     static final int CLOTHES_PER_PAGE = CLOTHES_H * CLOTHES_V + 1;
     private static final Identifier TEMPLATE_IDENTIFIER = MCA.locate("textures/skin_template.png");
     private static final Identifier EMPTY_IDENTIFIER = MCA.locate("skins/empty.png");
-    private static final Identifier CANVAS_IDENTIFIER = MCA.locate("temp");
+    private static final Identifier CANVAS_IDENTIFIER = DynamicSkinCache.LIBRARY_CANVAS;
     private static Workspace registeredCanvas;
     private static final float CANVAS_SCALE = 2.35f;
     private static final long SEARCH_DEBOUNCE_MILLIS = 400;
@@ -457,6 +458,7 @@ public class SkinLibraryScreen extends Screen implements AppearanceCatalogUpdate
             }
             case EDITOR -> {
                 if (workspace.isDirty()) {
+                    DynamicSkinCache.invalidateLibraryHair(CANVAS_IDENTIFIER);
                     workspace.backendTexture.upload();
                     Minecraft.getInstance().getTextureManager().register(CANVAS_IDENTIFIER, workspace.backendTexture);
                     registeredCanvas = workspace;
@@ -1649,6 +1651,7 @@ public class SkinLibraryScreen extends Screen implements AppearanceCatalogUpdate
         uploading = false;
         // TextureManager#getTexture now loads missing entries, so track the canvas registration explicitly.
         if (registeredCanvas == workspace) {
+            DynamicSkinCache.invalidateLibraryHair(CANVAS_IDENTIFIER);
             Minecraft.getInstance().getTextureManager().release(CANVAS_IDENTIFIER);
             registeredCanvas = null;
         }

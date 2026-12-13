@@ -82,6 +82,8 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
     // has already consumed the changed terrain by recomputing its path.
     private BlockPos pendingProducerRetryInvalidation;
     private boolean recomputingPath;
+    @Nullable
+    private BlockPos recomputingExactTarget;
     private boolean probingPath;
     private Detour detour;
     @Nullable
@@ -260,11 +262,7 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
 
     @Nullable
     private Path probePersistentIntent(Set<BlockPos> targets, int reachRange, Map<BlockPos, BlockState> proposedStates) {
-        float pathLength = Math.max(
-                (float)Config.getInstance().getVillagerPathfindingDistance(),
-                getOrdinaryPathLength(this.mob)
-        );
-        return probe(targets, 8, false, reachRange, pathLength, proposedStates);
+        return probe(targets, 8, false, reachRange, getExtendedPathLength(getOrdinaryPathLength(this.mob)), proposedStates);
     }
 
     /** Reachability query for MCA navigation, with the navigator's normal search as the fallback. */
@@ -431,62 +429,40 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
         WalkTarget walkTarget = this.mob.getBrain()
                 .getMemoryInternal(MemoryModuleType.WALK_TARGET)
                 .orElse(null);
-        if (targetsCurrentPersistentWalkTarget(targets, walkTarget)) {
-            BlockPos target = walkTarget.getTarget().currentBlockPosition();
-            // Invalidate even when the next ordinary path is useful and returns early.
-            // Otherwise a villager can move away, make progress, and come back to a
-            // stale failed-search backoff at its original position.
-            boolean suppressExtended = skipRepeatedFailedExtendedSearch(target);
-            float extendedPathLength = Math.max(
-                    (float)Config.getInstance().getVillagerPathfindingDistance(),
-                    ordinaryPathLength
-            );
-            if (!suppressExtended && this.failedExtendedSearch != null
-                    && extendedPathLength > ordinaryPathLength) {
-                // A previous full search already exhausted the ordinary frontier.
-                // Retry that search directly instead of expanding it twice.
-                return runExtendedSearch(target, targets, radiusOffset, above, reachRange,
-                        extendedPathLength, null);
-            }
-            if (requiresExtendedPath(this.mob, target)) {
-                if (!suppressExtended && hasFailureEvidenceFor(target)
-                        && extendedPathLength > ordinaryPathLength) {
-                    return runExtendedSearch(target, targets, radiusOffset, above, reachRange,
-                            extendedPathLength, null);
-                }
-                Path path = super.createPath(
-                        targets, radiusOffset, above, reachRange, ordinaryPathLength
-                );
-                if (suppressExtended) {
-                    PathRequestDiagnostics.recordSuppressedExtendedSearch(this.mob);
-                }
-                if (path != null && path.canReach()) {
-                    clearFailedExtendedSearch();
-                }
-                return path;
-            }
-
-            Path ordinaryPath = super.createPath(targets, radiusOffset, above, reachRange, ordinaryPathLength);
-            if (ordinaryPath != null && ordinaryPath.canReach()) {
-                clearFailedExtendedSearch();
-            }
-            if (ordinaryPath == null
-                    || ordinaryPath.canReach()
-                    || isUsefulPartialPath(ordinaryPath, targets)
-                    || extendedPathLength <= ordinaryPathLength) {
-                return ordinaryPath;
-            }
-
-            if (suppressExtended) {
-                PathRequestDiagnostics.recordSuppressedExtendedSearch(this.mob);
-                return ordinaryPath;
-            }
-
-            Path extendedPath = runExtendedSearch(target, targets, radiusOffset, above, reachRange,
-                    extendedPathLength, ordinaryPath);
-            return preferEscalatedPath(ordinaryPath, extendedPath);
+        if (!targetsCurrentPersistentWalkTarget(targets, walkTarget)) {
+            return super.createPath(targets, radiusOffset, above, reachRange, ordinaryPathLength);
         }
-        return super.createPath(targets, radiusOffset, above, reachRange, ordinaryPathLength);
+
+        BlockPos target = walkTarget.getTarget().currentBlockPosition();
+        float extendedPathLength = getExtendedPathLength(ordinaryPathLength);
+        // Discard stale failures even when an ordinary path will return early.
+        boolean suppressExtended = skipRepeatedFailedExtendedSearch(target, extendedPathLength);
+        boolean distant = requiresExtendedPath(this.mob, target);
+        if (!suppressExtended && extendedPathLength > ordinaryPathLength
+                && (this.failedExtendedSearch != null || distant && hasFailureEvidenceFor(target))) {
+            // Retry an exhausted frontier directly instead of expanding it twice.
+            return runExtendedSearch(target, targets, radiusOffset, above, reachRange, extendedPathLength, null);
+        }
+
+        Path ordinary = super.createPath(targets, radiusOffset, above, reachRange, ordinaryPathLength);
+        if (ordinary != null && ordinary.canReach()) {
+            clearFailedExtendedSearch();
+            return ordinary;
+        }
+        if (ordinary == null || extendedPathLength <= ordinaryPathLength) {
+            return ordinary;
+        }
+        // A detour can start by walking away from its goal. A shorter search from that
+        // flank can point back to the start, so recheck the same exact goal before downgrading.
+        boolean recheckExact = ordinary.getTarget().equals(this.recomputingExactTarget);
+        if (!recheckExact && !distant && isUsefulPartialPath(ordinary, targets)) return ordinary;
+        if (suppressExtended) {
+            PathRequestDiagnostics.recordSuppressedExtendedSearch(this.mob);
+            return ordinary;
+        }
+        if (distant && !recheckExact) return ordinary;
+        return preferEscalatedPath(ordinary,
+                runExtendedSearch(target, targets, radiusOffset, above, reachRange, extendedPathLength, ordinary));
     }
 
     @Override
@@ -537,13 +513,15 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
         }
     }
 
-    private boolean skipRepeatedFailedExtendedSearch(BlockPos target) {
+    private static float getExtendedPathLength(float ordinaryPathLength) {
+        return Math.max(Config.getInstance().getVillagerPathfindingDistance(), ordinaryPathLength);
+    }
+
+    private boolean skipRepeatedFailedExtendedSearch(BlockPos target, float extendedPathLength) {
         FailedExtendedSearch failure = this.failedExtendedSearch;
         if (failure == null) {
             return false;
         }
-        float extendedPathLength = Math.max((float)Config.getInstance().getVillagerPathfindingDistance(),
-                getOrdinaryPathLength(this.mob));
         if (!failure.target.equals(target) || !hasFailureEvidenceFor(target)
                 || failure.pathLength != extendedPathLength
                 || this.mob.blockPosition().distSqr(failure.origin) >= FAILED_EXTENDED_RETRY_MOVE_DISTANCE_SQR) {
@@ -812,6 +790,8 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
         }
         Path previous = this.path;
         this.recomputingPath = true;
+        this.recomputingExactTarget = previous != null && !previous.isDone() && previous.canReach()
+                ? previous.getTarget() : null;
         try {
             if (immediately && this.targetPos != null) {
                 // An invalidated route with no Brain producer cannot wait for a retry.
@@ -823,6 +803,7 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
                 super.recomputePath();
             }
         } finally {
+            this.recomputingExactTarget = null;
             this.recomputingPath = false;
         }
         continueSharedPathStep(previous);
@@ -1076,8 +1057,7 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
             return false;
         }
         pendingProducerRetryInvalidation = null;
-        FailedExtendedSearch failure = this.failedExtendedSearch;
-        if (failure != null && failure.invalidated && failure.target.equals(target)) {
+        if (hasNavigationRetryInvalidation(target)) {
             clearFailedExtendedSearch();
         }
         return true;
@@ -1169,9 +1149,8 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
             clearDetour();
             return;
         }
-        if (this.detour != null || (!this.path.canReach()
-                && !isUsefulPartialForWalkTarget(this.path, walkTarget))) {
-            if (!continueDetour(walkTarget)) {
+        if (this.detour != null) {
+            if (!continueDetour(walkTarget, destination)) {
                 failPersistentJourney(destination);
             }
             return;
@@ -1180,47 +1159,30 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
             return;
         }
 
-        // A closer endpoint is not physical progress. Let Brain own the retry if
-        // this completed useful partial never left its starting block.
-        if (this.mob.blockPosition().equals(this.path.getNodePos(0))) {
+        boolean useful = isUsefulPartialForWalkTarget(this.path, walkTarget);
+        // A closer endpoint is not physical progress. Let Brain own the retry
+        // if a useful partial never left its starting block.
+        if (useful && this.mob.blockPosition().equals(this.path.getNodePos(0))) {
             failPersistentJourney(destination);
             return;
         }
-        Path nextPath = createPathForWalkTarget(walkTarget);
-        if (nextPath == null
-                || (!nextPath.canReach() && !isUsefulPartialForWalkTarget(nextPath, walkTarget))) {
-            // A useful short segment may end at an obstacle. Try its flank before
-            // handing terminal failure back to the producer's retry clock.
-            if (!beginDetour(walkTarget, destination)) {
-                failPersistentJourney(destination);
+        // An unhelpful segment can still have a failed full search in backoff.
+        // Look for a flank without re-expanding the same exhausted frontier.
+        boolean deferSearch = !useful && this.failedExtendedSearch != null
+                && !hasNavigationRetryInvalidation(destination)
+                && skipRepeatedFailedExtendedSearch(destination, getExtendedPathLength(getOrdinaryPathLength(this.mob)));
+        Path next = deferSearch ? null : createPathForWalkTarget(walkTarget);
+        if (next != null && (next.canReach() || isUsefulPartialForWalkTarget(next, walkTarget))) {
+            if (next.canReach()) {
+                WalkTargetFailureMemory.clear(this.mob);
             }
-            return;
+            this.moveToPath(next, walkTarget.getSpeedModifier());
+        } else if (!beginDetour(walkTarget, destination)) {
+            failPersistentJourney(destination);
         }
-        if (nextPath.canReach()) {
-            WalkTargetFailureMemory.clear(this.mob);
-        }
-        this.moveToPath(nextPath, walkTarget.getSpeedModifier());
     }
 
-    private boolean continueDetour(WalkTarget walkTarget) {
-        BlockPos destination = walkTarget.getTarget().currentBlockPosition();
-        if (this.detour == null) {
-            // A failed extended search already exhausted the ordinary frontier.
-            // Re-probe only when its backoff expires or its evidence changes.
-            if (!hasNavigationRetryInvalidation(destination) && skipRepeatedFailedExtendedSearch(destination)) {
-                return beginDetour(walkTarget, destination);
-            }
-            Path destinationPath = createPathForWalkTarget(walkTarget);
-            if (destinationPath != null
-                    && (destinationPath.canReach() || isUsefulPartialForWalkTarget(destinationPath, walkTarget))) {
-                if (destinationPath.canReach()) {
-                    WalkTargetFailureMemory.clear(this.mob);
-                }
-                this.moveToPath(destinationPath, walkTarget.getSpeedModifier());
-                return true;
-            }
-            return beginDetour(walkTarget, destination);
-        }
+    private boolean continueDetour(WalkTarget walkTarget, BlockPos destination) {
 
         if (walkTarget.getTarget() instanceof MultiTargetPositionTracker multiTarget
                 && !multiTarget.getPathTargets(this.mob).contains(this.detour.physicalTarget)) {
@@ -1405,10 +1367,7 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
         double flankX = this.detour.step.getX() * 0.5D;
         double flankZ = this.detour.step.getZ() * 0.5D;
         double stepDistance = Math.sqrt(flankX * flankX + flankZ * flankZ);
-        double maxDetourDistance = Math.max(
-                Config.getInstance().getVillagerPathfindingDistance(),
-                getOrdinaryPathLength(this.mob)
-        );
+        double maxDetourDistance = getExtendedPathLength(getOrdinaryPathLength(this.mob));
         if (stepDistance < 1.0D || this.detour.distance + stepDistance > maxDetourDistance) {
             return null;
         }

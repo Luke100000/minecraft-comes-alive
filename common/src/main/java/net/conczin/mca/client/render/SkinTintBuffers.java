@@ -1,7 +1,6 @@
 package net.conczin.mca.client.render;
 
 import com.mojang.blaze3d.vertex.PoseStack;
-import net.conczin.mca.client.resources.SkinExporter;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.model.Model;
 import net.minecraft.client.renderer.OrderedSubmitNodeCollector;
@@ -44,21 +43,17 @@ public final class SkinTintBuffers implements SubmitNodeCollector {
         this.context = context;
     }
 
-    public static SubmitNodeCollector forVisuals(SubmitNodeCollector collector, VillagerVisuals visuals) {
-        if (collector instanceof SkinTintBuffers tinted) {
-            collector = tinted.root;
-        }
-        if (visuals == null) {
-            return collector;
-        }
-        Identifier wide = DynamicSkinCache.getSkinTexture(visuals, false);
-        return wrap(collector, wide, DynamicSkinCache.getReadySlimTexture(wide), SkinExporter.getSkinColor(visuals));
+    public static SubmitNodeCollector forBody(SubmitNodeCollector collector, DynamicSkinCache.BodyTextures wide,
+                                               DynamicSkinCache.BodyTextures selected) {
+        return wrap(collector, wide.skin(), selected.slim() ? selected.skin() : SlimTextureCache.ready(wide.skin()), wide.tint());
+    }
+
+    public static SubmitNodeCollector unwrap(SubmitNodeCollector collector) {
+        return collector instanceof SkinTintBuffers tinted ? tinted.root : collector;
     }
 
     static SubmitNodeCollector wrap(SubmitNodeCollector collector, Identifier wide, Identifier slim, int tint) {
-        if (collector instanceof SkinTintBuffers tinted) {
-            collector = tinted.root;
-        }
+        collector = unwrap(collector);
         return wide == null || (tint | 0xFF000000) == 0xFFFFFFFF
                 ? collector : new SkinTintBuffers(collector, collector, new TintContext(wide, slim, tint));
     }

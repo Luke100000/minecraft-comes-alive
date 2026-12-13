@@ -45,7 +45,7 @@ class McaDataFixersTest {
 
         CompoundTag migrated = McaDataFixers.update(input);
 
-        assertEquals(4, migrated.getInt(McaDataFixers.DATA_VERSION_KEY).orElseThrow());
+        assertEquals(McaDataFixers.CURRENT_VERSION, migrated.getInt(McaDataFixers.DATA_VERSION_KEY).orElseThrow());
         CompoundTag migratedMemories = migrated.getCompound("Brain").orElseThrow()
                 .getCompound("memories").orElseThrow();
         CompoundTag migratedSite = migratedMemories.getCompound("mca:mourning_site").orElseThrow();
@@ -130,8 +130,8 @@ class McaDataFixersTest {
 
         CompoundTag migrated = McaDataFixers.update(input);
         CompoundTag appearance = migrated.getCompound("MCAData").orElseThrow();
-        assertEquals(4, migrated.getInt(McaDataFixers.DATA_VERSION_KEY).orElseThrow());
-        assertEquals(4, appearance.getInt(McaDataFixers.DATA_VERSION_KEY).orElseThrow());
+        assertEquals(McaDataFixers.CURRENT_VERSION, migrated.getInt(McaDataFixers.DATA_VERSION_KEY).orElseThrow());
+        assertEquals(McaDataFixers.CURRENT_VERSION, appearance.getInt(McaDataFixers.DATA_VERSION_KEY).orElseThrow());
         assertFalse(migrated.getBoolean("AgeLocked").orElseThrow());
         assertFalse(migrated.contains(EyeGenetics.KEY));
         assertFalse(migrated.contains("GeneEyeColor"));
@@ -146,7 +146,7 @@ class McaDataFixersTest {
     @Test
     void nestedFuturePayloadIsOpaqueEvenWhenOuterVersionNeedsMigration() {
         CompoundTag future = new CompoundTag();
-        future.putInt(McaDataFixers.DATA_VERSION_KEY, 5);
+        future.putInt(McaDataFixers.DATA_VERSION_KEY, McaDataFixers.CURRENT_VERSION + 1);
         future.putString("EyeHeight", "future-format");
         future.putString(EyeGenetics.KEY, "opaque");
         CompoundTag input = new CompoundTag();
@@ -154,7 +154,7 @@ class McaDataFixersTest {
         input.put("MCAData", future);
 
         CompoundTag migrated = McaDataFixers.update(input);
-        assertEquals(4, migrated.getInt(McaDataFixers.DATA_VERSION_KEY).orElseThrow());
+        assertEquals(McaDataFixers.CURRENT_VERSION, migrated.getInt(McaDataFixers.DATA_VERSION_KEY).orElseThrow());
         assertEquals(future, migrated.getCompound("MCAData").orElseThrow());
         assertFalse(migrated.contains(EyeGenetics.KEY));
         McaDataFixers.stampCurrentVersion(migrated);
@@ -172,5 +172,35 @@ class McaDataFixersTest {
 
         legacy.putBoolean("AgeLocked", false);
         assertFalse(McaDataFixers.update(legacy).getBoolean("AgeLocked").orElseThrow());
+    }
+    @Test
+    void sharedHairMovesAllLegacyIdsInFlatAndNestedSavesWithoutChangingUnknownOrFutureData() {
+        for (String legacy : new String[]{"male/5", "female/7", "male/19", "female/19", "custom/91"}) {
+            String id = "mca:skins/hair/" + legacy + ".png";
+            String expected = legacy.startsWith("custom/") ? id
+                    : "mca:skins/hair/neutral/" + (legacy.endsWith("/19") ? 19 : 7) + ".png";
+            CompoundTag old = new CompoundTag();
+            old.putInt(McaDataFixers.DATA_VERSION_KEY, 4);
+            for (String key : new String[]{"Hair", "HairStyle", "HairBase"}) old.putString(key, id);
+            CompoundTag nested = new CompoundTag();
+            nested.put("MCAData", old.copy());
+            for (CompoundTag payload : new CompoundTag[]{old, nested}) {
+                CompoundTag before = payload.copy();
+                CompoundTag migrated = McaDataFixers.update(payload);
+                CompoundTag appearance = migrated.getCompound("MCAData").orElse(migrated);
+                for (String key : new String[]{"Hair", "HairStyle", "HairBase"}) {
+                    assertEquals(expected, appearance.getString(key).orElseThrow(), key + ": " + id);
+                }
+                assertEquals(5, appearance.getInt(McaDataFixers.DATA_VERSION_KEY).orElseThrow());
+                assertEquals(before, payload);
+                assertEquals(migrated, McaDataFixers.update(migrated));
+            }
+            CompoundTag future = old.copy();
+            future.putInt(McaDataFixers.DATA_VERSION_KEY, McaDataFixers.CURRENT_VERSION + 1);
+            CompoundTag before = future.copy();
+            assertEquals(before, McaDataFixers.update(future));
+            nested.put("MCAData", future);
+            assertEquals(before, McaDataFixers.update(nested).getCompound("MCAData").orElseThrow());
+        }
     }
 }

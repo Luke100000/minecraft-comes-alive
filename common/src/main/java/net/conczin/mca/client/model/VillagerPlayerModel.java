@@ -39,9 +39,10 @@ public class VillagerPlayerModel extends PlayerModel {
             if (visuals.baby()) {
                 state.isPassenger = true;
                 if (!passenger) {
-                    state.walkAnimationSpeed = (float) Math.sin(state.ageInTicks / 12F);
-                    state.walkAnimationPos = (float) Math.cos(state.ageInTicks / 9F) * 3F;
-                    state.yRot += (float) Math.sin(state.ageInTicks / 2F);
+                    var pose = MCAModelMorphology.BabyPose.at(state.ageInTicks, state.yRot);
+                    state.walkAnimationSpeed = pose.limbDistance();
+                    state.walkAnimationPos = pose.limbAngle();
+                    state.yRot = pose.headYaw();
                 }
             }
             if (state instanceof VillagerRenderState villager && villager.vanillaBaby) {

@@ -77,19 +77,34 @@ public class SkinExporter {
     }
 
     public static NativeImage createSkin(VillagerVisuals visuals, String variant) {
+        return createSkin(visuals, variant, visuals.eyes(), getHairColor(visuals));
+    }
+
+    /** Cached portraits must not freeze the rainbow colors of the frame that filled the cache. */
+    public static NativeImage createCachedSkin(VillagerVisuals visuals, String variant) {
+        return createSkin(visuals, variant, visuals.eyes().withStaticColors(), getStaticHairColor(visuals));
+    }
+
+    private static NativeImage createSkin(VillagerVisuals visuals, String variant,
+                                          EyeTextureLayers.Appearance eyes, int hairColor) {
         List<SkinLayer> layers = new ArrayList<>();
         NativeImage base = null;
         boolean complete = false;
         try {
-            addLayer(layers, getSkin(visuals), getSkinColor(visuals), false);
-            addLayer(layers, getFace(visuals), 0xFFFFFFFF, true);
-            addLayer(layers, getClothes(visuals, variant), 0xFFFFFFFF, false);
-            int hairColor = getHairColor(visuals);
+            addLayer(layers, getSkin(visuals), getSkinColor(visuals), LayerKind.NORMAL);
+            addLayer(layers, eyes.texture(), 0xFFFFFFFF, LayerKind.FACE);
+            addLayer(layers, getClothes(visuals, variant), 0xFFFFFFFF, LayerKind.NORMAL);
             VillagerAppearance.forEachHairLayer(visuals, identifier -> {
-                addLayer(layers, getLibraryOrResourceIdentifier(identifier), hairColor, false);
+                Identifier texture = getLibraryOrResourceIdentifier(identifier);
+                if (SkinCache.isLibraryIdentifier(identifier)) {
+                    NativeImage hair = texture == null ? null : loadTexture(texture);
+                    if (hair != null) layers.add(new SkinLayer(hair, hairColor, LayerKind.LIBRARY_HAIR));
+                } else {
+                    addLayer(layers, texture, hairColor, LayerKind.NORMAL);
+                }
                 String overlay = VillagerAppearance.hairOverlayIdentifier(identifier);
                 if (overlay != null) {
-                    addLayer(layers, Identifier.tryParse(overlay), 0xFFFFFFFF, false);
+                    addLayer(layers, Identifier.tryParse(overlay), 0xFFFFFFFF, LayerKind.NORMAL);
                 }
             });
 
@@ -102,10 +117,10 @@ public class SkinExporter {
             }
             base = new NativeImage(size, size, true);
             for (SkinLayer layer : layers) {
-                if (layer.face()) {
-                    compositeFace(base, layer.image(), visuals);
-                } else {
-                    composite(base, layer.image(), layer.tint());
+                switch (layer.kind()) {
+                    case FACE -> compositeFace(base, layer.image(), eyes, visuals.tickCount());
+                    case LIBRARY_HAIR -> compositeLibraryHair(base, layer.image(), layer.tint());
+                    case NORMAL -> composite(base, layer.image(), layer.tint());
                 }
             }
             complete = true;
@@ -120,13 +135,27 @@ public class SkinExporter {
         }
     }
 
-    private record SkinLayer(NativeImage image, int tint, boolean face) {}
+    static void compositeLibraryHair(NativeImage base, NativeImage hair, int color) {
+        HairTextureLayers layers = HairTextureLayers.split(hair);
+        if (layers.tinted() == hair || layers.fixed() == hair) {
+            composite(base, hair, layers.tinted() == hair ? color : 0xFFFFFFFF);
+        } else {
+            try (NativeImage tinted = layers.tinted(); NativeImage fixed = layers.fixed()) {
+                composite(base, tinted, color);
+                composite(base, fixed, 0xFFFFFFFF);
+            }
+        }
+    }
 
-    private static void addLayer(List<SkinLayer> layers, Identifier id, int tint, boolean face) {
+    private enum LayerKind { NORMAL, FACE, LIBRARY_HAIR }
+
+    private record SkinLayer(NativeImage image, int tint, LayerKind kind) {}
+
+    private static void addLayer(List<SkinLayer> layers, Identifier id, int tint, LayerKind kind) {
         if (id != null) {
             NativeImage image = loadTexture(id);
             if (image != null) {
-                layers.add(new SkinLayer(image, tint, face));
+                layers.add(new SkinLayer(image, tint, kind));
             }
         }
     }
@@ -228,6 +257,10 @@ public class SkinExporter {
         if (visuals.rainbowHair()) {
             return RainbowColor.sheep(visuals.tickCount());
         }
+        return getStaticHairColor(visuals);
+    }
+
+    private static int getStaticHairColor(VillagerVisuals visuals) {
         int hairDye = visuals.hairDye();
         if (hairDye != 0xFF000000) {
             return hairDye;
@@ -315,10 +348,6 @@ public class SkinExporter {
 
     public static Identifier getLibraryOrResourceIdentifier(String identifier) {
         return SkinCache.resolveTextureIdentifier(identifier);
-    }
-
-    private static void compositeFace(NativeImage base, NativeImage face, VillagerVisuals visuals) {
-        compositeFace(base, face, visuals.eyes(), visuals.tickCount());
     }
 
     static void compositeFace(NativeImage base, NativeImage face, EyeTextureLayers.Appearance eyes, float time) {

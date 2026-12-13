@@ -19,8 +19,8 @@ public final class MCALayerDefinitions {
     }
 
     private static void registerArmor(BiConsumer<ModelLayerLocation, Supplier<LayerDefinition>> register,
-                                      ArmorModelSet<ModelLayerLocation> locations, float inner, float outer) {
-        ArmorModelSet<MeshDefinition> meshes = MCAModelGeometry.armorData(new CubeDeformation(inner), new CubeDeformation(outer));
+                                      ArmorModelSet<ModelLayerLocation> locations) {
+        ArmorModelSet<MeshDefinition> meshes = MCAModelGeometry.armorData(new CubeDeformation(0.5F), new CubeDeformation(1.0F));
         register.accept(locations.head(), () -> LayerDefinition.create(meshes.head(), 64, 32));
         register.accept(locations.chest(), () -> LayerDefinition.create(meshes.chest(), 64, 32));
         register.accept(locations.legs(), () -> LayerDefinition.create(meshes.legs(), 64, 32));
@@ -46,10 +46,10 @@ public final class MCALayerDefinitions {
         register.accept(MCAModelLayers.ZOMBIE_VILLAGER_HAIR,
                 () -> LayerDefinition.create(MCAModelGeometry.overlayData(new CubeDeformation(ZOMBIE_VILLAGER_HAIR_DILATION), false), 64, 64));
 
-        registerArmor(register, MCAModelLayers.VILLAGER_ARMOR, 0.3F, 0.55F);
+        registerArmor(register, MCAModelLayers.VILLAGER_ARMOR);
 
         register.accept(MCAModelLayers.PLAYER_ATTACHMENTS,
                 () -> LayerDefinition.create(MCAModelGeometry.attachmentData(CubeDeformation.NONE), 64, 64));
-        registerArmor(register, MCAModelLayers.PLAYER_ARMOR, 0.5F, 1.0F);
+        registerArmor(register, MCAModelLayers.PLAYER_ARMOR);
     }
 }

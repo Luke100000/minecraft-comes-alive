@@ -1,9 +1,6 @@
 package net.conczin.mca.client.render;
 
-import net.conczin.mca.MCAClient;
-import net.conczin.mca.client.gui.VillagerEditorScreen;
 import net.conczin.mca.entity.VillagerLike;
-import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.entity.state.LivingEntityRenderState;
 import net.minecraft.world.entity.EntityAttachment;
 import net.minecraft.world.entity.LivingEntity;
@@ -24,18 +21,7 @@ public final class VillagerRenderStateHooks {
     }
 
     public static @org.jspecify.annotations.Nullable VillagerRenderData playerRenderData(Player player) {
-        VillagerLike<?> visualsSource = MCAClient.getRenderedGeneticsPlayerData(player.getUUID()).orElse(null);
-        VillagerLike.PlayerModel playerModel = visualsSource != null
-                ? visualsSource.getPlayerModel()
-                : VillagerLike.PlayerModel.VANILLA;
-
-        if (Minecraft.getInstance().gui.screen() instanceof VillagerEditorScreen editor && editor.hasVillagerData()
-                && editor.isPlayerPreview(player) && MCAClient.isPlayerRendererAllowed()) {
-            visualsSource = editor.getVillager();
-            playerModel = editor.getSelectedPlayerModel();
-        }
-
-        return VillagerRenderData.create(playerModel, visualsSource, player);
+        return PlayerRenderState.data(player);
     }
 
     public static void extractScaledBounds(LivingEntity entity, LivingEntityRenderState state) {

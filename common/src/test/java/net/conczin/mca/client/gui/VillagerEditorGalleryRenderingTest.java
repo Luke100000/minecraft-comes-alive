@@ -26,6 +26,7 @@ import net.minecraft.server.packs.resources.Resource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.entity.Pose;
 import org.joml.Quaternionfc;
 import org.joml.Vector3fc;
 import org.junit.jupiter.api.BeforeAll;
@@ -41,6 +42,7 @@ import java.util.Optional;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrowsExactly;
 
 class VillagerEditorGalleryRenderingTest {
@@ -67,13 +69,20 @@ class VillagerEditorGalleryRenderingTest {
     void galleryAppliesTheCardAndRestoresTheSkinIfDrawingStops() throws Exception {
         TestScreen screen = gallery(List.of("test:card"));
         RecordingGraphics graphics = allocate(RecordingGraphics.class);
+        TestVillager preview = (TestVillager) screen.villagerVisualization;
+        preview.setPose(Pose.SLEEPING);
+        preview.sleeping = true;
 
         screen.stopBeforeDrawing = true;
         assertThrowsExactly(StopBeforeDrawing.class, () -> screen.extractRenderState(graphics, 0, 0, 0));
 
-        TestVillager preview = (TestVillager) screen.villagerVisualization;
+        assertEquals(Pose.STANDING, preview.getPose());
+        assertFalse(preview.isSleeping());
         assertEquals("test:card", preview.skinAtDraw);
         assertEquals("test:base", preview.getSkin());
+        assertEquals(0.0F, preview.yBodyRot, "Failed draws must restore the gallery model's pose");
+        assertEquals(0.0F, preview.yHeadRot);
+        assertEquals(0.0F, preview.getYRot());
     }
 
     @Test
@@ -186,9 +195,32 @@ class VillagerEditorGalleryRenderingTest {
         private String skinAtDraw;
         private Identifier eye;
         private Identifier alternative;
+        // allocateInstance skips the constructor that normally creates SynchedEntityData.
+        private Pose pose;
+        private boolean sleeping;
 
         private TestVillager() {
             super(null, null, Gender.MALE);
+        }
+
+        @Override
+        public Pose getPose() {
+            return pose;
+        }
+
+        @Override
+        public void setPose(Pose pose) {
+            this.pose = pose;
+        }
+
+        @Override
+        public boolean isSleeping() {
+            return sleeping;
+        }
+
+        @Override
+        public void clearSleepingPos() {
+            sleeping = false;
         }
 
         @Override
@@ -221,7 +253,6 @@ class VillagerEditorGalleryRenderingTest {
         @Override public String getHairStyleId() { return ""; }
         @Override public boolean isBurned() { return false; }
         @Override public boolean isSlim() { return false; }
-        @Override public boolean isSleeping() { return false; }
         @Override public boolean isDeadOrDying() { return false; }
         @Override public float getInfectionProgress() { return 0; }
         @Override public AgeState getAgeState() { return AgeState.ADULT; }

@@ -1,6 +1,9 @@
 {
   "itemGroup.mca.mca_tab": "Minecraft Comes Alive",
 
+  "mca.config.unreadable.title": "MCA couldn't read mca.json",
+  "mca.config.unreadable.message": "Using temporary defaults. Repair config/mca.json and restart Minecraft.",
+
   "entity.minecraft.villager.mca.none": "Jobless",
 
   "entity.minecraft.villager.mca.outlaw": "Outlaw",
@@ -21,6 +24,7 @@
   "entity.mca.male_zombie_villager": "Male Zombie Villager",
   "entity.mca.female_zombie_villager": "Female Zombie Villager",
   "entity.mca.crib": "Crib",
+  "interaction.crib.inventory_full": "Your inventory is full.",
 
   "entity.mca.ancient_cultist": "Ancient Cultist",
 
@@ -817,6 +821,11 @@
   "gui.villager_editor.page.personality": "Personality",
   "gui.villager_editor.page.traits": "Traits",
   "gui.villager_editor.page.debug": "Debug",
+  "gui.villager_editor.subpage.body": "Body",
+  "gui.villager_editor.subpage.clothing_style": "Clothes",
+  "gui.villager_editor.subpage.hair_style": "Hair",
+  "gui.villager_editor.subpage.eyes": "Eyes",
+  "gui.villager_editor.eyes.closed": "Closed Eyes",
   "gui.villager_editor.search": "Search",
   "gui.villager_editor.villager_skin": "Villager",
   "gui.villager_editor.wide": "Wide",

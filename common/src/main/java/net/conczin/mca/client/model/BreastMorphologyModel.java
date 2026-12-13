@@ -29,7 +29,10 @@ public final class BreastMorphologyModel extends Model<BreastMorphologyModel.Sta
         breastsWear = breastTransform.getChild(BREASTPLATE);
     }
 
-    public State capture(PlayerModel parent, AvatarRenderState state, VillagerVisuals visuals, boolean showWear) {
+    public @Nullable State capture(PlayerModel parent, AvatarRenderState state, VillagerVisuals visuals, boolean showWear) {
+        if (!parent.root().visible || !parent.body.visible || !MCAModelMorphology.hasVisibleBreasts(visuals)) {
+            return null;
+        }
         var deferredPose = DeferredPlayerPose.forParent(state, parent);
         return new State(deferredPose == null ? HumanoidModelPose.capture(parent) : deferredPose.fallback().bones(), deferredPose,
                 visuals, parent.root().visible && parent.body.visible, showWear);

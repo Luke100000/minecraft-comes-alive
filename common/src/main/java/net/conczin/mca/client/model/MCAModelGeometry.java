@@ -15,6 +15,9 @@ public final class MCAModelGeometry {
     public static final String BREASTS = "breasts";
     public static final String BREASTPLATE = "breastplate";
     static final float BREAST_WEAR_DILATION = 0.1F;
+    // The rotated, scaled shell only needs to clear the 0.225-pixel outer wear.
+    // Full torso padding pushes its rear edge through the back of the chestplate.
+    private static final CubeDeformation BREAST_ARMOR_DILATION = new CubeDeformation(0.25F);
     static final float BREAST_X = -3.25F;
     static final float BREAST_Y = -1.25F;
     static final float BREAST_Z = -1.5F;
@@ -48,13 +51,13 @@ public final class MCAModelGeometry {
 
     public static MeshDefinition armorData(CubeDeformation dilation) {
         MeshDefinition mesh = HumanoidModel.createMesh(dilation, 0.0F);
-        addBreastParts(mesh.getRoot().getChild(PartNames.BODY), dilation, false);
+        addBreastParts(mesh.getRoot().getChild(PartNames.BODY), BREAST_ARMOR_DILATION, false);
         return mesh;
     }
 
     public static ArmorModelSet<MeshDefinition> armorData(CubeDeformation inner, CubeDeformation outer) {
         ArmorModelSet<MeshDefinition> meshes = HumanoidModel.createArmorMeshSet(inner, outer);
-        addBreastParts(meshes.chest().getRoot().getChild(PartNames.BODY), outer, false);
+        addBreastParts(meshes.chest().getRoot().getChild(PartNames.BODY), BREAST_ARMOR_DILATION, false);
         return meshes;
     }
 

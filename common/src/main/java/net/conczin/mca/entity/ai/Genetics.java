@@ -59,6 +59,24 @@ public class Genetics implements Iterable<Genetics.Gene> {
         this.entity = entity;
     }
 
+    void saveInheritance(CompoundTag tag) {
+        var registries = entity.asEntity().registryAccess();
+        for (GeneType type : GENOMES) {
+            type.parameter.save(tag, entity.getTrackedValue(type.parameter), registries);
+        }
+        EYES.save(tag, getEyePayload(), registries);
+        VillagerLike.EYE_TEXTURE.save(tag, entity.getEyeTexture(), registries);
+    }
+
+    void loadInheritance(CompoundTag tag) {
+        var registries = entity.asEntity().registryAccess();
+        for (GeneType type : GENOMES) {
+            entity.setTrackedValue(type.parameter, type.parameter.load(tag, registries));
+        }
+        setEyePayload(EYES.load(tag, registries));
+        entity.setEyeTexture(VillagerLike.EYE_TEXTURE.load(tag, registries));
+    }
+
     public CompoundTag getEyePayload() { return entity.getTrackedValue(EYES).copy(); }
     public void setEyePayload(CompoundTag payload) {
         if (!payload.equals(entity.getTrackedValue(EYES))) {

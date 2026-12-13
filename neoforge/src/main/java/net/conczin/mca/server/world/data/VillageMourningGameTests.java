@@ -2,6 +2,7 @@ package net.conczin.mca.server.world.data;
 
 
 import net.conczin.mca.Config;
+import net.conczin.mca.gametest.GameTestBrain;
 import net.conczin.mca.block.TombstoneBlock;
 import net.conczin.mca.entity.VillagerEntityMCA;
 import net.conczin.mca.entity.VillagerFactory;
@@ -818,6 +819,55 @@ public final class VillageMourningGameTests {
     }
 
     @GameTest(templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void resurrectionWaitsUntilBothSpousesAreAlive(GameTestHelper helper) {
+        var first = spawnVillager(helper, new BlockPos(2, 1, 2), "First").getRelationships();
+        var second = spawnVillager(helper, new BlockPos(4, 1, 2), "Second").getRelationships();
+        var firstNode = first.getFamilyEntry();
+        var secondNode = second.getFamilyEntry();
+        firstNode.marry(secondNode);
+        var cause = helper.getLevel().damageSources().generic();
+        first.onDeath(cause);
+        second.onDeath(cause);
+        helper.startSequence()
+                .thenWaitUntil(() -> helper.assertTrue(firstNode.isDeceased() && secondNode.isDeceased(),
+                        "waiting for queued death finalization"))
+                .thenExecute(() -> {
+                    first.onResurrection();
+                    helper.assertTrue(!firstNode.isDeceased() && secondNode.isDeceased(), "only one spouse returned");
+                    helper.assertTrue(firstNode.getRelationshipState() == RelationshipState.WIDOW
+                                    && secondNode.getRelationshipState() == RelationshipState.WIDOW
+                                    && firstNode.partner().equals(secondNode.id()) && secondNode.partner().equals(firstNode.id()),
+                            "the first return must keep the history, not remarry a still-dead spouse");
+
+                    second.onResurrection();
+                    helper.assertTrue(first.isMarriedTo(second.getUUID()) && second.isMarriedTo(first.getUUID()),
+                            "the second return must restore a still-reciprocal marriage");
+                }).thenSucceed();
+    }
+
+    @GameTest(templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void resurrectionRespectsTheSurvivorsNewMarriage(GameTestHelper helper) {
+        var deceased = spawnVillager(helper, new BlockPos(2, 1, 2), "Deceased").getRelationships();
+        var survivor = spawnVillager(helper, new BlockPos(4, 1, 2), "Survivor").getRelationships();
+        var newSpouse = spawnVillager(helper, new BlockPos(6, 1, 2), "New spouse").getRelationships();
+        deceased.getFamilyEntry().marry(survivor.getFamilyEntry());
+        deceased.onDeath(helper.getLevel().damageSources().generic());
+        var deceasedNode = deceased.getFamilyEntry();
+        helper.startSequence()
+                .thenWaitUntil(() -> helper.assertTrue(deceasedNode.isDeceased(),
+                        "waiting for queued death finalization"))
+                .thenExecute(() -> {
+                    survivor.getFamilyEntry().marry(newSpouse.getFamilyEntry());
+
+                    deceased.onResurrection();
+                    helper.assertTrue(deceased.getPartnerUUID().isEmpty() && deceased.getFamilyEntry().partner().equals(survivor.getUUID()),
+                            "the returning villager must keep history without reviving an old marriage");
+                    helper.assertTrue(survivor.isMarriedTo(newSpouse.getUUID()) && newSpouse.isMarriedTo(survivor.getUUID()),
+                            "resurrection must not break the survivor's new marriage");
+                }).thenSucceed();
+    }
+
+    @GameTest(templateNamespace = "minecraft", template = "bastion/blocks/air")
     public static void adminAssumeDeadPreservesNeverMarriedState(GameTestHelper helper) {
         var tree = FamilyTree.get(helper.getLevel());
         var single = tree.getOrCreate(UUID.randomUUID(), "Single" + UUID.randomUUID(), Gender.MALE);
@@ -1346,16 +1396,17 @@ public final class VillageMourningGameTests {
         VillagerEntityMCA meet = spawnVillager(helper, new BlockPos(3, 1, 1), "Burst Meet Probe");
         VillagerEntityMCA work = spawnVillager(helper, new BlockPos(4, 1, 1), "Burst Work Probe");
         VillagerEntityMCA rest = spawnVillager(helper, new BlockPos(5, 1, 1), "Burst Rest Probe");
-        // Keep the IDLE test resident independent of random spawn professions
-        // and the shared test world's clock before testing mourning selection.
-        makeAwake(idle);
+        List<VillagerEntityMCA> residents = List.of(idle, meet, work, rest);
+        residents.forEach(VillageMourningGameTests::makeAwake);
         GlobalPos poi = GlobalPos.of(helper.getLevel().dimension(), helper.absolutePos(new BlockPos(2, 1, 2)));
         meet.getBrain().setMemory(MemoryModuleType.MEETING_POINT, poi);
         meet.getBrain().setActiveActivityIfPossible(Activity.MEET);
         work.getBrain().setMemory(MemoryModuleType.JOB_SITE, poi);
         work.getBrain().setActiveActivityIfPossible(Activity.WORK);
         rest.getBrain().setActiveActivityIfPossible(Activity.REST);
-        List<VillagerEntityMCA> residents = List.of(idle, meet, work, rest);
+        helper.assertTrue(idle.getBrain().isActive(Activity.IDLE) && meet.getBrain().isActive(Activity.MEET)
+                        && work.getBrain().isActive(Activity.WORK) && rest.getBrain().isActive(Activity.REST),
+                "fixture must establish all four activities before the mourning burst");
         long now = helper.getLevel().getGameTime();
         setDayTime(helper.getLevel(), 6_000L);
         Village due = withNextMourningTime(villageWithGraveyard(helper, grave), now, helper.getLevel());

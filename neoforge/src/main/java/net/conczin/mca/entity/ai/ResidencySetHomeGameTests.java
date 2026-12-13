@@ -6,6 +6,7 @@ import net.minecraft.util.ProblemReporter;
 import net.minecraft.world.level.storage.TagValueInput;
 import net.minecraft.world.level.storage.TagValueOutput;
 
+import com.mojang.authlib.GameProfile;
 import net.conczin.mca.entity.VillagerEntityMCA;
 import net.conczin.mca.entity.VillagerFactory;
 import net.conczin.mca.entity.ai.brain.WalkTargetFailureMemory;
@@ -41,6 +42,8 @@ import net.minecraft.world.entity.ai.village.poi.PoiTypes;
 import net.minecraft.world.entity.raid.Raid;
 import net.minecraft.world.entity.schedule.Activity;
 import net.minecraft.world.attribute.EnvironmentAttribute;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.BedBlock;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
@@ -48,10 +51,12 @@ import net.minecraft.world.level.block.state.properties.BedPart;
 import net.minecraft.world.phys.Vec3;
 import net.conczin.mca.neoforge.gametest.GameTestHolder;
 import net.conczin.mca.neoforge.gametest.PrefixGameTestTemplate;
+import net.neoforged.neoforge.common.util.FakePlayer;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 
 @GameTestHolder("minecraft")
 @PrefixGameTestTemplate(false)
@@ -173,6 +178,169 @@ public final class ResidencySetHomeGameTests {
         helper.assertTrue(GameTestPoi.getFreeTickets(helper.getLevel().getPoiManager(), blockedHead) == 1,
                 "failed reassignment claimed the blocked HOME ticket");
         helper.succeed();
+    }
+
+    @GameTest(batch = "mca_set_home_unloaded", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void setHomeSkipsUnloadedBedAndUsesLoadedAlternative(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var center = helper.absolutePos(new BlockPos(2_304, 48, 2_304));
+        var chunk = ChunkPos.containing(center);
+        var search = new BlockPos(chunk.getMaxBlockX() - 1, center.getY(), chunk.getMinBlockZ() + 8);
+        var unavailable = search.east(2);
+        var unloaded = ChunkPos.containing(unavailable);
+        var oldFoot = search.west(11).south();
+        var newFoot = search.west(5).south();
+        // Bring in only the origin chunk, not a player/region ticket that loads the neighbor.
+        level.getChunk(chunk.x(), chunk.z());
+        for (int x = chunk.getMinBlockX() + 2; x <= chunk.getMaxBlockX() - 1; x++) {
+            for (int z = search.getZ() - 2; z <= search.getZ() + 3; z++) {
+                var feet = new BlockPos(x, search.getY(), z);
+                int flags = Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE;
+                level.setBlock(feet.below(), Blocks.STONE.defaultBlockState(), flags);
+                level.setBlock(feet, Blocks.AIR.defaultBlockState(), flags);
+                level.setBlock(feet.above(), Blocks.AIR.defaultBlockState(), flags);
+            }
+        }
+        var oldHome = placeBed(helper, oldFoot, Direction.SOUTH);
+        var villager = spawnVillager(helper, oldFoot.north(2));
+        var poi = level.getPoiManager();
+        var homeType = level.registryAccess().lookupOrThrow(Registries.POINT_OF_INTEREST_TYPE).getOrThrow(PoiTypes.HOME);
+        try {
+            helper.assertTrue(villager.getResidency().trySetHome(level, oldFoot), "fixture could not claim existing home");
+            poi.add(unavailable, homeType);
+            helper.assertTrue(level.getChunkSource().getChunkNow(unloaded.x(), unloaded.z()) == null
+                            && poi.exists(unavailable, type -> type.is(PoiTypes.HOME)),
+                    "fixture: a nearby bed POI must be indexed without its terrain present");
+
+            helper.assertTrue(!villager.getResidency().trySetHome(level, search), "an unverified, unloaded bed was assigned");
+            helper.assertTrue(level.getChunkSource().getChunkNow(unloaded.x(), unloaded.z()) == null,
+                    "manual Set Home woke the neighbor just to read the bed block");
+            assertHome(helper, villager, oldHome);
+            helper.assertTrue(GameTestPoi.getFreeTickets(poi, oldHome) == 0 && GameTestPoi.getFreeTickets(poi, unavailable) == 1,
+                    "failed Set Home changed the current bed claim or took the unavailable one");
+
+            var written = level.getChunkSource().chunkMap.read(unloaded).join();
+            helper.assertTrue(written.isEmpty() || !"minecraft:full".equals(written.get().getString("Status").orElse("")),
+                    "fixture: a stale POI must not have a saved full chunk");
+            var player = new FakePlayer(level, new GameProfile(UUID.randomUUID(), "McaSetHomeTest"));
+            player.setPos(Vec3.atBottomCenterOf(search));
+            villager.getResidency().setHome(player);
+            helper.assertTrue(level.getChunkSource().getChunkNow(unloaded.x(), unloaded.z()) == null,
+                    "an index entry for missing terrain must not trigger generation on Set Home");
+            assertHome(helper, villager, oldHome);
+
+            BlockPos newHome = placeBed(helper, newFoot, Direction.SOUTH);
+            villager.getResidency().setHome(player);
+            assertHome(helper, villager, newHome);
+            helper.assertTrue(villager.getResidency().trySetHome(level, search),
+                    "the same loaded bed could not be reselected while the other remained unavailable");
+            assertHome(helper, villager, newHome);
+            helper.assertTrue(level.getChunkSource().getChunkNow(unloaded.x(), unloaded.z()) == null
+                            && GameTestPoi.getFreeTickets(poi, unavailable) == 1
+                            && GameTestPoi.getFreeTickets(poi, oldHome) == 1 && GameTestPoi.getFreeTickets(poi, newHome) == 0,
+                    "the loaded bed handoff woke or modified the unavailable POI");
+        } finally {
+            villager.getResidency().leaveVillage();
+            villager.discard();
+            for (BlockPos foot : List.of(oldFoot, newFoot)) {
+                level.removeBlock(foot.south(), false);
+                level.removeBlock(foot, false);
+            }
+            poi.remove(unavailable);
+        }
+        helper.succeed();
+    }
+
+    @GameTest(batch = "mca_set_home_unloaded", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void reselectingUnloadedRememberedHomeRetainsItsTicket(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var center = helper.absolutePos(new BlockPos(4_608, 48, 4_608));
+        var chunk = ChunkPos.containing(center);
+        var search = new BlockPos(chunk.getMaxBlockX() - 1, center.getY(), chunk.getMinBlockZ() + 8);
+        var unavailable = search.east(2);
+        var unloaded = ChunkPos.containing(unavailable);
+        var villager = spawnVillager(helper, search.west(4));
+        var poi = level.getPoiManager();
+        var type = level.registryAccess().lookupOrThrow(Registries.POINT_OF_INTEREST_TYPE).getOrThrow(PoiTypes.HOME);
+        try {
+            poi.add(unavailable, type);
+            helper.assertTrue(poi.take(found -> found.is(PoiTypes.HOME), (found, pos) -> pos.equals(unavailable),
+                    unavailable, 1).isPresent(), "fixture: expected an indexed, owned remembered bed");
+            villager.getBrain().setMemory(MemoryModuleType.HOME, GlobalPos.of(level.dimension(), unavailable));
+            villager.getBrain().setMemory(MemoryModuleTypeMCA.FORCED_HOME, true);
+            helper.assertTrue(level.getChunkSource().getChunkNow(unloaded.x(), unloaded.z()) == null,
+                    "fixture: remembered bed's terrain must be unloaded");
+
+            var player = new FakePlayer(level, new GameProfile(UUID.randomUUID(), "McaRememberedBed"));
+            player.setPos(Vec3.atBottomCenterOf(search));
+            villager.getResidency().setHome(player);
+            helper.assertTrue(level.getChunkSource().getChunkNow(unloaded.x(), unloaded.z()) == null,
+                    "manual Set Home generated terrain for a stale remembered bed");
+            assertHome(helper, villager, unavailable);
+            helper.assertTrue(GameTestPoi.getFreeTickets(poi, unavailable) == 0, "verification released the remembered bed's ticket");
+        } finally {
+            poi.remove(unavailable);
+            villager.discard();
+        }
+        helper.succeed();
+    }
+
+    @GameTest(batch = "mca_set_home_saved_neighbor", templateNamespace = "minecraft",
+            template = "bastion/blocks/air", timeoutTicks = 160)
+    public static void manualSetHomeReopensOneSavedBedChunk(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var chunks = level.getChunkSource();
+        var center = helper.absolutePos(new BlockPos(6_912, 48, 6_912));
+        var origin = ChunkPos.containing(center);
+        var search = new BlockPos(origin.getMaxBlockX() - 1, center.getY(), origin.getMinBlockZ() + 8);
+        var newFoot = search.east(3);
+        var savedBedChunk = ChunkPos.containing(newFoot);
+        var oldFoot = search.west(11);
+        int flags = Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE;
+        level.getChunk(origin.x(), origin.z());
+        level.getChunk(savedBedChunk.x(), savedBedChunk.z());
+        for (int x = origin.getMinBlockX() + 2; x <= savedBedChunk.getMinBlockX() + 7; x++) {
+            for (int z = search.getZ() - 2; z <= search.getZ() + 3; z++) {
+                BlockPos feet = new BlockPos(x, search.getY(), z);
+                level.setBlock(feet.below(), Blocks.STONE.defaultBlockState(), flags);
+                level.setBlock(feet, Blocks.AIR.defaultBlockState(), flags);
+                level.setBlock(feet.above(), Blocks.AIR.defaultBlockState(), flags);
+            }
+        }
+        BlockPos oldHome = placeBed(helper, oldFoot, Direction.SOUTH);
+        BlockPos newHome = placeBed(helper, newFoot, Direction.SOUTH);
+        var poi = level.getPoiManager();
+        helper.startSequence().thenWaitUntil(() -> {
+            helper.assertTrue(chunks.getChunkNow(savedBedChunk.x(), savedBedChunk.z()) == null,
+                    "fixture is still waiting for the real bed chunk to unload");
+            var savedChunk = chunks.chunkMap.read(savedBedChunk).join();
+            helper.assertTrue(savedChunk.isPresent() && "minecraft:full".equals(savedChunk.get().getString("Status").orElse("")),
+                    "fixture is still waiting for the normal full-chunk save");
+        }).thenExecute(() -> {
+            level.getChunk(origin.x(), origin.z());
+            helper.assertTrue(chunks.getChunkNow(savedBedChunk.x(), savedBedChunk.z()) == null
+                            && GameTestPoi.getFreeTickets(poi, newHome) == 1,
+                    "fixture needs a saved, indexed bed with no loaded terrain");
+            var player = new FakePlayer(level, new GameProfile(UUID.randomUUID(), "McaSavedBed"));
+            player.setPos(Vec3.atBottomCenterOf(search));
+            // Bring the actor into the already loaded origin after the neighbor unloads.
+            // A discarded actor left over from fixture setup cannot make a real assignment.
+            var villager = spawnVillager(helper, search.west(2));
+            try {
+                helper.assertTrue(villager.getResidency().trySetHome(level, oldFoot), "fixture could not claim old HOME");
+                helper.assertTrue(villager.isAlive() && chunks.getChunkNow(savedBedChunk.x(), savedBedChunk.z()) == null,
+                        "fixture needs a live villager beside the unloaded bed chunk");
+                villager.getResidency().setHome(player);
+                assertHome(helper, villager, newHome);
+                helper.assertTrue(GameTestPoi.getFreeTickets(poi, newHome) == 0 && GameTestPoi.getFreeTickets(poi, oldHome) == 1,
+                        "the saved-bed handoff must transfer the actual POI claim");
+                helper.assertTrue(!level.getForceLoadedChunks().contains(savedBedChunk.pack()),
+                        "manual Set Home must not permanently force the candidate chunk");
+            } finally {
+                villager.getResidency().leaveVillage();
+                villager.discard();
+            }
+        }).thenSucceed();
     }
 
     @GameTest(batch = "mca_home_claim_handoff", templateNamespace = "mca", template = "gametest/isolated_ai_arena")
@@ -721,10 +889,17 @@ public final class ResidencySetHomeGameTests {
 
     @GameTest(batch = "mca_home_boundary_release", templateNamespace = "mca", template = "gametest/isolated_ai_arena")
     public static void nearerVillageCannotReleaseUnloadedResidentsHome(GameTestHelper helper) {
+        // Earlier batches can leave a registered bell close enough to absorb the second village.
+        var empty = new CompoundTag();
+        empty.put("villages", new ListTag());
+        VillageIndexGameTestFixture.withIndex(helper.getLevel(), empty, index -> checkBoundaryClaim(helper, index));
+        helper.succeed();
+    }
+
+    private static void checkBoundaryClaim(GameTestHelper helper, VillageManager manager) {
         prepareClaimVillage(helper);
         placeFloor(helper, 49, 56, 2, 8);
         ServerLevel level = helper.getLevel();
-        VillageManager manager = VillageManager.get(level);
         BlockPos foot = helper.absolutePos(new BlockPos(51, 1, 5));
         BlockPos head = placeBed(helper, foot, Direction.EAST);
         Village originalVillage = manager.findNearestVillage(head, Village.BORDER_MARGIN).orElseThrow();
@@ -751,10 +926,7 @@ public final class ResidencySetHomeGameTests {
                     "nearer village allowed release of an unloaded resident's bed");
         } finally {
             stale.discard();
-            manager.removeVillage(originalVillage.getId());
-            manager.removeVillage(nearerVillage.getId());
         }
-        helper.succeed();
     }
 
     @GameTest(templateNamespace = "minecraft", template = "bastion/blocks/air")
