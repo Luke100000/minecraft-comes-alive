@@ -138,6 +138,65 @@ public final class NavigationRecoveryGameTests {
         helper.succeed();
     }
 
+    @GameTest(batch = "mca_recompute_exact_detour", templateNamespace = "minecraft",
+            template = "bastion/blocks/air", timeoutTicks = 80)
+    public static void recomputeKeepsReachableDetourInsteadOfReversingToPartial(GameTestHelper helper) {
+        BlockPos start = helper.absolutePos(new BlockPos(40, 1, 40));
+        BlockPos target = start.east(2);
+        prepareFlatArea(helper, start, 35, 3);
+        for (int z = -31; z <= 31; z++) {
+            for (int y = 0; y < 3; y++) {
+                helper.getLevel().setBlockAndUpdate(start.offset(1, y, z), Blocks.STONE.defaultBlockState());
+            }
+        }
+        VillagerEntityMCA villager = spawnStationary(helper, start);
+        Config config = Config.getInstance();
+        int previousDistance = config.villagerPathfindingDistance;
+        try {
+            config.villagerPathfindingDistance = 160;
+            villager.getBrain().setMemory(MemoryModuleType.WALK_TARGET,
+                    new WalkTarget(new PersistentPathTarget(target), 0.5F, 0));
+            NavigationProbe navigation = new NavigationProbe(villager);
+            Path route = navigation.createPath(target, 0);
+            helper.assertTrue(route != null && route.canReach() && route.getNodeCount() > 48
+                            && navigation.moveTo(route, 0.5D),
+                    "The nearby destination needs an exact extended route around the wall");
+
+            // Six steps into that route, the closest ordinary endpoint is back where the walk started.
+            BlockPos checkpoint = route.getNodePos(6);
+            villager.setPos(Vec3.atBottomCenterOf(checkpoint));
+            villager.setOnGround(true);
+            route.setNextNodeIndex(7);
+            BlockPos change = checkpoint.above(2);
+            helper.getLevel().setBlockAndUpdate(change, Blocks.STONE.defaultBlockState());
+            helper.assertTrue(navigation.shouldRecomputePath(change), "The nearby change must trigger recomputation");
+            Path ordinary = navigation.probePath(Set.of(target), 0);
+            Path extended = navigation.createPathForPersistentIntent(Set.of(target), 0);
+            helper.assertTrue(MCAGroundPathNavigation.isUsefulPartialPath(ordinary, target)
+                            && ordinary.getEndNode().asBlockPos().equals(start) && extended != null && extended.canReach(),
+                    "Expected a backwards ordinary partial and a still-open exact detour after the change");
+            navigation.recomputeNow();
+            Path replanned = navigation.getPath();
+            helper.assertTrue(replanned != null && replanned != route && replanned.canReach()
+                            && replanned.getEndNode().asBlockPos().equals(target),
+                    "Recomputation reversed an active exact route to a partial at "
+                            + (replanned == null ? "null" : replanned.getEndNode()) + " from " + checkpoint);
+
+            for (Direction direction : Direction.Plane.HORIZONTAL) {
+                for (int y = 0; y < 3; y++) {
+                    helper.getLevel().setBlockAndUpdate(target.relative(direction).above(y), Blocks.STONE.defaultBlockState());
+                }
+            }
+            navigation.recomputeNow();
+            helper.assertTrue(navigation.getPath() == null || !navigation.getPath().canReach(),
+                    "A sealed destination must not retain the stale exact path");
+        } finally {
+            config.villagerPathfindingDistance = previousDistance;
+            villager.discard();
+        }
+        helper.succeed();
+    }
+
     @GameTest(batch = "mca_nearby_persistent_detour", templateNamespace = "minecraft",
             template = "bastion/blocks/air", timeoutTicks = 80)
     public static void nearbyPersistentIntentFindsItsWalkableDetour(GameTestHelper helper) {

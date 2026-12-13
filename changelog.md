@@ -5,6 +5,7 @@
 * Internal improvements and optimisations.
 
 ## Appearance
+* Adjusted villager and player armor so chestplates fit better and clip less at the back.
 * Sleeping villagers now stand upright in the Villager Editor preview.
 * Removed two duplicate hairstyles, including the extra bald option. Both styles are now under Neutral. (7/19 png files)
 * Closed Eyes is back in the Villager Editor for both players and villagers.
@@ -17,6 +18,7 @@
 
 ## Villagers
 * Set Home improvements.
+* Improved pathfinding so villagers are less likely to turn back and retrace their steps.
 * Villagers avoid shortcuts down stairs that could make them take fall damage.
 * Villagers keep their home village when they travel through portals. Moving to a new village frees up their old bed and removes them from the old resident list, even across dimensions or after a village merger.
 * Fixed a bug that could interrupt a villager's walk when they looked for a bed or workstation.
@@ -33,6 +35,7 @@
 * Fixed a bug that could bring dying villagers and zombies back to life during conversion.
 
 ## Families and cribs
+* Resurrecting a villager no longer restores their marriage while their spouse is still dead.
 * For pregnancies that start after this update, the family tree remembers both parents even if they remarry, turn into zombies or get cured. Restarting the server won't erase that information.
 * A villager can still give birth if the other parent dies. If you resurrect both parents, the family tree links them to their child again.
 * If your inventory is full, the baby stays in the crib and you'll see a message.

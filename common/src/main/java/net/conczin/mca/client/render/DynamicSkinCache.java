@@ -17,6 +17,7 @@ import net.minecraft.client.renderer.texture.AbstractTexture;
 import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.core.ClientAsset;
 import net.minecraft.resources.Identifier;
+import net.minecraft.util.Util;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.PlayerModelType;
 import net.minecraft.world.entity.player.PlayerSkin;
@@ -48,7 +49,11 @@ public final class DynamicSkinCache {
     private static final Map<SkinKey, CachedTexture> STITCHED_SKINS = textureCache();
     private static final Map<SkinKey, CachedTexture> CROPPED_FACES = textureCache();
 
-    record CachedTexture(Identifier id, boolean incomplete) {}
+    record CachedTexture(Identifier id, boolean incomplete, long retryAfterNanos) {
+        CachedTexture(Identifier id, boolean incomplete) {
+            this(id, incomplete, 0L);
+        }
+    }
 
     private static Map<SkinKey, CachedTexture> textureCache() {
         return new MaxSizeHashMap<>(128, true) {
@@ -315,12 +320,16 @@ public final class DynamicSkinCache {
                                                      boolean missingAssets, Supplier<@Nullable Identifier> generate) {
         CachedTexture texture = cache.get(key);
         if (texture != null) {
-            if (!texture.incomplete() || missingAssets) return texture.id();
+            boolean retryDue = texture.retryAfterNanos() != 0L && Util.getNanos() - texture.retryAfterNanos() >= 0L;
+            if (!retryDue && (!texture.incomplete() || missingAssets)) return texture.id();
             cache.remove(key);
             releaseDynamicTexture(texture.id());
         }
         Identifier id = generate.get();
-        if (id != null && !STEVE.equals(id)) cache.put(key, new CachedTexture(id, missingAssets));
+        if (id != null) {
+            long retryAfter = STEVE.equals(id) ? Util.getNanos() + BAKE_RETRY_NANOS : 0L;
+            cache.put(key, new CachedTexture(id, missingAssets, retryAfter));
+        }
         return id;
     }
 
@@ -343,6 +352,7 @@ public final class DynamicSkinCache {
     private static @Nullable Identifier generateCroppedFace(VillagerVisuals visuals, SkinKey key) {
         try {
             Identifier stitchedId = getOrCreateStitchedSkin(visuals);
+            if (STEVE.equals(stitchedId)) return null;
             AbstractTexture texture = GeneratedTextures.registered(Minecraft.getInstance().getTextureManager(), stitchedId);
             if (!(texture instanceof DynamicTexture dynamicTexture) || dynamicTexture.getPixels() == null) {
                 return null;

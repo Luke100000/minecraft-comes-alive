@@ -5,6 +5,7 @@ import net.conczin.mca.FamilyTreeTestSupport;
 import net.conczin.mca.client.resources.EyeTextureLayers;
 import net.minecraft.resources.Identifier;
 import net.minecraft.util.ARGB;
+import net.minecraft.util.Util;
 import net.conczin.mca.resources.EyeDefinition;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -13,6 +14,8 @@ import org.junit.jupiter.params.provider.ValueSource;
 import java.io.IOException;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.stream.IntStream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -113,6 +116,63 @@ class FaceLayerTextureIdTest {
         }
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void failedHalfUploadKeepsBothEyesVisibleUntilSplitCanRetry(boolean rejectRight) {
+        FamilyTreeTestSupport.bootstrapMinecraft();
+        var id = Identifier.parse("test:retry_eyes.png");
+        var full = FaceLayer.eyeTextureId(id, "primary", EyeTextureLayers.Side.FULL, 0);
+        var left = FaceLayer.eyeTextureId(id, "primary", EyeTextureLayers.Side.LEFT, 0);
+        var right = FaceLayer.eyeTextureId(id, "primary", EyeTextureLayers.Side.RIGHT, 0);
+        var rejected = rejectRight ? right : left;
+        var definition = new EyeDefinition(id, null, 1, Map.of(
+                1, new EyeDefinition.Tones(0, 0xFF112233, 0),
+                2, new EyeDefinition.Tones(0, 0xFF445566, 0)));
+        var clock = Util.timeSource;
+        var now = new AtomicLong(Util.getNanos());
+        try (var textures = new TestTextures() {
+            int attempts;
+
+            @Override
+            public Identifier register(Identifier textureId, NativeImage texture) {
+                if (rejected.equals(textureId) && ++attempts == 1) {
+                    texture.close(); // The store owns the pixels even on failure.
+                    throw new IllegalStateException("Eye mask upload rejected");
+                }
+                return super.register(textureId, texture);
+            }
+        }; var image = new NativeImage(8, 2, true)) {
+            Util.timeSource = now::get;
+            image.setPixel(1, 0, 0xFE00FF00);
+            image.setPixel(6, 0, 0xFE00FF00);
+            var layers = FaceLayer.generateLayers(new FaceLayer.EyeLayerKey(id, 0), image,
+                    EyeTextureLayers.findBounds(image), textures);
+            Map<Identifier, Integer> draws = new LinkedHashMap<>();
+            layers.renderTones(definition, 1, 2, 0.5F, draws::put);
+            assertEquals(Map.of(full, 0xFF445566), draws);
+            assertNull(textures.pixels(left));
+            assertNull(textures.pixels(right));
+
+            draws.clear();
+            now.addAndGet(TimeUnit.SECONDS.toNanos(29));
+            layers.renderTones(definition, 1, 2, 0.5F, draws::put);
+            assertEquals(Map.of(full, 0xFF445566), draws);
+            assertEquals(1, textures.attempts, "Rendering during cooldown must not retry the failed upload");
+
+            draws.clear();
+            now.addAndGet(TimeUnit.SECONDS.toNanos(1));
+            layers.renderTones(definition, 1, 2, 0.5F, draws::put);
+            assertEquals(Map.of(left, 0xFF112233, right, 0xFF445566), draws);
+            assertEquals(2, textures.attempts);
+            layers.release();
+            for (var texture : new Identifier[]{full, left, right}) {
+                assertNull(textures.pixels(texture));
+            }
+        } finally {
+            Util.timeSource = clock;
+        }
+    }
+
     @Test
     void generatedLayersDoNotCollideWhenEyePathsContainUnderscores() {
         Identifier first = Identifier.fromNamespaceAndPath("addon", "skins/face/a_b/c.png");
@@ -143,7 +203,7 @@ class FaceLayerTextureIdTest {
                 .distinct().count());
     }
 
-    private static final class TestTextures implements FaceLayer.TextureStore, AutoCloseable {
+    private static class TestTextures implements FaceLayer.TextureStore, AutoCloseable {
         private final Map<Identifier, NativeImage> images = new LinkedHashMap<>();
 
         @Override

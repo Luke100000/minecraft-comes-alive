@@ -104,9 +104,8 @@ public interface EntityRelationship {
     }
 
     /**
-     * Undoes death for a villager revived from a tombstone. Death marks the marriage WIDOW but
-     * keeps the partner uuid, so re-marry when that partner still points back. Otherwise the
-     * villager stays a widow and can remarry.
+     * Restore a marriage only when the other spouse is alive and still points back.
+     * If both died, the first to return keeps the historical link and can remarry.
      */
     default void onResurrection() {
         FamilyTreeNode entry = getFamilyEntry();
@@ -118,7 +117,7 @@ public interface EntityRelationship {
         }
 
         getFamilyTree().getOrEmpty(partnerId)
-                .filter(partner -> entry.id().equals(partner.partner()))
+                .filter(partner -> !partner.isDeceased() && entry.id().equals(partner.partner()))
                 .ifPresent(entry::marry);
     }
 

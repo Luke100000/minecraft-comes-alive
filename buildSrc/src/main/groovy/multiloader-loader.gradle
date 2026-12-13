@@ -167,7 +167,7 @@ tasks.register('verifyProductionMixinIsolation') {
             }
             def isDevelopmentType = { String name ->
                 name ==~ /[\w$]*GameTests[\w$]*(?:\.[\w$]+)*/
-                        || name ==~ /MixinGameTestInfo(?:\.[\w$]+)*/
+                        || name ==~ /(?:VillageIndexGameTestFixture|MixinGameTestInfo)(?:\.[\w$]+)*/
             }
             ['package-search-index.js', 'type-search-index.js', 'member-search-index.js'].each { indexName ->
                 def entry = javadocArchive.getEntry(indexName)

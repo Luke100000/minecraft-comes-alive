@@ -69,6 +69,7 @@ import static net.conczin.mca.gametest.GameTestTerrain.prepareFlatPath;
 @GameTestHolder("minecraft")
 @PrefixGameTestTemplate(false)
 public final class AutonomousPathfindingGameTests {
+    private static final String BERRY_BRIDGE_BATCH = "mca_autonomous_berry_bridge";
     private static final String DETOUR_BATCH = "mca_autonomous_live_detour";
     private static final String GATE_BATCH = "mca_autonomous_closed_gate";
     private static final String ENCLOSED_GATE_BATCH = "mca_autonomous_enclosed_gate_exit";
@@ -101,6 +102,32 @@ public final class AutonomousPathfindingGameTests {
     private static Boolean originalGateConfig;
     private static Integer originalPathDistance;
     private static Boolean originalTeleportConfig;
+
+    @GameTest(batch = BERRY_BRIDGE_BATCH, templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 210)
+    public static void brainCrossesBerryBridgeWithoutClimbing(GameTestHelper helper) {
+        BlockPos center = CaveVineNavigationGameTests.prepareBerryBridge(helper);
+        BlockPos start = center.west(5);
+        BlockPos target = center.east(5);
+        // The HOME task and movement sink must walk the route, not accept a path or teleport.
+        originalTeleportConfig = Config.getInstance().allowVillagerTeleporting;
+        Config.getInstance().allowVillagerTeleporting = false;
+        var villager = spawnAutonomousVillager(helper, start, target, 0.6F, false);
+        boolean[] touchedVine = {false};
+        helper.onEachTick(() -> {
+            BlockPos feet = villager.blockPosition();
+            if (helper.getLevel().getBlockState(feet).is(Blocks.CAVE_VINES)) touchedVine[0] = true;
+            helper.assertTrue(villager.getY() - start.getY() < 0.5D,
+                    "the HOME route climbed a decorative vine at " + villager.position());
+            if (villager.onGround() && villager.distanceToSqr(Vec3.atBottomCenterOf(target)) < 2.0D) {
+                helper.assertTrue(touchedVine[0], "the HOME route never encountered the bridge vines");
+                helper.succeed();
+            } else if (helper.getTick() >= 170) {
+                helper.fail("HOME route stalled under the bridge at " + villager.position()
+                        + ", path=" + villager.getNavigation().getPath() + ", touchedVine=" + touchedVine[0]);
+            }
+        });
+    }
 
     @GameTest(batch = LONG_CORRIDOR_BATCH, templateNamespace = "minecraft",
             template = "bastion/blocks/air", timeoutTicks = 1_100)
@@ -1697,6 +1724,11 @@ public final class AutonomousPathfindingGameTests {
                 }
             }
         }
+    }
+
+    @AfterBatch(batch = BERRY_BRIDGE_BATCH)
+    public static void cleanupBerryBridge(ServerLevel level) {
+        cleanup(level);
     }
 
     @AfterBatch(batch = DETOUR_BATCH)

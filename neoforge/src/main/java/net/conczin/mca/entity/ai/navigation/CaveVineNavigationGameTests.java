@@ -80,14 +80,8 @@ public final class CaveVineNavigationGameTests {
     @GameTest(batch = "mca_cave_vine_unroofed_level_route", templateNamespace = "mca",
             template = "gametest/isolated_ai_arena", timeoutTicks = 210)
     public static void villagerWalksUnderBridgeWithHangingGlowBerries(GameTestHelper helper) {
-        BlockPos center = helper.absolutePos(new BlockPos(8, 2, 8));
-        prepareFlatArea(helper, center, 7, 7);
+        BlockPos center = prepareBerryBridge(helper);
         ServerLevel level = helper.getLevel();
-        buildBridgeRoof(level, center);
-        for (int dx : new int[]{-2, 0, 2}) {
-            hangGlowBerries(level, center.offset(dx, 0, 0));
-        }
-
         BlockPos start = center.west(5);
         BlockPos target = center.east(5);
         VillagerEntityMCA villager = spawnWalkingVillager(level, start);
@@ -224,6 +218,17 @@ public final class CaveVineNavigationGameTests {
             villager.discard();
         }
         helper.succeed();
+    }
+
+    static BlockPos prepareBerryBridge(GameTestHelper helper) {
+        BlockPos center = helper.absolutePos(new BlockPos(8, 2, 8));
+        prepareFlatArea(helper, center, 7, 7);
+        ServerLevel level = helper.getLevel();
+        buildBridgeRoof(level, center);
+        for (int dx : new int[]{-2, 0, 2}) {
+            hangGlowBerries(level, center.offset(dx, 0, 0));
+        }
+        return center;
     }
 
     private static void buildBridgeRoof(ServerLevel level, BlockPos center) {

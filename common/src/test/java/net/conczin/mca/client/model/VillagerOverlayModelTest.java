@@ -4,12 +4,15 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import net.conczin.mca.Config;
 import net.minecraft.SharedConstants;
 import net.minecraft.client.model.player.PlayerModel;
+import net.minecraft.client.model.geom.LayerDefinitions;
 import net.minecraft.client.model.geom.ModelLayerLocation;
 import net.minecraft.client.model.geom.ModelPart;
 import net.minecraft.client.model.geom.builders.CubeDeformation;
 import net.minecraft.client.model.geom.builders.LayerDefinition;
 import net.minecraft.server.Bootstrap;
+import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LivingEntity;
+import org.joml.Vector3f;
 import org.joml.Vector3fc;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -20,7 +23,10 @@ import org.junit.jupiter.params.provider.MethodSource;
 import java.lang.reflect.Field;
 import java.util.DoubleSummaryStatistics;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.function.Supplier;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
@@ -118,6 +124,36 @@ class VillagerOverlayModelTest {
         } finally {
             Config.getInstance().enableBoobs = previous;
         }
+    }
+
+    @Test
+    void armorShellMatchesVanillaPlayerGeometry() {
+        var vanilla = PlayerModel.createArmorMeshSet(LayerDefinitions.INNER_ARMOR_DEFORMATION,
+                LayerDefinitions.OUTER_ARMOR_DEFORMATION);
+        var layers = new HashMap<ModelLayerLocation, Supplier<LayerDefinition>>();
+        MCALayerDefinitions.register(layers::put);
+        for (var set : List.of(MCAModelLayers.PLAYER_ARMOR, MCAModelLayers.VILLAGER_ARMOR)) {
+            for (var slot : List.of(EquipmentSlot.HEAD, EquipmentSlot.CHEST, EquipmentSlot.LEGS, EquipmentSlot.FEET)) {
+                var expected = LayerDefinition.create(vanilla.get(slot), 64, 32).bakeRoot();
+                var actual = layers.get(set.get(slot)).get().bakeRoot();
+                assertEquals(placedArmorVertices(expected), placedArmorVertices(actual), set.get(slot).toString());
+            }
+        }
+    }
+
+    private static Map<String, Set<Vector3f>> placedArmorVertices(ModelPart root) {
+        var parts = new HashMap<String, Set<Vector3f>>();
+        root.visit(new PoseStack(), (pose, path, index, cube) -> {
+            // The added chest shell is verified separately; vanilla slots have no equivalent extra part.
+            if (path.startsWith("/body/" + MCAModelGeometry.BREAST_TRANSFORM)) return;
+            var vertices = parts.computeIfAbsent(path, ignored -> new HashSet<>());
+            for (var polygon : cube.polygons) {
+                for (var vertex : polygon.vertices()) {
+                    vertices.add(pose.pose().transformPosition(vertex.worldX(), vertex.worldY(), vertex.worldZ(), new Vector3f()));
+                }
+            }
+        });
+        return parts;
     }
 
     static List<ModelLayerLocation> outerArmorLayers() {

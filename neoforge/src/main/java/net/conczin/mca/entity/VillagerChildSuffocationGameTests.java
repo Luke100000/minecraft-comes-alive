@@ -268,7 +268,12 @@ public final class VillagerChildSuffocationGameTests {
             helper.assertTrue(mother.getRelationships().getPregnancy().tryStartGestation()
                     && savedParent(helper, father.getUUID()).hasPendingBirths(), "fixture: no pending birth");
             killAndAwaitDeath(helper, mother);
-            helper.assertTrue(!savedParent(helper, father.getUUID()).hasPendingBirths(),
+            helper.assertTrue(savedParent(helper, mother.getUUID()).isDeceased(),
+                    "the married expecting parent was not recorded as deceased");
+            var survivor = savedParent(helper, father.getUUID());
+            helper.assertTrue(father.isAlive() && !survivor.isDeceased(),
+                    "the death also marked the surviving co-parent as deceased");
+            helper.assertTrue(!survivor.hasPendingBirths(),
                     "death left the co-parent permanently protected from pruning");
         } finally {
             mother.discard();

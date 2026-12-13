@@ -467,7 +467,8 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
                 }
             }
 
-            if (hasPassableTrapdoorEdge(origin, candidate, originBox, destinationBox)
+            if ((raisedSurface || hasStepHeadroom(origin, candidate))
+                    && hasPassableTrapdoorEdge(origin, candidate, originBox, destinationBox)
                     && hasSupportedFenceDiagonal(origin, candidate, originBox, destinationBox)) {
                 nodes[writeIndex++] = candidate;
             }
@@ -477,6 +478,37 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
             nodes[index] = null;
         }
         return writeIndex;
+    }
+
+    private boolean hasStepHeadroom(Node origin, Node candidate) {
+        if (origin.y != candidate.y || Math.abs(origin.x - candidate.x) + Math.abs(origin.z - candidate.z) != 1
+                || (!hasOverheadBlock(origin) && !hasOverheadBlock(candidate))) {
+            return true;
+        }
+
+        // Equal node Y can hide a half-step. On descent the body must also clear the lip
+        // before it can drop, so check the same crossing from its lower side in either direction.
+        AABB from = getDepartureBox(origin);
+        AABB to = getMobBoxAt(candidate);
+        double step = Math.abs(to.minY - from.minY);
+        if (step <= FLOOR_EPSILON + BOX_EPSILON || step > this.mob.maxUpStep() + FLOOR_EPSILON) {
+            return true;
+        }
+        AABB low = from.minY < to.minY ? from : to;
+        AABB high = from.minY < to.minY ? to : from;
+        var collisions = new PathingCollisionView(this.currentContext.level(), origin, candidate, this.mob);
+        // A short overhang can end before the actual step. Do not require lifting in place.
+        return collisions.noBlockCollision(this.mob, low.expandTowards(0.0D, step, 0.0D))
+                || canStepUpTo(low, high, new Vec3(high.minX - low.minX, 0.0D, high.minZ - low.minZ), collisions, false);
+    }
+
+    private boolean hasOverheadBlock(Node node) {
+        for (int dy = 1; dy < this.entityHeight; dy++) {
+            if (!this.currentContext.getBlockState(this.collisionPos.set(node.x, node.y + dy, node.z)).isAir()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private boolean hasUnsafeDrop(Node origin, Node destination) {

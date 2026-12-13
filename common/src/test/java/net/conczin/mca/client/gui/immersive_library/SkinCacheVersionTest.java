@@ -22,6 +22,7 @@ import net.minecraft.client.renderer.rendertype.RenderTypes;
 import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.client.renderer.texture.TextureManager;
 import net.minecraft.resources.Identifier;
+import net.minecraft.util.Util;
 import net.minecraft.util.thread.BlockableEventLoop;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -55,6 +56,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -306,6 +308,71 @@ class SkinCacheVersionTest {
                 DynamicSkinCache.invalidateSourceTexture(skin);
             }
         } finally {
+            field(Minecraft.class, "instance").set(null, previous);
+        }
+    }
+
+    @Test
+    void failedStitchedUploadRecoversWithoutReloadOrRepeatedFrameRetries() throws Exception {
+        FamilyTreeTestSupport.bootstrapMinecraft();
+        Minecraft previous = Minecraft.getInstance();
+        var clock = Util.timeSource;
+        var now = new AtomicLong(Util.getNanos());
+        var source = Identifier.parse("immersive_library:generated/portrait_retry");
+        var fallback = Identifier.parse("textures/entity/player/wide/steve.png");
+        try (var textures = new TestTextureManager() {
+            int attempts;
+
+            @Override
+            public void register(Identifier id, AbstractTexture texture) {
+                if (id.getPath().startsWith("dynamic/generated/stitched/") && ++attempts == 1) {
+                    throw new IllegalStateException("First portrait upload rejected");
+                }
+                super.register(id, texture);
+            }
+        }) {
+            Minecraft client = allocate(Minecraft.class);
+            field(Minecraft.class, "gameThread").set(client, Thread.currentThread());
+            field(Minecraft.class, "textureManager").set(client, textures);
+            field(Minecraft.class, "instance").set(null, client);
+            Util.timeSource = now::get;
+            try {
+                var skin = new NativeImage(64, 64, true);
+                skin.setPixel(8, 8, 0xFF123456);
+                textures.register(source, new DynamicTexture(source::toString, skin));
+                // A renderer may have dynamic fallback pixels. They are not this villager's portrait.
+                textures.register(fallback, new DynamicTexture(fallback::toString, new NativeImage(64, 64, true)));
+                var eyes = new EyeTextureLayers.Appearance(source, null, 0,
+                        0xFFFFFFFF, 0xFFFFFFFF, false, false, 0.5F);
+                var visuals = new VillagerVisuals("male", false, false, 0,
+                        new VillagerVisuals.Dimensions(1, 1, 0, 1), 1, 1, false, false, false,
+                        0, 0, 0, 0, 0, eyes, source.toString(), "", "", "", "", "", 0xFFFFFFFF, 0,
+                        "", 0, 0, 0, false, false, false, false);
+
+                assertEquals(fallback, DynamicSkinCache.getOrCreateStitchedSkin(visuals));
+                assertEquals(1, textures.attempts);
+                assertNull(DynamicSkinCache.getOrCreateCroppedFace(visuals), "The fallback is not the villager's face");
+
+                now.addAndGet(TimeUnit.SECONDS.toNanos(29));
+                assertEquals(fallback, DynamicSkinCache.getOrCreateStitchedSkin(visuals));
+                assertNull(DynamicSkinCache.getOrCreateCroppedFace(visuals));
+                assertEquals(1, textures.attempts, "Drawing again during cooldown must not retry the upload");
+
+                now.addAndGet(TimeUnit.SECONDS.toNanos(1));
+                var recovered = DynamicSkinCache.getOrCreateStitchedSkin(visuals);
+                assertNotEquals(fallback, recovered, "The next request after cooldown should recover without a reload");
+                assertInstanceOf(DynamicTexture.class, GeneratedTextures.registered(textures, recovered));
+                var face = DynamicSkinCache.getOrCreateCroppedFace(visuals);
+                assertNotNull(face);
+                var cropped = assertInstanceOf(DynamicTexture.class, GeneratedTextures.registered(textures, face));
+                assertEquals(0xFF123456, cropped.getPixels().getPixel(0, 0));
+                assertEquals(recovered, DynamicSkinCache.getOrCreateStitchedSkin(visuals));
+                assertEquals(2, textures.attempts);
+            } finally {
+                DynamicSkinCache.invalidateSourceTexture(source);
+            }
+        } finally {
+            Util.timeSource = clock;
             field(Minecraft.class, "instance").set(null, previous);
         }
     }
@@ -974,7 +1041,7 @@ class SkinCacheVersionTest {
         Files.deleteIfExists(directory.resolve(id + ".json"));
         Files.deleteIfExists(directory.resolve(id + ".version"));
     }
-    private static final class TestTextureManager extends TextureManager implements TextureManagerAccessor {
+    private static class TestTextureManager extends TextureManager implements TextureManagerAccessor {
         TestTextureManager() {
             super(null);
         }

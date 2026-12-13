@@ -20,6 +20,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.util.datafix.DataFixers;
 import net.minecraft.world.level.saveddata.SavedDataType;
 import net.minecraft.world.level.storage.SavedDataStorage;
+import net.conczin.mca.neoforge.gametest.AfterBatch;
 import net.conczin.mca.neoforge.gametest.GameTest;
 import net.conczin.mca.neoforge.gametest.PrefixGameTestTemplate;
 import net.minecraft.gametest.framework.GameTestHelper;
@@ -666,39 +667,54 @@ public final class PlayerSaveDataDimensionGameTests {
         h.succeed();
     }
 
-    @GameTest(batch = "mca_unopened_journal", templateNamespace = "minecraft", template = "bastion/blocks/air", timeoutTicks = 200)
+    // This batch is exclusive: it temporarily replaces the live Overworld index across ticks.
+    private static final String UNOPENED_JOURNAL = "mca_unopened_journal";
+    private static JournalFixture unopenedJournal;
+
+    private record JournalFixture(VillageManager previous, boolean dirty, Path legacy, Path modern) {
+    }
+
+    @AfterBatch(batch = UNOPENED_JOURNAL)
+    public static void restoreJournalIndex(ServerLevel level) throws IOException {
+        JournalFixture fixture = unopenedJournal;
+        if (fixture == null) return;
+        unopenedJournal = null;
+        var home = level.getServer().overworld();
+        home.getDataStorage().set(villageType(home), fixture.previous());
+        fixture.previous().setDirty(fixture.dirty());
+        try {
+            Files.deleteIfExists(fixture.legacy());
+        } finally {
+            Files.deleteIfExists(fixture.modern());
+        }
+    }
+
+    @GameTest(batch = UNOPENED_JOURNAL, templateNamespace = "minecraft", template = "bastion/blocks/air", timeoutTicks = 200)
     public static void legacyJournalWaitsForFirstAccess(GameTestHelper h) throws IOException {
         var home = h.getLevel().getServer().overworld();
         int id = 1_000_000_000 + Math.floorMod(UUID.randomUUID().hashCode(), 1_000_000_000);
         String oldKey = "mca_civil_registry_" + id, newKey = "mca_village_journal_" + id;
         var legacy = journalFile(home, oldKey);
+        var modern = journalFile(home, newKey);
+        h.assertTrue(unopenedJournal == null && !Files.exists(modern), "journal fixture already in use");
+        var prior = VillageManager.get(home);
         Files.createDirectories(legacy.getParent());
         Files.createFile(legacy);
+        unopenedJournal = new JournalFixture(prior, prior.isDirty(), legacy, modern);
         writeJournal(legacy, "\"unvisited\"");
-        var prior = VillageManager.get(home);
         // Simulate startup with an existing legacy file and no access to this village.
         home.getDataStorage().set(villageType(home), new VillageManager(home));
         h.runAfterDelay(120, () -> {
-            try {
-                h.assertTrue(home.getDataStorage().get(journalType(home, newKey)) == null,
-                        "ticking the Overworld imported an unused journal");
-                var journal = new Village(id, home).getCivilRegistry().orElseThrow();
-                journal.addText(Component.literal("new event"));
-                home.getDataStorage().saveAndJoin();
-                reloadJournal(home, newKey);
-                var reopened = new Village(id, home).getCivilRegistry().orElseThrow();
-                h.assertTrue(lines(reopened).equals(java.util.List.of("new event", "unvisited")),
-                        "first write did not preserve the legacy history");
-                h.succeed();
-            } finally {
-                home.getDataStorage().set(villageType(home), prior);
-                try {
-                    Files.deleteIfExists(legacy);
-                    Files.deleteIfExists(journalFile(home, newKey));
-                } catch (IOException e) {
-                    throw new java.io.UncheckedIOException(e);
-                }
-            }
+            h.assertTrue(home.getDataStorage().get(journalType(home, newKey)) == null,
+                    "ticking the Overworld imported an unused journal");
+            var journal = new Village(id, home).getCivilRegistry().orElseThrow();
+            journal.addText(Component.literal("new event"));
+            home.getDataStorage().saveAndJoin();
+            reloadJournal(home, newKey);
+            var reopened = new Village(id, home).getCivilRegistry().orElseThrow();
+            h.assertTrue(lines(reopened).equals(java.util.List.of("new event", "unvisited")),
+                    "first write did not preserve the legacy history");
+            h.succeed();
         });
     }
 

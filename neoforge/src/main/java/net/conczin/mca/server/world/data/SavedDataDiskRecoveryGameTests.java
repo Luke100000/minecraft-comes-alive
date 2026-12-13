@@ -1389,16 +1389,20 @@ public final class SavedDataDiskRecoveryGameTests {
         var folder = Files.createTempDirectory("mca-family-pending-births-");
         var file = MCA.locate("family_tree").withSuffix(".dat").resolveAgainst(folder);
         var parent = UUID.randomUUID();
+        var expecting = UUID.randomUUID();
         try {
             try (var initial = storage(world, folder)) {
-                FamilyTree.loadSafely(world, initial, folder).getOrCreate(parent, "Original", Gender.FEMALE);
+                FamilyTree.loadSafely(world, initial, folder).getOrCreate(parent, "Original", Gender.FEMALE)
+                        .setPendingBirth(expecting, true);
             }
+            // A valid first entry must not make a truncated second UUID safe to drop.
             var root = NbtIo.readCompressed(file, NbtAccounter.create(1_048_576));
             var node = root.getCompound("data").orElseThrow().getCompound(parent.toString()).orElseThrow();
-            var births = new ListTag();
-            births.add(new IntArrayTag(UUIDUtil.uuidToIntArray(UUID.randomUUID())));
+            var births = node.getList("pendingBirths").orElseThrow();
+            helper.assertTrue(births.size() == 1 && births.get(0) instanceof IntArrayTag saved
+                            && Arrays.equals(saved.getAsIntArray(), UUIDUtil.uuidToIntArray(expecting)),
+                    "fixture did not persist the original pending birth");
             births.add(new IntArrayTag(new int[]{1, 2, 3}));
-            node.put("pendingBirths", births);
             NbtIo.writeCompressed(root, file);
             byte[] original = Files.readAllBytes(file);
 

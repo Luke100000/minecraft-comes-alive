@@ -17,6 +17,7 @@ import net.minecraft.client.renderer.entity.state.AvatarRenderState;
 import net.minecraft.client.renderer.entity.LivingEntityRenderer;
 import net.minecraft.client.renderer.entity.RenderLayerParent;
 import net.minecraft.resources.Identifier;
+import net.minecraft.util.Util;
 import org.jspecify.annotations.Nullable;
 
 import java.io.InputStream;
@@ -25,6 +26,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 
 public class FaceLayer extends VillagerLayer {
     private static final int OPAQUE_WHITE = 0xFFFFFFFF;
@@ -248,14 +250,12 @@ public class FaceLayer extends VillagerLayer {
             for (ToneMask mask : masks) {
                 int rightColor = mask.color(rightTones, brightness);
                 int leftColor = leftTones == rightTones ? rightColor : mask.color(leftTones, brightness);
-                if (leftColor == rightColor || !mask.left || !mask.right) {
-                    draw.draw(mask.full, mask.left ? leftColor : rightColor);
+                if (leftColor != rightColor && mask.left && mask.right && mask.ensureSplit()) {
+                    draw.draw(mask.leftId, leftColor);
+                    draw.draw(mask.rightId, rightColor);
                 } else {
-                    mask.split();
-                    if (mask.leftId != null && mask.rightId != null) {
-                        draw.draw(mask.leftId, leftColor);
-                        draw.draw(mask.rightId, rightColor);
-                    }
+                    // A failed split can still draw both eyes in the primary colour.
+                    draw.draw(mask.full, mask.right ? rightColor : leftColor);
                 }
             }
         }
@@ -280,6 +280,7 @@ public class FaceLayer extends VillagerLayer {
         final boolean right;
         @Nullable Identifier leftId;
         @Nullable Identifier rightId;
+        long retryAfterNanos;
 
         ToneMask(TextureStore textures, EyeLayerKey key, EyeTextureLayers.Tone tone, Identifier full,
                  int splitX, boolean left, boolean right) {
@@ -301,20 +302,27 @@ public class FaceLayer extends VillagerLayer {
             return EyeTextureLayers.applyBrightness(base, brightness);
         }
 
-        void split() {
-            if (leftId != null) return;
-            NativeImage source = textures.pixels(full);
-            if (source == null) return;
-            String material = tone.name().toLowerCase(Locale.ROOT);
-            var leftTexture = eyeTextureId(key.id(), material, EyeTextureLayers.Side.LEFT, key.height());
-            var rightTexture = eyeTextureId(key.id(), material, EyeTextureLayers.Side.RIGHT, key.height());
-            Identifier first = registerHalf(textures, leftTexture, source, splitX, source.getWidth() - splitX);
+        boolean ensureSplit() {
+            if (leftId != null) return true;
+            if (retryAfterNanos != 0L && Util.getNanos() - retryAfterNanos < 0L) return false;
+
+            Identifier first = null;
             try {
+                NativeImage source = textures.pixels(full);
+                if (source == null) return false;
+                String material = tone.name().toLowerCase(Locale.ROOT);
+                var leftTexture = eyeTextureId(key.id(), material, EyeTextureLayers.Side.LEFT, key.height());
+                var rightTexture = eyeTextureId(key.id(), material, EyeTextureLayers.Side.RIGHT, key.height());
+                first = registerHalf(textures, leftTexture, source, splitX, source.getWidth() - splitX);
                 rightId = registerHalf(textures, rightTexture, source, 0, splitX);
                 leftId = first;
-            } catch (RuntimeException | Error failure) {
-                textures.retire(first);
-                throw failure;
+                return true;
+            } catch (RuntimeException failure) {
+                retryAfterNanos = Util.getNanos() + TimeUnit.SECONDS.toNanos(30);
+                MCA.LOGGER.warn("Could not split eye mask {}; keeping the full mask until retry", full, failure);
+                return false;
+            } finally {
+                if (leftId == null && first != null) textures.retire(first);
             }
         }
 
