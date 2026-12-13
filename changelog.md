@@ -1,49 +1,52 @@
 # 7.8.2
 
-## Appearance
-* Closed Eyes is back in the Villager Editor. Pick it for yourself or a villager to keep the eyes closed.
-* Fixed a bug that could make baby villagers' heads look too big.
-* Changing the hair color of a Skin Library style now tints only the grayscale parts. Painted details such as flowers keep their original colors in game and in exported skins.
-* Resource packs can add separate eye artwork for villagers with Heterochromia. For example, place `blue_hetero.png` next to `blue.png`.
+* Recommended to backup your world before updating
 
+## Appearance
+* Closed Eyes is back in the Villager Editor for both players and villagers.
+* Fixed the Villager Editor's Vanilla (V) button. It made players too short and gave villagers the wrong proportions.
+* Fixed a bug that made some baby villagers' heads look too big.
+* Dyeing hair from the Skin Library now changes only the grayscale parts. Details like flowers keep their original colors, even when you export the skin.
+* Resource packs can now use a separate eye texture for Heterochromia.
 ## Villagers
-* Set Home tries loaded beds first. It can load one nearby saved chunk if needed and keeps the current home if no bed works. Routine bed checks stay in loaded chunks.
-* Villagers keep their home village when they travel through a portal. Moving to a new village clears the old bed and resident records, even across dimensions or after a village merger.
-* Fixed cases where a villager looking for a bed or workstation abandoned the route they were already following.
-* The Villager Tracker stops pointing to the last villager when you switch to someone it hasn't located.
-* Woodcutters stop when their axe breaks.
-* Vanilla villagers keep their inventory, including food and seeds, when MCA converts them. Villagers and zombie villagers also keep their trades, trade experience and reputation.
-* Whitelisted modded villagers can convert if their extra inventory slots are empty. If any item is outside MCA's 27 slots, the original villager keeps it and stays unconverted.
-* MCA lets a vanilla zombie villager finish a cure already in progress. If another mod blocks an MCA villager's infection or cure, the original villager or zombie stays in the world.
-* Fixed a conflict with Lithium that could make villagers stop fleeing immediately after taking damage.
-* Retreating archers are better at finding exits around bends and avoiding dead ends. Checking for a clear shot no longer loads extra chunks.
+* Set Home improvements.
+* Villagers keep their home village when they travel through portals. Moving to a new village frees up their old bed and removes them from the old resident list, even across dimensions or after a village merger.
+* Fixed a bug that could interrupt a villager's walk when they looked for a bed or workstation.
+* The Villager Tracker no longer points to the previous villager when you switch to someone it can't locate.
+* Woodcutters stop chopping when their axe breaks.
+* Fixed a conflict with Lithium that could make villagers stop fleeing right after taking damage.
+* Archers are better at retreating around corners and avoiding dead ends.
+
+## Villager conversion
+* Vanilla villagers keep their inventory, including food and seeds, when MCA converts them. Villagers and zombie villagers also keep their trades, trading experience and reputation.
+* MCA can convert whitelisted villagers from other mods if their items fit in the first 27 slots. If any extra slot contains an item, MCA leaves the villager alone.
+* MCA now lets you finish curing a vanilla zombie villager if you've already started.
+* If another mod prevents an infection or cure, the villager or zombie villager no longer disappears.
+* Fixed a bug that could bring dying villagers and zombies back to life during conversion.
 
 ## Families and cribs
-* Children conceived after this update keep their original parents through remarriage, portal travel, infection, curing and server restarts.
-* A villager can still give birth after the other parent dies. If both parents are resurrected, the family tree reconnects them with their child.
-* If your inventory is full, the baby item stays in the crib and you get a message. Failed placement no longer uses up the crib.
-* Each accepted `/mca procreate` request gives one baby. If your inventory is full, make room and try again.
-* Using divorce papers takes one sheet.
+* For pregnancies that start after this update, the family tree remembers both parents even if they remarry,, turn into zombies or get cured. Restarting the server won't erase that information.
+* A villager can still give birth if the other parent dies. If you resurrect both parents, the family tree links them to their child again.
+* If your inventory is full, the baby stays in the crib and you'll see a message.
+* You keep the crib if you can't place it.
+* Fixed a bug that let players accept the same `/mca procreate` request more than once. The player who sent the request needs a free inventory slot for the baby.
+* A divorce now uses just one sheet of divorce papers.
 
 ## Villages and saves
-* MCA imports older shared journals into the Overworld on first use. Unused journals stay untouched.
-* When villages merge after this update, you can read their old entries in the surviving village's journal.
-* MCA leaves your family tree, village journal and `mca.json` files alone if it can't read them. If MCA can't load your local `mca.json`, it warns you once when you start Minecraft and uses temporary defaults until you repair the file and restart.
-* Mail you've collected no longer comes back when you reopen the world. MCA also protects the original player file if it can't read the inbox or appearance data.
-* Reaper summoning picks up where it left off after a restart once the area is loaded. MCA preserves damaged ritual data while healthy villages keep saving.
-* Inn guests try another spot if their first choice hasn't loaded yet.
-* Tax chests take what fits even if other items won't fit. MCA skips invalid tax prices.
+* Collected mail no longer reappears when you reopen the world.
+* If MCA can't read your family tree, Civil Registry, inbox or appearance data, it won't overwrite the affected save file.
+* If MCA can't read your local `mca.json`, it warns you once at startup and leaves the file untouched. MCA uses default settings until you fix the file and restart Minecraft.
+* If you restart the server while summoning the Reaper, the ritual resumes when the area loads.
+* Inn guests try another spot if their first choice chunk hasn't loaded yet.
+* Tax chests now accept items that fit even when there's no room for the rest. MCA skips invalid tax prices.
 
 ## Server settings and commands
-* Villagers waiting for automatic conversion now follow the latest server settings. Dying villagers and zombies can no longer turn into living replacements.
 * Setting `villagerMaxAgeTime` below four ticks now gives each growth stage one tick.
-* If villages share a name, the delete command shows how to find the right ID with `/mca-admin listVillages` in that dimension and remove it with `/mca-admin removeVillageWithId <id>`.
-* OpenAI-compatible ChatAI clears recent conversations when the server stops. Players still share each villager's recent conversation while the server is running.
-* ChatAI now respects the setting that disables villager actions, even if a reply is already on its way.
+* If several villages share a name, the delete command now tells you how to remove the right one. Run `/mca-admin listVillages` in that dimension, then use `/mca-admin removeVillageWithId <id>`.
+* Fixed ChatAI remembering recent conversations after leaving and reopening a world.
+* Disabling villager actions in ChatAI now takes effect even if you're still waiting for a reply.
 
 # 7.8.1
-
-* Recommended to backup your world before updating
 
 ## Villagers
 * Fixed an item duplication bug/exploit in villager trade previews.

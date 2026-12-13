@@ -86,8 +86,6 @@ public class VillagerEditorScreen extends Screen implements AppearanceCatalogUpd
             Gender.FEMALE,
             Gender.MALE
     );
-    private static final float STEVE_RAW_WIDTH_SCALE = 1.0F;
-    private static final float STEVE_RAW_HEIGHT_SCALE = 0.9F;
     private static final ResourceLocation PREVIEW_MOUSE_FOLLOW_TEXTURE = MCA.locate("textures/gui/preview_mouse_follow.png");
     protected final VillagerEntityMCA villager = Objects.requireNonNull(EntitiesMCA.MALE_VILLAGER.create(Objects.requireNonNull(Minecraft.getInstance().level)));
     protected final VillagerEntityMCA villagerVisualization = Objects.requireNonNull(EntitiesMCA.MALE_VILLAGER.create(Objects.requireNonNull(Minecraft.getInstance().level)));
@@ -249,19 +247,11 @@ public class VillagerEditorScreen extends Screen implements AppearanceCatalogUpd
 
     private void setSteveProportions() {
         Genetics genetics = villager.getGenetics();
-        genetics.setGene(Genetics.SIZE, getSteveProportionsMarker(Genetics.SIZE));
-        genetics.setGene(Genetics.WIDTH, getSteveProportionsMarker(Genetics.WIDTH));
+        // PlayerRenderer already applies Steve's scale on both axes.
+        float targetScale = villagerUUID.equals(playerUUID) ? 1.0F : VillagerLike.PLAYER_RENDER_SCALE;
+        genetics.setGene(Genetics.SIZE, geneValueForRawScale(targetScale, getNonGeneticVerticalScaleFactor()));
+        genetics.setGene(Genetics.WIDTH, geneValueForRawScale(targetScale, getNonGeneticHorizontalScaleFactor()));
         villager.refreshDimensions();
-    }
-
-    private float getSteveProportionsMarker(Genetics.GeneType gene) {
-        if (gene == Genetics.SIZE) {
-            return geneValueForRawScale(STEVE_RAW_HEIGHT_SCALE, getNonGeneticVerticalScaleFactor());
-        }
-        if (gene == Genetics.WIDTH) {
-            return geneValueForRawScale(STEVE_RAW_WIDTH_SCALE, getNonGeneticHorizontalScaleFactor());
-        }
-        return Float.NaN;
     }
 
     private float geneValueForRawScale(float targetRawScale, float nonGeneticScaleFactor) {
