@@ -5,9 +5,9 @@
   "compatibilityLevel": "JAVA_25",
   "mixins": [
     "MixinAbstractArrow",
-    "MixinAgeableMob",
     "MixinAbstractFurnaceBlockEntity",
     "MixinAdvancementRewards",
+    "MixinAgeableMob",
     "MixinConversionCandidate",
     "MixinCrossbowAttack",
     "MixinCrossbowItem",
@@ -23,6 +23,7 @@
     "MixinMilkBucketItem",
     "MixinMoveToTargetSink",
     "MixinSetWalkTargetFromBlockMemory",
+    "MixinPersistentEntitySectionManager",
     "MixinProtoChunk",
     "MixinScreenHandler",
     "MixinServerGamePacketListenerImpl",

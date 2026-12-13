@@ -7,6 +7,7 @@ import net.conczin.mca.registry.ItemsMCA;
 import net.conczin.mca.util.network.datasync.*;
 import net.minecraft.core.particles.BlockParticleOption;
 import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.network.chat.Component;
 import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.sounds.SoundEvents;
@@ -38,8 +39,6 @@ public class CribEntity extends Entity implements CTrackedEntity<CribEntity> {
     private static final CEnumParameter<DyeColor> COLOR = CParameter.create("Color", DyeColor.RED);
 
     private static final CDataManager<CribEntity> DATA = createTrackedData().build();
-
-    VillagerEntityMCA infant;
 
     public CribEntity(EntityType<? extends CribEntity> type, Level world) {
         super(type, world);
@@ -73,7 +72,7 @@ public class CribEntity extends Entity implements CTrackedEntity<CribEntity> {
     }
 
     private boolean isOccupied() {
-        return !getTrackedValue(BABY).equals(ItemStack.EMPTY) || infant != null;
+        return !getBabyItem().isEmpty() || isVehicle();
     }
 
     @Override
@@ -116,39 +115,33 @@ public class CribEntity extends Entity implements CTrackedEntity<CribEntity> {
         return new Vec3(0.0, MATTRESS_ATTACHMENT_Y, 0.0);
     }
 
-    private void setEntityOccupant(VillagerEntityMCA occupant) {
-        infant = occupant;
-        infant.setPermanentlyInvulnerable(true);
-    }
-
-    private void unsetEntityOccupant() {
-        if (infant != null) {
-            infant.setPermanentlyInvulnerable(false);
-            infant = null;
-        }
-    }
-
     @Override
     public InteractionResult interact(Player player, InteractionHand hand, Vec3 hitPos) {
-        // Refresh riding data
-        if (isVehicle() && getFirstPassenger() instanceof VillagerEntityMCA && infant == null)
-            setEntityOccupant((VillagerEntityMCA) getFirstPassenger());
+        if (getFirstPassenger() instanceof VillagerEntityMCA infant) {
+            return infant.startRiding(player, true, true) ? InteractionResult.SUCCESS : InteractionResult.PASS;
+        }
+        if (isVehicle()) return InteractionResult.PASS;
 
-        // Removing occupant is first priority over adding occupant, so that multiple occupants dont exist.
-        if (infant != null && infant.getVehicle() == this) {
-            infant.startRiding(player, true, true);
-            unsetEntityOccupant();
-        } else if (!getTrackedValue(BABY).equals(ItemStack.EMPTY)) {
-            player.getInventory().add(getTrackedValue(BABY));
+        if (!getBabyItem().isEmpty()) {
+            if (level().isClientSide()) return InteractionResult.SUCCESS;
+
+            var inventory = player.getInventory();
+            int slot = inventory.getFreeSlot();
+            if (slot < 0) {
+                player.sendOverlayMessage(Component.translatable("interaction.crib.inventory_full"));
+                return InteractionResult.CONSUME;
+            }
+
+            // Baby items do not stack. Transfer into a real slot before releasing the crib's item.
+            inventory.setItem(slot, getBabyItem().copy());
+            inventory.setChanged();
             setTrackedValue(BABY, ItemStack.EMPTY);
         } else if (player.getInventory().getSelectedItem() != ItemStack.EMPTY && player.getInventory().getSelectedItem().getItem() instanceof BabyItem) {
             setTrackedValue(BABY, player.getInventory().getSelectedItem());
             player.getInventory().removeItem(getTrackedValue(BABY));
-        } else if (player.getFirstPassenger() != null && player.getFirstPassenger() instanceof VillagerEntityMCA rider) {
-            if (rider.getAgeState() == AgeState.BABY) {
-                setEntityOccupant(rider);
-                infant.startRiding(this, true, true);
-            }
+        } else if (player.getFirstPassenger() instanceof VillagerEntityMCA rider
+                && rider.getAgeState() == AgeState.BABY) {
+            return rider.startRiding(this, true, true) ? InteractionResult.SUCCESS : InteractionResult.PASS;
         } else return InteractionResult.PASS;
 
         return InteractionResult.SUCCESS;

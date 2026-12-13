@@ -6,7 +6,8 @@ import org.jetbrains.annotations.Nullable;
 
 public class VillagerRenderState extends AvatarRenderState {
     public boolean isConverting;
-    public boolean slim;
+    public DynamicSkinCache.BodyTextures body = DynamicSkinCache.BodyTextures.EMPTY;
+    public DynamicSkinCache.BodyTextures wideBody = DynamicSkinCache.BodyTextures.EMPTY;
     public boolean vanillaBaby;
     public float panicAnimationProgress;
     public @Nullable Vec3 fishingHookPosition;

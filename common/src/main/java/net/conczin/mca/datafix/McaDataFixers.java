@@ -10,6 +10,7 @@ import net.conczin.mca.datafix.fixes.FamilyEyeGeneticsFix;
 import net.conczin.mca.datafix.fixes.MourningSiteMemoryFix;
 import net.conczin.mca.datafix.fixes.NoAgingAgeLockFix;
 import net.conczin.mca.datafix.fixes.PersonalityAndTraitsFix;
+import net.conczin.mca.datafix.fixes.SharedHairFix;
 import net.conczin.mca.entity.ai.EyeGenetics;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NbtOps;
@@ -25,7 +26,7 @@ import net.minecraft.nbt.Tag;
 public final class McaDataFixers {
     public static final String DATA_VERSION_KEY = "MCADataVersion";
     public static final String AGE_LOCKED_MIGRATION_KEY = "AgeLocked";
-    public static final int CURRENT_VERSION = 4;
+    public static final int CURRENT_VERSION = 5;
     public static final DSL.TypeReference MCA_DATA = () -> "mca:data";
 
     private static final String LEGACY_MCA_DATA_KEY = "MCAData";
@@ -89,7 +90,7 @@ public final class McaDataFixers {
         }
 
         CompoundTag copy = input.copy();
-        if (copy.getCompound(LEGACY_MCA_DATA_KEY).isEmpty()
+        if (sourceVersion < 4 && copy.getCompound(LEGACY_MCA_DATA_KEY).isEmpty()
                 && copy.getCompoundOrEmpty(EyeGenetics.KEY).isEmpty()) {
             copy.remove(EyeGenetics.KEY);
             CompoundTag captured = new CompoundTag();
@@ -133,6 +134,8 @@ public final class McaDataFixers {
         builder.addFixer(new EyeGeneticsFix(versionThree));
         Schema versionFour = builder.addSchema(4, Schema::new);
         builder.addFixer(new FamilyEyeGeneticsFix(versionFour));
+        Schema versionFive = builder.addSchema(5, Schema::new);
+        builder.addFixer(new SharedHairFix(versionFive));
         return builder.build().fixer();
     }
 }

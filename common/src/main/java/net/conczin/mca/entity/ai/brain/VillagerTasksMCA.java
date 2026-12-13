@@ -27,6 +27,8 @@ import net.conczin.mca.registry.EntitiesMCA;
 import net.conczin.mca.registry.ProfessionsMCA;
 import net.conczin.mca.server.world.data.VillageManager;
 import net.conczin.mca.server.world.data.villageComponents.VillageGuardsManager;
+import net.conczin.mca.util.WorldUtils;
+import net.minecraft.core.GlobalPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.InteractionHand;
@@ -608,6 +610,16 @@ public class VillagerTasksMCA {
         return tasks.build();
     }
 
+    private static BehaviorControl<VillagerEntityMCA> updateScheduleOutsidePanic() {
+        return BehaviorBuilder.create(context -> context.point((level, villager, time) -> {
+            // A cached task list can run the previous activity's schedule update after PANIC starts.
+            var brain = villager.getBrain();
+            if (brain.isActive(Activity.PANIC)) return false;
+            brain.updateActivityFromSchedule(level.environmentAttributes(), level.getGameTime(), villager.position());
+            return true;
+        }));
+    }
+
     public static ImmutableList<Pair<Integer, ? extends BehaviorControl<? super VillagerEntityMCA>>> getPlayPackage(float speedModifier) {
         return ImmutableList.of(
                 getFullLookBehavior(),
@@ -622,7 +634,7 @@ public class VillagerTasksMCA {
                                 Pair.of(new JumpOnBed(speedModifier), 2),
                                 Pair.of(new DoNothing(20, 40), 2)
                         ))),
-                Pair.of(99, UpdateActivityFromSchedule.create())
+                Pair.of(99, updateScheduleOutsidePanic())
         );
     }
 
@@ -658,8 +670,26 @@ public class VillagerTasksMCA {
                 //verify the bed, occupancies state and similar
                 Pair.of(3, new ConditionalTask<>(ValidateNearbyPoi.create(
                         registryEntry -> registryEntry.is(PoiTypes.HOME), MemoryModuleType.HOME),
-                        v -> !v.getBrain().hasMemoryValue(MemoryModuleTypeMCA.FORCED_HOME))),
-                Pair.of(3, new SleepInBed()),
+                        v -> !v.getBrain().hasMemoryValue(MemoryModuleTypeMCA.FORCED_HOME)
+                                && v.level() instanceof ServerLevel world
+                                && v.getBrain().getMemory(MemoryModuleType.HOME)
+                                .filter(home -> home.dimension() == world.dimension()
+                                        && home.pos().closerToCenterThan(v.position(), 16.0)
+                                        && WorldUtils.getLoadedBlockState(world, home.pos()) != null)
+                                .isPresent())),
+                Pair.of(3, new SleepInBed() {
+                    @Override
+                    protected boolean checkExtraStartConditions(ServerLevel world, LivingEntity villager) {
+                        GlobalPos home = villager.getBrain().getMemory(MemoryModuleType.HOME).orElse(null);
+                        if (home == null || home.dimension() != world.dimension()) return false;
+                        // All six BedApproachTarget columns are within two horizontal steps of
+                        // either bed half. A 3D radius would reject the spot behind the foot.
+                        var bed = home.pos();
+                        int steps = Math.abs(bed.getX() - villager.getBlockX()) + Math.abs(bed.getZ() - villager.getBlockZ());
+                        return steps <= 2 && WorldUtils.getLoadedBlockState(world, bed) != null
+                                && super.checkExtraStartConditions(world, villager);
+                    }
+                }),
                 // An already-active REST activity may linger for a tick after an
                 // archer acquires ATTACK_TARGET. Do not let its random stroll or
                 // village-seeking behavior fight the combat movement controller.
@@ -676,18 +706,17 @@ public class VillagerTasksMCA {
                         Pair.of(new ConditionalTask<>(new DoNothing(20, 40),
                                 v -> v.level() instanceof ServerLevel level && level.isVillage(v.blockPosition())), 2))),
                         v -> !InteractTask.shouldRun(v))),
-                Pair.of(99, UpdateActivityFromSchedule.create()));
+                Pair.of(99, updateScheduleOutsidePanic()));
     }
 
-    private static boolean isForcedHomeOccupiedByOtherSleeper(ServerLevel world, VillagerEntityMCA villager,
-                                                               net.minecraft.core.GlobalPos home) {
+    private static boolean isForcedHomeOccupiedByOtherSleeper(ServerLevel world, VillagerEntityMCA villager, GlobalPos home) {
         if (!villager.getBrain().hasMemoryValue(MemoryModuleTypeMCA.FORCED_HOME)
                 || home.dimension() != world.dimension()) {
             return false;
         }
 
-        BlockState state = world.getBlockState(home.pos());
-        return BedPoiCompatibility.isHomePoiState(state)
+        BlockState state = WorldUtils.getLoadedBlockState(world, home.pos());
+        return state != null && BedPoiCompatibility.isHomePoiState(state)
                 && state.getValue(BedBlock.OCCUPIED)
                 && !world.getEntitiesOfClass(LivingEntity.class, new AABB(home.pos()),
                 sleeper -> sleeper != villager
@@ -723,7 +752,7 @@ public class VillagerTasksMCA {
                         ImmutableList.of(Pair.of(new TradeWithVillager(), 1)) // GOSSIP TASK
                 )),
                 getFullLookBehavior(),
-                Pair.of(99, UpdateActivityFromSchedule.create())
+                Pair.of(99, updateScheduleOutsidePanic())
         );
     }
 
@@ -755,7 +784,7 @@ public class VillagerTasksMCA {
                                 Pair.of(new TradeWithVillager(), 1))
                 )),
                 getFullLookBehavior(),
-                Pair.of(99, UpdateActivityFromSchedule.create())
+                Pair.of(99, updateScheduleOutsidePanic())
         );
     }
 

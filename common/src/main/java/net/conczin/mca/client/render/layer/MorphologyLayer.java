@@ -10,11 +10,9 @@ import net.minecraft.client.model.geom.ModelPart;
 import net.minecraft.client.model.player.PlayerModel;
 import net.minecraft.client.renderer.SubmitNodeCollector;
 import net.minecraft.client.renderer.entity.LivingEntityRenderer;
-import net.minecraft.client.renderer.entity.RenderLayerParent;
 import net.minecraft.client.renderer.entity.layers.RenderLayer;
 import net.minecraft.client.renderer.entity.state.AvatarRenderState;
 import net.minecraft.client.renderer.rendertype.RenderType;
-import net.minecraft.client.renderer.rendertype.RenderTypes;
 import net.minecraft.resources.Identifier;
 
 /** Renders MCA morphology using the authoritative parent model's body transform. */
@@ -33,25 +31,19 @@ public final class MorphologyLayer extends RenderLayer<AvatarRenderState, Player
         if (!(state instanceof VillagerStateHolder holder) || !holder.mca$isGeneticsRendererActive()) {
             return;
         }
+        VillagerLayer.Visibility visibility = VillagerLayer.Visibility.of(state);
+        if (visibility == VillagerLayer.Visibility.HIDDEN) return;
         PlayerModel parent = getParentModel();
         VillagerVisuals visuals = VillagerVisuals.require(state);
         var modelState = morphology.capture(parent, state, visuals, !(state instanceof VillagerRenderState) && parent.jacket.visible);
+        if (modelState == null) return;
         Identifier texture = renderer instanceof VillagerLikeEntityMCARenderer<?> villager
                 ? villager.getBaseTexture(state)
                 : renderer.getTextureLocation(state);
 
-        boolean translucent = state.isInvisible && !state.isInvisibleToPlayer;
-        RenderType layer;
-        if (translucent) {
-            layer = RenderTypes.entityTranslucentCull(texture);
-        } else if (!state.isInvisible) {
-            layer = parent.renderType(texture);
-        } else if (state.appearsGlowing()) {
-            layer = RenderTypes.outline(texture);
-        } else {
-            return;
-        }
-        int color = translucent ? 0x26FFFFFF : 0xFFFFFFFF;
+        RenderType layer = visibility.renderType(parent, texture, false);
+        if (layer == null) return;
+        int color = visibility.tint(0xFFFFFFFF);
         var orderedCollector = layer.isOutline() ? collector.order(1) : collector;
         orderedCollector.submitModel(morphology, modelState, poseStack, layer, light,
                 LivingEntityRenderer.getOverlayCoords(state, 0.0F), color, null, state.outlineColor);

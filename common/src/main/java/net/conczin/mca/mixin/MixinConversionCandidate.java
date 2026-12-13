@@ -5,9 +5,10 @@ import com.mojang.serialization.Codec;
 import net.conczin.mca.ducks.ConversionCandidate;
 import net.conczin.mca.server.SpawnQueue;
 import net.minecraft.nbt.CompoundTag;
-import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.monster.zombie.Zombie;
+import net.minecraft.world.entity.npc.villager.Villager;
 import net.minecraft.world.level.storage.ValueInput;
 import net.minecraft.world.level.storage.ValueOutput;
 import org.spongepowered.asm.mixin.Mixin;
@@ -16,7 +17,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-@Mixin(Mob.class)
+@Mixin({Villager.class, Zombie.class})
 abstract class MixinConversionCandidate implements ConversionCandidate {
     @Unique private static final String MCA_CONVERSION = "mca:conversion";
     // One tag in two on-disk forms: a pending request, or a completed attempt.
@@ -34,12 +35,9 @@ abstract class MixinConversionCandidate implements ConversionCandidate {
         }
     }
 
-    @Inject(method = "tick", at = @At("TAIL"))
-    private void mca$scheduleWhenLoaded(CallbackInfo ci) {
-        Mob mob = (Mob) (Object) this;
-        if (mca$pending != null && !mob.isRemoved() && mob.level() instanceof ServerLevel level) {
-            SpawnQueue.getInstance().schedule(level, mob);
-        }
+    @Override
+    public boolean mca$hasPendingConversion() {
+        return mca$pending != null;
     }
 
     @Override
@@ -70,7 +68,8 @@ abstract class MixinConversionCandidate implements ConversionCandidate {
         mca$attempted = saved.flatMap(value -> value.right()).orElse(false);
         saved.flatMap(value -> value.left()).ifPresent(pending -> {
             try {
-                mca$pending = EntitySpawnReason.valueOf(pending.getStringOr("reason", ""));
+                String reason = pending.getStringOr("reason", "");
+                mca$pending = "SPAWN_EGG".equals(reason) ? EntitySpawnReason.SPAWN_ITEM_USE : EntitySpawnReason.valueOf(reason);
                 mca$explicit = pending.getBooleanOr("explicit", false);
             } catch (IllegalArgumentException unknownReason) {
                 // A version we can't interpret is not permission to replace a living mob.

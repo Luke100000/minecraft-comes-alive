@@ -5,21 +5,18 @@ import com.google.gson.GsonBuilder;
 import com.google.gson.JsonElement;
 import com.google.gson.Strictness;
 import com.mojang.serialization.JsonOps;
-import it.unimi.dsi.fastutil.ints.IntLinkedOpenHashSet;
 import net.conczin.mca.MCA;
 import net.conczin.mca.util.NbtHelper;
 import net.conczin.mca.util.WorldUtils;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
-import net.minecraft.nbt.NbtAccounter;
-import net.minecraft.nbt.NbtIo;
 import net.minecraft.nbt.StringTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.ComponentSerialization;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.GsonHelper;
-import net.minecraft.util.Util;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.saveddata.SavedData;
 
@@ -27,11 +24,14 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+
 import java.util.ArrayList;
 import java.util.LinkedList;
 import java.util.List;
-import java.util.PrimitiveIterator;
-import java.util.concurrent.CompletableFuture;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.WeakHashMap;
 
 public class CivilRegistryManager extends SavedData {
     private static final Gson JOURNAL_JSON = new GsonBuilder().setStrictness(Strictness.STRICT).create();
@@ -40,6 +40,7 @@ public class CivilRegistryManager extends SavedData {
     public static final int PAGE_ENTRIES = 14;
 
     private final LinkedList<Component> entries = new LinkedList<>();
+    private final Map<ServerPlayer, Integer> readerRevisions = new WeakHashMap<>();
     private boolean legacyImported;
     private boolean checkedThisSession;
     private boolean unreadableDestination;
@@ -62,11 +63,31 @@ public class CivilRegistryManager extends SavedData {
     }
 
     public static CivilRegistryManager get(ServerLevel world, Village village) {
-        if (world.dimension().equals(Level.OVERWORLD)) return overworldJournal(world, village.getId());
-        return loadCurrent(world, village.getId());
+        return journal(world, village.getId());
     }
 
-    private static CivilRegistryManager loadCurrent(ServerLevel world, int id) {
+    public List<CivilRegistryManager> openReader(ServerPlayer player, Village village) {
+        readerRevisions.put(player, village.journalRevision());
+        return readHistory(player.level(), village);
+    }
+
+    public Optional<List<CivilRegistryManager>> continueReader(ServerPlayer player, Village village) {
+        // Appending an archive changes the paging basis. A previously open book has to reopen.
+        if (!Objects.equals(readerRevisions.get(player), village.journalRevision())) return Optional.empty();
+        return Optional.of(readHistory(player.level(), village));
+    }
+
+    private List<CivilRegistryManager> readHistory(ServerLevel world, Village village) {
+        List<CivilRegistryManager> history = new ArrayList<>();
+        history.add(this);
+        // Older files have no per-entry dates. Preserve each archive's order, after the active journal.
+        for (int id : village.absorbedVillageIds()) {
+            history.add(journal(world, id));
+        }
+        return history;
+    }
+
+    private static CivilRegistryManager loadJournal(ServerLevel world, int id) {
         var storage = world.getDataStorage();
         String key = CURRENT_PREFIX + id;
         return WorldUtils.loadDataSafely(world, storage, WorldUtils.getSavedDataFolder(storage), key,
@@ -74,21 +95,23 @@ public class CivilRegistryManager extends SavedData {
                     failed.unreadableDestination = true;
                     failed.setDirty(false);
                     MCA.LOGGER.error("Cannot load civil journal {}. Leaving original journal and legacy history untouched.", path);
-                });
+                }, WorldUtils.VALIDATE_DATA_VERSION);
     }
 
     // Global backups are intentionally imported into Overworld, never into another dimension with the same ID.
-    static CivilRegistryManager overworldJournal(ServerLevel world, int id) {
-        var current = loadCurrent(world, id);
-        if (current.unreadableDestination || current.legacyImported || current.checkedThisSession) return current;
+    private static CivilRegistryManager journal(ServerLevel world, int id) {
+        var current = loadJournal(world, id);
+        if (!world.dimension().equals(Level.OVERWORLD) || current.unreadableDestination
+                || current.legacyImported || current.checkedThisSession) return current;
         current.checkedThisSession = true;
         String oldFile = LEGACY_PREFIX + id + ".dat";
         for (Path directory : legacyDirectories(WorldUtils.getSavedDataFolder(world.getDataStorage()))) {
             Path archive = directory.resolve(oldFile);
             if (!Files.isRegularFile(archive, LinkOption.NOFOLLOW_LINKS)) continue;
             try {
-                // Both vanilla save layouts write gzip NBT. Read directly; never attach the archive to a write cache.
-                var snapshot = NbtIo.readCompressed(archive, NbtAccounter.unlimitedHeap());
+                // Read directly; never attach the archive to a write cache.
+                var snapshot = WorldUtils.readRawSavedData(archive);
+                WorldUtils.requireSupportedSavedDataVersion(snapshot.get("DataVersion"));
                 var old = new CivilRegistryManager(snapshot.getCompound("data").orElseThrow(), world.registryAccess());
                 current.entries.addAll(old.entries); // Newer events stay first; identical texts are distinct events.
                 current.legacyImported = true;
@@ -109,31 +132,6 @@ public class CivilRegistryManager extends SavedData {
         if (legacy != null) paths.add(legacy);
         return paths;
     }
-
-    /** Enumerate names off-thread; registries and SavedData are accessed on the level thread. */
-    static CompletableFuture<PrimitiveIterator.OfInt> discoverLegacy(Path directory) {
-        return CompletableFuture.supplyAsync(() -> {
-            var ids = new IntLinkedOpenHashSet();
-            for (Path candidate : legacyDirectories(directory)) {
-                if (Files.notExists(candidate)) continue;
-                try (var files = Files.newDirectoryStream(candidate, LEGACY_PREFIX + "*.dat")) {
-                    for (Path file : files) {
-                        String name = file.getFileName().toString();
-                        try {
-                            int id = Integer.parseInt(name.substring(LEGACY_PREFIX.length(), name.length() - 4));
-                            if (name.equals(LEGACY_PREFIX + id + ".dat") && Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) ids.add(id);
-                        } catch (NumberFormatException ignored) {
-                            // Not a village-number file. Never touch unrelated records.
-                        }
-                    }
-                } catch (IOException | RuntimeException e) {
-                    MCA.LOGGER.warn("Could not enumerate legacy civil journals in {}. Individual journals can still import on access.", candidate, e);
-                }
-            }
-            return ids.iterator();
-        }, Util.ioPool());
-    }
-
     public CompoundTag save(CompoundTag nbt, HolderLookup.Provider provider) {
         ListTag elements = NbtHelper.fromList(entries, a -> StringTag.valueOf(GsonHelper.toStableString(
                 ComponentSerialization.CODEC.encodeStart(provider.createSerializationContext(JsonOps.INSTANCE), a).getOrThrow())));

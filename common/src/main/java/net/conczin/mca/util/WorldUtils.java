@@ -2,9 +2,11 @@ package net.conczin.mca.util;
 
 import com.mojang.datafixers.util.Pair;
 import net.conczin.mca.MCA;
+import net.minecraft.SharedConstants;
 import net.minecraft.core.*;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.IntTag;
 import net.minecraft.nbt.NbtAccounter;
 import net.minecraft.nbt.NbtIo;
 import net.minecraft.nbt.NbtOps;
@@ -23,6 +25,7 @@ import net.minecraft.world.entity.Mob;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.levelgen.structure.Structure;
 import net.minecraft.world.level.saveddata.SavedData;
 import net.minecraft.world.level.saveddata.SavedDataType;
@@ -61,6 +64,14 @@ public interface WorldUtils {
         return world.getEntitiesOfClass(c, new AABB(pos, pos).inflate(range));
     }
 
+    /** Returns null when the full chunk is unavailable without acquiring a ticket. */
+    @Nullable
+    static BlockState getLoadedBlockState(ServerLevel level, BlockPos pos) {
+        LevelChunk chunk = level.getChunkSource().getChunkNow(SectionPos.blockToSectionCoord(pos.getX()),
+                SectionPos.blockToSectionCoord(pos.getZ()));
+        return chunk == null ? null : chunk.getBlockState(pos);
+    }
+
     @SuppressWarnings("DataFlowIssue")
     static <T extends SavedData> T loadData(ServerLevel world, BiFunction<CompoundTag, HolderLookup.Provider, T> loader, Function<ServerLevel, T> factory, String dataId) {
         return loadData(world, loader, factory, dataId, new String[0]);
@@ -97,6 +108,19 @@ public interface WorldUtils {
     }
 
     SavedDataPayloadMigration NO_PAYLOAD_MIGRATION = (payload, version, canonical, registries) -> false;
+    SavedDataPayloadMigration VALIDATE_DATA_VERSION = (payload, version, canonical, registries) -> {
+        requireSupportedSavedDataVersion(version);
+        return false;
+    };
+
+    /** Missing versions belong to older MCA files; a newer version must not be rewritten. */
+    static void requireSupportedSavedDataVersion(@Nullable Tag version) {
+        if (version == null) return;
+        int currentVersion = SharedConstants.getCurrentVersion().dataVersion().version();
+        if (!(version instanceof IntTag stored) || stored.value() < 0 || stored.value() > currentVersion) {
+            throw new IllegalArgumentException("Invalid or unsupported saved data version: " + version);
+        }
+    }
 
     static <T extends SavedData> T loadDataSafely(
             ServerLevel world,
@@ -156,7 +180,7 @@ public interface WorldUtils {
                 markUnreadable, migration, (data, path) -> {}, legacyDataIds);
     }
 
-    private static <T extends SavedData> T loadDataSafely(
+    static <T extends SavedData> T loadDataSafely(
             SavedDataStorage storage, Path dataFolder, HolderLookup.Provider provider, String dataId,
             Supplier<T> emptyFactory,
             BiFunction<CompoundTag, HolderLookup.Provider, T> loader,
@@ -388,7 +412,7 @@ public interface WorldUtils {
         );
     }
 
-    private static CompoundTag readRawSavedData(Path path) throws IOException {
+    static CompoundTag readRawSavedData(Path path) throws IOException {
         // MCA owns this schema and has no vanilla DataFixTypes entry.
         try (BufferedInputStream input = new BufferedInputStream(Files.newInputStream(path))) {
             input.mark(2);

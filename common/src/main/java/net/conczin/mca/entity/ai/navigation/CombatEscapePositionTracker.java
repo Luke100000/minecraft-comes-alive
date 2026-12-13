@@ -40,7 +40,7 @@ public interface CombatEscapePositionTracker extends MultiTargetPositionTracker 
             if (candidate.canReach()) {
                 return candidate;
             }
-            if (partial == null) {
+            if (partial == null && MCAGroundPathNavigation.isUsefulPartialPath(candidate, candidate.getTarget())) {
                 partial = candidate;
             }
         }

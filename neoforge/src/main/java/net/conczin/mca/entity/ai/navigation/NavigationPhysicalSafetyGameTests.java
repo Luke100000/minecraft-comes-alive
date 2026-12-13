@@ -6,6 +6,7 @@ import net.conczin.mca.entity.VillagerFactory;
 import net.conczin.mca.entity.ai.Genetics;
 import net.conczin.mca.entity.ai.PathingBlockInteraction;
 import net.conczin.mca.entity.ai.Traits;
+import net.conczin.mca.entity.ai.brain.VillagerTasksMCA;
 import net.conczin.mca.entity.ai.brain.tasks.ExtendedWalkTowardsTask;
 import net.conczin.mca.entity.ai.brain.tasks.WanderOrTeleportToTargetTask;
 import net.conczin.mca.entity.ai.relationship.Gender;
@@ -218,6 +219,126 @@ public final class NavigationPhysicalSafetyGameTests {
                     .setValue(LadderBlock.FACING, Direction.NORTH), 3);
         }
         return base;
+    }
+
+    @GameTest(batch = CLIMB_SAFETY_BATCH, templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 100)
+    public static void normalAdultCanDropOntoUpperTreadWithoutDetour(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        BlockPos stair = helper.absolutePos(new BlockPos(16, 2, 16));
+        BlockPos target = stair.above();
+        BlockPos start = target.north().above(3);
+        var forced = new ArrayList<ChunkPos>();
+        GameTestTerrain.prepareFlatArea(helper, stair, 4, 8, forced);
+        CLIMB_SAFETY_CHUNKS.addAll(forced);
+        // Only this north-facing tread is within three blocks of the isolated perch.
+        level.setBlock(start.below(), Blocks.COBBLESTONE.defaultBlockState(), 3);
+        level.setBlock(stair, Blocks.COBBLESTONE_STAIRS.defaultBlockState()
+                .setValue(BlockStateProperties.HORIZONTAL_FACING, Direction.NORTH), 3);
+        // A solid wall bounds the landing at its far edge, so this body cannot overhang the low tread.
+        var withoutStop = new HashMap<BlockPos, BlockState>();
+        for (int dy = 0; dy <= 5; dy++) {
+            BlockPos wall = stair.south().above(dy);
+            level.setBlock(wall, Blocks.STONE.defaultBlockState(), 3);
+            withoutStop.put(wall, Blocks.AIR.defaultBlockState());
+        }
+        var traveler = spawnScaffoldingTraveler(level, start);
+        CLIMB_SAFETY_ACTORS.add(traveler);
+        Traits.all().forEach(traveler.getTraits()::removeTrait);
+        traveler.refreshDimensions();
+        traveler.updateAttributes();
+        helper.assertTrue(traveler.getBbWidth() > 0.5F && traveler.getBbWidth() < 1.0F
+                        && traveler.getMaxFallDistance() == 3 && traveler.getAttributeValue(Attributes.SAFE_FALL_DISTANCE) == 3,
+                "Expected ordinary adult dimensions and fall tolerance, width=" + traveler.getBbWidth());
+
+        var nav = (MCAGroundPathNavigation) traveler.getNavigation();
+        var projected = nav.probePathWithBlockStates(Set.of(target), withoutStop);
+        helper.assertTrue(projected == null || !projected.canReach(),
+                "The unbacked drop overshoots the high tread " + describePath(projected));
+        var path = nav.createPathForPersistentIntent(Set.of(target), 0);
+        helper.assertTrue(path != null && path.canReach() && path.getNodeCount() == 2
+                        && path.getEndNode().asBlockPos().equals(target) && nav.moveTo(path, 0.6D),
+                "Lost the only upper-tread landing, width=" + traveler.getBbWidth() + " " + describePath(path));
+        requireUndamagedDescent(helper, traveler);
+        helper.succeedWhen(() -> helper.assertTrue(traveler.onGround() && traveler.blockPosition().equals(target)
+                        && Math.abs(traveler.getY() - target.getY()) < 1.0E-4D,
+                "Expected grounded feet on the full-height tread, got " + traveler.position()));
+    }
+
+    @GameTest(batch = CLIMB_SAFETY_BATCH, templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 180)
+    public static void descentPastLowerTreadAvoidsDamagingShortcut(GameTestHelper helper) {
+        descendStairwell(helper, true);
+    }
+
+    @GameTest(batch = CLIMB_SAFETY_BATCH, templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 180)
+    public static void fullLandingAtSafeDropLimitRemainsUsable(GameTestHelper helper) {
+        descendStairwell(helper, false);
+    }
+
+    private static void requireUndamagedDescent(GameTestHelper helper, VillagerEntityMCA traveler) {
+        var last = new Vec3[]{traveler.position()};
+        helper.onEachTick(() -> {
+            helper.assertTrue(traveler.isAlive() && traveler.getLastDamageSource() == null
+                            && traveler.position().distanceToSqr(last[0]) < 4,
+                    "Damaging or relocated descent " + traveler.position() + " cause=" + traveler.getLastDamageSource());
+            last[0] = traveler.position();
+        });
+    }
+
+    private static void descendStairwell(GameTestHelper helper, boolean splitLanding) {
+        ServerLevel level = helper.getLevel();
+        BlockPos ground = helper.absolutePos(new BlockPos(16, 2, 16));
+        BlockPos start = ground.above(4);
+        BlockPos landing = ground.east().south();
+        var forced = new ArrayList<ChunkPos>();
+        GameTestTerrain.prepareFlatArea(helper, ground, 4, 8, forced);
+        CLIMB_SAFETY_CHUNKS.addAll(forced);
+        var full = Blocks.COBBLESTONE.defaultBlockState();
+        var stair = Blocks.COBBLESTONE_STAIRS.defaultBlockState()
+                .setValue(BlockStateProperties.HORIZONTAL_FACING, Direction.NORTH);
+        for (int z = -2; z <= 2; z++) {
+            for (int x = -1; x <= 0; x++) level.setBlock(start.offset(x, -1, z), full, 3);
+            for (int y = 0; y < 4; y++) level.setBlock(ground.offset(2, y, z), full, 3);
+        }
+        level.setBlock(start.offset(1, -1, 2), full, 3);
+        for (int step = 0; step < 4; step++) {
+            BlockPos tread = landing.north(step).above(step);
+            for (int y = 1; y <= step; y++) level.setBlock(tread.below(y), full, 3);
+            level.setBlock(tread, splitLanding || step > 0 ? stair : full, 3);
+        }
+        var traveler = spawnScaffoldingTraveler(level, start);
+        CLIMB_SAFETY_ACTORS.add(traveler);
+        // A narrow adult fits entirely over the lower half of a stair.
+        Traits.all().forEach(traveler.getTraits()::removeTrait);
+        traveler.getGenetics().setGene(Genetics.WIDTH, 0.034679F);
+        traveler.getGenetics().setGene(Genetics.SIZE, 0.2234785F);
+        traveler.refreshDimensions();
+        traveler.updateAttributes();
+        helper.assertTrue(traveler.getBbWidth() < 0.5F && traveler.getMaxFallDistance() == 3
+                        && traveler.getAttributeValue(Attributes.SAFE_FALL_DISTANCE) == 3,
+                "This drop needs a narrow traveler with ordinary fall tolerance");
+        var nav = (MCAGroundPathNavigation) traveler.getNavigation();
+        var offered = neighbors(level, traveler, start);
+        var future = neighborsAtPlannedNode(level, traveler, start);
+        // Flip just the support in a proposed world. The physical descent still uses the live floor.
+        var projected = nav.probePathWithBlockStates(Set.of(ground), Map.of(landing, splitLanding ? full : stair));
+        helper.assertTrue(projected != null && projected.canReach() && projected.getNodeCount() > 1
+                        && projected.getNode(1).asBlockPos().equals(landing.above()) == splitLanding
+                        && level.getBlockState(landing).equals(splitLanding ? stair : full),
+                "Projected landing was ignored or leaked into the live world " + describePath(projected));
+        var path = nav.createPathForPersistentIntent(Set.of(ground), 0);
+        helper.assertTrue(path != null && path.canReach() && path.getEndNode().asBlockPos().equals(ground)
+                && nav.moveTo(path, 0.6D), "Must retain an exact natural descent " + describePath(path));
+        requireUndamagedDescent(helper, traveler);
+        helper.succeedWhen(() -> {
+            helper.assertTrue(traveler.onGround() && traveler.blockPosition().equals(ground),
+                    "Traveler did not walk back to the floor " + traveler.position());
+            helper.assertTrue(offered.contains(landing.above()) != splitLanding
+                            && future.contains(landing.above()) != splitLanding,
+                    "Incorrect live or planned drop onto " + level.getBlockState(landing));
+        });
     }
 
     @GameTest(batch = CLIMB_SAFETY_BATCH, templateNamespace = "mca",
@@ -1162,6 +1283,98 @@ public final class NavigationPhysicalSafetyGameTests {
         helper.succeed();
     }
 
+    @GameTest(batch = "mca_slab_seam", templateNamespace = "mca", template = "gametest/isolated_ai_arena", timeoutTicks = 100)
+    public static void cappedSlabSeamRejectsFalseAscent(GameTestHelper helper) {
+        walkSlabSeam(helper, true, true, false, 0.589F);
+    }
+
+    @GameTest(batch = "mca_slab_seam", templateNamespace = "mca", template = "gametest/isolated_ai_arena", timeoutTicks = 100)
+    public static void cappedSlabSeamRejectsFalseDescent(GameTestHelper helper) {
+        walkSlabSeam(helper, false, true, false, 0.618F);
+    }
+
+    @GameTest(batch = "mca_slab_seam", templateNamespace = "mca", template = "gametest/isolated_ai_arena", timeoutTicks = 100)
+    public static void uncappedSlabSeamAllowsGroundedAscent(GameTestHelper helper) {
+        walkSlabSeam(helper, true, false, false, 0.589F);
+    }
+
+    @GameTest(batch = "mca_slab_seam", templateNamespace = "mca", template = "gametest/isolated_ai_arena", timeoutTicks = 100)
+    public static void uncappedSlabSeamAllowsGroundedDescent(GameTestHelper helper) {
+        walkSlabSeam(helper, false, false, false, 0.618F);
+    }
+
+    @GameTest(batch = "mca_slab_seam", templateNamespace = "mca", template = "gametest/isolated_ai_arena", timeoutTicks = 100)
+    public static void shorterAdultWalksUnderSlabSeamCap(GameTestHelper helper) {
+        walkSlabSeam(helper, true, true, false, 0.38F);
+    }
+
+    @GameTest(batch = "mca_slab_seam", templateNamespace = "mca", template = "gametest/isolated_ai_arena", timeoutTicks = 100)
+    public static void cappedSlabSeamKeepsWalkableDetour(GameTestHelper helper) {
+        walkSlabSeam(helper, true, true, true, 0.589F);
+    }
+
+    private static void walkSlabSeam(GameTestHelper helper, boolean ascending, boolean capped, boolean detour, float size) {
+        ServerLevel level = helper.getLevel();
+        BlockPos low = helper.absolutePos(new BlockPos(8, 2, 8));
+        // Both path nodes have the same Y, but their floors differ by half a block.
+        for (int x = -3; x <= 3; x++) {
+            for (int z = detour ? -3 : -1; z <= 1; z++) {
+                boolean aisle = Math.abs(x) < 3 && (z == 0 || detour && (z == -2 || z == -1 && Math.abs(x) == 2));
+                for (int y = -2; y <= 3; y++) {
+                    BlockState state = Blocks.STONE.defaultBlockState();
+                    if (aisle && y == -1) {
+                        state = Blocks.SPRUCE_SLAB.defaultBlockState().setValue(BlockStateProperties.SLAB_TYPE,
+                                x < 0 ? SlabType.TOP : SlabType.BOTTOM);
+                    } else if (aisle && y >= 0) {
+                        state = Blocks.AIR.defaultBlockState();
+                    }
+                    level.setBlock(low.offset(x, y, z), state, 3);
+                }
+            }
+        }
+        BlockState cap = Blocks.SPRUCE_TRAPDOOR.defaultBlockState().setValue(TrapDoorBlock.HALF, Half.TOP)
+                .setValue(TrapDoorBlock.FACING, Direction.NORTH).setValue(TrapDoorBlock.OPEN, false);
+        if (capped) level.setBlock(low.above(), cap, 3);
+        BlockPos departure = ascending ? low : low.west();
+        Vec3 start = Vec3.atBottomCenterOf(departure).add(0, ascending ? -0.5D : 0, 0);
+        BlockPos goal = ascending ? low.west(2) : low.east();
+        Vec3 finish = Vec3.atBottomCenterOf(goal).add(0, ascending ? 0 : -0.5D, 0);
+        VillagerEntityMCA villager = VillagerFactory.newVillager(level).withAge(0).withGender(Gender.MALE)
+                .withPosition(start).spawn(EntitySpawnReason.STRUCTURE);
+        villager.getTraits().removeTrait(Traits.DWARFISM);
+        villager.getGenetics().setGene(Genetics.SIZE, size);
+        villager.getGenetics().setGene(Genetics.WIDTH, 0.5F);
+        villager.refreshDimensions();
+        villager.setOnGround(true);
+        var body = villager.getBoundingBox();
+        boolean tooTall = size > 0.5F;
+        helper.assertTrue((body.getYsize() > 1.8125D) == tooTall && Math.abs(body.minY - start.y) < 1.0E-6D
+                        && level.noBlockCollision(villager, body) && !level.noBlockCollision(villager, body.move(0, -0.01D, 0)),
+                "Expected a supported unobstructed start at the requested height: " + body);
+
+        boolean blocked = capped && tooTall;
+        boolean offered = neighborsAtPlannedNode(level, villager, departure).contains(ascending ? low.west() : low);
+        Path path = ((MCAGroundPathNavigation) villager.getNavigation()).createPathForPersistentIntent(Set.of(goal), 0);
+        boolean exact = path != null && path.canReach() && path.getEndNode() != null && path.getEndNode().asBlockPos().equals(goal);
+        villager.getBrain().setMemory(MemoryModuleType.WALK_TARGET, new WalkTarget(new PersistentPathTarget(goal), 0.55F, 0));
+        boolean[] usedDetour = {false};
+        helper.onEachTick(() -> {
+            Vec3 pos = villager.position();
+            if (pos.z < low.getZ() - 1) usedDetour[0] = true;
+            if (capped) helper.assertTrue(level.getBlockState(low.above()) == cap, "The closed overhead hatch changed");
+            boolean arrived = villager.onGround() && Math.abs(pos.y - finish.y) < 0.05D
+                    && Math.abs(pos.x - finish.x) < 0.4D && Math.abs(pos.z - finish.z) < 0.4D;
+            // The alternate aisle is ten edges instead of two. Keep the 60-tick direct crossing check.
+            if (!arrived && helper.getTick() < (detour ? 90 : 60)) return;
+            villager.discard();
+            boolean reachable = !blocked || detour;
+            helper.assertTrue(offered != blocked && exact == reachable && arrived == reachable && usedDetour[0] == detour,
+                    "Slab seam height=" + body.getYsize() + ", offered=" + offered + ", arrived=" + arrived
+                            + ", detour=" + usedDetour[0] + ", pos=" + pos + ", " + describePath(path));
+            helper.succeed();
+        });
+    }
+
     @GameTest(batch = "mca_roofed_rise", templateNamespace = "minecraft", template = "bastion/blocks/air", timeoutTicks = 120)
     public static void fullOverhangRejectsImpossibleOneBlockRise(GameTestHelper helper) {
         ServerLevel level = helper.getLevel();
@@ -1349,6 +1562,33 @@ public final class NavigationPhysicalSafetyGameTests {
                 villager.discard();
                 helper.succeed();
             }
+        });
+    }
+
+    @GameTest(batch = "mca_stale_schedule_panic", templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 80)
+    public static void queuedIdleUpdateCannotCancelPanicFromFreshDamage(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        BlockPos start = helper.absolutePos(new BlockPos(16, 1, 16));
+        GameTestTerrain.prepareFlatArea(helper, start, 14);
+        var villager = VillagerFactory.newVillager(level).withAge(0)
+                .withPosition(Vec3.atBottomCenterOf(start)).spawn(EntitySpawnReason.COMMAND);
+        var brain = villager.getBrain();
+        var queued = VillagerTasksMCA.getIdlePackage(0.5F).stream()
+                .filter(task -> task.getFirst() == 99).findFirst().orElseThrow().getSecond();
+        helper.assertTrue(villager.hurtServer(level, level.damageSources().hotFloor(), 1.0F), "Expected actual hot-floor damage");
+
+        // One sensor interval later, a cached IDLE task may run after the higher-priority panic trigger.
+        helper.runAtTickTime(25, () -> {
+            helper.assertTrue(brain.hasMemoryValue(MemoryModuleType.HURT_BY) && brain.isActive(Activity.PANIC),
+                    "Expected the live Brain to react to the injury");
+            queued.tryStart(level, villager, level.getGameTime());
+            helper.assertTrue(brain.isActive(Activity.PANIC), "A stale schedule task cancelled panic during the injury");
+        });
+        helper.succeedWhen(() -> {
+            helper.assertTrue(helper.getTick() > 25 && !brain.hasMemoryValue(MemoryModuleType.HURT_BY)
+                    && !brain.isActive(Activity.PANIC), "Villager must still calm down after danger clears");
+            villager.discard();
         });
     }
 

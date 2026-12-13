@@ -38,18 +38,12 @@ public record VillagerVisuals(
         String clothes,
         float infectionProgress,
         int tickCount,
-        int entityId,
+        int blinkTime,
         boolean sleeping,
         boolean deadOrDying,
         boolean slim,
         boolean zombie
 ) {
-    private static final int MIN_BLINK_INTERVAL_A = 50;
-    private static final int MIN_BLINK_INTERVAL_B = 57;
-    private static final int BLINK_INTERVAL_VARIANCE = 80;
-    private static final int MIN_BLINK_DURATION = 1;
-    private static final int BLINK_DURATION_VARIANCE = 4;
-
     public static VillagerVisuals require(Object state) {
         VillagerVisuals visuals = VillagerStateHolder.require(state).mca$getVisuals();
         if (visuals == null) {
@@ -62,7 +56,7 @@ public record VillagerVisuals(
         return capture(villager, villager.asEntity());
     }
 
-    public static VillagerVisuals capture(VillagerLike<?> villager, LivingEntity renderEntity) {
+    public static VillagerVisuals capture(VillagerLike<?> villager, LivingEntity rendered) {
         Genetics genetics = villager.getGenetics();
         Traits traits = villager.getTraits();
         LivingEntity entity = villager.asEntity();
@@ -111,10 +105,10 @@ public record VillagerVisuals(
                 villager.getHairDye(),
                 villager.getClothes(),
                 villager.getInfectionProgress(),
-                animationTickCount(renderEntity),
-                renderEntity.getId(),
-                renderEntity.isSleeping(),
-                renderEntity.isDeadOrDying(),
+                animationTickCount(rendered),
+                rendered.tickCount / 2 + (int) (genetics.getGene(Genetics.HEMOGLOBIN) * 65536),
+                rendered.isSleeping(),
+                rendered.isDeadOrDying(),
                 villager.isSlim(),
                 villager instanceof net.conczin.mca.entity.ZombieVillagerEntityMCA
         );
@@ -137,31 +131,7 @@ public record VillagerVisuals(
     }
 
     public boolean isBlinking() {
-        if (sleeping || deadOrDying) {
-            return true;
-        }
-
-        int time = tickCount / 2 + (int) (hemoglobinGene * 65536);
-        return isInBlinkWindow(time, MIN_BLINK_INTERVAL_A, 0x1EAF)
-                || isInBlinkWindow(time, MIN_BLINK_INTERVAL_B, 0x57B1);
-    }
-
-    private boolean isInBlinkWindow(int time, int minInterval, int salt) {
-        int interval = minInterval + randomBlinkValue(salt, BLINK_INTERVAL_VARIANCE + 1);
-        int phase = randomBlinkValue(salt ^ 0x3459, interval);
-        int phasedTime = time + phase;
-        int cycle = Math.floorDiv(phasedTime, interval);
-        int duration = MIN_BLINK_DURATION + randomBlinkValue(salt ^ cycle, BLINK_DURATION_VARIANCE + 1);
-        return Math.floorMod(phasedTime, interval) < duration;
-    }
-
-    private int randomBlinkValue(int salt, int bound) {
-        int seed = entityId * 0x45D9F3B + salt;
-        seed ^= (int) (hemoglobinGene * 0x10000);
-        seed ^= seed >>> 16;
-        seed *= 0x45D9F3B;
-        seed ^= seed >>> 16;
-        return Math.floorMod(seed, bound);
+        return EyeTextureLayers.shouldRenderBlink(eyes.style(), blinkTime, sleeping, deadOrDying);
     }
 
     public String layeredHair(LayeredHair.Category category) {

@@ -67,7 +67,9 @@ import net.conczin.mca.server.DestinyLocationResolverGameTests;
 import net.conczin.mca.server.PlayerMarriageGameTests;
 import net.conczin.mca.network.BabyNamingValidationGameTests;
 import net.conczin.mca.network.EditorAuthorizationGameTests;
+import net.conczin.mca.network.VillagerTrackerGameTests;
 import net.conczin.mca.network.WhistleAuthorizationGameTests;
+import net.conczin.mca.server.VillagerLifecycleMaintenanceGameTests;
 import net.conczin.mca.server.command.AdminCooldownGameTests;
 import net.conczin.mca.server.world.data.PlayerSaveDataDimensionGameTests;
 import net.conczin.mca.server.world.data.PlayerSaveDataSafetyGameTests;
@@ -116,9 +118,13 @@ import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.RegisterGameTestsEvent;
 import net.neoforged.neoforge.registries.RegisterEvent;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
@@ -128,6 +134,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.function.Consumer;
 
 /** Converts the 1.21 annotation-based MCA GameTests to the 26.x registry model. */
@@ -203,8 +210,6 @@ public final class McaGameTestRegistration {
             HomeArrivalGameTests.class,
             MCAGroundPathNavigationGameTests.class,
             MCAWalkNodeEvaluatorLookupGameTests.class,
-            McaSparkFullBrainProfileGameTests.class,
-            McaSparkPathProfileGameTests.class,
             NavigationRecoveryGameTests.class,
             NavigationPhysicalSafetyGameTests.class,
             PathRetryLifecycleGameTests.class,
@@ -216,7 +221,9 @@ public final class McaGameTestRegistration {
             HuntingTaskGameTests.class,
             BabyNamingValidationGameTests.class,
             EditorAuthorizationGameTests.class,
+            VillagerTrackerGameTests.class,
             WhistleAuthorizationGameTests.class,
+            VillagerLifecycleMaintenanceGameTests.class,
             AdminCooldownGameTests.class,
             PlayerSaveDataDimensionGameTests.class,
             PlayerSaveDataSafetyGameTests.class,
@@ -232,6 +239,12 @@ public final class McaGameTestRegistration {
             VillageMourningGameTests.class,
             VillageInnGameTests.class,
             MourningFailureGameTests.class
+    );
+
+    // Profiling requires a local Spark installation. Only an explicit selector should run it.
+    private static final List<Class<?>> PROFILES = List.of(
+            McaSparkFullBrainProfileGameTests.class,
+            McaSparkPathProfileGameTests.class
     );
 
     private McaGameTestRegistration() {
@@ -281,6 +294,7 @@ public final class McaGameTestRegistration {
 
     private static void registerClasses(RegisterGameTestsEvent event, Collection<Class<?>> testClasses,
                                         Map<Class<?>, Set<Method>> selectedMethods) {
+        Set<String> testIds = new TreeSet<>();
         Map<String, Holder<TestEnvironmentDefinition<?>>> environments = new HashMap<>();
         Map<String, List<Method>> setupMethods = new HashMap<>();
         Map<String, List<Method>> teardownMethods = new HashMap<>();
@@ -305,6 +319,7 @@ public final class McaGameTestRegistration {
         }
 
         for (Class<?> testClass : testClasses) {
+            int before = testIds.size();
             for (Method method : testClass.getDeclaredMethods()) {
                 GameTest metadata = method.getAnnotation(GameTest.class);
                 if (metadata == null) continue;
@@ -358,7 +373,7 @@ public final class McaGameTestRegistration {
                         Math.toIntExact(metadata.setupTicks()),
                         metadata.required(),
                         rotation(metadata.rotationSteps()),
-                        metadata.manualOnly(),
+                        metadata.manualOnly() && selectedMethods.isEmpty(),
                         metadata.attempts(),
                         metadata.requiredSuccesses(),
                         metadata.skyAccess(),
@@ -367,8 +382,19 @@ public final class McaGameTestRegistration {
                 String path = testClass.getSimpleName().toLowerCase(Locale.ROOT)
                         + "/" + method.getName().toLowerCase(Locale.ROOT);
                 Identifier testId = MCA.locate(path);
+                if (!testIds.add(testId.toString())) {
+                    throw new IllegalArgumentException("Duplicate GameTest ID " + testId);
+                }
                 ResourceKey<Consumer<GameTestHelper>> functionKey = ResourceKey.create(Registries.TEST_FUNCTION, testId);
                 event.registerTest(testId, new PortedGameTest(functionKey, data, method));
+            }
+            if (testIds.size() == before) throw new IllegalArgumentException("No GameTests in " + testClass.getName());
+        }
+        if (Boolean.getBoolean("mca.gametest.enabled")) {
+            try {
+                Files.write(Path.of("gametest-expected.txt"), testIds);
+            } catch (IOException failure) {
+                throw new UncheckedIOException("Could not write MCA GameTest selection", failure);
             }
         }
     }
@@ -390,7 +416,7 @@ public final class McaGameTestRegistration {
 
     private static Class<?> findClass(String requestedName) {
         Class<?> selected = null;
-        for (Class<?> testClass : TEST_CLASSES) {
+        for (Class<?> testClass : java.util.stream.Stream.concat(TEST_CLASSES.stream(), PROFILES.stream()).toList()) {
             boolean matches = testClass.getSimpleName().equalsIgnoreCase(requestedName)
                     || testClass.getName().equalsIgnoreCase(requestedName);
             if (!matches) continue;

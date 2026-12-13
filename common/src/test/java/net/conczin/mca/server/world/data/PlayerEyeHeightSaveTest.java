@@ -2,8 +2,9 @@ package net.conczin.mca.server.world.data;
 
 import net.conczin.mca.datafix.McaDataFixers;
 import net.conczin.mca.entity.ai.EyeGenetics;
-import net.minecraft.SharedConstants;
+import net.conczin.mca.resources.EyeStyles;
 import net.minecraft.core.RegistryAccess;
+import net.minecraft.SharedConstants;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.IntTag;
 import net.minecraft.server.Bootstrap;
@@ -59,7 +60,7 @@ class PlayerEyeHeightSaveTest {
         CompoundTag storedNested = stored.getCompoundOrEmpty("MCAData");
         assertFalse(stored.contains("EyeHeight"));
         assertFalse(stored.contains(EyeGenetics.KEY));
-        assertEquals(4, stored.getIntOr(McaDataFixers.DATA_VERSION_KEY, 0));
+        assertEquals(McaDataFixers.CURRENT_VERSION, stored.getIntOr(McaDataFixers.DATA_VERSION_KEY, 0));
         assertEquals(IntTag.valueOf(0), storedNested.get("EyeHeight"));
         assertTrue(EyeGenetics.isSupported(storedNested.getCompoundOrEmpty(EyeGenetics.KEY)));
     }
@@ -69,7 +70,7 @@ class PlayerEyeHeightSaveTest {
         CompoundTag appearance = new CompoundTag();
         appearance.putInt(McaDataFixers.DATA_VERSION_KEY, 2);
         CompoundTag future = new CompoundTag();
-        future.putInt(McaDataFixers.DATA_VERSION_KEY, 5);
+        future.putInt(McaDataFixers.DATA_VERSION_KEY, McaDataFixers.CURRENT_VERSION + 1);
         future.putString("EyeHeight", "future-height");
         future.putString(EyeGenetics.KEY, "future-eyes");
         appearance.put("MCAData", future);
@@ -80,6 +81,28 @@ class PlayerEyeHeightSaveTest {
         assertEquals(future, stored.getCompoundOrEmpty("MCAData"));
         assertFalse(stored.contains(EyeGenetics.KEY));
         assertFalse(stored.contains("EyeHeight"));
+    }
+
+    @Test
+    void playerReopenPreservesLegacyAndExplicitClosedEyes() {
+        var legacy = new CompoundTag();
+        legacy.putInt(McaDataFixers.DATA_VERSION_KEY, 2);
+        legacy.putFloat("GeneFace", 0.95F);
+        legacy.putInt("EyeColor", -1);
+        legacy.putInt("EyeHeight", -1);
+        var explicit = currentAppearance();
+        explicit.putString("EyeTexture", EyeStyles.CLOSED_EYES.toString());
+        explicit.putInt("EyeHeight", 1);
+
+        for (var appearance : new CompoundTag[]{legacy, explicit}) {
+            UUID id = UUID.randomUUID();
+            var stored = new CompoundTag();
+            stored.put("entityData", appearance);
+            var owner = new PlayerSaveData(null, id, stored);
+            var reloaded = new PlayerSaveData(null, id, owner.save(new CompoundTag(), RegistryAccess.EMPTY)).getEntityData();
+            assertEquals(EyeStyles.CLOSED_EYES.toString(), reloaded.getString("EyeTexture").orElseThrow());
+            assertEquals(appearance.getInt("EyeHeight"), reloaded.getInt("EyeHeight"));
+        }
     }
 
     private static CompoundTag currentAppearance() {

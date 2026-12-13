@@ -8,13 +8,26 @@ import net.conczin.mca.entity.ai.Traits;
 import net.conczin.mca.entity.ai.relationship.Gender;
 import net.conczin.mca.resources.EyeDefinition;
 import net.conczin.mca.util.network.datasync.CParameter;
-import net.minecraft.nbt.CompoundTag;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.resources.Identifier;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.chat.Component;
+import net.minecraft.server.packs.PackLocationInfo;
+import net.minecraft.server.packs.PackType;
+import net.minecraft.server.packs.PathPackResources;
+import net.minecraft.server.packs.repository.PackSource;
+import net.minecraft.server.packs.resources.MultiPackResourceManager;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
 import java.lang.reflect.Proxy;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+
 import static org.junit.jupiter.api.Assertions.*;
 
 class EyeTextureLayersTest {
@@ -56,6 +69,98 @@ class EyeTextureLayersTest {
         assertEquals(0xFF445566, EyeTextureLayers.getStaticEyeColor(villager, false));
         snapshot.putInt("EyeColor", -1);
         assertEquals(0xFFE8A0A0, EyeTextureLayers.getStaticEyeColor(villager, false));
+    }
+
+    @Test void fixedColorAlternateMustBeVisibleAndBelongToAnExistingStyle(@TempDir Path root) throws Exception {
+        var style = Identifier.parse("pack:skins/face/normal/painted.png");
+        var alternate = Identifier.parse("pack:skins/face/normal/painted_hetero.png");
+        var info = new PackLocationInfo("eyes", Component.literal("Eyes"), PackSource.DEFAULT, Optional.empty());
+        var base = root.resolve("assets/pack/" + style.getPath());
+        var sibling = root.resolve("assets/pack/" + alternate.getPath());
+        Files.createDirectories(base.getParent());
+        var definition = new EyeDefinition(style, Gender.NEUTRAL, 1, Map.of());
+        ClientAppearanceCatalog.installServerSnapshot(Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of(style, definition));
+        try (var pack = new MultiPackResourceManager(PackType.CLIENT_RESOURCES, List.of(new PathPackResources(info, root)));
+             var image = new NativeImage(64, 64, true)) {
+            image.writeToFile(sibling);
+            image.setPixel(10, 13, 0xFF0099EE);
+            image.writeToFile(base);
+            assertEquals(style, EyeTextureLayers.findHeterochromiaImage(style, pack), "A transparent alternate hides both eyes");
+            image.setPixel(13, 13, 0xFFEE7733);
+            image.writeToFile(sibling);
+            EyeTextureLayers.clearTextureCaches();
+            assertEquals(alternate, EyeTextureLayers.findHeterochromiaImage(style, pack));
+            ClientAppearanceCatalog.clear();
+            assertEquals(style, EyeTextureLayers.findHeterochromiaImage(style, pack), "No style before the new server sends its catalogue");
+
+            var separate = new EyeDefinition(alternate, Gender.NEUTRAL, 1, Map.of());
+            ClientAppearanceCatalog.installServerSnapshot(Map.of(), Map.of(), Map.of(), Map.of(), Map.of(),
+                    Map.of(style, definition, alternate, separate));
+            EyeTextureLayers.clearTextureCaches();
+            assertEquals(style, EyeTextureLayers.findHeterochromiaImage(style, pack), "Another eye style owns this artwork");
+        } finally {
+            EyeTextureLayers.clearTextureCaches();
+            ClientAppearanceCatalog.clear();
+        }
+    }
+
+    @Test void permanentlyClosedEyesDoNotUseTheBlinkOverride() {
+        var closed = Identifier.parse("mca:skins/face/normal/blink.png");
+        var open = Identifier.parse("mca:skins/face/normal/0.png");
+        assertTrue(EyeTextureLayers.shouldRenderBlink(open, 51, false, false));
+        assertFalse(EyeTextureLayers.shouldRenderBlink(open, 52, false, false));
+        assertTrue(EyeTextureLayers.shouldRenderBlink(open, 52, true, false));
+        assertTrue(EyeTextureLayers.shouldRenderBlink(open, 52, false, true));
+        assertFalse(EyeTextureLayers.shouldRenderBlink(closed, 51, false, false));
+        assertFalse(EyeTextureLayers.shouldRenderBlink(closed, 52, true, false));
+        assertFalse(EyeTextureLayers.shouldRenderBlink(closed, 52, false, true));
+    }
+
+    @Test void bakedPlayerFaceUsesTheOriginalClosedArtwork() throws java.io.IOException {
+        var closed = Identifier.parse("mca:skins/face/normal/blink.png");
+        var definition = new EyeDefinition(closed, Gender.NEUTRAL, 1.0F, Map.of());
+        var data = new CompoundTag();
+        data.putInt("Gender", Gender.FEMALE.getId());
+        ClientAppearanceCatalog.installServerSnapshot(Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of(closed, definition));
+        try (var in = getClass().getResourceAsStream("/assets/mca/" + closed.getPath());
+             var artwork = NativeImage.read(java.util.Objects.requireNonNull(in));
+             var base = new NativeImage(64, 64, true)) {
+            var paint = EyeTextureLayers.capture(preview(data), ClientAppearanceCatalog.resolveEye(closed, Gender.FEMALE), definition, 0);
+            assertEquals(closed, paint.texture());
+            var baked = SkinExporter.bakePlayerSkin(base, null, 0xFFFFFFFF, false, artwork, paint);
+            assertNotNull(baked);
+            assertTrue(baked.hasFace(), "The player skin should carry the baked-face marker");
+            try (var pixels = baked.pixels()) {
+                int visible = 0;
+                for (int x = 8; x < 16; x++) {
+                    for (int y = 8; y < 16; y++) {
+                        int original = artwork.getPixel(x, y);
+                        int bakedPixel = pixels.getPixel(x, y);
+                        if ((original >>> 24) == 0) {
+                            assertEquals(0, bakedPixel >>> 24);
+                        } else {
+                            assertEquals(original, bakedPixel, "Baking should keep the original closed-eye colour");
+                            visible++;
+                        }
+                    }
+                }
+                assertTrue(visible > 0, "The baked face actually contains the closed-eye artwork");
+            }
+        } finally {
+            ClientAppearanceCatalog.clear();
+        }
+    }
+
+    @Test void closedEyeHeightAppliesToExportedAndBakedFaces() {
+        var closed = EyeTextureLayers.BLINK_TEXTURE;
+        var definition = new EyeDefinition(closed, Gender.NEUTRAL, 1.0F, Map.of());
+        var paint = new EyeTextureLayers.Appearance(closed, definition, -1, -1, -1, false, false, 1);
+        try (var face = new NativeImage(64, 64, true); var base = new NativeImage(64, 64, true)) {
+            face.setPixel(10, 14, 0xFF334455);
+            SkinExporter.compositeFace(base, face, paint, 0);
+            assertEquals(0xFF334455, base.getPixel(10, 13));
+            assertEquals(0, base.getPixel(10, 14));
+        }
     }
 
     @Test void exportedNeutralEyesAreOnePixelHigherForMaleVillagers() {

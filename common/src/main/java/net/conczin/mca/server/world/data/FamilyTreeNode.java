@@ -9,6 +9,8 @@ import net.conczin.mca.util.NbtHelper;
 import net.minecraft.core.UUIDUtil;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.IntArrayTag;
+import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.network.codec.ByteBufCodecs;
@@ -38,6 +40,8 @@ public final class FamilyTreeNode {
     private final boolean isPlayer;
     private final UUID id;
     private final Set<UUID> children = new HashSet<>();
+    // Other parents carrying a child conceived with this villager, even after remarriage.
+    private Set<UUID> pendingBirths = Collections.emptySet();
     private transient final FamilyTree rootNode;
     private Gender gender;
     private String name;
@@ -63,20 +67,39 @@ public final class FamilyTreeNode {
     public FamilyTreeNode(FamilyTree rootNode, CompoundTag nbt) {
         this(
                 rootNode,
-                nbt.read("id", UUIDUtil.CODEC).orElseThrow(),
+                requireFamilyUuid(nbt.get("id")),
                 nbt.getString("name").orElse(""),
                 nbt.getBoolean("isPlayer").orElse(false),
                 Gender.byId(nbt.getInt("gender").orElse(0)),
-                nbt.read("father", UUIDUtil.CODEC).orElse(Util.NIL_UUID),
-                nbt.read("mother", UUIDUtil.CODEC).orElse(Util.NIL_UUID)
+                readFamilyUuid(nbt, "father"),
+                readFamilyUuid(nbt, "mother")
         );
-        nbt.getList("children").ifPresent(listTag -> children.addAll(
-                NbtHelper.toList(listTag, c -> ((CompoundTag) c).read("uuid", UUIDUtil.CODEC).orElse(Util.NIL_UUID))
-        ));
+        if (nbt.contains("children")) {
+            children.addAll(NbtHelper.toList(nbt.getList("children")
+                    .orElseThrow(() -> new IllegalArgumentException("Invalid family children list")),
+                    child -> requireFamilyUuid(((CompoundTag) child).get("uuid"))));
+        }
+        if (rootNode != null && nbt.contains("pendingBirths")) {
+            pendingBirths = new HashSet<>(NbtHelper.toList(nbt.getList("pendingBirths")
+                    .orElseThrow(() -> new IllegalArgumentException("Invalid family pending births")),
+                    FamilyTreeNode::requireFamilyUuid));
+        }
         profession = nbt.getString("profession").orElse(profession);
         deceased = nbt.getBoolean("isDeceased").orElse(false);
-        partner = nbt.read("spouse", UUIDUtil.CODEC).orElse(Util.NIL_UUID);
+        partner = readFamilyUuid(nbt, "spouse");
         relationshipState = RelationshipState.byId(nbt.getInt("marriageState").orElse(0));
+    }
+
+    private static UUID readFamilyUuid(CompoundTag nbt, String key) {
+        return nbt.contains(key) ? requireFamilyUuid(nbt.get(key)) : Util.NIL_UUID;
+    }
+
+    // CompoundTag.read accepts partial codec results. A partial UUID or birth list must quarantine the save.
+    private static UUID requireFamilyUuid(@Nullable Tag tag) {
+        if (!(tag instanceof IntArrayTag array) || array.size() != 4) {
+            throw new IllegalArgumentException("Expected a family UUID with exactly four integers");
+        }
+        return UUIDUtil.uuidFromIntArray(array.getAsIntArray());
     }
 
     static FamilyTreeNode detachedCopy(FamilyTreeNode source, Set<UUID> children) {
@@ -560,6 +583,14 @@ public final class FamilyTreeNode {
         clearParents();
     }
 
+    /** The co-parent can die and be pruned while the expecting parent is in a grave. */
+    public void restoreMissingParent(UUID parent) {
+        if (!isValid(father) && isValid(mother)) father = parent;
+        else if (!isValid(mother) && isValid(father)) mother = parent;
+        else return;
+        markDirty();
+    }
+
     public boolean setFather(FamilyTreeNode parent) {
         father = parent.id();
         parent.children().add(id);
@@ -622,6 +653,22 @@ public final class FamilyTreeNode {
             return true;
         }
         return !getParents().allMatch(FamilyTreeNode::probablyGenerated);
+    }
+
+    public boolean hasPendingBirths() {
+        return !pendingBirths.isEmpty();
+    }
+
+    public void setPendingBirth(UUID expectingParent, boolean pending) {
+        if (pending && pendingBirths.isEmpty()) pendingBirths = new HashSet<>();
+        if (pending ? pendingBirths.add(expectingParent) : pendingBirths.remove(expectingParent)) markDirty();
+    }
+
+    // Pending births prevent pruning but are neither children nor client-visible relationships.
+    CompoundTag saveForStorage() {
+        CompoundTag nbt = save();
+        if (hasPendingBirths()) nbt.store("pendingBirths", UUIDUtil.CODEC_SET, pendingBirths);
+        return nbt;
     }
 
     public CompoundTag save() {

@@ -1,5 +1,8 @@
 classTweaker v1 official
 
+# Copy vanilla conversion state before join vetoes without moving equipment or passengers.
+accessible method net/minecraft/world/entity/ConversionType convertCommon (Lnet/minecraft/world/entity/Mob;Lnet/minecraft/world/entity/Mob;Lnet/minecraft/world/entity/ConversionParams;)V
+
 # Check native collision stepping before requesting an AI jump, without applying movement.
 accessible method net/minecraft/world/entity/Entity collide (Lnet/minecraft/world/phys/Vec3;)Lnet/minecraft/world/phys/Vec3;
 
@@ -14,6 +17,9 @@ accessible method net/minecraft/world/level/pathfinder/WalkNodeEvaluator getMobJ
 
 # Reuse the vanilla live-hostile distance predicate for shelter overflow.
 accessible method net/minecraft/world/entity/ai/sensing/VillagerHostilesSensor isMatchingEntity (Lnet/minecraft/server/level/ServerLevel;Lnet/minecraft/world/entity/LivingEntity;Lnet/minecraft/world/entity/LivingEntity;)Z
+
+# Check whether the candidate chunk for explicit Set Home already exists as full terrain.
+accessible method net/minecraft/server/level/ChunkMap isExistingChunkFull (Lnet/minecraft/world/level/ChunkPos;)Z
 
 # Reuse native chunk scheduling without the public API's server-thread managedBlock.
 accessible method net/minecraft/server/level/ServerChunkCache getChunkFutureMainThread (IILnet/minecraft/world/level/chunk/status/ChunkStatus;Z)Ljava/util/concurrent/CompletableFuture;
@@ -41,6 +47,7 @@ accessible method net/minecraft/world/entity/npc/villager/Villager setUnhappy ()
 # Restore vanilla trading data when the Staff of Life cures a resurrected zombie.
 accessible field net/minecraft/world/entity/monster/zombie/ZombieVillager gossips Lnet/minecraft/world/entity/ai/gossip/GossipContainer;
 accessible field net/minecraft/world/entity/monster/zombie/ZombieVillager tradeOffers Lnet/minecraft/world/item/trading/MerchantOffers;
+accessible field net/minecraft/world/entity/monster/zombie/ZombieVillager villagerConversionTime I
 
 # Widen MoveControl.rotlerp for task usage
 accessible method net/minecraft/world/entity/ai/control/MoveControl rotlerp (FFF)F

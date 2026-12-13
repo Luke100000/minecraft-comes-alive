@@ -21,6 +21,7 @@ import net.conczin.mca.resources.data.skin.LayeredHair;
 import net.conczin.mca.server.world.data.FamilyTreeNode;
 import net.conczin.mca.server.world.data.PlayerSaveData;
 import net.conczin.mca.util.ImmersiveLibraryIds;
+import net.conczin.mca.util.InventoryUtils;
 import net.conczin.mca.util.network.datasync.*;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.nbt.CompoundTag;
@@ -34,12 +35,15 @@ import net.minecraft.network.syncher.EntityDataAccessor;
 import net.minecraft.network.syncher.EntityDataSerializers;
 import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.resources.Identifier;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.ARGB;
 import net.minecraft.util.GsonHelper;
 import net.minecraft.util.ProblemReporter;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.ConversionParams;
+import net.minecraft.world.entity.ConversionType;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityType;
@@ -49,11 +53,15 @@ import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.ai.attributes.AttributeInstance;
 import net.minecraft.world.entity.ai.attributes.AttributeModifier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
+import net.minecraft.world.entity.ai.memory.MemoryModuleType;
+import net.minecraft.world.entity.npc.villager.Villager;
 import net.minecraft.world.entity.npc.villager.VillagerDataHolder;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.DyeColor;
+import net.minecraft.world.item.ItemStack;
 import org.jetbrains.annotations.Nullable;
 
+import java.util.ArrayList;
 import java.util.Optional;
 import java.util.Set;
 
@@ -706,6 +714,64 @@ public interface VillagerLike<E extends Entity & VillagerLike<E>> extends CTrack
             }
         }
         return false;
+    }
+
+    @Nullable
+    static <T extends Mob> T convertPreservingUuid(Mob source, EntityType<T> type, ConversionParams params,
+                                                     EntitySpawnReason reason, Runnable prepareSource) {
+        if (source.isRemoved() || !(source.level() instanceof ServerLevel)) {
+            return null;
+        }
+
+        T converted = type.create(source.level(), reason);
+        if (converted == null) {
+            return null;
+        }
+
+        Entity vehicle = source.getVehicle();
+        converted.copyPosition(source);
+        converted.setDeltaMovement(source.getDeltaMovement());
+        converted.fallDistance = source.fallDistance;
+        converted.hurtTime = source.hurtTime;
+        converted.yBodyRot = source.yBodyRot;
+        converted.setOnGround(source.onGround());
+        // Vanilla also moves the scoreboard entry. Keep it on the source until the join is accepted.
+        ConversionType.convertCommon(source, converted,
+                new ConversionParams(params.type(), params.keepEquipment(), params.preserveCanPickUpLoot(), null));
+        var transferred = new ArrayList<ItemStack>();
+        if (params.keepEquipment()) {
+            for (EquipmentSlot slot : EquipmentSlot.values()) {
+                if (source instanceof VillagerEntityMCA villager && villager.isUsingRecoveryFood()
+                        && slot == villager.getDominantSlot()) continue;
+                ItemStack stack = source.getItemBySlot(slot);
+                if (!stack.isEmpty() && !InventoryUtils.isTemporary(stack)) {
+                    transferred.add(stack);
+                    converted.setItemSlot(slot, stack.copy());
+                    converted.setDropChance(slot, source.getDropChances().byEquipment(slot));
+                }
+            }
+        }
+
+        converted.setUUID(source.getUUID());
+
+        if (!VillagerReplacement.admit(source, converted, () -> {
+            prepareSource.run();
+            // The replacement must start at the safe wake-up spot, but only after admission.
+            if (source.isSleeping()) {
+                source.stopSleeping();
+                converted.copyPosition(source);
+            }
+            if (source instanceof Villager villager) villager.releasePoi(MemoryModuleType.HOME);
+            transferred.forEach(stack -> stack.setCount(0));
+            source.discard();
+        })) return null;
+        if (params.team() != null) {
+            converted.level().getScoreboard().addPlayerToTeam(converted.getScoreboardName(), params.team());
+        }
+        if (vehicle != null) {
+            converted.startRiding(vehicle, true, true);
+        }
+        return converted;
     }
 
     @SuppressWarnings({"unchecked", "RedundantSuppression"})

@@ -69,6 +69,7 @@ import static net.conczin.mca.gametest.GameTestTerrain.prepareFlatPath;
 @GameTestHolder("minecraft")
 @PrefixGameTestTemplate(false)
 public final class AutonomousPathfindingGameTests {
+    private static final String BERRY_BRIDGE_BATCH = "mca_autonomous_berry_bridge";
     private static final String DETOUR_BATCH = "mca_autonomous_live_detour";
     private static final String GATE_BATCH = "mca_autonomous_closed_gate";
     private static final String ENCLOSED_GATE_BATCH = "mca_autonomous_enclosed_gate_exit";
@@ -85,6 +86,8 @@ public final class AutonomousPathfindingGameTests {
     private static final String LONG_CORRIDOR_BATCH = "mca_autonomous_long_corridor";
     private static final String BED_CORRIDOR_BATCH = "mca_autonomous_bedside_long_corridor";
     private static final String FLOWING_WATER_BATCH = "mca_autonomous_flowing_water";
+    private static final String DEEP_WATER_BATCH = "mca_autonomous_deep_water";
+    private static final String HOMELESS_SWIMMING_BATCH = "mca_autonomous_homeless_swimming";
     private static final String WATER_FALL_BATCH = "mca_autonomous_water_fall";
     private static final String QUEUED_WATER_FALL_BATCH = "mca_admitted_bridge_route_after_fall";
     private static final String SHELF_HOME_BATCH = "mca_autonomous_shelf_home";
@@ -92,13 +95,39 @@ public final class AutonomousPathfindingGameTests {
     private static final String SHELF_NIGHT_BATCH = "mca_shelf_home_night";
     private static Long originalShelfDayTime;
     private static Boolean originalShelfDaylightCycle;
-    private static final Set<VillagerEntityMCA> SHELF_RESIDENTS = new HashSet<>();
+    private static final Set<VillagerEntityMCA> HOME_RESIDENTS = new HashSet<>();
     private static final Set<VillagerEntityMCA> VILLAGERS = new HashSet<>();
     private static final Map<BlockPos, BlockState> ORIGINAL_BLOCKS = new LinkedHashMap<>();
     private static final Set<DynamicGameEventListener<GameEventListener>> GATE_LISTENERS = new HashSet<>();
     private static Boolean originalGateConfig;
     private static Integer originalPathDistance;
     private static Boolean originalTeleportConfig;
+
+    @GameTest(batch = BERRY_BRIDGE_BATCH, templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 210)
+    public static void brainCrossesBerryBridgeWithoutClimbing(GameTestHelper helper) {
+        BlockPos center = CaveVineNavigationGameTests.prepareBerryBridge(helper);
+        BlockPos start = center.west(5);
+        BlockPos target = center.east(5);
+        // The HOME task and movement sink must walk the route, not accept a path or teleport.
+        originalTeleportConfig = Config.getInstance().allowVillagerTeleporting;
+        Config.getInstance().allowVillagerTeleporting = false;
+        var villager = spawnAutonomousVillager(helper, start, target, 0.6F, false);
+        boolean[] touchedVine = {false};
+        helper.onEachTick(() -> {
+            BlockPos feet = villager.blockPosition();
+            if (helper.getLevel().getBlockState(feet).is(Blocks.CAVE_VINES)) touchedVine[0] = true;
+            helper.assertTrue(villager.getY() - start.getY() < 0.5D,
+                    "the HOME route climbed a decorative vine at " + villager.position());
+            if (villager.onGround() && villager.distanceToSqr(Vec3.atBottomCenterOf(target)) < 2.0D) {
+                helper.assertTrue(touchedVine[0], "the HOME route never encountered the bridge vines");
+                helper.succeed();
+            } else if (helper.getTick() >= 170) {
+                helper.fail("HOME route stalled under the bridge at " + villager.position()
+                        + ", path=" + villager.getNavigation().getPath() + ", touchedVine=" + touchedVine[0]);
+            }
+        });
+    }
 
     @GameTest(batch = LONG_CORRIDOR_BATCH, templateNamespace = "mca",
             template = "gametest/isolated_ai_arena", timeoutTicks = 1_100)
@@ -302,7 +331,7 @@ public final class AutonomousPathfindingGameTests {
             brain.removeAllBehaviors();
             GameTestBrain.addActivity(brain, Activity.CORE, 1, ImmutableList.of(new WanderOrTeleportToTargetTask()));
         }
-        if (night) SHELF_RESIDENTS.add(villager);
+        if (night) HOME_RESIDENTS.add(villager);
         villager.moveTowardsPersistent(bed, 0.5F, 1);
         boolean[] exited = {false};
         int[] returns = {0};
@@ -393,6 +422,109 @@ public final class AutonomousPathfindingGameTests {
                 helper.fail("Native movement could not cross one shallow-water cell against its current: pos="
                         + villager.position() + ",collision=" + villager.horizontalCollision
                         + ",path=" + villager.getNavigation().getPath());
+            }
+        });
+    }
+
+    @GameTest(batch = DEEP_WATER_BATCH, templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 440)
+    public static void submergedVillagerSwimsToDryLand(GameTestHelper helper) {
+        verifySubmergedVillagerReachesShore(helper, true, 420);
+    }
+
+    @GameTest(batch = HOMELESS_SWIMMING_BATCH, templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 1220)
+    public static void submergedHomelessVillagerFindsShore(GameTestHelper helper) {
+        verifySubmergedVillagerReachesShore(helper, false, 1200);
+    }
+
+    private static void verifySubmergedVillagerReachesShore(GameTestHelper helper, boolean hasHome, int deadline) {
+        ServerLevel level = helper.getLevel();
+        BlockPos floor = helper.absolutePos(new BlockPos(42, 1, 55));
+        BlockPos start = floor.offset(2, 1, 0);
+        BlockPos beach = floor.offset(10, 4, 0);
+        BlockPos bed = beach.east(3);
+        int minX = hasHome ? -1 : -12;
+        int halfWidth = hasHome ? 5 : 12;
+        int wallHeight = hasHome ? 3 : 6;
+        for (int y = 1; y <= wallHeight; y += 2) {
+            rememberBlocks(level, floor.offset(minX, y, -halfWidth), floor.offset(15, y, halfWidth));
+        }
+        // A three-block-deep pool, eight blocks from the start to the dry beach,
+        // with shallows rising by one block toward land. The homeless case has
+        // distant, unclimbable sides so an idle stroll must discover the beach.
+        for (int x = minX; x <= 15; x++) {
+            for (int z = -halfWidth; z <= halfWidth; z++) {
+                int height = x == minX || Math.abs(z) == halfWidth ? wallHeight : Math.clamp(x - 7, 0, 3);
+                for (int y = 0; y <= wallHeight + (hasHome ? 2 : 1); y++) {
+                    BlockState state = y <= height ? Blocks.STONE.defaultBlockState()
+                            : y <= 3 ? Blocks.WATER.defaultBlockState() : Blocks.AIR.defaultBlockState();
+                    level.setBlockAndUpdate(floor.offset(x, y, z), state);
+                }
+            }
+        }
+        helper.assertTrue(level.isPositionEntityTicking(start) && level.isPositionEntityTicking(beach),
+                "The deep-water fixture must be in entity-ticking chunks");
+        if (hasHome) {
+            level.setBlockAndUpdate(bed.west(), Blocks.BED.pick(net.minecraft.world.item.DyeColor.RED).defaultBlockState()
+                    .setValue(BlockStateProperties.HORIZONTAL_FACING, Direction.EAST)
+                    .setValue(BlockStateProperties.BED_PART, net.minecraft.world.level.block.state.properties.BedPart.FOOT));
+            level.setBlockAndUpdate(bed, Blocks.BED.pick(net.minecraft.world.item.DyeColor.RED).defaultBlockState()
+                    .setValue(BlockStateProperties.HORIZONTAL_FACING, Direction.EAST)
+                    .setValue(BlockStateProperties.BED_PART, net.minecraft.world.level.block.state.properties.BedPart.HEAD));
+            helper.assertTrue(level.isPositionEntityTicking(bed)
+                    && level.getPoiManager().take(type -> type.is(net.minecraft.world.entity.ai.village.poi.PoiTypes.HOME),
+                    (type, pos) -> pos.equals(bed), bed, 1).isPresent(), "The shore bed must have a HOME POI");
+        }
+        originalTeleportConfig = Config.getInstance().allowVillagerTeleporting;
+        Config.getInstance().allowVillagerTeleporting = false;
+        VillagerEntityMCA villager = VillagerFactory.newVillager(level)
+                .withAge(0).withPosition(Vec3.atBottomCenterOf(start))
+                .withName("Deep-water swimming probe").spawn(EntitySpawnReason.STRUCTURE);
+        VILLAGERS.add(villager);
+        villager.refreshBrain(level);
+        var brain = villager.getBrain();
+        Activity activity = hasHome ? Activity.REST : Activity.IDLE;
+        brain.setSchedule(GameTestBrain.fixedSchedule(activity));
+        if (hasHome) {
+            HOME_RESIDENTS.add(villager);
+            brain.setMemory(MemoryModuleType.HOME, GlobalPos.of(level.dimension(), bed));
+        } else {
+            helper.assertTrue(!brain.hasMemoryValue(MemoryModuleType.HOME)
+                    && !brain.hasMemoryValue(MemoryModuleType.WALK_TARGET), "Villager must start without a home or destination");
+        }
+        brain.setActiveActivityIfPossible(activity);
+        helper.assertTrue(level.getFluidState(BlockPos.containing(villager.getEyePosition()))
+                .is(net.minecraft.tags.FluidTags.WATER), "Villager must start fully submerged");
+        float initialHealth = villager.getHealth();
+        Vec3[] previous = {villager.position()};
+        boolean[] submerged = {false};
+        boolean[] surfaced = {false};
+        int[] dryTicks = {0};
+        helper.onEachTick(() -> {
+            submerged[0] |= villager.isUnderWater();
+            surfaced[0] |= submerged[0] && villager.isInWater() && !villager.isUnderWater();
+            if (!hasHome) {
+                helper.assertTrue(!brain.hasMemoryValue(MemoryModuleType.HOME), "Villager unexpectedly claimed a home");
+            }
+            helper.assertTrue(villager.isAlive() && villager.getHealth() >= initialHealth
+                            && villager.getAirSupply() > 0, "Villager drowned or took damage while swimming");
+            helper.assertTrue(villager.position().distanceTo(previous[0]) < 1.5D,
+                    "Villager must swim and walk rather than teleport");
+            previous[0] = villager.position();
+            if (villager.onGround() && !villager.isInWater() && villager.getX() >= beach.getX()) {
+                dryTicks[0]++;
+            } else {
+                dryTicks[0] = 0;
+            }
+            if (dryTicks[0] >= 5) {
+                helper.assertTrue(submerged[0] && surfaced[0], "Villager must surface after starting underwater");
+                helper.succeed();
+            } else if (helper.getTick() >= deadline) {
+                helper.fail("Villager did not swim to shore: pos=" + villager.position()
+                        + ", surfaced=" + surfaced[0] + ", air=" + villager.getAirSupply() + ", activity=" + brain.getActiveNonCoreActivity()
+                        + ", target=" + brain.getMemoryInternal(MemoryModuleType.WALK_TARGET)
+                        + ", path=" + villager.getNavigation().getPath());
             }
         });
     }
@@ -1594,6 +1726,11 @@ public final class AutonomousPathfindingGameTests {
         }
     }
 
+    @AfterBatch(batch = BERRY_BRIDGE_BATCH)
+    public static void cleanupBerryBridge(ServerLevel level) {
+        cleanup(level);
+    }
+
     @AfterBatch(batch = DETOUR_BATCH)
     public static void cleanupDetour(ServerLevel level) {
         cleanup(level);
@@ -1674,6 +1811,16 @@ public final class AutonomousPathfindingGameTests {
         cleanup(level);
     }
 
+    @AfterBatch(batch = DEEP_WATER_BATCH)
+    public static void cleanupDeepWater(ServerLevel level) {
+        cleanup(level);
+    }
+
+    @AfterBatch(batch = HOMELESS_SWIMMING_BATCH)
+    public static void cleanupHomelessSwimming(ServerLevel level) {
+        cleanup(level);
+    }
+
     @AfterBatch(batch = WATER_FALL_BATCH)
     public static void cleanupWaterFall(ServerLevel level) {
         cleanup(level);
@@ -1712,11 +1859,11 @@ public final class AutonomousPathfindingGameTests {
     }
 
     private static void cleanup(ServerLevel level) {
-        SHELF_RESIDENTS.forEach(villager -> {
+        HOME_RESIDENTS.forEach(villager -> {
             if (villager.isSleeping()) villager.stopSleeping();
             villager.releasePoi(MemoryModuleType.HOME);
         });
-        SHELF_RESIDENTS.clear();
+        HOME_RESIDENTS.clear();
         if (originalShelfDayTime != null) {
             level.clockManager().setTotalTicks(level.dimensionType().defaultClock().orElseThrow(), originalShelfDayTime);
             level.getGameRules().set(net.minecraft.world.level.gamerules.GameRules.ADVANCE_TIME,
