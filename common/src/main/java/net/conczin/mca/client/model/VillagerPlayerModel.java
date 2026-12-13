@@ -103,10 +103,11 @@ public class VillagerPlayerModel<T extends LivingEntity> extends PlayerModel<T> 
             return;
         }
 
-        if (villager.getAgeState() == AgeState.BABY && !entity.isPassenger()) {
-            limbDistance = (float) Math.sin(animationProgress / 12F);
-            limbAngle = (float) Math.cos(animationProgress / 9F) * 3;
-            headYaw += (float) Math.sin(animationProgress / 2F);
+        if (MCAModelMorphology.isUncarriedBaby(villager, entity.isPassenger())) {
+            var pose = MCAModelMorphology.BabyPose.at(animationProgress, headYaw);
+            limbAngle = pose.limbAngle();
+            limbDistance = pose.limbDistance();
+            headYaw = pose.headYaw();
         }
 
         if (entity.isBaby()) {

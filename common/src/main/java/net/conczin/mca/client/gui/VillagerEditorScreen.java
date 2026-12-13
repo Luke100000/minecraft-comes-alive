@@ -5,6 +5,7 @@ import net.conczin.mca.Config;
 import net.conczin.mca.MCA;
 import net.conczin.mca.MCAClient;
 import net.conczin.mca.client.gui.widget.*;
+import net.conczin.mca.client.render.PlayerRenderState;
 import net.conczin.mca.client.resources.*;
 import net.conczin.mca.client.tts.SpeechManager;
 import net.conczin.mca.entity.VillagerEntityMCA;
@@ -53,6 +54,7 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.npc.VillagerProfession;
 import net.minecraft.world.entity.player.PlayerModelPart;
 import org.apache.commons.io.FileUtils;
+import org.jetbrains.annotations.Nullable;
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
 import org.lwjgl.glfw.GLFW;
@@ -2458,55 +2460,56 @@ public class VillagerEditorScreen extends Screen implements AppearanceCatalogUpd
         float previousHeadRotO = entity.yHeadRotO;
         float previousHeadRot = entity.yHeadRot;
 
-        entity.yBodyRot = 180.0F + displayRotation + followXAngle * 20.0F;
-        entity.yBodyRotO = entity.yBodyRot;
-        entity.setYRot(180.0F + displayRotation + followXAngle * 40.0F);
-        entity.yRotO = entity.getYRot();
-        entity.setXRot(-yAngle * 20.0F);
-        entity.xRotO = entity.getXRot();
-        entity.yHeadRot = entity.getYRot();
-        entity.yHeadRotO = entity.getYRot();
+        try {
+            entity.yBodyRot = 180.0F + displayRotation + followXAngle * 20.0F;
+            entity.yBodyRotO = entity.yBodyRot;
+            entity.setYRot(180.0F + displayRotation + followXAngle * 40.0F);
+            entity.yRotO = entity.getYRot();
+            entity.setXRot(-yAngle * 20.0F);
+            entity.xRotO = entity.getXRot();
+            entity.yHeadRot = entity.getYRot();
+            entity.yHeadRotO = entity.getYRot();
 
-        float scale = Math.max(1.0F, size * previewZoom) / entity.getScale();
-        Vector3f translate = new Vector3f(0.0F, entity.getBbHeight() / 2.0F, 0.0F);
-        int markerY = y1 - 3;
-        if (galleryLayout != null) {
-            // Collision dimensions cap genetic size at 0.999; the renderer uses raw size.
-            // Include that size and head/hair/turning room when fitting the visual model.
-            float modelHeight = Math.max(entity.getBbHeight(),
-                    villagerVisualization.getVisualVerticalScaleFactor() * 2.0F * entity.getScale());
-            // The PlayerModel spans 16 pixels across the arms. Allow room for its depth on a turn.
-            float modelWidth = Math.max(entity.getBbWidth(),
-                    villagerVisualization.getVisualHorizontalScaleFactor() * 1.13F * entity.getScale());
-            float fitHeight = modelHeight * 1.08F;
-            scale = VillagerEditorGalleryPolicy.fitPreviewScale(galleryLayout.slotWidth(), galleryLayout.slotHeight(),
-                    fitHeight, modelWidth);
-            markerY = Math.min(markerY, Mth.ceil(centerY + fitHeight * scale / 2.0F) + 1);
-            // Keep the visual midpoint centered even when the mouse tilts the camera.
-            // Inventory rendering applies this translation before the preview rotation.
-            translate.set(0.0F, modelHeight / 2.0F, 0.0F);
-            pose.transform(translate);
-            translate.negate();
+            float scale = Math.max(1.0F, size * previewZoom) / entity.getScale();
+            Vector3f translate = new Vector3f(0.0F, entity.getBbHeight() / 2.0F, 0.0F);
+            int markerY = y1 - 3;
+            if (galleryLayout != null) {
+                // Collision dimensions cap genetic size at 0.999; the renderer uses raw size.
+                // Include that size and head/hair/turning room when fitting the visual model.
+                float modelHeight = Math.max(entity.getBbHeight(),
+                        villagerVisualization.getVisualVerticalScaleFactor() * VillagerLike.PLAYER_MODEL_HEIGHT * entity.getScale());
+                // The PlayerModel spans 16 pixels across the arms. Allow room for its depth on a turn.
+                float modelWidth = Math.max(entity.getBbWidth(),
+                        villagerVisualization.getVisualHorizontalScaleFactor() * 1.13F * entity.getScale());
+                float fitHeight = modelHeight * 1.08F;
+                scale = VillagerEditorGalleryPolicy.fitPreviewScale(galleryLayout.slotWidth(), galleryLayout.slotHeight(),
+                        fitHeight, modelWidth);
+                markerY = Math.min(markerY, Mth.ceil(centerY + fitHeight * scale / 2.0F) + 1);
+                // Keep the visual midpoint centered even when the mouse tilts the camera.
+                // Inventory rendering applies this translation before the preview rotation.
+                translate.set(0.0F, modelHeight / 2.0F, 0.0F);
+                pose.transform(translate);
+                translate.negate();
+            }
+            boolean clipToSlot = galleryLayout == null;
+            if (clipToSlot) context.enableScissor(x0, y0, x1, y1);
+            try {
+                PreviewEntityAnimation.renderEntityInInventory(context, centerX, centerY, scale, translate, pose, cameraOrientation, entity);
+                context.flush();
+            } finally {
+                if (clipToSlot) context.disableScissor();
+            }
+            return markerY;
+        } finally {
+            entity.yBodyRot = previousBodyRot;
+            entity.yBodyRotO = previousBodyRotO;
+            entity.setYRot(previousYRot);
+            entity.yRotO = previousYRotO;
+            entity.setXRot(previousXRot);
+            entity.xRotO = previousXRotO;
+            entity.yHeadRotO = previousHeadRotO;
+            entity.yHeadRot = previousHeadRot;
         }
-        boolean clipToSlot = galleryLayout == null;
-        if (clipToSlot) {
-            context.enableScissor(x0, y0, x1, y1);
-        }
-        PreviewEntityAnimation.renderEntityInInventory(context, centerX, centerY, scale, translate, pose, cameraOrientation, entity);
-        context.flush();
-        if (clipToSlot) {
-            context.disableScissor();
-        }
-
-        entity.yBodyRot = previousBodyRot;
-        entity.yBodyRotO = previousBodyRotO;
-        entity.setYRot(previousYRot);
-        entity.yRotO = previousYRotO;
-        entity.setXRot(previousXRot);
-        entity.xRotO = previousXRotO;
-        entity.yHeadRotO = previousHeadRotO;
-        entity.yHeadRot = previousHeadRot;
-        return markerY;
     }
 
     protected boolean shouldDrawEntity() {
@@ -2890,10 +2893,19 @@ public class VillagerEditorScreen extends Screen implements AppearanceCatalogUpd
             // The inventory renderer and animation mods may keep pose state for the rendered entity.
             playerPreview = new PlayerPreview(player);
         }
+        playerPreview.appearance = getSelectedPlayerModel() == VillagerLike.PlayerModel.PLAYER
+                && MCAClient.isPlayerRendererAllowed() ? villager : null;
         return playerPreview;
     }
 
-    private static final class PlayerPreview extends RemotePlayer {
+    private static final class PlayerPreview extends RemotePlayer implements PlayerRenderState.AccountPreview {
+        private @Nullable VillagerLike<?> appearance;
+
+        @Override
+        public @Nullable VillagerLike<?> previewAppearance() {
+            return appearance;
+        }
+
         private PlayerPreview(LocalPlayer player) {
             super(player.clientLevel, player.getGameProfile());
             byte skinParts = 0;

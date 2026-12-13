@@ -5,7 +5,6 @@ import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import net.conczin.mca.client.model.MCAModelMorphology;
 import net.conczin.mca.client.render.PlayerRenderState;
 import net.conczin.mca.entity.VillagerLike;
-import net.conczin.mca.entity.ai.relationship.AgeState;
 import net.minecraft.client.model.EntityModel;
 import net.minecraft.client.model.PlayerModel;
 import net.minecraft.client.player.AbstractClientPlayer;
@@ -45,10 +44,11 @@ public abstract class MixinLivingEntityRenderer {
             return;
         }
 
-        if (villager.getAgeState() == AgeState.BABY && !player.isPassenger()) {
-            limbDistance = (float) Math.sin(animationProgress / 12.0F);
-            limbAngle = (float) Math.cos(animationProgress / 9.0F) * 3.0F;
-            headYaw += (float) Math.sin(animationProgress / 2.0F);
+        if (MCAModelMorphology.isUncarriedBaby(villager, player.isPassenger())) {
+            var pose = MCAModelMorphology.BabyPose.at(animationProgress, headYaw);
+            limbAngle = pose.limbAngle();
+            limbDistance = pose.limbDistance();
+            headYaw = pose.headYaw();
         }
 
         original.call(model, entity, limbAngle, limbDistance, animationProgress, headYaw, headPitch);

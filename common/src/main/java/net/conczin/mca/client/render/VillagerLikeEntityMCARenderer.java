@@ -2,7 +2,6 @@ package net.conczin.mca.client.render;
 
 import com.mojang.blaze3d.vertex.PoseStack;
 import net.conczin.mca.Config;
-import net.conczin.mca.MCA;
 import net.conczin.mca.client.gui.VillagerEditorScreen;
 import net.conczin.mca.client.model.MCAArmorModel;
 import net.conczin.mca.client.model.MCAModelLayers;
@@ -10,12 +9,15 @@ import net.conczin.mca.client.model.MCAModelMorphology;
 import net.conczin.mca.client.model.VillagerOverlayModel;
 import net.conczin.mca.client.model.VillagerPlayerModel;
 import net.conczin.mca.client.render.DynamicSkinCache.BodyTextures;
+import net.conczin.mca.client.render.layer.ClothingLayer;
+import net.conczin.mca.client.render.layer.VillagerLayer;
 import net.conczin.mca.entity.Infectable;
 import net.conczin.mca.entity.VillagerLike;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.model.PlayerModel;
 import net.minecraft.client.model.geom.ModelLayerLocation;
+import net.minecraft.client.model.geom.ModelLayers;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.entity.EntityRendererProvider;
@@ -35,16 +37,21 @@ public abstract class VillagerLikeEntityMCARenderer<T extends Mob & VillagerLike
     private final PlayerModel<T> wideModel;
     private final PlayerModel<T> slimModel;
 
-    protected VillagerLikeEntityMCARenderer(EntityRendererProvider.Context ctx, PlayerModel<T> model, PlayerModel<T> slimModel) {
-        super(ctx, model, 0.5F);
-        this.wideModel = model;
-        this.slimModel = slimModel;
+    protected VillagerLikeEntityMCARenderer(EntityRendererProvider.Context ctx, ModelLayerLocation face,
+                                            ModelLayerLocation clothing, ModelLayerLocation slimClothing,
+                                            ModelLayerLocation hair) {
+        super(ctx, new VillagerPlayerModel<>(ctx.bakeLayer(ModelLayers.PLAYER), false), 0.5F);
+        wideModel = model;
+        slimModel = new VillagerPlayerModel<>(ctx.bakeLayer(ModelLayers.PLAYER_SLIM), true);
         addLayer(new HumanoidArmorLayer<>(
                 this,
                 new MCAArmorModel<>(ctx.bakeLayer(MCAModelLayers.VILLAGER_INNER_ARMOR)),
                 new MCAArmorModel<>(ctx.bakeLayer(MCAModelLayers.VILLAGER_OUTER_ARMOR)),
                 ctx.getModelManager()
         ));
+        VillagerLayer.install(ctx, this, layers, face, hair, false,
+                new ClothingLayer<>(this, new VillagerOverlayModel<>(ctx.bakeLayer(clothing), false), false),
+                new ClothingLayer<>(this, new VillagerOverlayModel<>(ctx.bakeLayer(slimClothing), true), true));
     }
 
     @Override
@@ -76,13 +83,6 @@ public abstract class VillagerLikeEntityMCARenderer<T extends Mob & VillagerLike
 
     public boolean isUsingSlimModel() {
         return model == slimModel;
-    }
-
-    protected VillagerOverlayModel<T> createOverlay(
-            EntityRendererProvider.Context ctx,
-            ModelLayerLocation layer
-    ) {
-        return new VillagerOverlayModel<>(ctx.bakeLayer(layer), false);
     }
 
     @Override
@@ -146,7 +146,7 @@ public abstract class VillagerLikeEntityMCARenderer<T extends Mob & VillagerLike
     @Override
     protected RenderType getRenderType(T villager, boolean showBody, boolean translucent, boolean showOutline) {
         // Match vanilla's render type selection using the base texture for the first pass.
-        ResourceLocation skin = getBaseTexture(villager);
+        ResourceLocation skin = bodyTexture();
         if (translucent) {
             return RenderType.itemEntityTranslucentCull(skin);
         }
@@ -156,9 +156,8 @@ public abstract class VillagerLikeEntityMCARenderer<T extends Mob & VillagerLike
         return showOutline ? RenderType.outline(skin) : null;
     }
 
-    private ResourceLocation getBaseTexture(T villager) {
-        ResourceLocation skin = body != null ? body.skin() : DynamicSkinCache.getSkinTexture(villager, isUsingSlimModel());
-        return skin != null ? skin : MCA.locate("skins/empty.png");
+    public ResourceLocation bodyTexture() {
+        return body != null && body.skin() != null ? body.skin() : DynamicSkinCache.EMPTY_LIBRARY_TEXTURE;
     }
 
     @Override

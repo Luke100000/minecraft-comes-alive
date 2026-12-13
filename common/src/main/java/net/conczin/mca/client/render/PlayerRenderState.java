@@ -11,6 +11,11 @@ import org.jetbrains.annotations.Nullable;
 
 /** Client-thread appearance shared by the body, armor and overlays of one player draw. */
 public final class PlayerRenderState implements AutoCloseable {
+    /** The editor uses the account skin with either the draft genetics or vanilla dimensions. */
+    public interface AccountPreview {
+        @Nullable VillagerLike<?> previewAppearance();
+    }
+
     public interface Holder {
         @Nullable PlayerRenderState mca$getRenderState();
         void mca$setRenderState(@Nullable PlayerRenderState state);
@@ -34,6 +39,7 @@ public final class PlayerRenderState implements AutoCloseable {
     }
 
     private static @Nullable PlayerBodySkin skin(AbstractClientPlayer player, @Nullable VillagerLike<?> appearance) {
+        if (player instanceof AccountPreview) return null;
         Minecraft client = Minecraft.getInstance();
         if (client == null || !client.isSameThread() || client.level == null || player.level() != client.level) {
             return null;
@@ -49,6 +55,7 @@ public final class PlayerRenderState implements AutoCloseable {
 
     public static @Nullable VillagerLike<?> appearance(LivingEntity entity) {
         if (entity instanceof VillagerLike<?> villager) return villager;
+        if (entity instanceof AccountPreview preview) return preview.previewAppearance();
         if (!(entity instanceof Player player)) return null;
         if (player instanceof Holder holder) {
             PlayerRenderState state = holder.mca$getRenderState();

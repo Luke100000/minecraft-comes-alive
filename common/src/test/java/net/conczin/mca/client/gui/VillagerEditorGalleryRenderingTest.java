@@ -46,6 +46,9 @@ class VillagerEditorGalleryRenderingTest {
         TestVillager preview = (TestVillager) screen.villagerVisualization;
         assertEquals("test:card", preview.skinAtDraw);
         assertEquals("test:base", preview.getSkin());
+        assertEquals(0.0F, preview.yBodyRot, "Failed draws must restore the gallery model's pose");
+        assertEquals(0.0F, preview.yHeadRot);
+        assertEquals(0.0F, preview.getYRot());
     }
 
     private static TestScreen gallery(List<String> skins) throws Exception {

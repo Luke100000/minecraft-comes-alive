@@ -45,10 +45,21 @@ public final class MCAModelMorphology {
         setScale(transform, scaleX, scaleYZ, scaleYZ);
     }
 
+    public record BabyPose(float limbAngle, float limbDistance, float headYaw) {
+        public static BabyPose at(float progress, float headYaw) {
+            return new BabyPose((float) Math.cos(progress / 9.0F) * 3.0F,
+                    (float) Math.sin(progress / 12.0F), headYaw + (float) Math.sin(progress / 2.0F));
+        }
+    }
+
+    public static boolean isUncarriedBaby(VillagerLike<?> appearance, boolean passenger) {
+        return !passenger && appearance.getAgeState() == AgeState.BABY;
+    }
+
     public static void applyBodyScale(PoseStack matrices, VillagerLike<?> appearance, boolean passenger) {
         float width = appearance.getVisualHorizontalScaleFactor();
         matrices.scale(width, appearance.getVisualVerticalScaleFactor(), width);
-        if (appearance.getAgeState() == AgeState.BABY && !passenger) {
+        if (isUncarriedBaby(appearance, passenger)) {
             matrices.translate(0, 0.6F, 0);
         }
     }

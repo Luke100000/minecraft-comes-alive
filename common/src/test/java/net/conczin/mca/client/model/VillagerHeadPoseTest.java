@@ -193,6 +193,33 @@ class VillagerHeadPoseTest {
         return type.cast(((Unsafe) field.get(null)).allocateInstance(type));
     }
 
+    @Test
+    void accountPreviewUsesDraftDimensionsAndCanSwitchBackToVanilla() throws Exception {
+        var preview = allocate(TestPreview.class);
+        var draft = villager(AgeState.BABY);
+        preview.draft = draft;
+        var matrices = new PoseStack();
+        MCAModelMorphology.applyBodyScale(matrices, PlayerRenderState.appearance(preview), false);
+        assertEquals(0.4F, matrices.last().pose().m11(), 0.00001F);
+        assertNull(PlayerRenderState.skin(preview));
+        preview.draft = null;
+        assertNull(PlayerRenderState.appearance(preview));
+        assertNull(PlayerRenderState.skin(preview));
+    }
+
+    private static final class TestPreview extends RemotePlayer implements PlayerRenderState.AccountPreview {
+        private TestVillager draft;
+
+        private TestPreview() {
+            super(null, null);
+        }
+
+        @Override
+        public TestVillager previewAppearance() {
+            return draft;
+        }
+    }
+
     private static final class TestPlayer extends RemotePlayer implements PlayerRenderState.Holder {
         private PlayerRenderState state;
 

@@ -33,7 +33,7 @@ public abstract class MixinEntityRenderDispatcher {
             at = @At("RETURN")
     )
     private EntityRenderer<?> mca$selectPlayerRenderer(EntityRenderer<?> original, Entity entity) {
-        if (!(entity instanceof AbstractClientPlayer player)) {
+        if (!(entity instanceof AbstractClientPlayer player) || player instanceof PlayerRenderState.AccountPreview) {
             return original;
         }
 

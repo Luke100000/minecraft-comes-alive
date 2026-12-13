@@ -3,6 +3,7 @@ package net.conczin.mca.client.render.layer;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import net.conczin.mca.MCA;
+import net.conczin.mca.client.model.MCAModelLayers;
 import net.conczin.mca.client.model.VillagerOverlayModel;
 import net.conczin.mca.client.render.DynamicSkinCache;
 import net.conczin.mca.client.render.PlayerRenderState;
@@ -11,9 +12,11 @@ import net.conczin.mca.util.MaxSizeHashMap;
 import net.minecraft.ResourceLocationException;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.model.PlayerModel;
+import net.minecraft.client.model.geom.ModelLayerLocation;
 import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
+import net.minecraft.client.renderer.entity.EntityRendererProvider;
 import net.minecraft.client.renderer.entity.RenderLayerParent;
 import net.minecraft.client.renderer.entity.layers.RenderLayer;
 import net.minecraft.resources.ResourceLocation;
@@ -21,6 +24,7 @@ import net.minecraft.util.FastColor;
 import net.minecraft.world.entity.LivingEntity;
 import org.jetbrains.annotations.Nullable;
 
+import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
 
@@ -40,6 +44,18 @@ public abstract class VillagerLayer<T extends LivingEntity> extends RenderLayer<
         this.model = model;
     }
 
+    /** Attachments precede armor. Only NPCs need separate clothing between the face and hair. */
+    @SafeVarargs
+    public static <T extends LivingEntity> void install(EntityRendererProvider.Context context,
+            RenderLayerParent<T, PlayerModel<T>> parent, List<RenderLayer<T, PlayerModel<T>>> layers,
+            ModelLayerLocation face, ModelLayerLocation hair, boolean slim,
+            VillagerLayer<T>... clothing) {
+        layers.add(0, new MorphologyLayer<>(parent, context.bakeLayer(MCAModelLayers.PLAYER_ATTACHMENTS)));
+        layers.add(new FaceLayer<>(parent, new VillagerOverlayModel<T>(context.bakeLayer(face), slim).hideWears()));
+        for (var layer : clothing) layers.add(layer);
+        layers.add(new HairLayer<>(parent, new VillagerOverlayModel<>(context.bakeLayer(hair), false)));
+    }
+
     protected boolean isTranslucent() {
         return false;
     }
@@ -53,38 +69,44 @@ public abstract class VillagerLayer<T extends LivingEntity> extends RenderLayer<
         VillagerLike<?> appearance = PlayerRenderState.appearance(villager);
         if (appearance == null) return;
 
-        Minecraft client = Minecraft.getInstance();
-        boolean visible = !villager.isInvisible();
-        boolean translucent = !visible && client.player != null && !villager.isInvisibleTo(client.player);
-        boolean glowing = !visible && !translucent && client.shouldEntityAppearGlowing(villager);
-        if (!visible && !translucent && !glowing) return;
+        Visibility visibility = Visibility.of(villager);
+        if (visibility == Visibility.HIDDEN) return;
         model.copyFrom(getParentModel());
-        renderLayer(transform, provider, light, villager, appearance, tickDelta, new Visibility(visible, translucent, glowing));
+        renderLayer(transform, provider, light, villager, appearance, tickDelta, visibility);
     }
 
-    protected record Visibility(boolean visible, boolean translucent, boolean glowing) {
+    protected enum Visibility {
+        VISIBLE, TRANSLUCENT, OUTLINE, HIDDEN;
+
+        static Visibility of(LivingEntity entity) {
+            if (!entity.isInvisible()) return VISIBLE;
+            Minecraft client = Minecraft.getInstance();
+            if (client.player != null && !entity.isInvisibleTo(client.player)) return TRANSLUCENT;
+            return client.shouldEntityAppearGlowing(entity) ? OUTLINE : HIDDEN;
+        }
+
+        @Nullable RenderType renderType(PlayerModel<?> model, ResourceLocation texture, boolean translucentLayer) {
+            return switch (this) {
+                case VISIBLE -> translucentLayer ? RenderType.itemEntityTranslucentCull(texture) : model.renderType(texture);
+                case TRANSLUCENT -> RenderType.itemEntityTranslucentCull(texture);
+                case OUTLINE -> RenderType.outline(texture);
+                case HIDDEN -> null;
+            };
+        }
+
+        int tint(int color) {
+            return this == TRANSLUCENT ? FastColor.ARGB32.multiply(color, 0x26FFFFFF) : color;
+        }
     }
 
     protected abstract void renderLayer(PoseStack transform, MultiBufferSource provider, int light, T villager,
                                         VillagerLike<?> appearance, float tickDelta, Visibility visibility);
 
-    @Nullable
-    protected RenderType getRenderLayer(ResourceLocation texture, Visibility visibility) {
-        if (visibility.translucent()) {
-            return RenderType.itemEntityTranslucentCull(texture);
-        }
-        if (visibility.visible()) {
-            return isTranslucent() ? RenderType.itemEntityTranslucentCull(texture) : this.model.renderType(texture);
-        }
-        return visibility.glowing() ? RenderType.outline(texture) : null;
-    }
-
     protected void renderModel(PoseStack transform, MultiBufferSource provider, int light, int color, ResourceLocation texture, int overlay, Visibility visibility) {
-        RenderType layer = getRenderLayer(texture, visibility);
+        RenderType layer = visibility.renderType(model, texture, isTranslucent());
         if (layer == null) return;
         VertexConsumer buffer = provider.getBuffer(layer);
-        int tint = visibility.translucent() ? FastColor.ARGB32.multiply(color, 0x26FFFFFF) : color;
-        model.renderToBuffer(transform, buffer, light, overlay, tint);
+        model.renderToBuffer(transform, buffer, light, overlay, visibility.tint(color));
     }
 
     /** Resource packs can add textures or replace variant textures after a reload. */

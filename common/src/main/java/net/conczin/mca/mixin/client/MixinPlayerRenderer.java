@@ -8,13 +8,9 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import net.conczin.mca.MCAClient;
 import net.conczin.mca.client.model.MCAModelLayers;
 import net.conczin.mca.client.model.MCAModelMorphology;
-import net.conczin.mca.client.model.VillagerOverlayModel;
 import net.conczin.mca.client.render.PlayerRenderState;
-import net.conczin.mca.client.render.layer.FaceLayer;
-import net.conczin.mca.client.render.layer.HairLayer;
-import net.conczin.mca.client.render.layer.MorphologyLayer;
+import net.conczin.mca.client.render.layer.VillagerLayer;
 import net.minecraft.client.model.PlayerModel;
-import net.minecraft.client.model.geom.ModelLayerLocation;
 import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.entity.EntityRendererProvider;
@@ -33,40 +29,13 @@ public abstract class MixinPlayerRenderer extends LivingEntityRenderer<AbstractC
         super(ctx, model, shadowRadius);
     }
 
-    @Unique
-    private static VillagerOverlayModel<AbstractClientPlayer> mca$createVisibleModel(
-            EntityRendererProvider.Context ctx,
-            ModelLayerLocation layer,
-            boolean slim
-    ) {
-        return new VillagerOverlayModel<>(ctx.bakeLayer(layer), slim);
-    }
-
     @Inject(method = "<init>(Lnet/minecraft/client/renderer/entity/EntityRendererProvider$Context;Z)V", at = @At("TAIL"))
     private void mca$injectInit(EntityRendererProvider.Context ctx, boolean slim, CallbackInfo ci) {
         if (!MCAClient.isPlayerRendererAllowed()) {
             return;
         }
 
-        addLayer(new FaceLayer<>(
-                this,
-                mca$createVisibleModel(
-                        ctx,
-                        MCAModelLayers.VILLAGER_FACE,
-                        slim
-                ).hideWears()
-        ));
-        addLayer(new HairLayer<>(
-                this,
-                mca$createVisibleModel(
-                        ctx,
-                        MCAModelLayers.VILLAGER_HAIR,
-                        false
-                )
-        ));
-        // Player morphology replaces geometry that used to render with the base model,
-        // so keep it ahead of armor and the other player render layers.
-        layers.add(0, new MorphologyLayer<>(this, ctx.bakeLayer(MCAModelLayers.PLAYER_ATTACHMENTS)));
+        VillagerLayer.install(ctx, this, layers, MCAModelLayers.VILLAGER_FACE, MCAModelLayers.VILLAGER_HAIR, slim);
     }
 
     // Include setModelProperties so the outfit and all layers use the same baked skin.
