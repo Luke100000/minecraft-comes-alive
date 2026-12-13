@@ -2,6 +2,7 @@ package net.conczin.mca.network.c2s;
 
 import net.conczin.mca.Config;
 import net.conczin.mca.MCA;
+import net.conczin.mca.datafix.fixes.SharedHairFix;
 import net.conczin.mca.entity.VillagerEntityMCA;
 import net.conczin.mca.entity.VillagerLike;
 import net.conczin.mca.entity.ai.Traits;
@@ -162,7 +163,12 @@ public record VillagerEditorSyncRequest(String command, UUID uuid, CompoundTag d
                         || VillagerLike.normalizeEyeHeight(patch.getInt(key)) != patch.getInt(key))) {
                     continue;
                 }
-                merged.put(key, Objects.requireNonNull(patch.get(key)).copy());
+                // Presets can predate the save version of the entity receiving the patch.
+                if ((key.equals("Hair") || key.equals("HairStyle") || key.equals("HairBase")) && patch.contains(key, Tag.TAG_STRING)) {
+                    merged.putString(key, SharedHairFix.migrateId(patch.getString(key)));
+                } else {
+                    merged.put(key, Objects.requireNonNull(patch.get(key)).copy());
+                }
             }
         }
         return merged;

@@ -51,6 +51,7 @@ import net.minecraft.util.FastColor;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.Pose;
 import net.minecraft.world.entity.npc.VillagerProfession;
 import net.minecraft.world.entity.player.PlayerModelPart;
 import org.apache.commons.io.FileUtils;
@@ -2441,6 +2442,11 @@ public class VillagerEditorScreen extends Screen implements AppearanceCatalogUpd
 
     private int renderPreviewEntity(GuiGraphics context, int x0, int y0, int x1, int y1, int size, float mouseX, float mouseY, LivingEntity entity, float rotationOffset,
                                     VillagerEditorGalleryPolicy.GalleryLayout galleryLayout) {
+        // Only editor copies reach this method. stopSleeping() would also update the bed in the world.
+        if (entity.hasPose(Pose.SLEEPING) || entity.isSleeping()) {
+            entity.clearSleepingPos();
+            entity.setPose(Pose.STANDING);
+        }
         float centerX = (x0 + x1) / 2.0F;
         float centerY = (y0 + y1) / 2.0F - (galleryLayout == null ? 0.0F : 1.5F);
         float baseXAngle = previewFollowsMouse ? (float)Math.atan((centerX - mouseX) / 40.0F) : 0.0F;
