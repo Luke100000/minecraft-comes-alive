@@ -1,9 +1,13 @@
 package net.conczin.mca.client.model;
 
+import com.mojang.blaze3d.vertex.PoseStack;
 import net.conczin.mca.Config;
 import net.conczin.mca.entity.VillagerEntityMCA;
 import net.minecraft.SharedConstants;
 import net.minecraft.client.model.PlayerModel;
+import net.minecraft.client.model.geom.LayerDefinitions;
+import net.minecraft.client.model.geom.ModelLayerLocation;
+import net.minecraft.client.model.geom.ModelLayers;
 import net.minecraft.client.model.geom.ModelPart;
 import net.minecraft.client.model.geom.builders.CubeDeformation;
 import net.minecraft.client.model.geom.builders.LayerDefinition;
@@ -13,9 +17,14 @@ import org.joml.Vector3f;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 
 import java.lang.reflect.Field;
+import java.util.HashMap;
 import java.util.List;
+import java.util.function.Supplier;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -109,6 +118,70 @@ class VillagerOverlayModelTest {
         } finally {
             Config.getInstance().enableBoobs = previous;
         }
+    }
+
+    static List<Arguments> armorLayers() {
+        var vanilla = LayerDefinitions.createRoots();
+        var inner = vanilla.get(ModelLayers.PLAYER_INNER_ARMOR);
+        var outer = vanilla.get(ModelLayers.PLAYER_OUTER_ARMOR);
+        return List.of(
+                Arguments.of(MCAModelLayers.PLAYER_OUTER_ARMOR, outer),
+                Arguments.of(MCAModelLayers.VILLAGER_OUTER_ARMOR, outer),
+                Arguments.of(MCAModelLayers.PLAYER_INNER_ARMOR, inner),
+                Arguments.of(MCAModelLayers.VILLAGER_INNER_ARMOR, inner)
+        );
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("armorLayers")
+    void armorShellMatchesVanillaPlayerGeometry(ModelLayerLocation layer, LayerDefinition vanilla) throws Exception {
+        var layers = new HashMap<ModelLayerLocation, Supplier<LayerDefinition>>();
+        MCALayerDefinitions.register(layers::put);
+        ModelPart armor = layers.get(layer).get().bakeRoot();
+        ModelPart expected = vanilla.bakeRoot();
+
+        for (String part : List.of("body", "left_arm", "right_arm", "head", "hat", "left_leg", "right_leg")) {
+            assertEquals(placedBounds(expected.getChild(part)), placedBounds(armor.getChild(part)), part);
+        }
+    }
+
+    private static Bounds placedBounds(ModelPart part) throws ReflectiveOperationException {
+        PoseStack pose = new PoseStack();
+        part.translateAndRotate(pose);
+        return bounds(part, pose);
+    }
+
+    static List<ModelLayerLocation> outerArmorLayers() {
+        return List.of(MCAModelLayers.PLAYER_OUTER_ARMOR, MCAModelLayers.VILLAGER_OUTER_ARMOR);
+    }
+
+    @ParameterizedTest
+    @MethodSource("outerArmorLayers")
+    void chestplateCoversTheOuterWearWithoutBulgingThroughTheBack(ModelLayerLocation layer) throws Exception {
+        var layers = new HashMap<ModelLayerLocation, Supplier<LayerDefinition>>();
+        MCALayerDefinitions.register(layers::put);
+        ModelPart armor = layers.get(layer).get().bakeRoot().getChild("body");
+        ModelPart hair = layers.get(MCAModelLayers.VILLAGER_HAIR).get().bakeRoot().getChild("body");
+        Bounds torso = bounds(armor);
+        Bounds shell = projectedBounds(armor, MCAModelGeometry.BREASTS);
+        Bounds wear = projectedBounds(hair, MCAModelGeometry.BREASTPLATE);
+
+        assertAll(
+                () -> assertTrue(shell.maxZ() < torso.maxZ(), "Rear edge " + shell.maxZ() + " must stay inside the back " + torso.maxZ()),
+                () -> assertTrue(shell.minZ() < wear.minZ(), "Armour must cover the outermost hair and clothing"),
+                () -> assertTrue(torso.minZ() - shell.minZ() <= bounds(hair).minZ() - wear.minZ(),
+                        "The chestplate must not exaggerate the unarmoured profile")
+        );
+    }
+
+    private static Bounds projectedBounds(ModelPart body, String child) throws ReflectiveOperationException {
+        ModelPart transform = body.getChild(MCAModelGeometry.BREAST_TRANSFORM);
+        MCAModelMorphology.applyBreastDimensions(transform, 1.0F, 1.0F, true);
+        PoseStack pose = new PoseStack();
+        transform.translateAndRotate(pose);
+        ModelPart shell = transform.getChild(child);
+        shell.translateAndRotate(pose);
+        return bounds(shell, pose);
     }
 
     @Test
@@ -214,6 +287,10 @@ class VillagerOverlayModelTest {
     }
 
     private static Bounds bounds(ModelPart part) throws ReflectiveOperationException {
+        return bounds(part, new PoseStack());
+    }
+
+    private static Bounds bounds(ModelPart part, PoseStack pose) throws ReflectiveOperationException {
         float minX = Float.POSITIVE_INFINITY;
         float minY = Float.POSITIVE_INFINITY;
         float minZ = Float.POSITIVE_INFINITY;
@@ -222,7 +299,9 @@ class VillagerOverlayModelTest {
         float maxZ = Float.NEGATIVE_INFINITY;
         for (Object polygon : polygons(part)) {
             for (Object vertex : (Object[]) field(polygon, "vertices")) {
-                Vector3f pos = (Vector3f) field(vertex, "pos");
+                // Baked vertices are in model pixels; the pose stack uses blocks.
+                Vector3f pos = new Vector3f((Vector3f) field(vertex, "pos"))
+                        .div(16.0F).mulPosition(pose.last().pose()).mul(16.0F);
                 minX = Math.min(minX, pos.x());
                 minY = Math.min(minY, pos.y());
                 minZ = Math.min(minZ, pos.z());

@@ -9,13 +9,23 @@ import net.conczin.mca.client.gui.immersive_library.types.Content;
 import net.conczin.mca.client.gui.immersive_library.types.LiteContent;
 import net.conczin.mca.client.render.DynamicSkinCache;
 import net.conczin.mca.client.render.JourneyMapIconBridge;
+import net.conczin.mca.client.resources.EyeTextureLayers;
 import net.conczin.mca.client.resources.SkinExporter;
 import net.conczin.mca.entity.VillagerEntityMCA;
 import net.conczin.mca.entity.ai.Genetics;
+import net.conczin.mca.entity.ai.Traits;
+import net.conczin.mca.util.network.datasync.CParameter;
+import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.texture.AbstractTexture;
 import net.minecraft.client.renderer.texture.DynamicTexture;
+import net.minecraft.client.renderer.texture.MissingTextureAtlasSprite;
 import net.minecraft.client.renderer.texture.TextureManager;
+import net.minecraft.client.resources.DefaultPlayerSkin;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.packs.PackType;
+import net.minecraft.server.packs.resources.ReloadableResourceManager;
 import net.minecraft.util.thread.BlockableEventLoop;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -33,6 +43,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicLong;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -135,6 +146,72 @@ class SkinCacheVersionTest {
             textureManager.close();
             cleanup(skinId);
             cleanup(clothingId);
+        }
+    }
+
+    @Test
+    void failedStitchedUploadRecoversWithoutReloadOrRepeatedFrameRetries() throws Exception {
+        FamilyTreeTestSupport.bootstrapMinecraft();
+        Minecraft previous = Minecraft.getInstance();
+        var originalClock = Util.timeSource;
+        var now = new AtomicLong(Util.getNanos());
+        var source = ResourceLocation.parse("test:portrait_retry");
+        var fallback = DefaultPlayerSkin.getDefaultTexture();
+
+        class PortraitVillager extends VillagerEntityMCA {
+            private PortraitVillager() { super(null, null, null); }
+            @Override public Genetics getGenetics() { return new Genetics(this); }
+            @Override public Traits getTraits() { return new Traits(this); }
+            @Override public String getSkin() { return "test:portrait_retry"; }
+            @Override public <T, U> T getTrackedValue(CParameter<T, U> key) {
+                return key.load(new CompoundTag(), null);
+            }
+        }
+
+        try (var resources = new ReloadableResourceManager(PackType.CLIENT_RESOURCES);
+             var textures = new TextureManager(resources) {
+                 int attempts;
+
+                 @Override
+                 public void register(ResourceLocation id, AbstractTexture texture) {
+                     if (id.getPath().startsWith("dynamic/stitched/") && ++attempts == 1) {
+                         throw new IllegalStateException("First portrait upload rejected");
+                     }
+                     super.register(id, texture);
+                 }
+             }) {
+            Minecraft client = allocate(Minecraft.class);
+            field(Minecraft.class, "gameThread").set(client, Thread.currentThread());
+            field(Minecraft.class, "textureManager").set(client, textures);
+            field(Minecraft.class, "resourceManager").set(client, resources);
+            field(Minecraft.class, "instance").set(null, client);
+            Util.timeSource = now::get;
+            var villager = allocate(PortraitVillager.class);
+            // Avoid first registering the missing sprite while TextureManager.close iterates its map.
+            MissingTextureAtlasSprite.getTexture();
+            // Even if a renderer supplies dynamic fallback pixels, they are not this villager's face.
+            textures.register(fallback, new DynamicTexture(new NativeImage(64, 64, true)));
+
+            assertEquals(fallback, DynamicSkinCache.getOrCreateStitchedSkin(villager));
+            assertEquals(1, textures.attempts);
+            var failedFace = DynamicSkinCache.getOrCreateCroppedFace(villager);
+            now.addAndGet(TimeUnit.SECONDS.toNanos(29));
+            assertEquals(fallback, DynamicSkinCache.getOrCreateStitchedSkin(villager));
+            assertEquals(1, textures.attempts, "Drawing again during cooldown must not retry the upload");
+
+            now.addAndGet(TimeUnit.SECONDS.toNanos(1));
+            var recovered = DynamicSkinCache.getOrCreateStitchedSkin(villager);
+            assertNotEquals(fallback, recovered, "The next request after cooldown should recover without a reload");
+            assertNull(failedFace, "A failed stitch must not publish the fallback as a portrait");
+            assertInstanceOf(DynamicTexture.class, textures.getTexture(recovered, null));
+            assertNotNull(DynamicSkinCache.getOrCreateCroppedFace(villager));
+            assertEquals(recovered, DynamicSkinCache.getOrCreateStitchedSkin(villager));
+            assertEquals(2, textures.attempts);
+        } finally {
+            Util.timeSource = originalClock;
+            DynamicSkinCache.invalidateSourceTexture(source);
+            EyeTextureLayers.clearTextureCaches();
+            field(Minecraft.class, "instance").set(null, previous);
         }
     }
 

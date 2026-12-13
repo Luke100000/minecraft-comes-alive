@@ -11,6 +11,7 @@ import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.network.chat.Component;
+import net.minecraft.gametest.framework.AfterBatch;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.server.level.ServerLevel;
@@ -555,41 +556,52 @@ public final class PlayerSaveDataDimensionGameTests {
         h.succeed();
     }
 
-    @GameTest(batch = "mca_unopened_journal", templateNamespace = "minecraft", template = "bastion/blocks/air", timeoutTicks = 200)
+    // This batch is exclusive: it temporarily replaces the live Overworld index across ticks.
+    private static final String UNOPENED_JOURNAL = "mca_unopened_journal";
+    private static JournalFixture unopenedJournal;
+
+    private record JournalFixture(VillageManager previous, boolean dirty, Path legacy, Path modern) {
+    }
+
+    @AfterBatch(batch = UNOPENED_JOURNAL)
+    public static void restoreJournalIndex(ServerLevel level) throws IOException {
+        JournalFixture fixture = unopenedJournal;
+        if (fixture == null) return;
+        unopenedJournal = null;
+        level.getServer().overworld().getDataStorage().set("mca_villages", fixture.previous());
+        fixture.previous().setDirty(fixture.dirty());
+        Files.deleteIfExists(fixture.legacy());
+        Files.deleteIfExists(fixture.modern());
+    }
+
+    @GameTest(batch = UNOPENED_JOURNAL, templateNamespace = "minecraft", template = "bastion/blocks/air", timeoutTicks = 200)
     public static void legacyJournalWaitsForFirstAccess(GameTestHelper h) throws IOException {
         var home = h.getLevel().getServer().overworld();
         int id = 1_000_000_000 + Math.floorMod(UUID.randomUUID().hashCode(), 1_000_000_000);
         String oldKey = "mca_civil_registry_" + id, newKey = "mca_village_journal_" + id;
         var legacy = journalFile(home, oldKey);
-        Files.createFile(legacy);
-        writeJournal(legacy, "\"unvisited\"");
+        var modern = journalFile(home, newKey);
+        h.assertTrue(unopenedJournal == null && !Files.exists(modern), "journal fixture already in use");
         var prior = VillageManager.get(home);
+        Files.createFile(legacy);
+        unopenedJournal = new JournalFixture(prior, prior.isDirty(), legacy, modern);
+        writeJournal(legacy, "\"unvisited\"");
         // Simulate startup with an existing legacy file and no access to this village.
         home.getDataStorage().set("mca_villages", new VillageManager(home));
         h.runAfterDelay(120, () -> {
-            try {
-                var factory = new net.minecraft.world.level.saveddata.SavedData.Factory<>(() -> new CivilRegistryManager(home),
-                        CivilRegistryManager::new, null);
-                h.assertTrue(home.getDataStorage().get(factory, newKey) == null,
-                        "ticking the Overworld imported an unused journal");
-                var journal = new Village(id, home).getCivilRegistry().orElseThrow();
-                journal.addText(Component.literal("new event"));
-                journal.save(journalFile(home, newKey).toFile(), home.registryAccess());
-                net.neoforged.neoforge.common.IOUtilities.waitUntilIOWorkerComplete();
-                reloadJournal(home, newKey);
-                var reopened = new Village(id, home).getCivilRegistry().orElseThrow();
-                h.assertTrue(lines(reopened).equals(java.util.List.of("new event", "unvisited")),
-                        "first write did not preserve the legacy history");
-                h.succeed();
-            } finally {
-                home.getDataStorage().set("mca_villages", prior);
-                try {
-                    Files.deleteIfExists(legacy);
-                    Files.deleteIfExists(journalFile(home, newKey));
-                } catch (IOException e) {
-                    throw new java.io.UncheckedIOException(e);
-                }
-            }
+            var factory = new net.minecraft.world.level.saveddata.SavedData.Factory<>(() -> new CivilRegistryManager(home),
+                    CivilRegistryManager::new, null);
+            h.assertTrue(home.getDataStorage().get(factory, newKey) == null,
+                    "ticking the Overworld imported an unused journal");
+            var journal = new Village(id, home).getCivilRegistry().orElseThrow();
+            journal.addText(Component.literal("new event"));
+            journal.save(modern.toFile(), home.registryAccess());
+            net.neoforged.neoforge.common.IOUtilities.waitUntilIOWorkerComplete();
+            reloadJournal(home, newKey);
+            var reopened = new Village(id, home).getCivilRegistry().orElseThrow();
+            h.assertTrue(lines(reopened).equals(java.util.List.of("new event", "unvisited")),
+                    "first write did not preserve the legacy history");
+            h.succeed();
         });
     }
 

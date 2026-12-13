@@ -4,9 +4,14 @@ import com.mojang.blaze3d.platform.NativeImage;
 import net.conczin.mca.FamilyTreeTestSupport;
 import net.conczin.mca.client.resources.EyeTextureLayers;
 import net.conczin.mca.resources.EyeDefinition;
+import net.minecraft.Util;
+import net.minecraft.client.renderer.texture.AbstractTexture;
 import net.minecraft.client.renderer.texture.DynamicTexture;
+import net.minecraft.client.renderer.texture.MissingTextureAtlasSprite;
 import net.minecraft.client.renderer.texture.TextureManager;
 import net.minecraft.resources.ResourceLocation;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -14,16 +19,40 @@ import org.junit.jupiter.params.provider.ValueSource;
 import java.io.IOException;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.stream.IntStream;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 class FaceLayerTextureIdTest {
+    private static DynamicTexture missingTexture;
+
+    @BeforeAll
+    static void bootstrapTextures() throws ReflectiveOperationException {
+        FamilyTreeTestSupport.bootstrapMinecraft();
+        // Vanilla release() compares against this singleton, which otherwise needs a live client on first use.
+        var field = MissingTextureAtlasSprite.class.getDeclaredField("missingTexture");
+        field.setAccessible(true);
+        if (field.get(null) == null) {
+            missingTexture = new DynamicTexture(new NativeImage(1, 1, true));
+            field.set(null, missingTexture);
+        }
+    }
+
+    @AfterAll
+    static void restoreTextures() throws ReflectiveOperationException {
+        if (missingTexture == null) return;
+        var field = MissingTextureAtlasSprite.class.getDeclaredField("missingTexture");
+        field.setAccessible(true);
+        field.set(null, null);
+        missingTexture.close();
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "blink",
             "female/0", "female/11", "male/0", "male/11"})
     void bundledEyeMasksPreserveEveryVisiblePixel(String style) throws IOException {
-        FamilyTreeTestSupport.bootstrapMinecraft();
         var id = ResourceLocation.parse("mca:skins/face/normal/" + style + ".png");
         var definition = new EyeDefinition(id, null, 1, Map.of());
         try (var stream = getClass().getResourceAsStream("/assets/mca/" + id.getPath());
@@ -71,7 +100,6 @@ class FaceLayerTextureIdTest {
 
     @Test
     void splitOnlyDifferentlyTintedMasksAndReleaseBothHalves() {
-        FamilyTreeTestSupport.bootstrapMinecraft();
         var id = ResourceLocation.parse("test:eyes.png");
         var key = new FaceLayer.EyeLayerKey(id, 0);
         var full = FaceLayer.eyeTextureId(id, "primary", EyeTextureLayers.Side.FULL, 0);
@@ -108,6 +136,60 @@ class FaceLayerTextureIdTest {
             for (var texture : new ResourceLocation[]{full, left, right, highlight}) {
                 assertNull(textures.getTexture(texture, null));
             }
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void failedHalfUploadKeepsBothEyesVisibleUntilSplitCanRetry(boolean rejectRight) {
+        var id = ResourceLocation.parse("test:retry_eyes.png");
+        var full = FaceLayer.eyeTextureId(id, "primary", EyeTextureLayers.Side.FULL, 0);
+        var left = FaceLayer.eyeTextureId(id, "primary", EyeTextureLayers.Side.LEFT, 0);
+        var right = FaceLayer.eyeTextureId(id, "primary", EyeTextureLayers.Side.RIGHT, 0);
+        var rejected = rejectRight ? right : left;
+        var definition = new EyeDefinition(id, null, 1, Map.of(
+                1, new EyeDefinition.Tones(0, 0xFF112233, 0),
+                2, new EyeDefinition.Tones(0, 0xFF445566, 0)));
+        var clock = Util.timeSource;
+        var now = new AtomicLong(Util.getNanos());
+        try (var textures = new TextureManager(null) {
+            int attempts;
+
+            @Override
+            public void register(ResourceLocation textureId, AbstractTexture texture) {
+                if (rejected.equals(textureId) && ++attempts == 1) {
+                    throw new IllegalStateException("Eye mask upload rejected");
+                }
+                super.register(textureId, texture);
+            }
+        }; var image = new NativeImage(8, 2, true)) {
+            Util.timeSource = now::get;
+            image.setPixelRGBA(1, 0, 0xFE00FF00);
+            image.setPixelRGBA(6, 0, 0xFE00FF00);
+            var layers = FaceLayer.generateLayers(new FaceLayer.EyeLayerKey(id, 0), image,
+                    EyeTextureLayers.findBounds(image), textures);
+            Map<ResourceLocation, Integer> draws = new LinkedHashMap<>();
+            assertDoesNotThrow(() -> layers.renderTones(definition, 1, 2, 0.5F, draws::put));
+            assertEquals(Map.of(full, 0xFF445566), draws);
+            assertNull(textures.getTexture(left, null));
+            assertNull(textures.getTexture(right, null));
+
+            draws.clear();
+            now.addAndGet(TimeUnit.SECONDS.toNanos(29));
+            layers.renderTones(definition, 1, 2, 0.5F, draws::put);
+            assertEquals(Map.of(full, 0xFF445566), draws);
+            assertEquals(1, textures.attempts, "Rendering during cooldown must not retry the failed upload");
+
+            draws.clear();
+            now.addAndGet(TimeUnit.SECONDS.toNanos(1));
+            layers.renderTones(definition, 1, 2, 0.5F, draws::put);
+            assertEquals(Map.of(left, 0xFF112233, right, 0xFF445566), draws);
+            layers.release(textures);
+            for (var texture : new ResourceLocation[]{full, left, right}) {
+                assertNull(textures.getTexture(texture, null));
+            }
+        } finally {
+            Util.timeSource = clock;
         }
     }
 

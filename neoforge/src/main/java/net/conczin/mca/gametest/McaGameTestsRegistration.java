@@ -102,13 +102,19 @@ import net.minecraft.gametest.framework.LogTestReporter;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.RegisterGameTestsEvent;
+import net.neoforged.neoforge.gametest.GameTestHooks;
 
 import javax.xml.parsers.ParserConfigurationException;
 import java.io.IOException;
 import java.lang.reflect.Method;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
 
 /** Central GameTest registration with optional strict class and method selectors for development runs. */
 @EventBusSubscriber(modid = MCA.MOD_ID)
@@ -176,8 +182,6 @@ public final class McaGameTestsRegistration {
             MCAGroundPathNavigationGameTests.class,
             PathUpdateGameTests.class,
             MCAWalkNodeEvaluatorLookupGameTests.class,
-            McaSparkFullBrainProfileGameTests.class,
-            McaSparkPathProfileGameTests.class,
             NavigationRecoveryGameTests.class,
             NavigationOutcomeGameTests.class,
             NavigationPhysicalSafetyGameTests.class,
@@ -209,6 +213,12 @@ public final class McaGameTestsRegistration {
             SavedDataDiskRecoveryGameTests.class
     );
 
+    // Profiling requires a local Spark installation. Only an explicit selector should run it.
+    private static final List<Class<?>> PROFILES = List.of(
+            McaSparkFullBrainProfileGameTests.class,
+            McaSparkPathProfileGameTests.class
+    );
+
     private McaGameTestsRegistration() {
     }
 
@@ -218,37 +228,69 @@ public final class McaGameTestsRegistration {
             return;
         }
 
-        if (Boolean.getBoolean("neoforge.gameTestServer")) {
-            configureReport();
-        }
-
+        Map<String, Method> tests = new TreeMap<>();
         String selector = System.getProperty(SELECTOR_PROPERTY);
         if (selector == null) {
-            GAME_TEST_CLASSES.forEach(event::register);
-            return;
+            GAME_TEST_CLASSES.forEach(type -> addClass(tests, type));
+        } else {
+            for (String entry : selector.split(",", -1)) {
+                Selection selection = parseSelection(entry);
+                Class<?> type = findClass(selection.className());
+                if (selection.methodName() == null) {
+                    addClass(tests, type);
+                } else {
+                    addTest(tests, findGameTestMethod(type, selection.methodName()));
+                }
+            }
         }
 
-        // NeoForge's registration event stores methods in a set, including batch hooks.
-        for (String entry : selector.split(",", -1)) {
-            Selection selection = parseSelection(entry);
-            Class<?> testClass = findClass(selection.className());
-            if (selection.methodName() == null) {
-                MCA.LOGGER.info("[MCA GameTest] registering focused class {}", testClass.getSimpleName());
-                event.register(testClass);
-                continue;
-            }
+        if (tests.isEmpty()) {
+            throw new IllegalStateException("No eligible MCA GameTests");
+        }
+        // Keep the manifest and registration inputs identical, including overlapping selectors.
+        // NeoForge owns the final batch order and deduplicates the hooks in its method set.
+        if (Boolean.getBoolean("neoforge.gameTestServer")) {
+            configureReport(tests.keySet());
+        }
+        Map<Class<?>, Set<String>> batches = new LinkedHashMap<>();
+        for (Method method : tests.values()) {
+            batches.computeIfAbsent(method.getDeclaringClass(), ignored -> new HashSet<>())
+                    .add(method.getAnnotation(GameTest.class).batch());
+            event.register(method);
+        }
+        batches.forEach((type, selected) -> registerBatchHooks(event, type, selected));
+        MCA.LOGGER.info("[MCA GameTest] selected {} tests: {}", tests.size(), selector == null ? "full suite" : selector);
+    }
 
-            Method testMethod = findGameTestMethod(testClass, selection.methodName());
-            registerBatchHooks(event, testClass, testMethod.getAnnotation(GameTest.class).batch());
-            event.register(testMethod);
-            MCA.LOGGER.info("[MCA GameTest] registering focused test {}#{}", testClass.getSimpleName(), testMethod.getName());
+    private static void addClass(Map<String, Method> tests, Class<?> type) {
+        boolean found = false;
+        for (Method method : type.getDeclaredMethods()) {
+            if (method.isAnnotationPresent(GameTest.class)) {
+                addTest(tests, method);
+                found = true;
+            }
+        }
+        if (!found) {
+            throw new IllegalArgumentException("No GameTests in " + type.getName());
         }
     }
 
-    private static void configureReport() {
+    private static void addTest(Map<String, Method> tests, Method method) {
+        // Match patched 1.21.1 GameTestRegistry.turnMethodIntoTestFunction, not the structure name.
+        String prefix = GameTestHooks.prefixGameTestTemplate(method)
+                ? method.getDeclaringClass().getSimpleName().toLowerCase() + "." : "";
+        String id = prefix + method.getName().toLowerCase();
+        Method previous = tests.putIfAbsent(id, method);
+        if (previous != null && !previous.equals(method)) {
+            throw new IllegalArgumentException("Duplicate GameTest ID " + id + ": " + previous + " and " + method);
+        }
+    }
+
+    private static void configureReport(Iterable<String> expectedIds) {
         Path report = Path.of("gametest-results.xml");
         try {
             Files.deleteIfExists(report);
+            Files.write(Path.of("gametest-expected.txt"), expectedIds);
             LogTestReporter logReporter = new LogTestReporter();
             GlobalTestReporter.replaceWith(new JUnitLikeTestReporter(report.toFile()) {
                 @Override
@@ -279,7 +321,7 @@ public final class McaGameTestsRegistration {
 
     private static Class<?> findClass(String requestedName) {
         Class<?> selected = null;
-        for (Class<?> testClass : GAME_TEST_CLASSES) {
+        for (Class<?> testClass : java.util.stream.Stream.concat(GAME_TEST_CLASSES.stream(), PROFILES.stream()).toList()) {
             boolean matches = testClass.getSimpleName().equalsIgnoreCase(requestedName)
                     || testClass.getName().equalsIgnoreCase(requestedName);
             if (!matches) {
@@ -317,17 +359,14 @@ public final class McaGameTestsRegistration {
         return selected;
     }
 
-    private static void registerBatchHooks(RegisterGameTestsEvent event, Class<?> testClass, String batch) {
-        if (batch.isBlank()) {
-            return;
-        }
+    private static void registerBatchHooks(RegisterGameTestsEvent event, Class<?> testClass, Set<String> selected) {
         for (Method method : testClass.getDeclaredMethods()) {
             BeforeBatch beforeBatch = method.getAnnotation(BeforeBatch.class);
-            if (beforeBatch != null && beforeBatch.batch().equals(batch)) {
+            if (beforeBatch != null && selected.contains(beforeBatch.batch())) {
                 event.register(method);
             }
             AfterBatch afterBatch = method.getAnnotation(AfterBatch.class);
-            if (afterBatch != null && afterBatch.batch().equals(batch)) {
+            if (afterBatch != null && selected.contains(afterBatch.batch())) {
                 event.register(method);
             }
         }

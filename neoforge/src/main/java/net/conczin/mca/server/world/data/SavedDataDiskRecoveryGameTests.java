@@ -12,6 +12,7 @@ import net.minecraft.SharedConstants;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.IntArrayTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.NbtAccounter;
 import net.minecraft.nbt.NbtIo;
@@ -538,6 +539,37 @@ public final class SavedDataDiskRecoveryGameTests {
         var again = VillageManager.loadSafely(world, storage(world, folder), folder);
         helper.assertTrue(again.getOrEmpty(37).filter(v -> "Surviving settlement".equals(v.getName())).isPresent(),
                 "the healthy village update did not survive reopening");
+        helper.succeed();
+    }
+
+    @GameTest(batch = "mca_saved_data_recovery", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void malformedPendingBirthsCannotReplaceFamilyTree(GameTestHelper helper) throws IOException {
+        ServerLevel world = helper.getLevel().getServer().overworld();
+        Path folder = temporaryData("mca-family-pending-", "MCA-FamilyTree.dat");
+        Path file = folder.resolve("MCA-FamilyTree.dat");
+        UUID parent = UUID.randomUUID();
+        UUID expecting = UUID.randomUUID();
+        var original = storage(world, folder);
+        FamilyTree.loadSafely(world, original, folder).getOrCreate(parent, "Original", Gender.MALE)
+                .setPendingBirth(expecting, true);
+        save(original);
+
+        // A valid first entry must not make a truncated second UUID safe to drop.
+        var root = NbtIo.readCompressed(file, NbtAccounter.create(1_048_576));
+        var births = root.getCompound("data").getCompound(parent.toString()).getList("pendingBirths", Tag.TAG_INT_ARRAY);
+        helper.assertTrue(births.size() == 1 && NbtUtils.loadUUID(births.get(0)).equals(expecting),
+                "fixture did not persist the original pending birth");
+        births.add(new IntArrayTag(new int[]{1, 2, 3}));
+        NbtIo.writeCompressed(root, file);
+        byte[] damaged = Files.readAllBytes(file);
+
+        var reopened = storage(world, folder);
+        var tree = FamilyTree.loadSafely(world, reopened, folder);
+        tree.getOrCreate(UUID.randomUUID(), "Session resident", Gender.FEMALE);
+        save(reopened);
+        helper.assertTrue(Arrays.equals(damaged, Files.readAllBytes(file)),
+                "a partial pending birth list let a session save replace the original family tree");
+        helper.assertTrue(tree.hasUnreadableSavedData(), "malformed pending births must quarantine the family tree");
         helper.succeed();
     }
 
