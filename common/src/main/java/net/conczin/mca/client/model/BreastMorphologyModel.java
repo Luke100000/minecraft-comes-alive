@@ -21,9 +21,10 @@ public final class BreastMorphologyModel {
         breastsWear = breastTransform.getChild(BREASTPLATE);
     }
 
-    public void apply(VillagerLike<?> villager, boolean showWear) {
+    public boolean apply(VillagerLike<?> villager, boolean showWear) {
         MCAModelMorphology.applyBreastDimensions(villager, breastTransform);
         breastsWear.visible = showWear && breastTransform.visible;
+        return breastTransform.visible;
     }
 
     public <T extends LivingEntity> void render(

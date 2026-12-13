@@ -23,9 +23,9 @@ public class VillagerEntityMCARenderer extends VillagerLikeEntityMCARenderer<Vil
 
         layers.add(0, new MorphologyLayer<>(this, ctx.bakeLayer(MCAModelLayers.PLAYER_ATTACHMENTS)));
         addLayer(new FaceLayer<>(this, createOverlay(ctx, MCAModelLayers.VILLAGER_FACE).hideWears()));
-        addLayer(new ClothingLayer<>(this, createOverlay(ctx, MCAModelLayers.VILLAGER_CLOTHING), "normal"));
+        addLayer(new ClothingLayer<>(this, createOverlay(ctx, MCAModelLayers.VILLAGER_CLOTHING), false));
         addLayer(new ClothingLayer<>(this, new VillagerOverlayModel<>(
-                ctx.bakeLayer(MCAModelLayers.VILLAGER_CLOTHING_SLIM), true), "normal", true));
+                ctx.bakeLayer(MCAModelLayers.VILLAGER_CLOTHING_SLIM), true), true));
         addLayer(new HairLayer<>(this, createOverlay(ctx, MCAModelLayers.VILLAGER_HAIR)));
         addLayer(new VillagerFishingLineLayer(this));
     }

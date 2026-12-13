@@ -6,16 +6,16 @@ import net.conczin.mca.MCA;
 import net.conczin.mca.client.gui.VillagerEditorScreen;
 import net.conczin.mca.client.model.MCAArmorModel;
 import net.conczin.mca.client.model.MCAModelLayers;
+import net.conczin.mca.client.model.MCAModelMorphology;
 import net.conczin.mca.client.model.VillagerOverlayModel;
 import net.conczin.mca.client.model.VillagerPlayerModel;
+import net.conczin.mca.client.render.DynamicSkinCache.BodyTextures;
 import net.conczin.mca.entity.Infectable;
 import net.conczin.mca.entity.VillagerLike;
-import net.conczin.mca.entity.ai.relationship.AgeState;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.model.PlayerModel;
 import net.minecraft.client.model.geom.ModelLayerLocation;
-import net.minecraft.client.model.geom.ModelPart;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.entity.EntityRendererProvider;
@@ -31,6 +31,7 @@ import org.jetbrains.annotations.Nullable;
 import org.joml.Matrix4f;
 
 public abstract class VillagerLikeEntityMCARenderer<T extends Mob & VillagerLike<T>> extends HumanoidMobRenderer<T, PlayerModel<T>> {
+    private @Nullable BodyTextures body;
     private final PlayerModel<T> wideModel;
     private final PlayerModel<T> slimModel;
 
@@ -48,37 +49,33 @@ public abstract class VillagerLikeEntityMCARenderer<T extends Mob & VillagerLike
 
     @Override
     public void render(T villager, float yaw, float tickDelta, PoseStack matrices, MultiBufferSource buffers, int light) {
+        BodyTextures source = BodyTextures.resolve(villager);
+        BodyTextures selected = source.forVillager();
+        BodyTextures previousBody = body;
         PlayerModel<T> previousModel = model;
-        PlayerModel<T> selectedModel = DynamicSkinCache.isSlimVillagerReady(villager) ? slimModel : wideModel;
-        model = selectedModel;
+        PlayerModel<T> selectedModel = selected.slim() ? slimModel : wideModel;
         var villagerModel = selectedModel instanceof VillagerPlayerModel<?> typed ? typed : null;
         if (villagerModel != null) villagerModel.restoreHeadScale();
-        ModelPartScale headScale = ModelPartScale.capture(selectedModel.head);
-        ModelPartScale hatScale = ModelPartScale.capture(selectedModel.hat);
+        var headScale = MCAModelMorphology.HeadScale.capture(selectedModel);
         try {
-            super.render(villager, yaw, tickDelta, matrices, buffers, light);
+            model = selectedModel;
+            body = selected;
+            var tinted = SkinTintBuffers.wrap(buffers, source.skin(), SlimTextureCache.ready(source.skin()), source.tint());
+            super.render(villager, yaw, tickDelta, matrices, tinted, light);
         } finally {
             if (villagerModel != null) villagerModel.restoreHeadScale();
-            headScale.restore(selectedModel.head);
-            hatScale.restore(selectedModel.hat);
+            headScale.restore(selectedModel);
+            body = previousBody;
             model = previousModel;
         }
     }
 
-    public boolean isUsingSlimModel() {
-        return model == slimModel;
+    public @Nullable ResourceLocation clothingTexture() {
+        return body == null ? null : body.clothes();
     }
 
-    private record ModelPartScale(float x, float y, float z) {
-        static ModelPartScale capture(ModelPart part) {
-            return new ModelPartScale(part.xScale, part.yScale, part.zScale);
-        }
-
-        void restore(ModelPart part) {
-            part.xScale = x;
-            part.yScale = y;
-            part.zScale = z;
-        }
+    public boolean isUsingSlimModel() {
+        return model == slimModel;
     }
 
     protected VillagerOverlayModel<T> createOverlay(
@@ -90,12 +87,7 @@ public abstract class VillagerLikeEntityMCARenderer<T extends Mob & VillagerLike
 
     @Override
     protected void scale(T villager, PoseStack matrices, float tickDelta) {
-        float height = villager.getVisualVerticalScaleFactor();
-        float width = villager.getVisualHorizontalScaleFactor();
-        matrices.scale(width, height, width);
-        if (villager.getAgeState() == AgeState.BABY && !villager.isPassenger()) {
-            matrices.translate(0, 0.6F, 0);
-        }
+        MCAModelMorphology.applyBodyScale(matrices, villager, villager.isPassenger());
     }
 
     @Override
@@ -165,7 +157,7 @@ public abstract class VillagerLikeEntityMCARenderer<T extends Mob & VillagerLike
     }
 
     private ResourceLocation getBaseTexture(T villager) {
-        ResourceLocation skin = DynamicSkinCache.getSkinTexture(villager, isUsingSlimModel());
+        ResourceLocation skin = body != null ? body.skin() : DynamicSkinCache.getSkinTexture(villager, isUsingSlimModel());
         return skin != null ? skin : MCA.locate("skins/empty.png");
     }
 

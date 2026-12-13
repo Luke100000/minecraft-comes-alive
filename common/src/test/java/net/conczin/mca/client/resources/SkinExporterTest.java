@@ -20,6 +20,23 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 
 class SkinExporterTest {
     @Test
+    void mapIconCombinesTheFaceAndHatBeforeEnlargingEachPixel() {
+        try (NativeImage skin = new NativeImage(64, 64, true)) {
+            skin.setPixelRGBA(8, 8, 0xFF123456);
+            skin.setPixelRGBA(15, 15, 0xFF000000);
+            skin.setPixelRGBA(47, 15, 0x80FFFFFF);
+            try (NativeImage icon = SkinExporter.createFaceIcon(skin)) {
+                assertEquals(24, icon.getWidth());
+                assertEquals(24, icon.getHeight());
+                assertEquals(0xFF123456, icon.getPixelRGBA(2, 2));
+                assertEquals(0, icon.getPixelRGBA(3, 2));
+                assertEquals(0xFF808080, icon.getPixelRGBA(23, 23));
+                assertEquals(0xFF000000, skin.getPixelRGBA(15, 15));
+            }
+        }
+    }
+
+    @Test
     void libraryHairTintsGrayStrandsButPreservesPaintedHairAndFlowers() {
         try (NativeImage hair = new NativeImage(4, 1, true);
              NativeImage result = new NativeImage(4, 1, true)) {

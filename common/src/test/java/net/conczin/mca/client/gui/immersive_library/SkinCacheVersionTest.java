@@ -5,6 +5,9 @@ import net.conczin.mca.FamilyTreeTestSupport;
 import net.conczin.mca.entity.VillagerEntityMCA;
 import net.conczin.mca.client.gui.SkinLibraryScreen;
 import net.conczin.mca.client.render.DynamicSkinCache;
+import net.conczin.mca.client.resources.SkinExporter;
+import net.conczin.mca.client.render.JourneyMapIconBridge;
+import net.conczin.mca.entity.ai.Genetics;
 import net.conczin.mca.client.gui.immersive_library.responses.ContentListResponse;
 import net.conczin.mca.client.gui.immersive_library.responses.Response;
 import net.conczin.mca.client.gui.immersive_library.types.Content;
@@ -87,6 +90,10 @@ class SkinCacheVersionTest {
             clientTasks.remove().run();
             assertFalse(DynamicSkinCache.isSlimVillagerReady(appearance),
                     "Registering only one slim texture must leave the villager using wide geometry");
+            var pending = DynamicSkinCache.BodyTextures.resolve(appearance).forVillager();
+            assertFalse(pending.slim());
+            assertEquals(skin, pending.skin());
+            assertEquals(clothing, pending.clothes());
             assertEquals(skin, DynamicSkinCache.getSkinTexture(appearance, false),
                     "The wide source is immediately usable without preparing another texture");
             drain(clientTasks);
@@ -94,6 +101,14 @@ class SkinCacheVersionTest {
                     "Both registered slim textures allow the villager to switch");
             ResourceLocation preparedSkin = DynamicSkinCache.getSkinTexture(appearance, true);
             ResourceLocation preparedClothing = DynamicSkinCache.getOrCreateSlimTexture(clothing);
+            var sources = DynamicSkinCache.BodyTextures.resolve(appearance);
+            assertEquals(skin, sources.skin());
+            assertEquals(clothing, sources.clothes());
+            assertTrue(sources.slim());
+            var selected = sources.forVillager();
+            assertEquals(preparedSkin, selected.skin());
+            assertEquals(preparedClothing, selected.clothes());
+            assertEquals(0xFF804020, selected.tint());
             assertNotEquals(skin, preparedSkin);
             assertNotEquals(clothing, preparedClothing);
             DynamicTexture skinTexture = assertInstanceOf(DynamicTexture.class, textureManager.getTexture(preparedSkin, null));
@@ -111,6 +126,14 @@ class SkinCacheVersionTest {
             assertTrue(clientTasks.isEmpty(), "A color change must not schedule texture preparation");
 
             DynamicSkinCache.invalidateSourceTexture(clothing);
+            assertSame(clothingTexture, textureManager.getTexture(preparedClothing, null),
+                    "Buffered draws must retain their texture until the client drains its queue");
+            drain(clientTasks);
+            assertNull(textureManager.getTexture(preparedClothing, null));
+            try (var worker = Executors.newSingleThreadExecutor()) {
+                assertNull(worker.submit(() -> DynamicSkinCache.getOrCreateSlimTexture(skin)).get(5, TimeUnit.SECONDS),
+                        "Only the client thread can query the mutable slim texture cache");
+            }
             assertFalse(DynamicSkinCache.isSlimVillagerReady(appearance),
                     "Invalidated clothing must use matching wide geometry");
             awaitAndDrainClientTasks(clientTasks);
@@ -126,7 +149,31 @@ class SkinCacheVersionTest {
         }
     }
 
+    @Test
+    void journeyMapWorkerDoesNotReadLiveVillagerData() throws Exception {
+        FamilyTreeTestSupport.bootstrapMinecraft();
+        Minecraft previous = Minecraft.getInstance();
+        Minecraft client = allocate(Minecraft.class);
+        field(Minecraft.class, "gameThread").set(client, Thread.currentThread());
+        field(Minecraft.class, "instance").set(null, client);
+        try (var worker = Executors.newSingleThreadExecutor()) {
+            var villager = allocate(TestPlayerAppearance.class);
+            assertNull(worker.submit(() -> JourneyMapIconBridge.getOrCreateFaceIcon(villager)).get(5, TimeUnit.SECONDS));
+            assertNull(worker.submit(() -> JourneyMapIconBridge.getOrCreateFaceTexture(villager)).get(5, TimeUnit.SECONDS));
+        } finally {
+            field(Minecraft.class, "instance").set(null, previous);
+        }
+    }
+
     private static final class TestPlayerAppearance extends VillagerEntityMCA {
+        @Override
+        public Genetics getGenetics() {
+            if (!Minecraft.getInstance().isSameThread()) {
+                throw new AssertionError("Map worker read live genetics");
+            }
+            return super.getGenetics();
+        }
+
         private String skin;
         private String clothing;
         private int skinDye;
@@ -186,6 +233,11 @@ class SkinCacheVersionTest {
             // A render request can already hold the source identifier when the disk update occurs.
             DynamicTexture wide = assertInstanceOf(DynamicTexture.class, textureManager.getTexture(source, null));
             assertEquals(0xFF112233, wide.getPixels().getPixelRGBA(0, 0));
+            try (NativeImage exported = SkinExporter.loadTexture(source)) {
+                assertNotNull(exported);
+                assertEquals(0xFF112233, exported.getPixelRGBA(0, 0),
+                        "Exports must see the registered library version until the replacement is published");
+            }
             assertNull(DynamicSkinCache.getOrCreateSlimTexture(source));
             awaitAndDrainClientTasks(clientTasks);
             ResourceLocation slim = DynamicSkinCache.getOrCreateSlimTexture(source);
@@ -232,7 +284,7 @@ class SkinCacheVersionTest {
             // Advance the retry deadline without sleeping for the production cooldown.
             @SuppressWarnings("unchecked")
             Map<ResourceLocation, Long> failures = (Map<ResourceLocation, Long>) field(
-                    DynamicSkinCache.class, "SLIM_TEXTURE_FAILED").get(null);
+                    Class.forName("net.conczin.mca.client.render.SlimTextureCache"), "RETRY_AFTER").get(null);
             failures.put(source, System.nanoTime() - 1);
 
             ResourceLocation pending = DynamicSkinCache.getOrCreateSlimTexture(source);

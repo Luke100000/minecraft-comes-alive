@@ -1,8 +1,11 @@
 package net.conczin.mca.client.model;
 
+import com.mojang.blaze3d.vertex.PoseStack;
 import net.conczin.mca.Config;
 import net.conczin.mca.entity.VillagerLike;
+import net.conczin.mca.entity.ai.relationship.AgeState;
 import net.conczin.mca.entity.ai.relationship.Gender;
+import net.minecraft.client.model.PlayerModel;
 import net.minecraft.client.model.geom.ModelPart;
 
 public final class MCAModelMorphology {
@@ -40,6 +43,27 @@ public final class MCAModelMorphology {
         // so the X rotation commutes with that scale.
         transform.setPos(0.25F * scaleX, breastY * scaleYZ, breastZ * scaleYZ);
         setScale(transform, scaleX, scaleYZ, scaleYZ);
+    }
+
+    public static void applyBodyScale(PoseStack matrices, VillagerLike<?> appearance, boolean passenger) {
+        float width = appearance.getVisualHorizontalScaleFactor();
+        matrices.scale(width, appearance.getVisualVerticalScaleFactor(), width);
+        if (appearance.getAgeState() == AgeState.BABY && !passenger) {
+            matrices.translate(0, 0.6F, 0);
+        }
+    }
+
+    /** Preserve independent head and hat scales supplied by the base model or other renderers. */
+    public record HeadScale(float headX, float headY, float headZ, float hatX, float hatY, float hatZ) {
+        public static HeadScale capture(PlayerModel<?> model) {
+            return new HeadScale(model.head.xScale, model.head.yScale, model.head.zScale,
+                    model.hat.xScale, model.hat.yScale, model.hat.zScale);
+        }
+
+        public void restore(PlayerModel<?> model) {
+            setScale(model.head, headX, headY, headZ);
+            setScale(model.hat, hatX, hatY, hatZ);
+        }
     }
 
     public static void applyHeadScale(ModelPart head, ModelPart hat, float scale) {

@@ -3,9 +3,9 @@ package net.conczin.mca.mixin.client;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.mojang.blaze3d.vertex.PoseStack;
-import net.conczin.mca.MCAClient;
 import net.conczin.mca.client.model.MCAModelLayers;
 import net.conczin.mca.client.model.MCAArmorModel;
+import net.conczin.mca.client.render.PlayerRenderState;
 import net.conczin.mca.entity.VillagerLike;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.model.HumanoidModel;
@@ -75,8 +75,8 @@ public abstract class MixinHumanoidArmorLayer<T extends LivingEntity, A extends 
             float headYaw,
             float headPitch
     ) {
-        VillagerLike<?> playerData = entity instanceof Player
-                ? MCAClient.getRenderedGeneticsPlayerData(entity.getUUID()).orElse(null)
+        VillagerLike<?> playerData = entity instanceof Player player
+                ? PlayerRenderState.appearance(player)
                 : null;
         A model = playerData != null
                 ? mca$getModel(usesInnerModel(slot))

@@ -2,27 +2,25 @@ package net.conczin.mca.mixin.client;
 
 import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import com.llamalad7.mixinextras.injector.ModifyReturnValue;
+import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
-import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.mojang.blaze3d.vertex.PoseStack;
 import net.conczin.mca.MCAClient;
 import net.conczin.mca.client.model.MCAModelLayers;
+import net.conczin.mca.client.model.MCAModelMorphology;
 import net.conczin.mca.client.model.VillagerOverlayModel;
-import net.conczin.mca.client.render.DynamicSkinCache;
+import net.conczin.mca.client.render.PlayerRenderState;
 import net.conczin.mca.client.render.layer.FaceLayer;
 import net.conczin.mca.client.render.layer.HairLayer;
 import net.conczin.mca.client.render.layer.MorphologyLayer;
-import net.conczin.mca.entity.ai.relationship.AgeState;
 import net.minecraft.client.model.PlayerModel;
 import net.minecraft.client.model.geom.ModelLayerLocation;
-import net.minecraft.client.model.geom.ModelPart;
 import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.entity.EntityRendererProvider;
 import net.minecraft.client.renderer.entity.LivingEntityRenderer;
 import net.minecraft.client.renderer.entity.player.PlayerRenderer;
 import net.minecraft.resources.ResourceLocation;
-import net.minecraft.world.entity.LivingEntity;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
@@ -71,16 +69,10 @@ public abstract class MixinPlayerRenderer extends LivingEntityRenderer<AbstractC
         layers.add(0, new MorphologyLayer<>(this, ctx.bakeLayer(MCAModelLayers.PLAYER_ATTACHMENTS)));
     }
 
-    @WrapOperation(
-            method = "render(Lnet/minecraft/client/player/AbstractClientPlayer;FFLcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;I)V",
-            at = @At(
-                    value = "INVOKE",
-                    target = "Lnet/minecraft/client/renderer/entity/LivingEntityRenderer;render(Lnet/minecraft/world/entity/LivingEntity;FFLcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;I)V"
-            )
-    )
+    // Include setModelProperties so the outfit and all layers use the same baked skin.
+    @WrapMethod(method = "render(Lnet/minecraft/client/player/AbstractClientPlayer;FFLcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;I)V")
     private void mca$preservePlayerModelState(
-            PlayerRenderer renderer,
-            LivingEntity entity,
+            AbstractClientPlayer player,
             float yaw,
             float tickDelta,
             PoseStack matrices,
@@ -88,30 +80,18 @@ public abstract class MixinPlayerRenderer extends LivingEntityRenderer<AbstractC
             int light,
             Operation<Void> original
     ) {
-        AbstractClientPlayer player = (AbstractClientPlayer) entity;
-        if (!MCAClient.useGeneticsRenderer(player.getUUID())) {
-            original.call(renderer, entity, yaw, tickDelta, matrices, buffers, light);
+        var appearance = PlayerRenderState.appearance(player);
+        if (appearance == null) {
+            original.call(player, yaw, tickDelta, matrices, buffers, light);
             return;
         }
 
-        PlayerModel<AbstractClientPlayer> playerModel = renderer.getModel();
-        ModelPart head = playerModel.head;
-        ModelPart hat = playerModel.hat;
-        float headX = head.xScale;
-        float headY = head.yScale;
-        float headZ = head.zScale;
-        float hatX = hat.xScale;
-        float hatY = hat.yScale;
-        float hatZ = hat.zScale;
-        try {
-            original.call(renderer, entity, yaw, tickDelta, matrices, buffers, light);
+        PlayerModel<AbstractClientPlayer> playerModel = getModel();
+        var headScale = MCAModelMorphology.HeadScale.capture(playerModel);
+        try (var state = new PlayerRenderState(player, appearance)) {
+            original.call(player, yaw, tickDelta, matrices, buffers, light);
         } finally {
-            head.xScale = headX;
-            head.yScale = headY;
-            head.zScale = headZ;
-            hat.xScale = hatX;
-            hat.yScale = hatY;
-            hat.zScale = hatZ;
+            headScale.restore(playerModel);
         }
     }
 
@@ -136,13 +116,13 @@ public abstract class MixinPlayerRenderer extends LivingEntityRenderer<AbstractC
     @Unique
     private static ResourceLocation mca$preferVillagerTexture(ResourceLocation original, AbstractClientPlayer player) {
         // A later skin provider can replace getSkin(), so choose MCA's texture again at the vanilla draw.
-        var baked = DynamicSkinCache.getBakedPlayerSkin(player);
+        var baked = PlayerRenderState.skin(player);
         return baked == null ? original : baked.texture();
     }
 
     @Inject(method = "setModelProperties", at = @At("TAIL"))
     private void mca$showBakedOutfit(AbstractClientPlayer player, CallbackInfo ci) {
-        if (player.isSpectator() || DynamicSkinCache.getBakedPlayerSkin(player) == null) {
+        if (player.isSpectator() || PlayerRenderState.skin(player) == null) {
             return;
         }
 
@@ -157,13 +137,9 @@ public abstract class MixinPlayerRenderer extends LivingEntityRenderer<AbstractC
 
     @Inject(method = "scale(Lnet/minecraft/client/player/AbstractClientPlayer;Lcom/mojang/blaze3d/vertex/PoseStack;F)V", at = @At("TAIL"))
     private void mca$injectScale(AbstractClientPlayer player, PoseStack matrices, float tickDelta, CallbackInfo ci) {
-        var villager = MCAClient.getRenderedGeneticsPlayerData(player.getUUID()).orElse(null);
+        var villager = PlayerRenderState.appearance(player);
         if (villager != null) {
-            float width = villager.getVisualHorizontalScaleFactor();
-            matrices.scale(width, villager.getVisualVerticalScaleFactor(), width);
-            if (villager.getAgeState() == AgeState.BABY && !player.isPassenger()) {
-                matrices.translate(0, 0.6F, 0);
-            }
+            MCAModelMorphology.applyBodyScale(matrices, villager, player.isPassenger());
         }
     }
 }

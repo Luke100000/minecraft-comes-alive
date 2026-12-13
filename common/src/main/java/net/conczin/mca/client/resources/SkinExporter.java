@@ -16,8 +16,9 @@ import net.minecraft.resources.ResourceLocation;
 import org.jetbrains.annotations.Nullable;
 
 import java.io.File;
-import java.io.FileInputStream;
+import java.io.IOException;
 import java.io.InputStream;
+import java.nio.file.Files;
 import java.util.Map;
 
 public class SkinExporter {
@@ -70,13 +71,25 @@ public class SkinExporter {
     }
 
     public static NativeImage createSkin(VillagerLike<?> villager, String clothesVariant) {
+        return createSkin(villager, clothesVariant, VillagerAppearance.skinTexture(villager),
+                VillagerAppearance.skinColor(villager), VillagerAppearance.hairColor(villager, villager.asEntity(), 0.0F), false);
+    }
+
+    /** Cached portraits use the stable tints from the key, independent of the current animation frame. */
+    public static NativeImage createCachedSkin(VillagerLike<?> villager, String clothesVariant, ResourceLocation skin,
+                                               int skinColor, int hairColor) {
+        return createSkin(villager, clothesVariant, skin, skinColor, hairColor, true);
+    }
+
+    private static NativeImage createSkin(VillagerLike<?> villager, String clothesVariant, ResourceLocation skin,
+                                          int skinColor, int hairColor, boolean staticColors) {
         NativeImage base = new NativeImage(64, 64, true);
         boolean completed = false;
         try {
-            composite(base, VillagerAppearance.skinTexture(villager), VillagerAppearance.skinColor(villager));
-            compositeFace(base, EyeTextureLayers.resolveTexture(villager), villager);
+            composite(base, skin, skinColor);
+            compositeFace(base, EyeTextureLayers.resolveTexture(villager), villager, staticColors);
             composite(base, VillagerAppearance.clothingTexture(villager.getClothes(), clothesVariant), 0xFFFFFFFF);
-            compositeHair(base, villager);
+            compositeHair(base, villager, hairColor);
             completed = true;
             return base;
         } finally {
@@ -86,8 +99,7 @@ public class SkinExporter {
         }
     }
 
-    private static void compositeHair(NativeImage base, VillagerLike<?> villager) {
-        int hairColor = VillagerAppearance.hairColor(villager, villager.asEntity(), 0.0F);
+    private static void compositeHair(NativeImage base, VillagerLike<?> villager, int hairColor) {
         VillagerAppearance.forEachHairLayer(villager, identifier -> {
             ResourceLocation texture = SkinCache.resolveTextureIdentifier(identifier);
             if (SkinCache.isLibraryIdentifier(identifier)) {
@@ -119,30 +131,34 @@ public class SkinExporter {
     }
 
     public static NativeImage loadTexture(ResourceLocation id) {
+        Minecraft client = Minecraft.getInstance();
+        if (client == null) return null;
         if (id.getNamespace().equals("immersive_library")) {
-            try {
-                int contentId = Integer.parseInt(id.getPath());
-                File file = new File("immersive_library/" + contentId + ".png");
-                if (file.exists()) {
-                    try (InputStream stream = new FileInputStream(file)) {
-                        return NativeImage.read(stream);
-                    }
-                }
-            } catch (Exception e) {
-                // ignore
+            if (client.isSameThread()) {
+                NativeImage registered = SkinCache.copyRegisteredImage(client, id);
+                if (registered != null) return registered;
+            }
+            Integer content = SkinCache.getContentId(id.toString());
+            if (content == null) return null;
+            File file = new File("immersive_library", content + ".png");
+            if (!file.isFile()) return null;
+            try (InputStream stream = Files.newInputStream(file.toPath())) {
+                return NativeImage.read(stream);
+            } catch (IOException | RuntimeException e) {
+                MCA.LOGGER.debug("Unable to read library texture {}", id, e);
+                return null;
             }
         }
         try {
-            var resource = Minecraft.getInstance().getResourceManager().getResource(id);
-            if (resource.isPresent()) {
-                try (InputStream stream = resource.get().open()) {
-                    return NativeImage.read(stream);
-                }
+            var resource = client.getResourceManager().getResource(id);
+            if (resource.isEmpty()) return null;
+            try (InputStream stream = resource.get().open()) {
+                return NativeImage.read(stream);
             }
-        } catch (Exception e) {
-            // ignore
+        } catch (IOException | RuntimeException e) {
+            MCA.LOGGER.debug("Unable to read texture {}", id, e);
+            return null;
         }
-        return null;
     }
 
     public static void composite(NativeImage base, ResourceLocation layerId, int tintColor) {
@@ -223,11 +239,11 @@ public class SkinExporter {
                 ? SkinCache.copyRegisteredImage(Minecraft.getInstance(), id) : loadTexture(id);
     }
 
-    public static void compositeFace(NativeImage base, ResourceLocation faceId, VillagerLike<?> villager) {
+    private static void compositeFace(NativeImage base, ResourceLocation faceId, VillagerLike<?> villager, boolean staticColors) {
         if (faceId == null) {
             return;
         }
-        FacePaint paint = getFacePaint(faceId, villager, false);
+        FacePaint paint = getFacePaint(faceId, villager, staticColors);
         try (NativeImage face = loadTexture(paint.texture())) {
             if (face != null) {
                 paintFace(base, face, paint);
@@ -320,6 +336,26 @@ public class SkinExporter {
             case PRIMARY -> tones.primary();
             case HIGHLIGHT -> tones.highlight();
         };
+    }
+
+    /** Combine the front of the head and hat, then enlarge each pixel for the map icon. */
+    public static NativeImage createFaceIcon(NativeImage skin) {
+        try (NativeImage face = new NativeImage(8, 8, true)) {
+            for (int y = 0; y < 8; y++) {
+                for (int x = 0; x < 8; x++) {
+                    face.setPixelRGBA(x, y, skin.getPixelRGBA(8 + x, 8 + y));
+                    compositePixel(face, x, y, skin.getPixelRGBA(40 + x, 8 + y), 0xFFFFFFFF);
+                }
+            }
+
+            NativeImage icon = new NativeImage(24, 24, true);
+            for (int y = 0; y < 24; y++) {
+                for (int x = 0; x < 24; x++) {
+                    icon.setPixelRGBA(x, y, face.getPixelRGBA(x / 3, y / 3));
+                }
+            }
+            return icon;
+        }
     }
 
     public static void compositePixel(NativeImage base, int x, int y, int overPixel, int tintColor) {

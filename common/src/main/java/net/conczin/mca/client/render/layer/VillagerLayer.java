@@ -1,11 +1,13 @@
 package net.conczin.mca.client.render.layer;
 
-import com.google.common.collect.Maps;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import net.conczin.mca.MCA;
-import net.conczin.mca.client.render.DynamicSkinCache;
 import net.conczin.mca.client.model.VillagerOverlayModel;
+import net.conczin.mca.client.render.DynamicSkinCache;
+import net.conczin.mca.client.render.PlayerRenderState;
+import net.conczin.mca.entity.VillagerLike;
+import net.conczin.mca.util.MaxSizeHashMap;
 import net.minecraft.ResourceLocationException;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.model.PlayerModel;
@@ -23,8 +25,9 @@ import java.util.Map;
 import java.util.function.Function;
 
 public abstract class VillagerLayer<T extends LivingEntity> extends RenderLayer<T, PlayerModel<T>> {
-    private static final Map<String, ResourceLocation> TEXTURE_CACHE = Maps.newHashMap();
-    private static final Map<ResourceLocation, Boolean> TEXTURE_EXIST_CACHE = Maps.newHashMap();
+    private static final int MAX_RESOURCE_LOOKUPS = 4096;
+    private static final Map<String, ResourceLocation> TEXTURE_CACHE = new MaxSizeHashMap<>(MAX_RESOURCE_LOOKUPS);
+    private static final Map<ResourceLocation, Boolean> TEXTURE_EXIST_CACHE = new MaxSizeHashMap<>(MAX_RESOURCE_LOOKUPS);
 
     static {
         resetTextureExistenceCache();
@@ -43,27 +46,27 @@ public abstract class VillagerLayer<T extends LivingEntity> extends RenderLayer<
 
     @Override
     public void render(PoseStack transform, MultiBufferSource provider, int light, T villager, float limbAngle, float limbDistance, float tickDelta, float animationProgress, float headYaw, float headPitch) {
-        if (villager instanceof AbstractClientPlayer player && DynamicSkinCache.getBakedPlayerSkin(player) == null) {
+        if (villager instanceof AbstractClientPlayer player && PlayerRenderState.skin(player) == null) {
             return;
         }
 
-        model.copyFrom(getParentModel());
-        configureModel(villager);
+        VillagerLike<?> appearance = PlayerRenderState.appearance(villager);
+        if (appearance == null) return;
 
         Minecraft client = Minecraft.getInstance();
         boolean visible = !villager.isInvisible();
         boolean translucent = !visible && client.player != null && !villager.isInvisibleTo(client.player);
-        boolean glowing = client.shouldEntityAppearGlowing(villager);
-        renderFinal(transform, provider, light, villager, tickDelta, new Visibility(visible, translucent, glowing));
+        boolean glowing = !visible && !translucent && client.shouldEntityAppearGlowing(villager);
+        if (!visible && !translucent && !glowing) return;
+        model.copyFrom(getParentModel());
+        renderLayer(transform, provider, light, villager, appearance, tickDelta, new Visibility(visible, translucent, glowing));
     }
 
     protected record Visibility(boolean visible, boolean translucent, boolean glowing) {
     }
 
-    protected abstract void configureModel(T villager);
-
-    protected abstract void renderFinal(PoseStack transform, MultiBufferSource provider, int light, T villager,
-                                        float tickDelta, Visibility visibility);
+    protected abstract void renderLayer(PoseStack transform, MultiBufferSource provider, int light, T villager,
+                                        VillagerLike<?> appearance, float tickDelta, Visibility visibility);
 
     @Nullable
     protected RenderType getRenderLayer(ResourceLocation texture, Visibility visibility) {
@@ -94,11 +97,13 @@ public abstract class VillagerLayer<T extends LivingEntity> extends RenderLayer<
         if (texture == null) {
             return false;
         }
-        return TEXTURE_EXIST_CACHE.computeIfAbsent(texture, s -> {
-            return s.getNamespace().equals("immersive_library")
-                    || (s.getNamespace().equals(MCA.MOD_ID) && s.getPath().startsWith("dynamic/"))
-                    || Minecraft.getInstance().getResourceManager().getResource(s).isPresent();
-        });
+        if (texture.getNamespace().equals("immersive_library")
+                || (texture.getNamespace().equals(MCA.MOD_ID) && texture.getPath().startsWith("dynamic/"))
+                || DynamicSkinCache.LIBRARY_CANVAS.equals(texture)) {
+            return true;
+        }
+        return TEXTURE_EXIST_CACHE.computeIfAbsent(texture,
+                id -> Minecraft.getInstance().getResourceManager().getResource(id).isPresent());
     }
 
     private static void resetTextureExistenceCache() {

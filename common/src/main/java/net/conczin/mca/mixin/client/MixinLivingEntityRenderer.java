@@ -2,8 +2,8 @@ package net.conczin.mca.mixin.client;
 
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
-import net.conczin.mca.MCAClient;
 import net.conczin.mca.client.model.MCAModelMorphology;
+import net.conczin.mca.client.render.PlayerRenderState;
 import net.conczin.mca.entity.VillagerLike;
 import net.conczin.mca.entity.ai.relationship.AgeState;
 import net.minecraft.client.model.EntityModel;
@@ -34,14 +34,12 @@ public abstract class MixinLivingEntityRenderer {
             Operation<Void> original
     ) {
         if (!(entity instanceof AbstractClientPlayer player)
-                || !(model instanceof PlayerModel<?> playerModel)
-                || !MCAClient.isPlayerRendererAllowed()) {
+                || !(model instanceof PlayerModel<?> playerModel)) {
             original.call(model, entity, limbAngle, limbDistance, animationProgress, headYaw, headPitch);
             return;
         }
 
-        VillagerLike<?> villager = MCAClient.getGeneticsPlayerData(player.getUUID())
-                .orElse(null);
+        VillagerLike<?> villager = PlayerRenderState.appearance(player);
         if (villager == null) {
             original.call(model, entity, limbAngle, limbDistance, animationProgress, headYaw, headPitch);
             return;

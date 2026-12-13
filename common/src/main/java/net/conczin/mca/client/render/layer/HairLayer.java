@@ -1,11 +1,11 @@
 package net.conczin.mca.client.render.layer;
 
 import com.mojang.blaze3d.vertex.PoseStack;
-import net.conczin.mca.MCAClient;
 import net.conczin.mca.client.gui.immersive_library.SkinCache;
 import net.conczin.mca.client.model.VillagerOverlayModel;
 import net.conczin.mca.client.render.DynamicSkinCache;
 import net.conczin.mca.client.resources.VillagerAppearance;
+import net.conczin.mca.entity.VillagerLike;
 import net.minecraft.client.model.PlayerModel;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.entity.LivingEntityRenderer;
@@ -19,18 +19,13 @@ public class HairLayer<T extends LivingEntity> extends VillagerLayer<T> {
     }
 
     @Override
-    protected void configureModel(T villager) {
-        var villagerData = MCAClient.resolveVillager(villager);
+    protected void renderLayer(PoseStack transform, MultiBufferSource provider, int light, T villager,
+                               VillagerLike<?> appearance, float tickDelta, Visibility visibility) {
         model.showHairOnly();
-        model.applyMorphology(villagerData);
-    }
-
-    @Override
-    protected void renderFinal(PoseStack transform, MultiBufferSource provider, int light, T villager, float tickDelta, Visibility visibility) {
+        model.applyMorphology(appearance);
         int overlay = LivingEntityRenderer.getOverlayCoords(villager, 0);
-        var villagerData = MCAClient.resolveVillager(villager);
-        int color = VillagerAppearance.hairColor(villagerData, villager, tickDelta);
-        VillagerAppearance.forEachHairLayer(villagerData, identifier -> {
+        int color = VillagerAppearance.hairColor(appearance, villager, tickDelta);
+        VillagerAppearance.forEachHairLayer(appearance, identifier -> {
             boolean library = SkinCache.isLibraryIdentifier(identifier);
             ResourceLocation texture = library
                     ? SkinCache.resolveTextureIdentifier(identifier) : cached(identifier, ResourceLocation::tryParse);

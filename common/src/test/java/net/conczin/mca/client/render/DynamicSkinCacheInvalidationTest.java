@@ -57,6 +57,18 @@ class DynamicSkinCacheInvalidationTest {
     }
 
     private static Object keyFromVillager(int right, int left, int height, String hair) throws ReflectiveOperationException {
+        return keyFromVillager(right, left, height, hair, 0.0F, 0xFF112233);
+    }
+
+    @Test
+    void dyedSkinOnlyChangesWhenTheRenderedTintChanges() throws ReflectiveOperationException {
+        Object healthy = keyFromVillager(1, 2, 0, "", 0.0F, 0xFF112233);
+        assertEquals(healthy, keyFromVillager(1, 2, 0, "", 0.8F, 0xFF112233));
+        assertNotEquals(healthy, keyFromVillager(1, 2, 0, "", 0.0F, 0xFF223344));
+    }
+
+    private static Object keyFromVillager(int right, int left, int height, String hair, float infection,
+                                          int skinDye) throws ReflectiveOperationException {
         Genetics genetics = new Genetics(null) {
             @Override public Gender getGender() { return Gender.MALE; }
             @Override public float getGene(GeneType type) { return 0.0F; }
@@ -71,6 +83,8 @@ class DynamicSkinCacheInvalidationTest {
                     if (method.getName().equals("getTraits")) return traits;
                     if (method.getName().equals("getEyeHeightOffset")) return height;
                     if (method.getName().equals("getHair")) return hair;
+                    if (method.getName().equals("getSkinDye")) return skinDye;
+                    if (method.getName().equals("getInfectionProgress")) return infection;
                     Class<?> type = method.getReturnType();
                     if (type == String.class) return "";
                     if (type == ResourceLocation.class) return ResourceLocation.parse("mca:skins/face/normal/0.png");

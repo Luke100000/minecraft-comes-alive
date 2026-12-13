@@ -6,10 +6,25 @@ import org.junit.jupiter.api.Test;
 import java.lang.reflect.Field;
 import java.util.Map;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class VillagerLayerTextureCacheTest {
+    @Test
+    void generatedTextureIdsDoNotAccumulateInResourcePackLookups() throws Exception {
+        Map<ResourceLocation, Boolean> existence = getCache("TEXTURE_EXIST_CACHE");
+        int before = existence.size();
+        try {
+            for (int i = 0; i < 5000; i++) {
+                assertTrue(VillagerLayer.canUse(ResourceLocation.parse("mca:dynamic/slim/" + i)));
+            }
+            assertEquals(before, existence.size());
+        } finally {
+            VillagerLayer.clearTextureCaches();
+        }
+    }
+
     @Test
     void reloadDropsCachedMissingTexturesAndResolvedVariants() throws ReflectiveOperationException {
         Map<ResourceLocation, Boolean> existence = getCache("TEXTURE_EXIST_CACHE");

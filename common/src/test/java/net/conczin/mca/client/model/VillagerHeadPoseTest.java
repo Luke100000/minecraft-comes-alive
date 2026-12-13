@@ -1,6 +1,7 @@
 package net.conczin.mca.client.model;
 
 import com.mojang.blaze3d.vertex.PoseStack;
+import net.conczin.mca.client.render.PlayerRenderState;
 import net.conczin.mca.client.render.VillagerEntityMCARenderer;
 import net.conczin.mca.entity.VillagerEntityMCA;
 import net.conczin.mca.entity.ai.brain.VillagerBrain;
@@ -12,6 +13,7 @@ import net.minecraft.client.model.PlayerModel;
 import net.minecraft.client.model.geom.ModelPart;
 import net.minecraft.client.model.geom.builders.CubeDeformation;
 import net.minecraft.client.model.geom.builders.LayerDefinition;
+import net.minecraft.client.player.RemotePlayer;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.HumanoidArm;
@@ -23,6 +25,9 @@ import sun.misc.Unsafe;
 import java.lang.reflect.Field;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class VillagerHeadPoseTest {
     @BeforeAll
@@ -49,6 +54,52 @@ class VillagerHeadPoseTest {
             assertScale(model.head, 1.0F, "following adult head");
             assertScale(model.hat, 1.0F, "following adult hat");
         }
+    }
+
+    @Test
+    void nestedPlayerDrawRestoresOuterAppearanceAfterFailure() throws Exception {
+        var outer = allocate(TestPlayer.class);
+        var inner = allocate(TestPlayer.class);
+        var adult = villager(AgeState.ADULT);
+        var baby = villager(AgeState.BABY);
+
+        try (var outerDraw = new PlayerRenderState(outer, adult)) {
+            assertThrows(IllegalStateException.class, () -> {
+                try (var innerDraw = new PlayerRenderState(inner, baby)) {
+                    assertSame(baby, PlayerRenderState.appearance(inner));
+                    assertSame(adult, PlayerRenderState.appearance(outer));
+                    throw new IllegalStateException("Interrupted nested draw");
+                }
+            });
+            assertSame(adult, PlayerRenderState.appearance(outer));
+            try (var nested = new PlayerRenderState(outer, baby)) {
+                assertSame(baby, PlayerRenderState.appearance(outer));
+            }
+            assertSame(adult, PlayerRenderState.appearance(outer));
+        }
+        assertNull(outer.mca$getRenderState());
+        assertNull(inner.mca$getRenderState());
+    }
+
+    @Test
+    void posingANewbornRestoresDistinctHeadAndHatScalesOnEveryAxis() throws Exception {
+        var model = model(true);
+        model.head.xScale = 0.8F;
+        model.head.yScale = 1.1F;
+        model.head.zScale = 1.2F;
+        model.hat.xScale = 1.3F;
+        model.hat.yScale = 0.9F;
+        model.hat.zScale = 0.7F;
+
+        pose(model, villager(AgeState.BABY));
+        model.restoreHeadScale();
+
+        assertEquals(0.8F, model.head.xScale);
+        assertEquals(1.1F, model.head.yScale);
+        assertEquals(1.2F, model.head.zScale);
+        assertEquals(1.3F, model.hat.xScale);
+        assertEquals(0.9F, model.hat.yScale);
+        assertEquals(0.7F, model.hat.zScale);
     }
 
     @Test
@@ -140,6 +191,24 @@ class VillagerHeadPoseTest {
         Field field = Unsafe.class.getDeclaredField("theUnsafe");
         field.setAccessible(true);
         return type.cast(((Unsafe) field.get(null)).allocateInstance(type));
+    }
+
+    private static final class TestPlayer extends RemotePlayer implements PlayerRenderState.Holder {
+        private PlayerRenderState state;
+
+        private TestPlayer() {
+            super(null, null);
+        }
+
+        @Override
+        public PlayerRenderState mca$getRenderState() {
+            return state;
+        }
+
+        @Override
+        public void mca$setRenderState(PlayerRenderState state) {
+            this.state = state;
+        }
     }
 
     private static final class TestRenderer extends VillagerEntityMCARenderer {

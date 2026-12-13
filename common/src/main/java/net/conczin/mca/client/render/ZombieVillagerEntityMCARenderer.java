@@ -18,9 +18,9 @@ public class ZombieVillagerEntityMCARenderer extends VillagerLikeEntityMCARender
 
         layers.add(0, new MorphologyLayer<>(this, ctx.bakeLayer(MCAModelLayers.PLAYER_ATTACHMENTS)));
         addLayer(new FaceLayer<>(this, createOverlay(ctx, MCAModelLayers.ZOMBIE_VILLAGER_FACE).hideWears()));
-        addLayer(new ClothingLayer<>(this, createOverlay(ctx, MCAModelLayers.ZOMBIE_VILLAGER_CLOTHING), "zombie"));
+        addLayer(new ClothingLayer<>(this, createOverlay(ctx, MCAModelLayers.ZOMBIE_VILLAGER_CLOTHING), false));
         addLayer(new ClothingLayer<>(this, new VillagerOverlayModel<>(
-                ctx.bakeLayer(MCAModelLayers.ZOMBIE_VILLAGER_CLOTHING_SLIM), true), "zombie", true));
+                ctx.bakeLayer(MCAModelLayers.ZOMBIE_VILLAGER_CLOTHING_SLIM), true), true));
         addLayer(new HairLayer<>(this, createOverlay(ctx, MCAModelLayers.ZOMBIE_VILLAGER_HAIR)));
     }
 

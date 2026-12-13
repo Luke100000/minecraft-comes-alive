@@ -27,16 +27,17 @@ public final class SkinTintBuffers implements MultiBufferSource {
         this.tint = tint | 0xFF000000;
     }
 
+    public static MultiBufferSource unwrap(MultiBufferSource buffers) {
+        return buffers instanceof SkinTintBuffers tinted ? tinted.delegate : buffers;
+    }
+
     public static MultiBufferSource forEntity(MultiBufferSource buffers, Entity entity) {
-        // Nested entity rendering must use the nested entity's own appearance.
-        if (buffers instanceof SkinTintBuffers tinted) {
-            buffers = tinted.delegate;
-        }
+        buffers = unwrap(buffers);
         if (!(entity instanceof VillagerLike<?> villager)) {
             return buffers;
         }
         ResourceLocation wide = DynamicSkinCache.getSkinTexture(villager, false);
-        return wrap(buffers, wide, DynamicSkinCache.getReadySlimTexture(wide), VillagerAppearance.skinColor(villager));
+        return wrap(buffers, wide, SlimTextureCache.ready(wide), VillagerAppearance.skinColor(villager));
     }
 
     static MultiBufferSource wrap(MultiBufferSource buffers, ResourceLocation wide, ResourceLocation slim, int tint) {

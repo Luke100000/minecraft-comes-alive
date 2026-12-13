@@ -17,9 +17,13 @@ public record HairTextureLayers(@Nullable NativeImage tinted, @Nullable NativeIm
                 if (isGray(pixel)) gray = true;
                 else colored = true;
                 if (gray && colored) {
-                    return new HairTextureLayers(
-                            source.mappedCopy(p -> isGray(p) ? p : 0),
-                            source.mappedCopy(p -> isGray(p) ? 0 : p));
+                    NativeImage tinted = source.mappedCopy(p -> isGray(p) ? p : 0);
+                    try {
+                        return new HairTextureLayers(tinted, source.mappedCopy(p -> isGray(p) ? 0 : p));
+                    } catch (RuntimeException | Error failure) {
+                        tinted.close();
+                        throw failure;
+                    }
                 }
             }
         }

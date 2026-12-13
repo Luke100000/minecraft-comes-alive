@@ -1,9 +1,9 @@
 package net.conczin.mca.client.render;
 
+import com.google.common.collect.MapMaker;
 import com.mojang.blaze3d.platform.NativeImage;
 import net.conczin.mca.Config;
 import net.conczin.mca.MCA;
-import net.conczin.mca.MCAClient;
 import net.conczin.mca.client.gui.immersive_library.SkinCache;
 import net.conczin.mca.client.render.layer.VillagerLayer;
 import net.conczin.mca.client.resources.HairTextureLayers;
@@ -19,6 +19,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.client.renderer.texture.AbstractTexture;
 import net.minecraft.client.renderer.texture.DynamicTexture;
+import net.minecraft.client.renderer.texture.TextureManager;
 import net.minecraft.client.resources.DefaultPlayerSkin;
 import net.minecraft.client.resources.PlayerSkin;
 import net.minecraft.resources.ResourceLocation;
@@ -26,10 +27,10 @@ import net.minecraft.world.entity.Entity;
 import org.jetbrains.annotations.Nullable;
 
 import java.nio.charset.StandardCharsets;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
-import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
@@ -37,28 +38,20 @@ public final class DynamicSkinCache {
     public static final ResourceLocation LIBRARY_CANVAS = MCA.locate("temp");
     // Lifetime is bounded by SkinCache eviction and editor canvas changes.
     private static final Map<ResourceLocation, HairTextures> LIBRARY_HAIR = new HashMap<>();
-    private static final ResourceLocation EMPTY_LIBRARY_TEXTURE = MCA.locate("skins/empty.png");
+    static final ResourceLocation EMPTY_LIBRARY_TEXTURE = MCA.locate("skins/empty.png");
     private static final String BAKED_PLAYER_SKIN_PATH = "dynamic/player_body/";
     private static final String BAKED_PLAYER_FACE_PATH = BAKED_PLAYER_SKIN_PATH + "face/";
     private static final int RECENT_PLAYER_APPEARANCES = 32;
-    private static final Map<PlayerBodyKey, Optional<PlayerBodySkin>> PLAYER_BODY_CACHE =
+    private static final long BAKE_RETRY_NANOS = TimeUnit.SECONDS.toNanos(30);
+    private static final Map<PlayerBodyKey, BodyBake> PLAYER_BODY_CACHE =
             new LinkedHashMap<>(RECENT_PLAYER_APPEARANCES, 0.75F, true);
 
-    private static final Map<ResourceLocation, Object> SLIM_TEXTURE_PENDING = new HashMap<>();
-    private static final Map<ResourceLocation, Long> SLIM_TEXTURE_FAILED = new MaxSizeHashMap<>(256);
-    private static final long SLIM_RETRY_NANOS = TimeUnit.SECONDS.toNanos(30);
-    private static final Map<ResourceLocation, ResourceLocation> SLIM_TEXTURE_CACHE = new MaxSizeHashMap<>(256) {
-        @Override
-        protected boolean removeEldestEntry(Map.Entry<ResourceLocation, ResourceLocation> eldest) {
-            boolean remove = super.removeEldestEntry(eldest);
-            if (remove) {
-                releaseAfterRender(eldest.getValue());
-            }
-            return remove;
-        }
-    };
     private static final Map<SkinKey, CachedTexture> STITCHED_SKINS = textureCache();
-    private static final Map<SkinKey, CachedTexture> CROPPED_FACES = textureCache();
+    private static final Map<SkinKey, CachedTexture> CROPPED_FACES = Collections.synchronizedMap(textureCache());
+
+    // Weak identity keys avoid invoking entity methods on JourneyMap workers. The bounded
+    // face cache remains authoritative for eviction and source invalidation.
+    private static final Map<Entity, SkinKey> PUBLISHED_FACES = new MapMaker().weakKeys().makeMap();
 
     record CachedTexture(ResourceLocation id, boolean incomplete) {}
 
@@ -79,16 +72,16 @@ public final class DynamicSkinCache {
     public static void clear() {
         LIBRARY_HAIR.values().forEach(HairTextures::release);
         LIBRARY_HAIR.clear();
-        PLAYER_BODY_CACHE.values().forEach(value -> value.map(PlayerBodySkin::texture).ifPresent(DynamicSkinCache::releaseDynamicTexture));
+        PLAYER_BODY_CACHE.values().forEach(bake -> {
+            if (bake.skin() != null) releaseDynamicTexture(bake.skin().texture());
+        });
         PLAYER_BODY_CACHE.clear();
         STITCHED_SKINS.values().forEach(texture -> releaseDynamicTexture(texture.id()));
         CROPPED_FACES.values().forEach(texture -> releaseDynamicTexture(texture.id()));
-        SLIM_TEXTURE_CACHE.values().forEach(DynamicSkinCache::releaseDynamicTexture);
+        SlimTextureCache.clear();
         STITCHED_SKINS.clear();
+        PUBLISHED_FACES.clear();
         CROPPED_FACES.clear();
-        SLIM_TEXTURE_CACHE.clear();
-        SLIM_TEXTURE_PENDING.clear();
-        SLIM_TEXTURE_FAILED.clear();
     }
 
     /**
@@ -101,20 +94,15 @@ public final class DynamicSkinCache {
         }
 
         invalidateLibraryHair(source);
-        ResourceLocation converted = SLIM_TEXTURE_CACHE.remove(source);
-        if (converted != null) {
-            releaseDynamicTexture(converted);
-        }
-        SLIM_TEXTURE_PENDING.remove(source);
-        SLIM_TEXTURE_FAILED.remove(source);
+        SlimTextureCache.invalidate(source);
 
         PLAYER_BODY_CACHE.entrySet().removeIf(entry -> {
             PlayerBodyKey key = entry.getKey();
-            if (!source.equals(key.skin()) && !source.equals(key.clothes())
+            if (!source.equals(key.body().skin()) && !source.equals(key.body().clothes())
                     && (key.face() == null || !source.equals(key.face().texture()))) {
                 return false;
             }
-            entry.getValue().map(PlayerBodySkin::texture).ifPresent(DynamicSkinCache::releaseAfterRender);
+            entry.getValue().releaseAfterRender();
             return true;
         });
         String sourceId = source.toString();
@@ -125,7 +113,7 @@ public final class DynamicSkinCache {
     private static void invalidateDerivedSkins(Map<SkinKey, CachedTexture> cache, String sourceId) {
         cache.entrySet().removeIf(entry -> {
             if (!entry.getKey().references(sourceId)) return false;
-            releaseDynamicTexture(entry.getValue().id());
+            releaseAfterRender(entry.getValue().id());
             return true;
         });
     }
@@ -141,7 +129,10 @@ public final class DynamicSkinCache {
 
     public static void invalidateLibraryHair(ResourceLocation source) {
         HairTextures previous = LIBRARY_HAIR.remove(source);
-        if (previous != null) previous.release();
+        if (previous != null && previous.tinted() != null && previous.fixed() != null) {
+            releaseAfterRender(previous.tinted());
+            releaseAfterRender(previous.fixed());
+        }
     }
 
     public static @Nullable HairTextures libraryHair(ResourceLocation source) {
@@ -156,73 +147,40 @@ public final class DynamicSkinCache {
 
             ResourceLocation tinted = MCA.locate("dynamic/hair/" + id.getPath());
             ResourceLocation fixed = tinted.withSuffix("_fixed");
-            textures.register(tinted, new DynamicTexture(layers.tinted()));
-            textures.register(fixed, new DynamicTexture(layers.fixed()));
+            try {
+                registerTexture(tinted, layers.tinted());
+            } catch (RuntimeException | Error failure) {
+                layers.fixed().close();
+                throw failure;
+            }
+            try {
+                registerTexture(fixed, layers.fixed());
+            } catch (RuntimeException | Error failure) {
+                releaseDynamicTexture(tinted);
+                throw failure;
+            }
             return new HairTextures(tinted, fixed);
         });
     }
 
-    /** Returns a registered slim texture, or null while conversion is unavailable. */
-    public static ResourceLocation getOrCreateSlimTexture(ResourceLocation source) {
-        if (source == null || EMPTY_LIBRARY_TEXTURE.equals(source)) {
-            return null;
-        }
-        ResourceLocation cached = SLIM_TEXTURE_CACHE.get(source);
-        if (cached != null) {
-            return cached;
-        }
-        Long retryAfter = SLIM_TEXTURE_FAILED.get(source);
-        if (retryAfter != null) {
-            if (System.nanoTime() - retryAfter < 0) {
-                return null;
-            }
-            SLIM_TEXTURE_FAILED.remove(source);
-        }
-        if (SLIM_TEXTURE_PENDING.containsKey(source)) {
-            return null;
-        }
-        Minecraft client = Minecraft.getInstance();
-        if (client == null || !client.isSameThread()) {
-            return null;
-        }
-
-        Object request = new Object();
-        SLIM_TEXTURE_PENDING.put(source, request);
-        try {
-            SkinCache.loadSlimTextureAsync(source, image -> finishSlimTexture(source, request, image));
-        } catch (RuntimeException e) {
-            SLIM_TEXTURE_PENDING.remove(source, request);
-            SLIM_TEXTURE_FAILED.put(source, System.nanoTime() + SLIM_RETRY_NANOS);
-            MCA.LOGGER.error("Failed to schedule slim MCA texture {}", source, e);
-        }
-        return null;
+    public static @Nullable ResourceLocation getOrCreateSlimTexture(ResourceLocation source) {
+        return SlimTextureCache.getOrCreate(source);
     }
 
-    static ResourceLocation getReadySlimTexture(ResourceLocation source) {
-        return SLIM_TEXTURE_CACHE.get(source);
-    }
-
-    public static @Nullable PlayerBodySkin getBakedPlayerSkin(AbstractClientPlayer player) {
-        Minecraft client = Minecraft.getInstance();
-        if (client == null || client.level == null || !client.isSameThread() || player.level() != client.level) {
-            return null;
-        }
-        VillagerLike<?> villager = MCAClient.getRenderedVillagerPlayerData(player.getUUID()).orElse(null);
-        if (villager == null) {
-            return null;
-        }
-        ResourceLocation skin = getSkinTexture(villager, false);
-        ResourceLocation clothes = getClothingTexture(villager, "normal", false);
-        if (skin == null || (!MCA.isBlankString(villager.getClothes())
-                && (EMPTY_LIBRARY_TEXTURE.equals(clothes) || !VillagerLayer.canUse(clothes)))) {
+    static @Nullable PlayerBodySkin getBakedPlayerSkin(Minecraft client, AbstractClientPlayer player,
+                                                       VillagerLike<?> villager) {
+        BodyTextures body = BodyTextures.resolve(villager);
+        if (body.skin() == null || (!MCA.isBlankString(villager.getClothes())
+                && (EMPTY_LIBRARY_TEXTURE.equals(body.clothes()) || !VillagerLayer.canUse(body.clothes())))) {
             return null;
         }
         SkinExporter.FacePaint face = Config.getInstance().bakePlayerFace && player == client.player
                 ? SkinExporter.getStaticFacePaint(villager) : null;
-        PlayerBodyKey key = new PlayerBodyKey(skin, clothes, VillagerAppearance.skinColor(villager), villager.isSlim(), face);
+        PlayerBodyKey key = new PlayerBodyKey(body, face);
         var baked = PLAYER_BODY_CACHE.get(key);
-        if (baked == null) {
-            baked = bakePlayerBody(key);
+        if (baked == null || (baked.skin() == null && System.nanoTime() - baked.retryAfter() >= 0)) {
+            PlayerBodySkin result = bakePlayerBody(key);
+            baked = new BodyBake(result, result == null ? System.nanoTime() + BAKE_RETRY_NANOS : 0);
             PLAYER_BODY_CACHE.put(key, baked);
             // A stable roster must fit even when every player has a distinct appearance.
             int capacity = Math.max(RECENT_PLAYER_APPEARANCES, client.level.players().size() + 1);
@@ -230,47 +188,78 @@ public final class DynamicSkinCache {
             while (PLAYER_BODY_CACHE.size() > capacity) {
                 var evicted = oldest.next();
                 oldest.remove();
-                evicted.map(PlayerBodySkin::texture).ifPresent(DynamicSkinCache::releaseAfterRender);
+                evicted.releaseAfterRender();
             }
         }
-        return baked.orElse(null);
+        return baked.skin();
     }
 
     public static boolean hasBakedPlayerFace(ResourceLocation texture) {
         return texture.getNamespace().equals(MCA.MOD_ID) && texture.getPath().startsWith(BAKED_PLAYER_FACE_PATH);
     }
 
-    private static Optional<PlayerBodySkin> bakePlayerBody(PlayerBodyKey key) {
-        var baked = SkinExporter.createBakedPlayerSkin(key.skin(), key.clothes(), key.tint(), key.slim(), key.face());
+    private record BodyBake(@Nullable PlayerBodySkin skin, long retryAfter) {
+        void releaseAfterRender() {
+            if (skin != null) DynamicSkinCache.releaseAfterRender(skin.texture());
+        }
+    }
+
+    private static @Nullable PlayerBodySkin bakePlayerBody(PlayerBodyKey key) {
+        BodyTextures body = key.body();
+        var baked = SkinExporter.createBakedPlayerSkin(body.skin(), body.clothes(), body.tint(), body.slim(), key.face());
         if (baked == null) {
-            return Optional.empty();
+            return null;
         }
         NativeImage image = baked.pixels();
         String path = baked.hasFace() ? BAKED_PLAYER_FACE_PATH : BAKED_PLAYER_SKIN_PATH;
         ResourceLocation id = MCA.locate(path + UUID.randomUUID());
-        DynamicTexture texture = null;
-        boolean registered = false;
         try {
-            texture = new DynamicTexture(image);
-            Minecraft.getInstance().getTextureManager().register(id, texture);
-            registered = true;
-            return Optional.of(new PlayerBodySkin(id, key.slim() ? PlayerSkin.Model.SLIM : PlayerSkin.Model.WIDE));
+            registerTexture(id, image);
+            return new PlayerBodySkin(id, body.slim() ? PlayerSkin.Model.SLIM : PlayerSkin.Model.WIDE);
         } catch (RuntimeException exception) {
-            MCA.LOGGER.warn("Failed to register baked MCA player skin {}", key.skin(), exception);
-            return Optional.empty();
-        } finally {
-            if (!registered) {
-                if (texture == null) {
-                    image.close();
-                } else {
-                    texture.close();
-                }
-            }
+            MCA.LOGGER.warn("Failed to register baked MCA player skin {}", body.skin(), exception);
+            return null;
         }
     }
 
-    private record PlayerBodyKey(ResourceLocation skin, @Nullable ResourceLocation clothes, int tint, boolean slim,
-                                 @Nullable SkinExporter.FacePaint face) {
+    static void registerTexture(ResourceLocation id, NativeImage image) {
+        registerTexture(Minecraft.getInstance().getTextureManager(), id, image);
+    }
+
+    /** Takes ownership of the pixels, including when upload or registration fails. */
+    public static void registerTexture(TextureManager textures, ResourceLocation id, NativeImage image) {
+        DynamicTexture texture = null;
+        try {
+            texture = new DynamicTexture(image);
+            textures.register(id, texture);
+        } catch (RuntimeException | Error failure) {
+            if (texture == null) image.close();
+            else texture.close();
+            throw failure;
+        }
+    }
+
+    private record PlayerBodyKey(BodyTextures body, @Nullable SkinExporter.FacePaint face) {}
+
+    /** Players bake the wide sources together. NPCs need separate textures with matching arm widths. */
+    public record BodyTextures(@Nullable ResourceLocation skin, @Nullable ResourceLocation clothes, int tint, boolean slim) {
+        public static BodyTextures resolve(VillagerLike<?> appearance) {
+            String variant = appearance instanceof ZombieVillagerEntityMCA ? "zombie" : "normal";
+            return new BodyTextures(getSkinTexture(appearance, false), getClothingTexture(appearance, variant, false),
+                    VillagerAppearance.skinColor(appearance), appearance.isSlim());
+        }
+
+        public BodyTextures forVillager() {
+            if (!slim) return this;
+            // Start both conversions together, even if neither texture is ready on this draw.
+            ResourceLocation slimSkin = getOrCreateSlimTexture(skin);
+            boolean needsClothes = VillagerLayer.canUse(clothes);
+            ResourceLocation slimClothes = needsClothes ? getOrCreateSlimTexture(clothes) : null;
+            if (slimSkin == null || EMPTY_LIBRARY_TEXTURE.equals(clothes) || (needsClothes && slimClothes == null)) {
+                return new BodyTextures(skin, clothes, tint, false);
+            }
+            return new BodyTextures(slimSkin, slimClothes, tint, true);
+        }
     }
 
     public record PlayerBodySkin(ResourceLocation texture, PlayerSkin.Model model) {
@@ -301,57 +290,8 @@ public final class DynamicSkinCache {
         return slim ? getOrCreateSlimTexture(source) : source;
     }
 
-    private static boolean isSlimClothingReady(VillagerLike<?> villager, String variant) {
-        ResourceLocation source = getClothingTexture(villager, variant, false);
-        if (EMPTY_LIBRARY_TEXTURE.equals(source)) {
-            return false;
-        }
-        return !VillagerLayer.canUse(source) || getOrCreateSlimTexture(source) != null;
-    }
-
     public static boolean isSlimVillagerReady(VillagerLike<?> villager) {
-        if (!villager.isSlim()) {
-            return false;
-        }
-        ResourceLocation skin = getSkinTexture(villager, true);
-        String variant = villager instanceof ZombieVillagerEntityMCA ? "zombie" : "normal";
-        return isSlimClothingReady(villager, variant) && skin != null;
-    }
-
-    private static void finishSlimTexture(ResourceLocation source, Object request, NativeImage image) {
-        DynamicTexture texture = null;
-        boolean registered = false;
-        try {
-            if (SLIM_TEXTURE_PENDING.get(source) != request) {
-                return;
-            }
-            if (image == null) {
-                SLIM_TEXTURE_FAILED.put(source, System.nanoTime() + SLIM_RETRY_NANOS);
-                return;
-            }
-            ResourceLocation id = MCA.locate("dynamic/slim/" + UUID.nameUUIDFromBytes(
-                    source.toString().getBytes(StandardCharsets.UTF_8)));
-            texture = new DynamicTexture(image);
-            Minecraft.getInstance().getTextureManager().register(id, texture);
-            registered = true;
-            SLIM_TEXTURE_CACHE.put(source, id);
-        } catch (Exception exception) {
-            if (SLIM_TEXTURE_PENDING.get(source) == request) {
-                SLIM_TEXTURE_FAILED.put(source, System.nanoTime() + SLIM_RETRY_NANOS);
-            }
-            MCA.LOGGER.error("Failed to generate slim MCA texture {}", source, exception);
-        } finally {
-            SLIM_TEXTURE_PENDING.remove(source, request);
-            if (!registered) {
-                if (texture == null) {
-                    if (image != null) {
-                        image.close();
-                    }
-                } else {
-                    texture.close();
-                }
-            }
-        }
+        return villager.isSlim() && BodyTextures.resolve(villager).forVillager().slim();
     }
 
     public static ResourceLocation getOrCreateStitchedSkin(Entity entity) {
@@ -375,13 +315,26 @@ public final class DynamicSkinCache {
     public static @Nullable ResourceLocation getOrCreateCroppedFace(Entity entity) {
         if (!(entity instanceof VillagerLike<?> villager)) return null;
 
+        Minecraft client = Minecraft.getInstance();
+        if (client == null) return null;
+        if (!client.isSameThread()) {
+            SkinKey published = PUBLISHED_FACES.get(entity);
+            CachedTexture face = published == null ? null : CROPPED_FACES.get(published);
+            return face == null ? null : face.id();
+        }
+
         SkinKey key = SkinKey.from(entity, villager);
         boolean missingAssets = isMissingImmersiveLibraryAssets(villager);
-        ResourceLocation cached = lookup(CROPPED_FACES, key, missingAssets);
-        if (cached != null || !Minecraft.getInstance().isSameThread()) return cached;
-
-        ResourceLocation face = generateCroppedFace(villager, key, missingAssets);
-        if (face != null) CROPPED_FACES.put(key, new CachedTexture(face, missingAssets));
+        ResourceLocation face = lookup(CROPPED_FACES, key, missingAssets);
+        if (face == null) {
+            face = generateCroppedFace(villager, key, missingAssets);
+            if (face == null) {
+                PUBLISHED_FACES.remove(entity);
+                return null;
+            }
+            CROPPED_FACES.put(key, new CachedTexture(face, missingAssets));
+        }
+        PUBLISHED_FACES.put(entity, key);
         return face;
     }
 
@@ -390,11 +343,8 @@ public final class DynamicSkinCache {
         if (texture == null) return null;
         if (!texture.incomplete() || missingAssets) return texture.id();
 
-        // A map icon lookup can read a cached result off-thread. Only the client can replace it.
-        if (Minecraft.getInstance().isSameThread()) {
-            cache.remove(key);
-            releaseDynamicTexture(texture.id());
-        }
+        cache.remove(key);
+        releaseAfterRender(texture.id());
         return null;
     }
 
@@ -402,7 +352,7 @@ public final class DynamicSkinCache {
         try {
             String clothesVariant = key.burned() ? "burnt" : key.zombie() ? "zombie" : "normal";
             ResourceLocation id = MCA.locate("dynamic/stitched/" + key.id());
-            Minecraft.getInstance().getTextureManager().register(id, new DynamicTexture(SkinExporter.createSkin(villager, clothesVariant)));
+            registerTexture(id, SkinExporter.createCachedSkin(villager, clothesVariant, key.skin(), key.skinColor(), key.hairColor()));
             return id;
         } catch (Exception exception) {
             MCA.LOGGER.error("Failed to generate dynamic MCA skin texture", exception);
@@ -418,56 +368,22 @@ public final class DynamicSkinCache {
                 return null;
             }
 
-            NativeImage base = dynamicTexture.getPixels();
-            NativeImage face = new NativeImage(8, 8, true);
-            try {
-                for (int x = 0; x < 8; x++) {
-                    for (int y = 0; y < 8; y++) {
-                        face.setPixelRGBA(x, y, base.getPixelRGBA(8 + x, 8 + y));
-                    }
-                }
-
-                for (int x = 0; x < 8; x++) {
-                    for (int y = 0; y < 8; y++) {
-                        int overlayPixel = base.getPixelRGBA(40 + x, 8 + y);
-                        SkinExporter.compositePixel(face, x, y, overlayPixel, 0xFFFFFFFF);
-                    }
-                }
-
-                NativeImage scaled = new NativeImage(24, 24, true);
-                boolean registered = false;
-                try {
-                    for (int x = 0; x < 24; x++) {
-                        for (int y = 0; y < 24; y++) {
-                            scaled.setPixelRGBA(x, y, face.getPixelRGBA(x / 3, y / 3));
-                        }
-                    }
-
-                    ResourceLocation id = MCA.locate("dynamic/icon/" + key.id());
-                    Minecraft.getInstance().getTextureManager().register(id, new DynamicTexture(scaled));
-                    registered = true;
-                    return id;
-                } finally {
-                    if (!registered) {
-                        scaled.close();
-                    }
-                }
-            } finally {
-                face.close();
-            }
+            ResourceLocation id = MCA.locate("dynamic/icon/" + key.id());
+            registerTexture(id, SkinExporter.createFaceIcon(dynamicTexture.getPixels()));
+            return id;
         } catch (Exception exception) {
             MCA.LOGGER.error("Failed to generate dynamic MCA face icon texture", exception);
             return null;
         }
     }
 
-    private static void releaseDynamicTexture(ResourceLocation id) {
+    static void releaseDynamicTexture(ResourceLocation id) {
         if (id.getNamespace().equals(MCA.MOD_ID) && id.getPath().startsWith("dynamic/")) {
             Minecraft.getInstance().getTextureManager().release(id);
         }
     }
 
-    private static void releaseAfterRender(ResourceLocation id) {
+    static void releaseAfterRender(ResourceLocation id) {
         if (!id.getNamespace().equals(MCA.MOD_ID) || !id.getPath().startsWith("dynamic/")) {
             return;
         }
@@ -486,7 +402,7 @@ public final class DynamicSkinCache {
     }
 
     private static boolean isMissingImmersiveLibraryAssets(VillagerLike<?> villager) {
-        if (isMissingImmersiveLibraryAsset(villager.getClothes())) {
+        if (isMissingImmersiveLibraryAsset(villager.getSkin()) || isMissingImmersiveLibraryAsset(villager.getClothes())) {
             return true;
         }
         if (isMissingImmersiveLibraryAsset(villager.getHair())) {
@@ -510,68 +426,50 @@ public final class DynamicSkinCache {
 
     private record SkinKey(
             String gender,
-            boolean albinism,
             boolean heterochromia,
-            boolean rainbowEyes,
-            boolean rainbowHair,
-            float skinGene,
-            float melaninGene,
-            float hemoglobinGene,
+            int skinColor,
             int rightNaturalEyeColor,
             int leftNaturalEyeColor,
             float eyeBrightnessGene,
             ResourceLocation eyeTexture,
             int eyeHeightOffset,
-            float eumelaninGene,
-            float pheomelaninGene,
-            String skin,
+            int hairColor,
+            ResourceLocation skin,
             String hair,
             String hairBase,
             String hairBangs,
             String hairBack,
             String hairFront,
             String hairExtra,
-            int skinDye,
-            int hairDye,
             int eyeDye,
             int eyeLeftDye,
             String clothes,
             boolean zombie,
-            boolean burned,
-            int infectionProgress
+            boolean burned
     ) {
         static SkinKey from(Entity entity, VillagerLike<?> villager) {
             return new SkinKey(
                     villager.getGenetics().getGender().getDataName(),
-                    villager.getTraits().hasTrait(Traits.ALBINISM),
                     villager.getTraits().hasTrait(Traits.HETEROCHROMIA),
-                    villager.getTraits().hasTrait(Traits.RAINBOW_EYES),
-                    villager.getTraits().hasTrait(Traits.RAINBOW),
-                    villager.getGenetics().getGene(Genetics.SKIN),
-                    villager.getGenetics().getGene(Genetics.MELANIN),
-                    villager.getGenetics().getGene(Genetics.HEMOGLOBIN),
+                    VillagerAppearance.skinColor(villager),
                     villager.getGenetics().getNaturalEyeColor(false),
                     villager.getGenetics().getNaturalEyeColor(true),
                     villager.getGenetics().getGene(Genetics.EYE_BRIGHTNESS),
                     villager.getEyeTexture(),
                     villager.getEyeHeightOffset(),
-                    villager.getGenetics().getGene(Genetics.EUMELANIN),
-                    villager.getGenetics().getGene(Genetics.PHEOMELANIN),
-                    villager.getSkin(),
+                    VillagerAppearance.staticHairColor(villager),
+                    VillagerAppearance.skinTexture(villager),
                     villager.getHair(),
                     villager.getHairBase(),
                     villager.getHairBangs(),
                     villager.getHairBack(),
                     villager.getHairFront(),
                     villager.getHairExtra(),
-                    villager.getSkinDye(),
-                    villager.getHairDye(),
                     villager.getEyeDye(),
                     villager.getEyeLeftDye(),
                     villager.getClothes(),
                     entity instanceof ZombieVillagerEntityMCA,
-                    villager.isBurned(),
-                    Math.round(villager.getInfectionProgress() * 100.0f)
+                    villager.isBurned()
             );
         }
 
@@ -580,7 +478,8 @@ public final class DynamicSkinCache {
         }
 
         boolean references(String identifier) {
-            return identifier.equals(skin)
+            return identifier.equals(skin.toString())
+                   || (eyeTexture != null && identifier.equals(eyeTexture.toString()))
                    || identifier.equals(hair)
                    || identifier.equals(hairBase)
                    || identifier.equals(hairBangs)

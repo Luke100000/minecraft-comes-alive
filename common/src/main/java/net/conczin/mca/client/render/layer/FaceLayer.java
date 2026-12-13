@@ -3,7 +3,6 @@ package net.conczin.mca.client.render.layer;
 import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.blaze3d.vertex.PoseStack;
 import net.conczin.mca.MCA;
-import net.conczin.mca.MCAClient;
 import net.conczin.mca.client.model.VillagerOverlayModel;
 import net.conczin.mca.client.render.DynamicSkinCache;
 import net.conczin.mca.client.resources.ClientAppearanceCatalog;
@@ -19,8 +18,8 @@ import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.entity.LivingEntityRenderer;
 import net.minecraft.client.renderer.entity.RenderLayerParent;
 import net.minecraft.client.renderer.texture.DynamicTexture;
+import net.minecraft.client.renderer.texture.TextureManager;
 import net.minecraft.resources.ResourceLocation;
-import net.minecraft.util.FastColor;
 import net.minecraft.world.entity.LivingEntity;
 
 import java.io.InputStream;
@@ -28,9 +27,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.stream.Stream;
 
 public class FaceLayer<T extends LivingEntity> extends VillagerLayer<T> {
     private static final int OPAQUE_WHITE = 0xFFFFFFFF;
@@ -42,23 +39,20 @@ public class FaceLayer<T extends LivingEntity> extends VillagerLayer<T> {
     }
 
     @Override
-    protected void configureModel(T villager) {
-        model.setAllVisible(false);
-        model.head.visible = getParentModel().head.visible;
-    }
-
-    @Override
     protected boolean isTranslucent() {
         return true;
     }
 
     @Override
-    protected void renderFinal(PoseStack transform, MultiBufferSource provider, int light, T villager, float tickDelta, Visibility visibility) {
+    protected void renderLayer(PoseStack transform, MultiBufferSource provider, int light, T villager,
+                               VillagerLike<?> appearance, float tickDelta, Visibility visibility) {
+        if (!getParentModel().head.visible) return;
         if (villager instanceof AbstractClientPlayer && DynamicSkinCache.hasBakedPlayerFace(getTextureLocation(villager))) {
             return;
         }
+        model.setAllVisible(false);
+        model.head.visible = true;
         int overlay = LivingEntityRenderer.getOverlayCoords(villager, 0);
-        VillagerLike<?> appearance = MCAClient.resolveVillager(villager);
         ResourceLocation style = EyeTextureLayers.resolveTexture(appearance);
         EyeDefinition definition = ClientAppearanceCatalog.eyeDefinition(style);
         ResourceLocation skin = EyeTextureLayers.openEyeImage(style, appearance);
@@ -82,26 +76,18 @@ public class FaceLayer<T extends LivingEntity> extends VillagerLayer<T> {
 
     }
 
-    private void renderEyes(PoseStack transform, MultiBufferSource provider, int light, VillagerLike<?> villagerLike, float tickDelta, Visibility visibility, int overlay, EyeDefinition definition, EyeLayerTextures layers) {
-        boolean heterochromia = villagerLike.getTraits().hasTrait(Traits.HETEROCHROMIA);
-        if (heterochromia) {
-            renderTones(transform, provider, light, visibility, overlay, layers, EyeTextureLayers.resolveTones(definition, villagerLike, true, tickDelta), EyeTextureLayers.Side.LEFT);
-            renderTones(transform, provider, light, visibility, overlay, layers, EyeTextureLayers.resolveTones(definition, villagerLike, false, tickDelta), EyeTextureLayers.Side.RIGHT);
-        } else {
-            renderTones(transform, provider, light, visibility, overlay, layers, EyeTextureLayers.resolveTones(definition, villagerLike, false, tickDelta), EyeTextureLayers.Side.FULL);
+    private void renderEyes(PoseStack transform, MultiBufferSource provider, int light, VillagerLike<?> appearance,
+                            float tickDelta, Visibility visibility, int overlay, EyeDefinition definition, EyeLayerTextures layers) {
+        if (layers.masks.length != 0) {
+            int right = EyeTextureLayers.getBaseEyeColor(appearance, false, tickDelta);
+            int left = appearance.getTraits().hasTrait(Traits.HETEROCHROMIA)
+                    ? EyeTextureLayers.getBaseEyeColor(appearance, true, tickDelta) : right;
+            float brightness = appearance.getGenetics().getGene(Genetics.EYE_BRIGHTNESS);
+            layers.renderTones(definition, left, right, brightness, (texture, tint) ->
+                    renderModel(transform, provider, light, tint, texture, overlay, visibility));
         }
-        renderEyeModel(transform, provider, light, OPAQUE_WHITE, layers.fixed(), overlay, visibility);
-    }
-
-    private void renderTones(PoseStack transform, MultiBufferSource provider, int light, Visibility visibility, int overlay, EyeLayerTextures layers, EyeDefinition.Tones tones, EyeTextureLayers.Side side) {
-        renderEyeModel(transform, provider, light, tones.shadow(), layers.shadow(side), overlay, visibility);
-        renderEyeModel(transform, provider, light, tones.primary(), layers.primary(side), overlay, visibility);
-        renderEyeModel(transform, provider, light, tones.highlight(), layers.highlight(side), overlay, visibility);
-    }
-
-    private void renderEyeModel(PoseStack transform, MultiBufferSource provider, int light, int color, ResourceLocation texture, int overlay, Visibility visibility) {
-        if (texture != null) {
-            renderModel(transform, provider, light, color, texture, overlay, visibility);
+        if (layers.fixed != null) {
+            renderModel(transform, provider, light, OPAQUE_WHITE, layers.fixed, overlay, visibility);
         }
     }
 
@@ -121,7 +107,7 @@ public class FaceLayer<T extends LivingEntity> extends VillagerLayer<T> {
             try (InputStream stream = resource.open(); NativeImage source = NativeImage.read(stream)) {
                 NativeImage shifted = EyeTextureLayers.translate(source, height);
                 images.add(shifted);
-                return register(new EyeLayerKey(id, height), "blink", EyeTextureLayers.Side.FULL, shifted, images, registered);
+                return register(Minecraft.getInstance().getTextureManager(), new EyeLayerKey(id, height), "blink", EyeTextureLayers.Side.FULL, shifted, images, registered);
             }
         } catch (Exception exception) {
             registered.forEach(Minecraft.getInstance().getTextureManager()::release);
@@ -134,11 +120,7 @@ public class FaceLayer<T extends LivingEntity> extends VillagerLayer<T> {
 
     public static void clearGeneratedEyeTextureCache() {
         var textures = Minecraft.getInstance().getTextureManager();
-        EYE_TEXTURE_CACHE.values().stream().flatMap(EyeLayerTextures::ids).distinct().forEach(id -> {
-            if (id.getNamespace().equals(MCA.MOD_ID) && id.getPath().startsWith("dynamic/eye/")) {
-                textures.release(id);
-            }
-        });
+        EYE_TEXTURE_CACHE.values().forEach(layers -> layers.release(textures));
         EYE_TEXTURE_CACHE.clear();
         BLINK_TEXTURE_CACHE.values().stream().filter(id -> id.getPath().startsWith("dynamic/eye/")).distinct().forEach(textures::release);
         BLINK_TEXTURE_CACHE.clear();
@@ -154,7 +136,7 @@ public class FaceLayer<T extends LivingEntity> extends VillagerLayer<T> {
             return generateSingle(key);
         } catch (Exception exception) {
             MCA.LOGGER.warn("Failed to generate eye texture layers for {}", key, exception);
-            return EyeLayerTextures.invalid();
+            return new EyeLayerTextures(null, new ToneMask[0]);
         }
     }
 
@@ -164,45 +146,56 @@ public class FaceLayer<T extends LivingEntity> extends VillagerLayer<T> {
         try (InputStream stream = resource.open(); NativeImage image = NativeImage.read(stream)) {
             EyeTextureLayers.Bounds bounds = EyeTextureLayers.findBounds(image);
             if (key.height() == 0) {
-                return generateLayers(key, image, bounds);
+                return generateLayers(key, image, bounds, Minecraft.getInstance().getTextureManager());
             }
             try (NativeImage shifted = EyeTextureLayers.translate(image, key.height())) {
-                return generateLayers(key, shifted, bounds);
+                return generateLayers(key, shifted, bounds, Minecraft.getInstance().getTextureManager());
             }
         }
     }
 
-    private EyeLayerTextures generateLayers(EyeLayerKey key, NativeImage source, EyeTextureLayers.Bounds bounds) {
+    static EyeLayerTextures generateLayers(EyeLayerKey key, NativeImage source, EyeTextureLayers.Bounds bounds,
+                                           TextureManager textures) {
         List<NativeImage> images = new ArrayList<>();
         List<ResourceLocation> registered = new ArrayList<>();
         try {
-            int width = source.getWidth(), height = source.getHeight(), splitX = bounds.minX() + bounds.width() / 2;
-            NativeImage fixed = image(images, width, height);
-            NativeImage[] full = {image(images, width, height), image(images, width, height), image(images, width, height)};
-            NativeImage[] left = {image(images, width, height), image(images, width, height), image(images, width, height)};
-            NativeImage[] right = {image(images, width, height), image(images, width, height), image(images, width, height)};
-            for (int x = 0; x < width; x++) for (int y = 0; y < height; y++) {
-                EyeTextureLayers.DecodedPixel decoded = EyeTextureLayers.decodePixel(source.getPixelRGBA(x, y));
-                if (decoded == null) {
-                    continue;
+            int width = source.getWidth(), height = source.getHeight();
+            int splitX = bounds.minX() + bounds.width() / 2;
+            NativeImage fixed = null;
+            var tones = EyeTextureLayers.Tone.values();
+            NativeImage[] masks = new NativeImage[tones.length];
+            boolean[] left = new boolean[tones.length];
+            boolean[] right = new boolean[tones.length];
+            for (int y = 0; y < height; y++) {
+                for (int x = 0; x < width; x++) {
+                    var decoded = EyeTextureLayers.decodePixel(source.getPixelRGBA(x, y));
+                    if (decoded == null) continue;
+                    if (decoded.kind() == EyeTextureLayers.PixelKind.FIXED) {
+                        if (fixed == null) fixed = image(images, width, height);
+                        fixed.setPixelRGBA(x, y, decoded.pixel());
+                    } else {
+                        int index = decoded.tone().ordinal();
+                        if (masks[index] == null) masks[index] = image(images, width, height);
+                        masks[index].setPixelRGBA(x, y, decoded.pixel());
+                        if (x >= splitX) left[index] = true;
+                        else right[index] = true;
+                    }
                 }
-                if (decoded.kind() == EyeTextureLayers.PixelKind.FIXED) {
-                    fixed.setPixelRGBA(x, y, decoded.pixel());
-                    continue;
-                }
-                int tone = decoded.tone().ordinal();
-                full[tone].setPixelRGBA(x, y, decoded.pixel());
-                (x >= splitX ? left[tone] : right[tone]).setPixelRGBA(x, y, decoded.pixel());
             }
-            ResourceLocation fixedId = registerIfVisible(key, "fixed", EyeTextureLayers.Side.FULL, fixed, images, registered);
-            return new EyeLayerTextures(
-                    fixedId,
-                    registerIfVisible(key, "shadow", EyeTextureLayers.Side.FULL, full[0], images, registered), registerIfVisible(key, "primary", EyeTextureLayers.Side.FULL, full[1], images, registered), registerIfVisible(key, "highlight", EyeTextureLayers.Side.FULL, full[2], images, registered),
-                    registerIfVisible(key, "shadow", EyeTextureLayers.Side.LEFT, left[0], images, registered), registerIfVisible(key, "primary", EyeTextureLayers.Side.LEFT, left[1], images, registered), registerIfVisible(key, "highlight", EyeTextureLayers.Side.LEFT, left[2], images, registered),
-                    registerIfVisible(key, "shadow", EyeTextureLayers.Side.RIGHT, right[0], images, registered), registerIfVisible(key, "primary", EyeTextureLayers.Side.RIGHT, right[1], images, registered), registerIfVisible(key, "highlight", EyeTextureLayers.Side.RIGHT, right[2], images, registered));
-        } catch (RuntimeException exception) {
-            registered.forEach(Minecraft.getInstance().getTextureManager()::release);
-            throw exception;
+
+            var full = EyeTextureLayers.Side.FULL;
+            ResourceLocation fixedId = fixed == null ? null : register(textures, key, "fixed", full, fixed, images, registered);
+            List<ToneMask> visible = new ArrayList<>(tones.length);
+            for (int i = 0; i < tones.length; i++) {
+                if (masks[i] == null) continue;
+                String material = tones[i].name().toLowerCase(Locale.ROOT);
+                var id = register(textures, key, material, full, masks[i], images, registered);
+                visible.add(new ToneMask(textures, key, tones[i], id, splitX, left[i], right[i]));
+            }
+            return new EyeLayerTextures(fixedId, visible.toArray(ToneMask[]::new));
+        } catch (RuntimeException | Error failure) {
+            registered.forEach(textures::release);
+            throw failure;
         } finally {
             images.forEach(NativeImage::close);
         }
@@ -214,21 +207,12 @@ public class FaceLayer<T extends LivingEntity> extends VillagerLayer<T> {
         return image;
     }
 
-    private static ResourceLocation registerIfVisible(EyeLayerKey key, String material, EyeTextureLayers.Side side, NativeImage image, List<NativeImage> pending, List<ResourceLocation> registered) {
-        for (int x = 0; x < image.getWidth(); x++) {
-            for (int y = 0; y < image.getHeight(); y++) {
-                if (FastColor.ABGR32.alpha(image.getPixelRGBA(x, y)) != 0) {
-                    return register(key, material, side, image, pending, registered);
-                }
-            }
-        }
-        return null;
-    }
-
-    private static ResourceLocation register(EyeLayerKey key, String material, EyeTextureLayers.Side side, NativeImage image, List<NativeImage> pending, List<ResourceLocation> registered) {
+    private static ResourceLocation register(TextureManager textures, EyeLayerKey key, String material,
+                                             EyeTextureLayers.Side side, NativeImage image,
+                                             List<NativeImage> pending, List<ResourceLocation> registered) {
         ResourceLocation id = eyeTextureId(key.id(), material, side, key.height());
-        Minecraft.getInstance().getTextureManager().register(id, new DynamicTexture(image));
         pending.remove(image);
+        DynamicSkinCache.registerTexture(textures, id, image);
         registered.add(id);
         return id;
     }
@@ -243,36 +227,96 @@ public class FaceLayer<T extends LivingEntity> extends VillagerLayer<T> {
         return EyeTextureLayers.shouldRenderBlink(style, time, villager.isSleeping(), villager.isDeadOrDying());
     }
 
-    private record EyeLayerKey(ResourceLocation id, int height) {
+    record EyeLayerKey(ResourceLocation id, int height) {}
+
+    interface DrawTone {
+        void draw(ResourceLocation texture, int color);
     }
 
-    private record EyeLayerTextures(ResourceLocation fixed, ResourceLocation shadowFull, ResourceLocation primaryFull, ResourceLocation highlightFull, ResourceLocation shadowLeft, ResourceLocation primaryLeft, ResourceLocation highlightLeft, ResourceLocation shadowRight, ResourceLocation primaryRight, ResourceLocation highlightRight) {
-        ResourceLocation shadow(EyeTextureLayers.Side side) {
-            return side(side, shadowFull, shadowLeft, shadowRight);
+    record EyeLayerTextures(ResourceLocation fixed, ToneMask[] masks) {
+        void renderTones(EyeDefinition definition, int left, int right, float brightness, DrawTone draw) {
+            var rightTones = definition.tones(right);
+            var leftTones = left == right ? rightTones : definition.tones(left);
+            for (ToneMask mask : masks) {
+                int rightColor = mask.color(rightTones, brightness);
+                int leftColor = leftTones == rightTones ? rightColor : mask.color(leftTones, brightness);
+                if (leftColor == rightColor || !mask.left || !mask.right) {
+                    draw.draw(mask.full, mask.left ? leftColor : rightColor);
+                } else {
+                    mask.split();
+                    draw.draw(mask.leftId, leftColor);
+                    draw.draw(mask.rightId, rightColor);
+                }
+            }
         }
 
-        ResourceLocation primary(EyeTextureLayers.Side side) {
-            return side(side, primaryFull, primaryLeft, primaryRight);
+        void release(TextureManager textures) {
+            if (fixed != null) textures.release(fixed);
+            for (ToneMask mask : masks) {
+                textures.release(mask.full);
+                if (mask.leftId != null) textures.release(mask.leftId);
+                if (mask.rightId != null) textures.release(mask.rightId);
+            }
+        }
+    }
+
+    private static final class ToneMask {
+        final TextureManager textures;
+        final EyeLayerKey key;
+        final EyeTextureLayers.Tone tone;
+        final ResourceLocation full;
+        final int splitX;
+        final boolean left;
+        final boolean right;
+        ResourceLocation leftId;
+        ResourceLocation rightId;
+
+        ToneMask(TextureManager textures, EyeLayerKey key, EyeTextureLayers.Tone tone, ResourceLocation full,
+                 int splitX, boolean left, boolean right) {
+            this.textures = textures;
+            this.key = key;
+            this.tone = tone;
+            this.full = full;
+            this.splitX = splitX;
+            this.left = left;
+            this.right = right;
         }
 
-        ResourceLocation highlight(EyeTextureLayers.Side side) {
-            return side(side, highlightFull, highlightLeft, highlightRight);
-        }
-
-        Stream<ResourceLocation> ids() {
-            return Stream.of(fixed, shadowFull, primaryFull, highlightFull, shadowLeft, primaryLeft, highlightLeft, shadowRight, primaryRight, highlightRight).filter(Objects::nonNull);
-        }
-
-        static EyeLayerTextures invalid() {
-            return new EyeLayerTextures(null, null, null, null, null, null, null, null, null, null);
-        }
-
-        private static ResourceLocation side(EyeTextureLayers.Side side, ResourceLocation full, ResourceLocation left, ResourceLocation right) {
-            return switch (side) {
-                case FULL -> full;
-                case LEFT -> left;
-                case RIGHT -> right;
+        int color(EyeDefinition.Tones tones, float brightness) {
+            int base = switch (tone) {
+                case SHADOW -> tones.shadow();
+                case PRIMARY -> tones.primary();
+                case HIGHLIGHT -> tones.highlight();
             };
+            return EyeTextureLayers.applyBrightness(base, brightness);
+        }
+
+        void split() {
+            if (leftId != null) return;
+            NativeImage source = ((DynamicTexture) textures.getTexture(full)).getPixels();
+            String material = tone.name().toLowerCase(Locale.ROOT);
+            var leftTexture = eyeTextureId(key.id(), material, EyeTextureLayers.Side.LEFT, key.height());
+            var rightTexture = eyeTextureId(key.id(), material, EyeTextureLayers.Side.RIGHT, key.height());
+            registerHalf(textures, leftTexture, source, splitX, source.getWidth() - splitX);
+            try {
+                registerHalf(textures, rightTexture, source, 0, splitX);
+            } catch (RuntimeException | Error failure) {
+                textures.release(leftTexture);
+                throw failure;
+            }
+            leftId = leftTexture;
+            rightId = rightTexture;
+        }
+
+        private static void registerHalf(TextureManager textures, ResourceLocation id, NativeImage source, int start, int width) {
+            NativeImage half = new NativeImage(source.getWidth(), source.getHeight(), true);
+            try {
+                source.copyRect(half, start, 0, start, 0, width, source.getHeight(), false, false);
+            } catch (RuntimeException | Error failure) {
+                half.close();
+                throw failure;
+            }
+            DynamicSkinCache.registerTexture(textures, id, half);
         }
     }
 }

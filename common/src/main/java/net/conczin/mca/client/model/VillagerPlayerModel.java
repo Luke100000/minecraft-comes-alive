@@ -17,8 +17,7 @@ import net.minecraft.world.item.UseAnim;
 
 public class VillagerPlayerModel<T extends LivingEntity> extends PlayerModel<T> {
     private final boolean overlay;
-    private HeadScale undistortedHead;
-    private HeadScale undistortedHat;
+    private MCAModelMorphology.HeadScale undistortedHead;
 
     public VillagerPlayerModel(ModelPart root, boolean slim) {
         this(root, slim, false);
@@ -117,8 +116,7 @@ public class VillagerPlayerModel<T extends LivingEntity> extends PlayerModel<T> 
 
         float headScale = villager.getVillagerDimensions().getHead();
         if (headScale != 1.0F) {
-            undistortedHead = HeadScale.capture(head);
-            undistortedHat = HeadScale.capture(hat);
+            undistortedHead = MCAModelMorphology.HeadScale.capture(this);
         }
         super.setupAnim(entity, limbAngle, limbDistance, animationProgress, headYaw, headPitch);
         applyPanicAnimation(villager, animationProgress);
@@ -133,22 +131,8 @@ public class VillagerPlayerModel<T extends LivingEntity> extends PlayerModel<T> 
     public void restoreHeadScale() {
         if (undistortedHead == null) return;
 
-        undistortedHead.restore(head);
-        undistortedHat.restore(hat);
+        undistortedHead.restore(this);
         undistortedHead = null;
-        undistortedHat = null;
-    }
-
-    private record HeadScale(float x, float y, float z) {
-        static HeadScale capture(ModelPart part) {
-            return new HeadScale(part.xScale, part.yScale, part.zScale);
-        }
-
-        void restore(ModelPart part) {
-            part.xScale = x;
-            part.yScale = y;
-            part.zScale = z;
-        }
     }
 
     private void applyPanicAnimation(VillagerLike<?> villager, float animationProgress) {

@@ -2,8 +2,8 @@ package net.conczin.mca.client.render.layer;
 
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
-import net.conczin.mca.MCAClient;
 import net.conczin.mca.client.model.BreastMorphologyModel;
+import net.conczin.mca.client.render.PlayerRenderState;
 import net.conczin.mca.entity.VillagerLike;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.model.PlayerModel;
@@ -44,36 +44,30 @@ public final class MorphologyLayer<T extends LivingEntity> extends RenderLayer<T
             float headYaw,
             float headPitch
     ) {
-        // Player data may still be needed for hitbox dimensions when MCA's player
-        // renderer is disabled. In that case no player morphology should be drawn.
-        if (!(entity instanceof VillagerLike<?>) && !MCAClient.isPlayerRendererAllowed()) {
-            return;
-        }
-
-        VillagerLike<?> villager = entity instanceof VillagerLike<?> data
-                ? data
-                : MCAClient.getGeneticsPlayerData(entity.getUUID()).orElse(null);
+        VillagerLike<?> villager = PlayerRenderState.appearance(entity);
         if (villager == null) {
             return;
         }
 
         PlayerModel<T> parent = getParentModel();
-        ResourceLocation texture = getTextureLocation(entity);
-        morphology.apply(villager, entity instanceof AbstractClientPlayer && parent.jacket.visible);
+        if (!parent.body.visible || !morphology.apply(villager, entity instanceof AbstractClientPlayer && parent.jacket.visible)) {
+            return;
+        }
 
         Minecraft minecraft = Minecraft.getInstance();
         boolean visible = !entity.isInvisible();
         boolean translucent = !visible && minecraft.player != null && !entity.isInvisibleTo(minecraft.player);
-        boolean glowing = minecraft.shouldEntityAppearGlowing(entity);
+        if (!visible && !translucent && !minecraft.shouldEntityAppearGlowing(entity)) return;
+
+        // A villager texture lookup can assemble and upload a full skin.
+        ResourceLocation texture = getTextureLocation(entity);
         RenderType renderType;
         if (translucent) {
             renderType = RenderType.itemEntityTranslucentCull(texture);
         } else if (visible) {
             renderType = parent.renderType(texture);
-        } else if (glowing) {
-            renderType = RenderType.outline(texture);
         } else {
-            return;
+            renderType = RenderType.outline(texture);
         }
         if (renderType == null) {
             return;

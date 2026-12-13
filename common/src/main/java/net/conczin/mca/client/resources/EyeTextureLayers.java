@@ -174,7 +174,7 @@ public final class EyeTextureLayers {
         return (red > 0 ? 1 : 0) + (green > 0 ? 1 : 0) + (blue > 0 ? 1 : 0);
     }
 
-    private static int applyBrightness(int argb, float brightness) {
+    public static int applyBrightness(int argb, float brightness) {
         float factor = 0.5F + Mth.clamp(brightness, 0.0F, 1.0F);
         int alpha = (argb >>> 24) & 0xFF;
         int red = scaleChannel((argb >>> 16) & 0xFF, factor);

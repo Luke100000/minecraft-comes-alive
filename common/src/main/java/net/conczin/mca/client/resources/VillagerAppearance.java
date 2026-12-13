@@ -69,6 +69,10 @@ public final class VillagerAppearance {
         if (villager.getTraits().hasTrait(Traits.RAINBOW)) {
             return rainbowColor(renderedEntity, 0, tickDelta);
         }
+        return staticHairColor(villager);
+    }
+
+    public static int staticHairColor(VillagerLike<?> villager) {
         int dye = villager.getHairDye();
         if (dye != 0xFF000000) {
             return dye;
