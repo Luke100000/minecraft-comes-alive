@@ -1272,6 +1272,98 @@ public final class NavigationPhysicalSafetyGameTests {
         helper.succeed();
     }
 
+    @GameTest(batch = "mca_slab_seam", templateNamespace = "mca", template = "gametest/isolated_ai_arena", timeoutTicks = 100)
+    public static void cappedSlabSeamRejectsFalseAscent(GameTestHelper helper) {
+        walkSlabSeam(helper, true, true, false, 0.589F);
+    }
+
+    @GameTest(batch = "mca_slab_seam", templateNamespace = "mca", template = "gametest/isolated_ai_arena", timeoutTicks = 100)
+    public static void cappedSlabSeamRejectsFalseDescent(GameTestHelper helper) {
+        walkSlabSeam(helper, false, true, false, 0.618F);
+    }
+
+    @GameTest(batch = "mca_slab_seam", templateNamespace = "mca", template = "gametest/isolated_ai_arena", timeoutTicks = 100)
+    public static void uncappedSlabSeamAllowsGroundedAscent(GameTestHelper helper) {
+        walkSlabSeam(helper, true, false, false, 0.589F);
+    }
+
+    @GameTest(batch = "mca_slab_seam", templateNamespace = "mca", template = "gametest/isolated_ai_arena", timeoutTicks = 100)
+    public static void uncappedSlabSeamAllowsGroundedDescent(GameTestHelper helper) {
+        walkSlabSeam(helper, false, false, false, 0.618F);
+    }
+
+    @GameTest(batch = "mca_slab_seam", templateNamespace = "mca", template = "gametest/isolated_ai_arena", timeoutTicks = 100)
+    public static void shorterAdultWalksUnderSlabSeamCap(GameTestHelper helper) {
+        walkSlabSeam(helper, true, true, false, 0.38F);
+    }
+
+    @GameTest(batch = "mca_slab_seam", templateNamespace = "mca", template = "gametest/isolated_ai_arena", timeoutTicks = 100)
+    public static void cappedSlabSeamKeepsWalkableDetour(GameTestHelper helper) {
+        walkSlabSeam(helper, true, true, true, 0.589F);
+    }
+
+    private static void walkSlabSeam(GameTestHelper helper, boolean ascending, boolean capped, boolean detour, float size) {
+        ServerLevel level = helper.getLevel();
+        BlockPos low = helper.absolutePos(new BlockPos(8, 2, 8));
+        // Both path nodes have the same Y, but their floors differ by half a block.
+        for (int x = -3; x <= 3; x++) {
+            for (int z = detour ? -3 : -1; z <= 1; z++) {
+                boolean aisle = Math.abs(x) < 3 && (z == 0 || detour && (z == -2 || z == -1 && Math.abs(x) == 2));
+                for (int y = -2; y <= 3; y++) {
+                    BlockState state = Blocks.STONE.defaultBlockState();
+                    if (aisle && y == -1) {
+                        state = Blocks.SPRUCE_SLAB.defaultBlockState().setValue(BlockStateProperties.SLAB_TYPE,
+                                x < 0 ? SlabType.TOP : SlabType.BOTTOM);
+                    } else if (aisle && y >= 0) {
+                        state = Blocks.AIR.defaultBlockState();
+                    }
+                    level.setBlock(low.offset(x, y, z), state, 3);
+                }
+            }
+        }
+        BlockState cap = Blocks.SPRUCE_TRAPDOOR.defaultBlockState().setValue(TrapDoorBlock.HALF, Half.TOP)
+                .setValue(TrapDoorBlock.FACING, Direction.NORTH).setValue(TrapDoorBlock.OPEN, false);
+        if (capped) level.setBlock(low.above(), cap, 3);
+        BlockPos departure = ascending ? low : low.west();
+        Vec3 start = Vec3.atBottomCenterOf(departure).add(0, ascending ? -0.5D : 0, 0);
+        BlockPos goal = ascending ? low.west(2) : low.east();
+        Vec3 finish = Vec3.atBottomCenterOf(goal).add(0, ascending ? 0 : -0.5D, 0);
+        VillagerEntityMCA villager = VillagerFactory.newVillager(level).withAge(0).withGender(Gender.MALE)
+                .withPosition(start).spawn(MobSpawnType.STRUCTURE);
+        villager.getTraits().removeTrait(Traits.DWARFISM);
+        villager.getGenetics().setGene(Genetics.SIZE, size);
+        villager.getGenetics().setGene(Genetics.WIDTH, 0.5F);
+        villager.refreshDimensions();
+        villager.setOnGround(true);
+        var body = villager.getBoundingBox();
+        boolean tooTall = size > 0.5F;
+        helper.assertTrue((body.getYsize() > 1.8125D) == tooTall && Math.abs(body.minY - start.y) < 1.0E-6D
+                        && level.noBlockCollision(villager, body) && !level.noBlockCollision(villager, body.move(0, -0.01D, 0)),
+                "Expected a supported unobstructed start at the requested height: " + body);
+
+        boolean blocked = capped && tooTall;
+        boolean offered = neighborsAtPlannedNode(level, villager, departure).contains(ascending ? low.west() : low);
+        Path path = ((MCAGroundPathNavigation) villager.getNavigation()).createPathForPersistentIntent(Set.of(goal), 0);
+        boolean exact = path != null && path.canReach() && path.getEndNode() != null && path.getEndNode().asBlockPos().equals(goal);
+        villager.getBrain().setMemory(MemoryModuleType.WALK_TARGET, new WalkTarget(new PersistentPathTarget(goal), 0.55F, 0));
+        boolean[] usedDetour = {false};
+        helper.onEachTick(() -> {
+            Vec3 pos = villager.position();
+            if (pos.z < low.getZ() - 1) usedDetour[0] = true;
+            if (capped) helper.assertTrue(level.getBlockState(low.above()) == cap, "The closed overhead hatch changed");
+            boolean arrived = villager.onGround() && Math.abs(pos.y - finish.y) < 0.05D
+                    && Math.abs(pos.x - finish.x) < 0.4D && Math.abs(pos.z - finish.z) < 0.4D;
+            // The alternate aisle is ten edges instead of two. Keep the 60-tick direct crossing check.
+            if (!arrived && helper.getTick() < (detour ? 90 : 60)) return;
+            villager.discard();
+            boolean reachable = !blocked || detour;
+            helper.assertTrue(offered != blocked && exact == reachable && arrived == reachable && usedDetour[0] == detour,
+                    "Slab seam height=" + body.getYsize() + ", offered=" + offered + ", arrived=" + arrived
+                            + ", detour=" + usedDetour[0] + ", pos=" + pos + ", " + describePath(path));
+            helper.succeed();
+        });
+    }
+
     @GameTest(batch = "mca_roofed_rise", templateNamespace = "minecraft", template = "bastion/blocks/air", timeoutTicks = 120)
     public static void fullOverhangRejectsImpossibleOneBlockRise(GameTestHelper helper) {
         ServerLevel level = helper.getLevel();
