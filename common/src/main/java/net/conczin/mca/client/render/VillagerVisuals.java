@@ -53,6 +53,10 @@ public record VillagerVisuals(
     }
 
     public static VillagerVisuals capture(VillagerLike<?> villager) {
+        return capture(villager, villager.asEntity());
+    }
+
+    static VillagerVisuals capture(VillagerLike<?> villager, LivingEntity rendered) {
         Genetics genetics = villager.getGenetics();
         Traits traits = villager.getTraits();
         LivingEntity entity = villager.asEntity();
@@ -102,9 +106,9 @@ public record VillagerVisuals(
                 villager.getClothes(),
                 villager.getInfectionProgress(),
                 animationTickCount(entity),
-                entity.tickCount / 2 + (int) (genetics.getGene(Genetics.HEMOGLOBIN) * 65536),
-                entity.isSleeping(),
-                entity.isDeadOrDying(),
+                rendered.tickCount / 2 + (int) (genetics.getGene(Genetics.HEMOGLOBIN) * 65536),
+                rendered.isSleeping(),
+                rendered.isDeadOrDying(),
                 villager.isSlim(),
                 villager instanceof net.conczin.mca.entity.ZombieVillagerEntityMCA
         );

@@ -167,6 +167,21 @@ class VillagerHeadPoseTest {
         assertNull(PlayerRenderState.skin(preview));
     }
 
+    @Test
+    void blinkingTracksTheRenderedPlayerNotTheDetachedAppearance() throws Exception {
+        var player = preview(AgeState.ADULT);
+        boolean blinked = false;
+        boolean opened = false;
+        for (player.tickCount = 1; player.tickCount <= 120; player.tickCount++) {
+            boolean closed = PlayerRenderState.data(player).visuals().isBlinking();
+            blinked |= closed;
+            opened |= !closed;
+        }
+        assertTrue(blinked && opened, "The player must blink even when the appearance copy never ticks");
+        player.sleeping = true;
+        assertTrue(PlayerRenderState.data(player).visuals().isBlinking(), "The sleeping player's eyes stayed open");
+    }
+
     private static VillagerPlayerModel model(boolean slim) {
         return new VillagerPlayerModel(LayerDefinition.create(
                 PlayerModel.createMesh(CubeDeformation.NONE, slim), 64, 64).bakeRoot(), slim);
@@ -221,6 +236,10 @@ class VillagerHeadPoseTest {
     private static final class TestPreview extends RemotePlayer implements PlayerRenderState.AccountPreview, PlayerRenderState.Holder {
         private TestVillager draft;
         private PlayerRenderState state;
+        private boolean sleeping;
+
+        @Override public boolean isSleeping() { return sleeping; }
+        @Override public boolean isDeadOrDying() { return false; }
 
         private TestPreview() {
             super(null, null);

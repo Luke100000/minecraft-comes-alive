@@ -151,6 +151,18 @@ class EyeTextureLayersTest {
         }
     }
 
+    @Test void closedEyeHeightAppliesToExportedAndBakedFaces() {
+        var closed = EyeTextureLayers.BLINK_TEXTURE;
+        var definition = new EyeDefinition(closed, Gender.NEUTRAL, 1.0F, Map.of());
+        var paint = new EyeTextureLayers.Appearance(closed, definition, -1, -1, -1, false, false, 1);
+        try (var face = new NativeImage(64, 64, true); var base = new NativeImage(64, 64, true)) {
+            face.setPixel(10, 14, 0xFF334455);
+            SkinExporter.compositeFace(base, face, paint, 0);
+            assertEquals(0xFF334455, base.getPixel(10, 13));
+            assertEquals(0, base.getPixel(10, 14));
+        }
+    }
+
     @Test void exportedNeutralEyesAreOnePixelHigherForMaleVillagers() {
         assertEyePlacement(Gender.MALE, Gender.NEUTRAL, 1, 12, 11);
         assertEyePlacement(Gender.FEMALE, Gender.NEUTRAL, 1, 12, 12);

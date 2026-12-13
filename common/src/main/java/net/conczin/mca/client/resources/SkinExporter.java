@@ -351,7 +351,7 @@ public class SkinExporter {
     }
 
     static void compositeFace(NativeImage base, NativeImage face, EyeTextureLayers.Appearance eyes, float time) {
-        if (eyes.definition() == null || EyeTextureLayers.BLINK_TEXTURE.equals(eyes.style())) {
+        if (eyes.definition() == null) {
             composite(base, face, 0xFFFFFFFF);
             return;
         }

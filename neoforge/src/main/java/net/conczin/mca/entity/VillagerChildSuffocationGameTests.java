@@ -174,6 +174,9 @@ public final class VillagerChildSuffocationGameTests {
         helper.assertTrue(reloaded != null && world.addFreshEntity(reloaded), "fixture did not reload the infected villager");
         // A persisted cure finishes on the next zombie tick. Vanilla uses convertTo(..., false),
         // then finalizes the villager and refreshes its Brain. Keep direct conversion as a control.
+        reloaded.addTag("patient");
+        reloaded.setSilent(true);
+        reloaded.setNoGravity(true);
         if (rejectFirst) {
             var attempts = new ArrayList<VillagerEntityMCA>();
             Consumer<EntityJoinLevelEvent> veto = event -> {
@@ -192,6 +195,8 @@ public final class VillagerChildSuffocationGameTests {
             helper.assertTrue(!attempts.isEmpty(), "fixture did not veto a real cure");
             helper.assertTrue(world.getEntity(id) == reloaded && !reloaded.isRemoved() && reloaded.isConverting(),
                     "rejected cure lost the original zombie or consumed the cure");
+            helper.assertTrue(reloaded.entityTags().contains("patient") && reloaded.isSilent() && reloaded.isNoGravity(),
+                    "rejected cure changed the zombie's tag or flags");
             var retrySave = new CompoundTag();
             helper.assertTrue(GameTestEntity.save(reloaded, retrySave), "rejected cure could not be saved");
             reloaded.discard();
@@ -204,6 +209,8 @@ public final class VillagerChildSuffocationGameTests {
         helper.assertTrue(restored instanceof VillagerEntityMCA && restored.getUUID().equals(id),
                 "fixture did not use the real identity-preserving cure");
         var cured = (VillagerEntityMCA) restored;
+        helper.assertTrue(cured.entityTags().contains("patient") && cured.isSilent() && cured.isNoGravity(),
+                "successful cure lost the zombie's tag or flags");
         var nether = java.util.Objects.requireNonNull(world.getServer().getLevel(Level.NETHER));
         var away = father.teleport(new TeleportTransition(nether, new Vec3(7.5, 80, 7.5),
                 Vec3.ZERO, 0, 0, TeleportTransition.DO_NOTHING));

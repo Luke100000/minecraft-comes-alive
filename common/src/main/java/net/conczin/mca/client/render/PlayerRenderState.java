@@ -64,7 +64,9 @@ public final class PlayerRenderState implements AutoCloseable {
     private static @Nullable VillagerRenderData snapshot(Player player, @Nullable VillagerLike<?> appearance) {
         if (appearance == null) return null;
         var mode = player instanceof AccountPreview ? VillagerLike.PlayerModel.PLAYER : appearance.getPlayerModel();
-        return VillagerRenderData.create(mode, appearance);
+        if (mode == VillagerLike.PlayerModel.VANILLA) return null;
+        // The detached appearance supplies genes but does not tick or sleep with the player.
+        return new VillagerRenderData(mode, VillagerVisuals.capture(appearance, player));
     }
 
     private static @Nullable PlayerBodySkin bake(AbstractClientPlayer player, @Nullable VillagerRenderData data) {

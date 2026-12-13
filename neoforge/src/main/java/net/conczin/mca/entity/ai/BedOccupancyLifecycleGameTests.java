@@ -22,6 +22,8 @@ import net.minecraft.util.ProblemReporter;
 import net.minecraft.world.level.storage.TagValueInput;
 import net.minecraft.world.level.storage.TagValueOutput;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.effect.MobEffectInstance;
+import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.Mob;
@@ -168,6 +170,8 @@ public final class BedOccupancyLifecycleGameTests {
         var prop = InventoryUtils.temporary(new ItemStack(Items.FISHING_ROD));
         source.setItemSlot(EquipmentSlot.CHEST, coat);
         source.setItemSlot(EquipmentSlot.OFFHAND, prop);
+        source.addTag("resident");
+        source.addEffect(new MobEffectInstance(MobEffects.SPEED, 600, 1));
         source.startSleeping(head);
         var attempts = new ArrayList<ZombieVillagerEntityMCA>();
         Consumer<EntityJoinLevelEvent> veto = event -> {
@@ -190,6 +194,8 @@ public final class BedOccupancyLifecycleGameTests {
                         .filter(home -> home.pos().equals(head)).isPresent() && GameTestPoi.getFreeTickets(world.getPoiManager(), head) == 0,
                 "rejected infection woke its source or released HOME");
         assertOccupied(helper, head, true, "rejected infection freed the bed");
+        helper.assertTrue(source.entityTags().contains("resident") && source.hasEffect(MobEffects.SPEED),
+                "rejected infection removed the resident's tag or effect");
         helper.assertTrue(source.getItemBySlot(EquipmentSlot.CHEST) == coat && !coat.isEmpty()
                         && source.getItemBySlot(EquipmentSlot.OFFHAND) == prop && !prop.isEmpty(),
                 "rejected infection moved equipment or removed temporary items");
@@ -198,9 +204,15 @@ public final class BedOccupancyLifecycleGameTests {
         helper.assertTrue(accepted != null && world.getEntity(id) == accepted && source.isRemoved(),
                 "infection did not replace exactly the original villager on retry");
         ACTORS.add(accepted);
+        var speed = accepted.getEffect(MobEffects.SPEED);
+        helper.assertTrue(accepted.entityTags().contains("resident") && speed != null && speed.getAmplifier() == 1,
+                "accepted infection lost the resident's tag or active effect");
         helper.assertTrue(accepted.getItemBySlot(EquipmentSlot.CHEST).is(Items.LEATHER_CHESTPLATE)
                         && accepted.getItemBySlot(EquipmentSlot.OFFHAND).isEmpty(),
                 "retry failed to transfer only real equipment");
+        var candidate = attempts.getFirst();
+        helper.assertTrue(candidate.entityTags().contains("resident") && candidate.hasEffect(MobEffects.SPEED),
+                "join veto saw a candidate without the resident's tag or effect");
         helper.assertTrue(GameTestPoi.getFreeTickets(world.getPoiManager(), head) == 1, "successful retry left HOME claimed");
         assertOccupied(helper, head, false, "successful retry left the bed occupied");
         helper.succeed();

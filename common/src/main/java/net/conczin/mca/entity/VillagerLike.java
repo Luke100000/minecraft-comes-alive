@@ -728,19 +728,15 @@ public interface VillagerLike<E extends Entity & VillagerLike<E>> extends CTrack
 
         Entity vehicle = source.getVehicle();
         converted.copyPosition(source);
-        converted.setBaby(source.isBaby());
-        converted.setNoAi(source.isNoAi());
-        converted.setLeftHanded(source.isLeftHanded());
-        if (source.hasCustomName()) {
-            converted.setCustomName(source.getCustomName());
-            converted.setCustomNameVisible(source.isCustomNameVisible());
-        }
-        if (source.isPersistenceRequired()) {
-            converted.setPersistenceRequired();
-        }
-        converted.setInvulnerable(source.isInvulnerable());
+        converted.setDeltaMovement(source.getDeltaMovement());
+        converted.fallDistance = source.fallDistance;
+        converted.hurtTime = source.hurtTime;
+        converted.yBodyRot = source.yBodyRot;
+        converted.setOnGround(source.onGround());
+        // Vanilla also moves the scoreboard entry. Keep it on the source until the join is accepted.
+        params.type().convertCommon(source, converted,
+                new ConversionParams(params.type(), params.keepEquipment(), params.preserveCanPickUpLoot(), null));
         var transferred = new ArrayList<ItemStack>();
-        if (params.preserveCanPickUpLoot()) converted.setCanPickUpLoot(source.canPickUpLoot());
         if (params.keepEquipment()) {
             for (EquipmentSlot slot : EquipmentSlot.values()) {
                 if (source instanceof VillagerEntityMCA villager && villager.isUsingRecoveryFood()
@@ -767,6 +763,9 @@ public interface VillagerLike<E extends Entity & VillagerLike<E>> extends CTrack
             transferred.forEach(stack -> stack.setCount(0));
             source.discard();
         })) return null;
+        if (params.team() != null) {
+            converted.level().getScoreboard().addPlayerToTeam(converted.getScoreboardName(), params.team());
+        }
         if (vehicle != null) {
             converted.startRiding(vehicle, true, true);
         }
