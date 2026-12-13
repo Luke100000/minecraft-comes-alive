@@ -104,5 +104,13 @@
     "back": "mca:skins/layered_hair/back/10.png",
     "front": "mca:skins/layered_hair/front/15.png",
     "extra": "mca:skins/layered_hair/extra/4.png"
+  },
+  "mca:skins/hair/neutral/7.png": {
+    "gender": "neutral",
+    "base": "mca:skins/hair/neutral/7.png"
+  },
+  "mca:skins/hair/neutral/19.png": {
+    "gender": "neutral",
+    "base": "mca:skins/hair/neutral/19.png"
   }
 }

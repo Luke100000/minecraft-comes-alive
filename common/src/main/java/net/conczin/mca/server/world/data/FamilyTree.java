@@ -1,5 +1,6 @@
 package net.conczin.mca.server.world.data;
 
+import net.conczin.mca.MCA;
 import net.conczin.mca.entity.ai.relationship.EntityRelationship;
 import net.conczin.mca.entity.ai.relationship.Gender;
 import net.conczin.mca.util.NbtHelper;
@@ -11,9 +12,11 @@ import net.minecraft.util.Util;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.saveddata.SavedData;
+import net.minecraft.world.level.storage.SavedDataStorage;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import java.nio.file.Path;
 import java.util.*;
 import java.util.stream.Stream;
 
@@ -22,6 +25,7 @@ public class FamilyTree extends SavedData {
     private static final String LEGACY_DATA_ID = "MCA-FamilyTree";
 
     private final Map<UUID, FamilyTreeNode> entries;
+    private boolean unreadableSavedData;
 
     FamilyTree(ServerLevel world) {
         entries = new HashMap<>();
@@ -32,11 +36,32 @@ public class FamilyTree extends SavedData {
     }
 
     public static FamilyTree get(ServerLevel world) {
-        return WorldUtils.loadData(world.getServer().overworld(), FamilyTree::new, FamilyTree::new, DATA_ID, LEGACY_DATA_ID);
+        ServerLevel overworld = world.getServer().overworld();
+        SavedDataStorage storage = overworld.getDataStorage();
+        return loadSafely(overworld, storage, WorldUtils.getSavedDataFolder(storage));
+    }
+
+    static FamilyTree loadSafely(ServerLevel overworld, SavedDataStorage storage, Path directory) {
+        return WorldUtils.loadDataSafely(overworld, storage, directory, DATA_ID,
+                FamilyTree::new, FamilyTree::new, (failed, path) -> {
+                    failed.unreadableSavedData = true;
+                    failed.setDirty(false);
+                    MCA.LOGGER.error("Cannot load family tree {}. The original will not be overwritten. Repair it and restart to recover.", path);
+                }, WorldUtils.VALIDATE_DATA_VERSION, LEGACY_DATA_ID);
+    }
+
+    @Override
+    public void setDirty(boolean dirty) {
+        // Keep the session usable, but never save a substitute tree over an unreadable original.
+        super.setDirty(dirty && !unreadableSavedData);
     }
 
     public CompoundTag save(CompoundTag nbt, HolderLookup.Provider provider) {
-        return NbtHelper.fromMap(nbt, entries, UUID::toString, FamilyTreeNode::save);
+        return NbtHelper.fromMap(nbt, entries, UUID::toString, FamilyTreeNode::saveForStorage);
+    }
+
+    public boolean hasUnreadableSavedData() {
+        return unreadableSavedData;
     }
 
     public Optional<FamilyTreeNode> getOrEmpty(@Nullable UUID id) {
@@ -117,6 +142,17 @@ public class FamilyTree extends SavedData {
                 entity.getName().getString(),
                 EntityRelationship.of(entity).map(EntityRelationship::getGender).orElse(Gender.MALE),
                 entity instanceof Player));
+    }
+
+    public void onResurrection(FamilyTreeNode parent) {
+        parent.setDeceased(false);
+        // A child born while this parent's record was pruned still has the parent's UUID.
+        UUID id = parent.id();
+        for (FamilyTreeNode child : entries.values()) {
+            if (id.equals(child.father()) || id.equals(child.mother())) {
+                parent.addChild(child.id());
+            }
+        }
     }
 
     public void remove(UUID id) {

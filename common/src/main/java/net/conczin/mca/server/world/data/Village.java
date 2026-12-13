@@ -83,6 +83,7 @@ public class Village implements Iterable<Building> {
     private long lastBedSync;
     private Map<UUID, String> residentNames = new HashMap<>();
     private Map<UUID, Long> residentHomes = new HashMap<>();
+    private final Set<Integer> absorbedVillageIds = new TreeSet<>();
     private float taxes;
     private float populationThreshold = 0.75f;
     private float marriageThreshold = 0.5f;
@@ -114,6 +115,14 @@ public class Village implements Iterable<Building> {
                 value -> value.asString().orElse(""));
         residentHomes = NbtHelper.toMap(tag.getCompound("residentHomes").orElseGet(CompoundTag::new), UUID::fromString,
                 value -> ((LongTag) value).longValue());
+        if (tag.contains("absorbedVillageIds")) {
+            int[] previousIds = tag.getIntArray("absorbedVillageIds")
+                    .orElseThrow(() -> new IllegalArgumentException("Invalid absorbed village IDs"));
+            for (int previousId : previousIds) {
+                if (previousId < 0 || previousId == id) throw new IllegalArgumentException("Invalid absorbed village ID " + previousId);
+                absorbedVillageIds.add(previousId);
+            }
+        }
         if (tag.contains("populationThresholdFloat")) populationThreshold = tag.getFloat("populationThresholdFloat").orElse(populationThreshold);
         if (tag.contains("marriageThresholdFloat")) marriageThreshold = tag.getFloat("marriageThresholdFloat").orElse(marriageThreshold);
         autoScan = tag.getBoolean("autoScan").orElse(true);
@@ -127,7 +136,11 @@ public class Village implements Iterable<Building> {
         logicalBuildings.putAll(data.logicalBuildings());
         quarantinedBuildingData = reconcileLoadedBuildingData() || data.quarantinedData();
         validateBuildingData();
-        if (!buildings.isEmpty() || !externalBuildings.isEmpty() || !structures.isEmpty()) calculateDimensions();
+        if (hasRegisteredSites()) calculateDimensions();
+    }
+
+    final boolean hasRegisteredSites() {
+        return !buildings.isEmpty() || !externalBuildings.isEmpty() || !structures.isEmpty();
     }
 
     boolean hasQuarantinedBuildingData() {
@@ -895,6 +908,9 @@ public class Village implements Iterable<Building> {
 
     public CompoundTag save() {
         CompoundTag tag = saveSharedFields();
+        if (!absorbedVillageIds.isEmpty()) {
+            tag.putIntArray("absorbedVillageIds", absorbedVillageIds.stream().mapToInt(Integer::intValue).toArray());
+        }
         if (world != null && !storageBuffer.isEmpty()) {
             tag.put("pendingTaxes", ItemStack.CODEC.listOf().encodeStart(
                     world.registryAccess().createSerializationContext(NbtOps.INSTANCE), storageBuffer).getOrThrow());
@@ -938,6 +954,8 @@ public class Village implements Iterable<Building> {
     }
 
     public void merge(Village village) {
+        absorbedVillageIds.add(village.id);
+        absorbedVillageIds.addAll(village.absorbedVillageIds);
         buildings.putAll(village.buildings);
         externalBuildings.putAll(village.externalBuildings);
         structures.putAll(village.structures);
@@ -1542,6 +1560,15 @@ public class Village implements Iterable<Building> {
     }
 
     public VillageGuardsManager getVillageGuardsManager() { return villageGuardsManager; }
+
+    Set<Integer> absorbedVillageIds() {
+        return Collections.unmodifiableSet(absorbedVillageIds);
+    }
+
+    /** The archive set only grows while this village ID remains active. */
+    public int journalRevision() {
+        return absorbedVillageIds.size();
+    }
 
     public Optional<CivilRegistryManager> getCivilRegistry() {
         return world != null ? Optional.of(CivilRegistryManager.get(world, this)) : Optional.empty();

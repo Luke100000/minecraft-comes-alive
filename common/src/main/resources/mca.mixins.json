@@ -23,6 +23,7 @@
     "MixinMilkBucketItem",
     "MixinMoveToTargetSink",
     "MixinSetWalkTargetFromBlockMemory",
+    "MixinPersistentEntitySectionManager",
     "MixinProtoChunk",
     "MixinScreenHandler",
     "MixinServerGamePacketListenerImpl",

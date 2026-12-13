@@ -19,6 +19,23 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
 class SkinExporterTest {
+    @Test
+    void libraryHairTintsGrayStrandsButPreservesPaintedHairAndFlowers() {
+        try (NativeImage hair = new NativeImage(4, 1, true);
+             NativeImage result = new NativeImage(4, 1, true)) {
+            // 26.x NativeImage uses ARGB. Brown and pink sampled from Flaming June (88191).
+            hair.setPixel(0, 0, 0xFFCCCCCC);
+            hair.setPixel(1, 0, 0xFFFF8FE6);
+            hair.setPixel(2, 0, 0xFF9E6837);
+            SkinExporter.compositeLibraryHair(result, hair, 0xFFAA552D);
+
+            assertEquals(0xFF884424, result.getPixel(0, 0));
+            assertEquals(0xFFFF8FE6, result.getPixel(1, 0), "pink flower");
+            assertEquals(0xFF9E6837, result.getPixel(2, 0), "brown hair");
+            assertEquals(0, result.getPixel(3, 0));
+        }
+    }
+
     @BeforeAll
     static void bootstrap() {
         FamilyTreeTestSupport.bootstrapMinecraft();

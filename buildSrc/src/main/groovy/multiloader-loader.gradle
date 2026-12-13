@@ -58,6 +58,7 @@ tasks.named('javadoc', Javadoc).configure {
     // not advertise the excluded classes or packages either.
     exclude developmentPackageGlobs
     exclude '**/*GameTests*.java'
+    exclude 'net/conczin/mca/server/world/data/VillageIndexGameTestFixture*.java'
     exclude 'net/conczin/mca/mixin/MixinGameTestInfo.java'
 }
 
@@ -69,6 +70,7 @@ tasks.named('sourcesJar', Jar) {
     exclude developmentPackageGlobs
     exclude developmentResourceGlobs
     exclude '**/*GameTests*.java'
+    exclude 'net/conczin/mca/server/world/data/VillageIndexGameTestFixture*.java'
     exclude 'net/conczin/mca/mixin/MixinGameTestInfo.java'
     filesMatching('mca.mixins.json') {
         filter { String line -> line.replace('"MixinGameTestInfo",', '') }
@@ -81,6 +83,7 @@ tasks.named('jar', Jar) {
     exclude developmentPackageGlobs
     exclude developmentResourceGlobs
     exclude '**/*GameTests*.class'
+    exclude 'net/conczin/mca/server/world/data/VillageIndexGameTestFixture*.class'
     exclude 'net/conczin/mca/mixin/MixinGameTestInfo.class'
     exclude 'net/conczin/mca/mixin/MixinGameTestInfo$*.class'
     filesMatching('mca.mixins.json') {
@@ -107,6 +110,7 @@ tasks.register('verifyProductionMixinIsolation') {
                 def className = path.substring(path.lastIndexOf('/') + 1)
                 if (developmentPackagePaths.any { path.startsWith(it) }
                         || developmentResourcePaths.any { path.startsWith(it) }
+                        || className.startsWith('VillageIndexGameTestFixture')
                         || className ==~ /[^\/]*GameTests[^\/]*\.(?:class|java|html)/
                         || path ==~ /net\/conczin\/mca\/mixin\/MixinGameTestInfo(?:\$[^\/]+|\.[^\/]+)?\.(?:class|java|html)/) {
                     throw new GradleException("Development-only entry ${path} is packaged in ${file}")

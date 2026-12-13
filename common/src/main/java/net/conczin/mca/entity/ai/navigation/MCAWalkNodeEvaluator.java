@@ -16,6 +16,7 @@ import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.level.CollisionGetter;
 import net.minecraft.world.level.PathNavigationRegion;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.LiquidBlock;
@@ -422,14 +423,17 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
             if (candidate == null) {
                 continue;
             }
-            if (requiresGroundJumpFromFlowingWater(origin, candidate) || dropsThroughScaffoldFrame(origin, candidate)) {
+            if (requiresGroundJumpFromFlowingWater(origin, candidate) || hasUnsafeDrop(origin, candidate)) {
                 continue;
             }
 
+            boolean risingDiagonal = candidate.y > origin.y && candidate.x != origin.x && candidate.z != origin.z;
             AABB destinationBox = null;
-            if (raisedSurface) {
+            if (raisedSurface || risingDiagonal) {
                 if (originBox == null) originBox = getDepartureBox(origin);
                 destinationBox = getMobBoxAt(candidate);
+            }
+            if (raisedSurface) {
                 var collisions = new PathingCollisionView(this.currentContext.level(), origin, candidate, this.mob);
                 if (!canSweepTo(originBox, destinationBox, collisions, overhangingDeparture)) {
                     continue;
@@ -443,11 +447,7 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
                 }
             }
 
-            if (candidate.y > origin.y && candidate.x != origin.x && candidate.z != origin.z) {
-                if (originBox == null) {
-                    originBox = getDepartureBox(origin);
-                }
-                if (destinationBox == null) destinationBox = getMobBoxAt(candidate);
+            if (risingDiagonal) {
                 BlockPos originPos = this.collisionPos.set(origin.x, origin.y, origin.z);
                 if (destinationBox.minY - originBox.minY > this.mob.maxUpStep()
                         && this.currentContext.getBlockState(originPos)
@@ -467,7 +467,7 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
                 }
             }
 
-            if (hasPassableTrapdoorEdge(origin, candidate)
+            if (hasPassableTrapdoorEdge(origin, candidate, originBox, destinationBox)
                     && hasSupportedFenceDiagonal(origin, candidate, originBox, destinationBox)) {
                 nodes[writeIndex++] = candidate;
             }
@@ -479,7 +479,7 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
         return writeIndex;
     }
 
-    private boolean dropsThroughScaffoldFrame(Node origin, Node destination) {
+    private boolean hasUnsafeDrop(Node origin, Node destination) {
         if (destination.y >= origin.y
                 || isClimbable(origin.x, origin.y, origin.z)
                 || isClimbable(destination.x, destination.y, destination.z)) {
@@ -492,7 +492,26 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
                 return true;
             }
         }
-        return false;
+        // Vanilla counts whole node levels. At the limit an actor can land on a
+        // lower tread, including by overhanging the far edge of the block.
+        int limit = this.mob.getMaxFallDistance();
+        if (origin.y - destination.y < limit || destination.type != PathType.WALKABLE) return false;
+
+        var level = this.currentContext.level();
+        BlockPos support = this.collisionPos.set(destination.x, destination.y - 1, destination.z);
+        VoxelShape shape = this.currentContext.getBlockState(support)
+                .getCollisionShape(level, support, CollisionContext.of(this.mob));
+        if (shape.isEmpty() || Block.isFaceFull(shape, Direction.UP)) return false;
+
+        // Could the body fit just below the safe height while still overlapping this tile?
+        // The collision region also includes proposed blocks and any neighboring stops.
+        AABB body = getDepartureBox(origin);
+        double y = body.minY - limit - 2 * FLOOR_EPSILON + body.getYsize() / 2;
+        Vec3 center = new Vec3(destination.x + 0.5D, y, destination.z + 0.5D);
+        var centers = AABB.ofSize(center, 1 + body.getXsize() - 2 * FLOOR_EPSILON, FLOOR_EPSILON,
+                1 + body.getZsize() - 2 * FLOOR_EPSILON);
+        return level.findFreePosition(this.mob, Shapes.create(centers), center,
+                body.getXsize(), body.getYsize(), body.getZsize()).isPresent();
     }
 
     private boolean requiresGroundJumpFromFlowingWater(Node origin, Node candidate) {
@@ -577,7 +596,8 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
         return state.is(BlockTags.FENCES) || state.is(BlockTags.WALLS);
     }
 
-    private boolean hasPassableTrapdoorEdge(Node origin, Node candidate) {
+    private boolean hasPassableTrapdoorEdge(Node origin, Node candidate,
+                                            @Nullable AABB departure, @Nullable AABB destination) {
         int dx = Math.abs(origin.x - candidate.x);
         int dz = Math.abs(origin.z - candidate.z);
         if (candidate.y > origin.y || dx > 1 || dz > 1 || dx + dz == 0) {
@@ -594,8 +614,8 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
         }
         double stepUp = uprightDoorwayStepHeight(origin, candidate);
 
-        AABB departure = getDepartureBox(origin);
-        AABB destination = getMobBoxAt(candidate);
+        if (departure == null) departure = getDepartureBox(origin);
+        if (destination == null) destination = getMobBoxAt(candidate);
         CollisionGetter collisions = new PathingCollisionView(this.currentContext.level(), origin, candidate, this.mob);
         // A descent must clear the departure panel before the body can fall to the next floor.
         double travelX = destination.minX - departure.minX;

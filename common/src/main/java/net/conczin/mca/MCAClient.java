@@ -12,6 +12,8 @@ import net.conczin.mca.network.c2s.ConfigRequest;
 import net.conczin.mca.network.c2s.PlayerDataRequest;
 import net.conczin.mca.registry.EntitiesMCA;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.components.toasts.SystemToast;
+import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.player.Player;
@@ -23,6 +25,7 @@ public class MCAClient {
     private static final Set<UUID> playerDataRequests = new HashSet<>();
     private static final DestinyManager destinyManager = new DestinyManager();
     private static VillagerEntityMCA fallbackVillager;
+    private static boolean checkedLocalConfig;
 
     public static DestinyManager getDestinyManager() {
         return destinyManager;
@@ -107,6 +110,7 @@ public class MCAClient {
     }
 
     public static void tickClient(Minecraft client) {
+        showLocalConfigWarning(client);
         BlueprintScreen.maintainSessionState(client);
         destinyManager.tick(client);
 
@@ -115,6 +119,19 @@ public class MCAClient {
         }
 
         SpeechManager.INSTANCE.tick(client);
+    }
+
+    private static void showLocalConfigWarning(Minecraft client) {
+        if (checkedLocalConfig || !client.isGameLoadFinished() || client.getOverlay() != null) {
+            return;
+        }
+
+        checkedLocalConfig = true;
+        if (Config.getInstance().isUsingTemporaryDefaults()) {
+            client.getToastManager().addToast(SystemToast.multiline(client, new SystemToast.SystemToastId(10_000L),
+                    Component.translatable("mca.config.unreadable.title"),
+                    Component.translatable("mca.config.unreadable.message")));
+        }
     }
 
     public static void addPlayerData(UUID uuid, VillagerEntityMCA villager) {

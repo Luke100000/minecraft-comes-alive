@@ -53,8 +53,8 @@ public class VillageInnManager {
 
     private boolean trySpawnAdventurer(ServerLevel world, BlockPos blockPos) {
         if (!world.isPositionEntityTicking(blockPos)) {
-            // prevent any additional retries
-            return true;
+            // Indexed furnishings can outlast their chunk's ticking status.
+            return false;
         }
 
         String name = null;

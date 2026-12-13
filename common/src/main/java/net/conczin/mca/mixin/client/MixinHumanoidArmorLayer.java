@@ -24,7 +24,7 @@ public abstract class MixinHumanoidArmorLayer {
     @ModifyReturnValue(method = "getArmorModel", at = @At("RETURN"))
     private HumanoidModel<?> mca$selectArmorModel(HumanoidModel<?> original, HumanoidRenderState state, EquipmentSlot slot) {
         if (!(state instanceof AvatarRenderState) || state instanceof VillagerRenderState
-                || !(state instanceof VillagerStateHolder holder) || !holder.mca$isGeneticsRendererActive()) {
+                || !(state instanceof VillagerStateHolder holder) || holder.mca$getVillagerRenderData() == null) {
             return original;
         }
         if (mca$armorModels == null) {

@@ -4,6 +4,7 @@ import net.conczin.mca.Config;
 import net.conczin.mca.MCA;
 import net.conczin.mca.MCAClient;
 import net.conczin.mca.client.gui.widget.*;
+import net.conczin.mca.client.render.PlayerRenderState;
 import net.conczin.mca.client.resources.*;
 import net.conczin.mca.client.tts.SpeechManager;
 import net.conczin.mca.entity.VillagerEntityMCA;
@@ -20,6 +21,7 @@ import net.conczin.mca.network.c2s.VillagerEditorSyncRequest;
 import net.conczin.mca.network.c2s.VillagerNameRequest;
 import net.conczin.mca.registry.EntitiesMCA;
 import net.conczin.mca.registry.ProfessionsMCA;
+import net.conczin.mca.resources.EyeStyles;
 import net.conczin.mca.resources.SkinSelection;
 import net.conczin.mca.resources.data.skin.Clothing;
 import net.conczin.mca.resources.data.skin.HairStyle;
@@ -69,6 +71,7 @@ import net.minecraft.world.level.storage.TagValueInput;
 import net.minecraft.world.level.storage.TagValueOutput;
 import org.apache.commons.io.FileUtils;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 import org.joml.Matrix3x2fStack;
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
@@ -288,19 +291,11 @@ public class VillagerEditorScreen extends Screen implements AppearanceCatalogUpd
 
     private void setSteveProportions() {
         Genetics genetics = villager.getGenetics();
-        genetics.setGene(Genetics.SIZE, getSteveProportionsMarker(Genetics.SIZE));
-        genetics.setGene(Genetics.WIDTH, getSteveProportionsMarker(Genetics.WIDTH));
+        // PlayerRenderer already applies Steve's scale on both axes.
+        float targetScale = villagerUUID.equals(playerUUID) ? 1.0F : VillagerLike.PLAYER_RENDER_SCALE;
+        genetics.setGene(Genetics.SIZE, geneValueForRawScale(targetScale, getNonGeneticVerticalScaleFactor()));
+        genetics.setGene(Genetics.WIDTH, geneValueForRawScale(targetScale, getNonGeneticHorizontalScaleFactor()));
         villager.refreshDimensions();
-    }
-
-    private float getSteveProportionsMarker(Genetics.GeneType gene) {
-        if (gene == Genetics.SIZE) {
-            return geneValueForRawScale(STEVE_RAW_HEIGHT_SCALE, getNonGeneticVerticalScaleFactor());
-        }
-        if (gene == Genetics.WIDTH) {
-            return geneValueForRawScale(STEVE_RAW_WIDTH_SCALE, getNonGeneticHorizontalScaleFactor());
-        }
-        return Float.NaN;
     }
 
     private float geneValueForRawScale(float targetRawScale, float nonGeneticScaleFactor) {
@@ -1293,7 +1288,9 @@ public class VillagerEditorScreen extends Screen implements AppearanceCatalogUpd
         }));
 
         addRenderableWidget(new ButtonWidget(width / 2 + bw, y, appearanceWidth - bw * 2, 20,
-                Component.translatable("gui.villager_editor.subpage.eyes").append(styleNumber == 0 ? "" : ": " + styleNumber),
+                EyeStyles.CLOSED_EYES.equals(selected)
+                        ? Component.translatable("gui.villager_editor.eyes.closed")
+                        : Component.translatable("gui.villager_editor.subpage.eyes").append(styleNumber == 0 ? "" : ": " + styleNumber),
                 b -> {
                 })).active = false;
 
@@ -1323,8 +1320,9 @@ public class VillagerEditorScreen extends Screen implements AppearanceCatalogUpd
     private int addEyeHeightChanger(int y) {
         int current = villager.getEyeHeightOffset();
         Gender gender = villager.getGenetics().getGender();
-        Identifier eye = EyeTextureLayers.resolveTexture(villager);
-        var definition = ClientAppearanceCatalog.eyeDefinition(eye);
+        Identifier style = EyeTextureLayers.resolveTexture(villager);
+        var definition = ClientAppearanceCatalog.eyeDefinition(style);
+        Identifier eye = EyeTextureLayers.openEyeImage(style, villager);
         int defaultHeight = EyeTextureLayers.defaultHeight(definition, gender);
         int height = EyeTextureLayers.effectiveHeight(eye, definition, gender, current);
         int displayedOffset = EyeTextureLayers.displayedHeightOffset(defaultHeight, current, height);
@@ -2687,6 +2685,11 @@ public class VillagerEditorScreen extends Screen implements AppearanceCatalogUpd
     private int extractEntityPreview(GuiGraphicsExtractor context, int x0, int y0, int x1, int y1, int size,
                                      float offsetY, float mouseX, float mouseY, LivingEntity entity, float rotationOffset,
                                      VillagerEditorGalleryPolicy.GalleryLayout galleryLayout) {
+        // Preview entities are detached copies. stopSleeping() would also update a real bed.
+        if (entity.hasPose(Pose.SLEEPING) || entity.isSleeping()) {
+            entity.clearSleepingPos();
+            entity.setPose(Pose.STANDING);
+        }
         float centerX = (x0 + x1) / 2.0F;
         float centerY = (y0 + y1) / 2.0F;
         float xAngle = previewFollowsMouse ? (float) Math.atan((centerX - mouseX) / 40.0F) : 0.0F;
@@ -3032,10 +3035,19 @@ public class VillagerEditorScreen extends Screen implements AppearanceCatalogUpd
             // The inventory renderer and animation mods may keep pose state for the rendered entity.
             playerPreview = new PlayerPreview(player);
         }
+        playerPreview.appearance = getSelectedPlayerModel() == VillagerLike.PlayerModel.PLAYER
+                && MCAClient.isPlayerRendererAllowed() ? villager : null;
         return playerPreview;
     }
 
-    private static final class PlayerPreview extends RemotePlayer {
+    private static final class PlayerPreview extends RemotePlayer implements PlayerRenderState.AccountPreview {
+        private @Nullable VillagerLike<?> appearance;
+
+        @Override
+        public @Nullable VillagerLike<?> previewAppearance() {
+            return appearance;
+        }
+
         private PlayerPreview(LocalPlayer player) {
             super((net.minecraft.client.multiplayer.ClientLevel) player.level(), player.getGameProfile());
             byte skinParts = 0;

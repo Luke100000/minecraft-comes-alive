@@ -19,10 +19,6 @@
     "gender": "male",
     "base": "mca:skins/hair/male/4.png"
   },
-  "mca:skins/hair/male/5.png": {
-    "gender": "male",
-    "base": "mca:skins/hair/male/5.png"
-  },
   "mca:skins/hair/male/6.png": {
     "gender": "male",
     "base": "mca:skins/hair/male/6.png"
@@ -74,10 +70,6 @@
   "mca:skins/hair/male/18.png": {
     "gender": "male",
     "base": "mca:skins/hair/male/18.png"
-  },
-  "mca:skins/hair/male/19.png": {
-    "gender": "male",
-    "base": "mca:skins/hair/male/19.png"
   },
   "mca:skins/hair/male/20.png": {
     "gender": "male",

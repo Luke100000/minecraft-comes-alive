@@ -257,45 +257,33 @@ public class ZombieVillagerEntityMCA extends ZombieVillager implements VillagerL
     }
 
     public void setInventory(UpdatableInventory inventory) {
-        CompoundTag nbt = new CompoundTag();
-        InventoryUtils.saveToNBT(this.registryAccess(), inventory, nbt);
-        InventoryUtils.readFromNBT(this.registryAccess(), this.inventory, nbt);
+        this.inventory.copyFrom(inventory);
     }
 
-    @SuppressWarnings({"unchecked", "rawtypes", "RedundantSuppression"})
+    @SuppressWarnings("unchecked")
     @Override
     @Nullable
-    public <T extends Mob> T convertTo(EntityType<T> type, ConversionParams params, ConversionParams.AfterConversion<T> afterConversion) {
-        boolean convertingToVillager = !isRemoved() && type == EntityType.VILLAGER;
-        if (convertingToVillager) {
-            for (EquipmentSlot slot : EquipmentSlot.values()) {
-                if (InventoryUtils.isTemporary(getItemBySlot(slot))) setItemSlot(slot, ItemStack.EMPTY);
-            }
+    public <T extends Mob> T convertTo(EntityType<T> type, ConversionParams params,
+                                      EntitySpawnReason reason, ConversionParams.AfterConversion<T> afterConversion) {
+        if (type != EntityType.VILLAGER || !params.type().shouldDiscardAfterConversion()) {
+            return super.convertTo(type, params, reason, afterConversion);
         }
-        EntityType<? extends Mob> convertedType = convertingToVillager ? getGenetics().getGender().getVillagerType() : type;
 
-        UUID oldUuid = getUUID();
+        VillagerEntityMCA villager = VillagerLike.convertPreservingUuid(this, getGenetics().getGender().getVillagerType(),
+                params, reason, () -> {
+                    for (EquipmentSlot slot : EquipmentSlot.values()) {
+                        if (InventoryUtils.isTemporary(getItemBySlot(slot))) setItemSlot(slot, ItemStack.EMPTY);
+                    }
+                });
+        if (villager == null) return null;
 
-        return (T) super.convertTo((EntityType) convertedType, params, mob -> {
-            ((ConversionParams.AfterConversion) afterConversion).finalizeConversion(mob);
-
-            if (mob instanceof VillagerLike<?> villager) {
-                villager.copyVillagerAttributesFrom(this);
-                villager.setInfected(false);
-            }
-
-            if (mob instanceof VillagerEntityMCA villager) {
-                villager.setInventory(inventory);
-                villager.setAge(getAgeState().toAge());
-            }
-
-            if (mob instanceof VillagerEntityMCA && params.type().shouldDiscardAfterConversion()) {
-                mob.setUUID(oldUuid);
-                // Vanilla registers the converted mob before discarding the source. Free the
-                // preserved UUID now so addFreshEntity can register the replacement.
-                this.discard();
-            }
-        });
+        // Curing can drop gear and award credit, so a rejected spawn must not run this callback.
+        afterConversion.finalizeConversion((T) villager);
+        villager.copyVillagerAttributesFrom(this);
+        villager.setInfected(false);
+        villager.setInventory(inventory);
+        villager.setAge(getAgeState().toAge());
+        return (T) villager;
     }
 
     @Override
@@ -309,9 +297,7 @@ public class ZombieVillagerEntityMCA extends ZombieVillager implements VillagerL
         }
         getGenetics().finishEyeExpression(EyeGenetics.seed(getUUID(), 0));
         relations.readFromNbt(nbt);
-        chatAIPrompt = nbt.getString(VillagerEntityMCA.CHAT_AI_PROMPT_KEY).orElse("");
-        nicknameData = nbt.getCompound(VillagerEntityMCA.NICKNAMES_KEY).orElseGet(CompoundTag::new).copy();
-        longTermMemoryData = nbt.getCompound(LongTermMemory.NBT_KEY).orElseGet(CompoundTag::new).copy();
+        readAdditionalConversionData(nbt);
 
         updateAttributes();
 
@@ -328,6 +314,7 @@ public class ZombieVillagerEntityMCA extends ZombieVillager implements VillagerL
         output.putString(VillagerEntityMCA.CHAT_AI_PROMPT_KEY, chatAIPrompt);
         output.put(VillagerEntityMCA.NICKNAMES_KEY, nicknameData.copy());
         output.put(LongTermMemory.NBT_KEY, longTermMemoryData.copy());
+        relations.writeConception(output);
     }
 
     @Override
@@ -335,6 +322,7 @@ public class ZombieVillagerEntityMCA extends ZombieVillager implements VillagerL
         chatAIPrompt = input.getString(VillagerEntityMCA.CHAT_AI_PROMPT_KEY).orElse("");
         nicknameData = input.getCompound(VillagerEntityMCA.NICKNAMES_KEY).orElseGet(CompoundTag::new).copy();
         longTermMemoryData = input.getCompound(LongTermMemory.NBT_KEY).orElseGet(CompoundTag::new).copy();
+        relations.readConception(input);
     }
 
     @Override
@@ -346,12 +334,12 @@ public class ZombieVillagerEntityMCA extends ZombieVillager implements VillagerL
     public final void addAdditionalSaveData(ValueOutput output) {
         CompoundTag nbt = new CompoundTag();
         super.addAdditionalSaveData(output);
+        // A veto can leave a completed cure below zero. Vanilla reads negative times as no cure.
+        if (isConverting() && villagerConversionTime < 0) output.putInt("ConversionTime", 0);
         getTypeDataManager().save(this, nbt);
         relations.writeToNbt(nbt);
         InventoryUtils.saveToNBT(this.registryAccess(), inventory, nbt);
-        nbt.putString(VillagerEntityMCA.CHAT_AI_PROMPT_KEY, chatAIPrompt);
-        nbt.put(VillagerEntityMCA.NICKNAMES_KEY, nicknameData.copy());
-        nbt.put(LongTermMemory.NBT_KEY, longTermMemoryData.copy());
+        writeAdditionalConversionData(nbt);
         McaDataFixers.stampCurrentVersion(nbt);
         VillagerEntityMCA.storeMcaSaveData(output, nbt);
     }

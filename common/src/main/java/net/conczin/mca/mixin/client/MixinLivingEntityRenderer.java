@@ -34,6 +34,7 @@ public abstract class MixinLivingEntityRenderer {
     private void mca$capturePreviewAnimationState(LivingEntity entity, LivingEntityRenderState state, float partialTicks, CallbackInfo ci) {
         VillagerStateHolder holder = VillagerStateHolder.require(state);
         holder.mca$setPreviewEntityAnimationState(PreviewEntityAnimation.getActiveState(entity));
+        holder.mca$setVillagerRenderData(null);
         holder.mca$setHumanoidModelPose(null);
         holder.mca$setDeferredPlayerPose(null);
     }
@@ -58,10 +59,10 @@ public abstract class MixinLivingEntityRenderer {
                               CameraRenderState camera, Operation<Void> original) {
         if (state instanceof VillagerStateHolder holder) {
             holder.mca$setDeferredPlayerPose(null);
-            if (state instanceof VillagerRenderState && holder.mca$isVillagerRendererActive()) {
-                collector = SkinTintBuffers.forVisuals(collector, holder.mca$getVisuals());
-            }
         }
+        collector = state instanceof VillagerRenderState villager
+                ? SkinTintBuffers.forBody(collector, villager.wideBody, villager.body)
+                : SkinTintBuffers.unwrap(collector);
         original.call(state, poseStack, collector, camera);
     }
 

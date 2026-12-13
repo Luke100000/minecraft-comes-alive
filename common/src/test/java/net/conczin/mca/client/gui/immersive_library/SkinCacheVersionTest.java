@@ -2,12 +2,17 @@ package net.conczin.mca.client.gui.immersive_library;
 
 import com.mojang.blaze3d.platform.NativeImage;
 import net.conczin.mca.FamilyTreeTestSupport;
-import net.conczin.mca.entity.VillagerEntityMCA;
+import net.conczin.mca.client.render.VillagerVisuals;
 import net.conczin.mca.client.gui.SkinLibraryScreen;
 import net.conczin.mca.client.render.DynamicSkinCache;
 import net.conczin.mca.client.render.GeneratedTextures;
+import net.conczin.mca.client.render.layer.VillagerLayer;
 import net.conczin.mca.mixin.client.TextureManagerAccessor;
 import net.minecraft.client.renderer.texture.AbstractTexture;
+import net.conczin.mca.client.resources.EyeTextureLayers;
+import net.conczin.mca.client.resources.SkinExporter;
+import net.conczin.mca.entity.ai.relationship.Gender;
+import net.conczin.mca.resources.EyeDefinition;
 import net.conczin.mca.client.gui.immersive_library.responses.ContentListResponse;
 import net.conczin.mca.client.gui.immersive_library.responses.Response;
 import net.conczin.mca.client.gui.immersive_library.types.Content;
@@ -55,6 +60,36 @@ import static org.junit.jupiter.api.Assertions.*;
 
 @ExtendWith(HeadlessTextureDevice.class)
 class SkinCacheVersionTest {
+    @Test
+    void generatedTextureIdsDoNotAccumulateInResourcePackLookups() throws Exception {
+        Minecraft formerMinecraft = Minecraft.getInstance();
+        var minecraft = allocate(Minecraft.class);
+        var manager = new TestTextureManager();
+        field(Minecraft.class, "gameThread").set(minecraft, Thread.currentThread());
+        field(Minecraft.class, "textureManager").set(minecraft, manager);
+        var existence = (Map<?, ?>) field(VillagerLayer.class, "TEXTURE_EXIST_CACHE").get(null);
+        int before = existence.size();
+        field(Minecraft.class, "instance").set(null, minecraft);
+        try (var texture = new DynamicTexture(() -> "test:slim", new NativeImage(1, 1, true))) {
+            var registered = manager.mca$getRegisteredTextures();
+            for (int i = 0; i < 5000; i++) {
+                var id = Identifier.parse("mca:dynamic/slim/" + i);
+                registered.put(id, texture);
+                try {
+                    assertTrue(VillagerLayer.canUse(id));
+                } finally {
+                    registered.remove(id);
+                }
+                assertFalse(VillagerLayer.canUse(id), "Retired textures cannot remain usable");
+            }
+            assertEquals(before, existence.size());
+        } finally {
+            field(Minecraft.class, "instance").set(null, formerMinecraft);
+            manager.close();
+            VillagerLayer.clearTextureCaches();
+        }
+    }
+
     @Test
     void generatedRenderTypesStayMemoizedOnlyWhileTheirTextureCanDraw() throws Exception {
         Minecraft formerMinecraft = Minecraft.getInstance();
@@ -150,10 +185,7 @@ class SkinCacheVersionTest {
             field(Minecraft.class, "instance").set(null, minecraft);
             textureManager.register(skin, new DynamicTexture(() -> "test skin", NativeImage.read(createSolidPng(0xFF123456, size))));
             textureManager.register(clothing, new DynamicTexture(() -> "test skin", NativeImage.read(createSolidPng(0xFFABCDEF, size))));
-            TestPlayerAppearance appearance = allocate(TestPlayerAppearance.class);
-            appearance.skin = skin.toString();
-            appearance.clothing = clothing.toString();
-            appearance.skinDye = 0xFF804020;
+            var appearance = slimAppearance(skin, clothing, 0xFF804020);
 
             assertFalse(DynamicSkinCache.isSlimVillagerReady(appearance));
 
@@ -165,6 +197,10 @@ class SkinCacheVersionTest {
             clientTasks.remove().run();
             assertFalse(DynamicSkinCache.isSlimVillagerReady(appearance),
                     "Registering only one slim texture must leave the villager using wide geometry");
+            var pending = DynamicSkinCache.BodyTextures.resolve(appearance).forVillager();
+            assertFalse(pending.slim());
+            assertEquals(skin, pending.skin());
+            assertEquals(clothing, pending.clothes());
             assertEquals(skin, DynamicSkinCache.getSkinTexture(appearance, false),
                     "The wide source is immediately usable without preparing another texture");
             drain(clientTasks);
@@ -172,6 +208,14 @@ class SkinCacheVersionTest {
                     "Both registered slim textures allow the villager to switch");
             Identifier preparedSkin = DynamicSkinCache.getSkinTexture(appearance, true);
             Identifier preparedClothing = DynamicSkinCache.getOrCreateSlimTexture(clothing);
+            var sources = DynamicSkinCache.BodyTextures.resolve(appearance);
+            assertEquals(skin, sources.skin());
+            assertEquals(clothing, sources.clothes());
+            assertTrue(sources.slim());
+            var selected = sources.forVillager();
+            assertEquals(preparedSkin, selected.skin());
+            assertEquals(preparedClothing, selected.clothes());
+            assertEquals(0xFF804020, selected.tint());
             assertNotEquals(skin, preparedSkin);
             assertNotEquals(clothing, preparedClothing);
             DynamicTexture skinTexture = assertInstanceOf(DynamicTexture.class, textureManager.getTexture(preparedSkin));
@@ -182,13 +226,26 @@ class SkinCacheVersionTest {
                     "Slim preparation must preserve source colors for live render tinting");
             assertEquals(0xFFABCDEF, clothingTexture.getPixels().getPixel(0, 0));
 
-            appearance.skinDye = 0xFF112233;
+            appearance = slimAppearance(skin, clothing, 0xFF112233);
             assertEquals(preparedSkin, DynamicSkinCache.getSkinTexture(appearance, true),
                     "Changing skin color must not require a new texture");
             assertTrue(DynamicSkinCache.isSlimVillagerReady(appearance));
             assertTrue(clientTasks.isEmpty(), "A color change must not schedule texture preparation");
 
-            DynamicSkinCache.invalidateSourceTexture(clothing);
+            GeneratedTextures.beginFrame();
+            try {
+                DynamicSkinCache.invalidateSourceTexture(clothing);
+                drain(clientTasks);
+                assertSame(clothingTexture, GeneratedTextures.registered(textureManager, preparedClothing),
+                        "A buffered draw must retain its texture through the current frame");
+            } finally {
+                GeneratedTextures.endFrame(textureManager);
+            }
+            assertNull(GeneratedTextures.registered(textureManager, preparedClothing));
+            try (var worker = Executors.newSingleThreadExecutor()) {
+                assertNull(worker.submit(() -> DynamicSkinCache.getOrCreateSlimTexture(skin)).get(5, TimeUnit.SECONDS),
+                        "Only the client thread can query the mutable slim texture cache");
+            }
             assertFalse(DynamicSkinCache.isSlimVillagerReady(appearance),
                     "Invalidated clothing must use matching wide geometry");
             awaitAndDrainClientTasks(clientTasks);
@@ -204,39 +261,60 @@ class SkinCacheVersionTest {
         }
     }
 
-    private static final class TestPlayerAppearance extends VillagerEntityMCA {
-        private String skin;
-        private String clothing;
-        private int skinDye;
+    @ParameterizedTest
+    @ValueSource(ints = {0, 57})
+    void cachedPortraitUsesStaticEyeAndHairColorsRegardlessOfAnimationFrame(int tick) throws Exception {
+        FamilyTreeTestSupport.bootstrapMinecraft();
+        Minecraft previous = Minecraft.getInstance();
+        var minecraft = allocate(Minecraft.class);
+        var skin = Identifier.parse("immersive_library:generated/portrait_skin");
+        var face = Identifier.parse("immersive_library:generated/portrait_eyes");
+        var hair = Identifier.parse("immersive_library:generated/portrait_hair");
+        try (var manager = new TestTextureManager()) {
+            field(Minecraft.class, "gameThread").set(minecraft, Thread.currentThread());
+            field(Minecraft.class, "textureManager").set(minecraft, manager);
+            field(Minecraft.class, "instance").set(null, minecraft);
+            try {
+                manager.register(skin, new DynamicTexture(skin::toString, new NativeImage(64, 64, true)));
+                var iris = new NativeImage(64, 64, true);
+                iris.setPixel(10, 12, 0xFE00FF00);
+                iris.setPixel(14, 12, 0xFE00FF00);
+                manager.register(face, new DynamicTexture(face::toString, iris));
+                var strands = new NativeImage(64, 64, true);
+                strands.setPixel(12, 9, 0xFFFFFFFF);
+                manager.register(hair, new DynamicTexture(hair::toString, strands));
+                var definition = new EyeDefinition(face, Gender.NEUTRAL, 1, Map.of());
+                var eyes = new EyeTextureLayers.Appearance(face, definition, -1,
+                        0xFF112233, 0xFF336699, true, true, 0.5F);
+                var visuals = new VillagerVisuals("male", false, false, 0,
+                        new VillagerVisuals.Dimensions(1, 1, 0, 1), 1, 1, false, false, true,
+                        0, 0, 0, 0, 0, eyes, skin.toString(), hair.toString(), "", "", "", "",
+                        0xFFFFFFFF, 0xFF774422, "", 0, tick, 0, false, false, false, false);
 
-        private TestPlayerAppearance() {
-            super(null, null, null);
+                var id = DynamicSkinCache.getOrCreateStitchedSkin(visuals);
+                var portrait = assertInstanceOf(DynamicTexture.class, GeneratedTextures.registered(manager, id)).getPixels();
+                assertNotNull(portrait);
+                assertAll(
+                        () -> assertEquals(0xFF112233, portrait.getPixel(10, 11)),
+                        () -> assertEquals(0xFF336699, portrait.getPixel(14, 11)),
+                        () -> assertEquals(0xFF774422, portrait.getPixel(12, 9)));
+                try (var exported = SkinExporter.createSkin(visuals, "normal")) {
+                    assertNotEquals(0xFF112233, exported.getPixel(10, 11));
+                    assertNotEquals(0xFF774422, exported.getPixel(12, 9));
+                }
+            } finally {
+                DynamicSkinCache.invalidateSourceTexture(skin);
+            }
+        } finally {
+            field(Minecraft.class, "instance").set(null, previous);
         }
+    }
 
-        @Override
-        public String getSkin() {
-            return skin;
-        }
-
-        @Override
-        public String getClothes() {
-            return clothing;
-        }
-
-        @Override
-        public int getSkinDye() {
-            return skinDye;
-        }
-
-        @Override
-        public PlayerModel getPlayerModel() {
-            return PlayerModel.VILLAGER;
-        }
-
-        @Override
-        public boolean isSlim() {
-            return true;
-        }
+    private static VillagerVisuals slimAppearance(Identifier skin, Identifier clothing, int dye) {
+        return new VillagerVisuals("male", false, false, 0,
+                new VillagerVisuals.Dimensions(1, 1, 0, 1), 1, 1, false, false, false,
+                0, 0, 0, 0, 0, null, skin.toString(), "", "", "", "", "", dye, 0,
+                clothing.toString(), 0, 0, 0, false, false, true, false);
     }
 
     @Test
@@ -264,6 +342,11 @@ class SkinCacheVersionTest {
             // A render request can already hold the source identifier when the disk update occurs.
             DynamicTexture wide = assertInstanceOf(DynamicTexture.class, textureManager.getTexture(source));
             assertEquals(0xFF112233, wide.getPixels().getPixel(0, 0));
+            try (NativeImage exported = SkinExporter.loadTexture(source)) {
+                assertNotNull(exported);
+                assertEquals(0xFF112233, exported.getPixel(0, 0),
+                        "Exports must see the registered library version until the replacement is published");
+            }
             assertNull(DynamicSkinCache.getOrCreateSlimTexture(source));
             awaitAndDrainClientTasks(clientTasks);
             Identifier slim = DynamicSkinCache.getOrCreateSlimTexture(source);
@@ -314,7 +397,7 @@ class SkinCacheVersionTest {
             // Advance the retry deadline without sleeping for the production cooldown.
             @SuppressWarnings("unchecked")
             Map<Identifier, Long> failures = (Map<Identifier, Long>) field(
-                    DynamicSkinCache.class, "SLIM_TEXTURE_FAILED").get(null);
+                    Class.forName("net.conczin.mca.client.render.SlimTextureCache"), "RETRY_AFTER").get(null);
             failures.put(source, System.nanoTime() - 1);
 
             Identifier pending = DynamicSkinCache.getOrCreateSlimTexture(source);

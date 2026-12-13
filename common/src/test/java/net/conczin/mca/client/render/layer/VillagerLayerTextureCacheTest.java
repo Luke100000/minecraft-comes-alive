@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test;
 import java.lang.reflect.Field;
 import java.util.Map;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -24,7 +25,9 @@ class VillagerLayerTextureCacheTest {
 
             assertFalse(existence.containsKey(nowAvailable));
             assertFalse(variants.containsKey("test:old"));
-            assertTrue(existence.containsKey(Identifier.fromNamespaceAndPath("mca", "temp")));
+            var canvas = Identifier.fromNamespaceAndPath("mca", "temp");
+            assertTrue(VillagerLayer.canUse(canvas));
+            assertFalse(existence.containsKey(canvas), "The library canvas bypasses resource-pack lookups");
         } finally {
             existence.remove(nowAvailable);
             variants.remove("test:old");

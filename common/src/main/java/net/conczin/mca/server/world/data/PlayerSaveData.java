@@ -78,12 +78,14 @@ public class PlayerSaveData extends SavedData implements EntityRelationship {
     private String chatAIPrompt = "";
     private CompoundTag entityData;
     private PlayerDimensions.Scale dimensionsScale;
+    private final boolean decodedFromDisk;
     private boolean unreadableSavedData;
     private String unreadableSavePath;
 
     PlayerSaveData(ServerLevel world, UUID uuid) {
         this.world = world;
         this.uuid = uuid;
+        decodedFromDisk = false;
 
         resetEntityData();
     }
@@ -91,6 +93,7 @@ public class PlayerSaveData extends SavedData implements EntityRelationship {
     PlayerSaveData(ServerLevel world, UUID uuid, CompoundTag nbt) {
         this.world = world;
         this.uuid = uuid;
+        decodedFromDisk = true;
 
         legacyLastSeenVillageId = nbt.getInt("lastSeenVillage").orElse(null);
         nbt.getCompound("lastSeenVillageRef").ifPresent(ref -> {
@@ -104,6 +107,9 @@ public class PlayerSaveData extends SavedData implements EntityRelationship {
         chatAIPrompt = nbt.getString("chatAIPrompt").orElse("");
 
         Optional<CompoundTag> storedEntityData = nbt.getCompound("entityData");
+        if (nbt.contains("entityData") && storedEntityData.isEmpty()) {
+            throw new IllegalArgumentException("Invalid entityData in " + dataId(uuid));
+        }
         if (storedEntityData.isPresent()) {
             CompoundTag stored = storedEntityData.get();
             entityData = normalizeEntityData(stored);
@@ -130,12 +136,11 @@ public class PlayerSaveData extends SavedData implements EntityRelationship {
 
     static PlayerSaveData loadSafely(ServerLevel world, UUID uuid, SavedDataStorage storage, Path dataFolder) {
         ServerLevel overworld = world.getServer().overworld();
-        String dataId = "mca_player_" + uuid;
         return WorldUtils.loadDataSafely(
                 overworld,
                 storage,
                 dataFolder,
-                dataId,
+                dataId(uuid),
                 ignored -> new PlayerSaveData(overworld, uuid),
                 (nbt, provider) -> new PlayerSaveData(overworld, uuid, nbt),
                 (data, path) -> data.markUnreadable(dataFolder, path),
@@ -143,8 +148,12 @@ public class PlayerSaveData extends SavedData implements EntityRelationship {
         );
     }
 
+    private static String dataId(UUID uuid) {
+        return "mca_player_" + uuid;
+    }
+
     public static String getRelativeSavePath(UUID uuid) {
-        return relativeSavePath(MCA.locate("mca_player_" + uuid).withSuffix(".dat").resolveAgainst(Path.of("")));
+        return relativeSavePath(MCA.locate(dataId(uuid)).withSuffix(".dat").resolveAgainst(Path.of("")));
     }
 
     private static String relativeSavePath(Path storageRelativePath) {
@@ -179,16 +188,19 @@ public class PlayerSaveData extends SavedData implements EntityRelationship {
     public static Optional<PlayerSaveData> getIfPresent(ServerLevel world, UUID uuid) {
         ServerLevel overworld = world.getServer().overworld();
         SavedDataStorage storage = overworld.getDataStorage();
-        return loadIfPresentSafely(overworld, uuid, storage, WorldUtils.getSavedDataFolder(storage));
+        return loadIfPresentSafely(overworld, uuid, storage, WorldUtils.getSavedDataFolder(storage))
+                .filter(data -> !data.hasUnreadableSavedData());
     }
 
     static Optional<PlayerSaveData> loadIfPresentSafely(ServerLevel world, UUID uuid, SavedDataStorage storage, Path dataFolder) {
         ServerLevel overworld = world.getServer().overworld();
-        return WorldUtils.loadDataIfPresentSafely(overworld, storage, dataFolder, "mca_player_" + uuid,
+        return WorldUtils.loadDataIfPresentSafely(overworld, storage, dataFolder, dataId(uuid),
                 ignored -> null,
                 (nbt, provider) -> new PlayerSaveData(overworld, uuid, nbt),
                 (data, path) -> data.markUnreadable(dataFolder, path),
-                PlayerSaveData::migrateStoredMail);
+                PlayerSaveData::migrateStoredMail)
+                // A decoded legacy record can still be read when its newer counterpart is quarantined.
+                .filter(data -> !data.unreadableSavedData || data.decodedFromDisk);
     }
 
     private static final int LEGACY_MAIL_DATA_VERSION = 3955; // Minecraft 1.21.1
@@ -196,6 +208,7 @@ public class PlayerSaveData extends SavedData implements EntityRelationship {
 
     private static boolean migrateStoredMail(CompoundTag payload, @Nullable Tag storedVersion, boolean canonicalPath,
                                              HolderLookup.Provider registries) {
+        WorldUtils.requireSupportedSavedDataVersion(storedVersion);
         Tag storedInbox = payload.get("inbox");
         if (storedInbox == null) return false;
         if (!(storedInbox instanceof ListTag inbox)) throw new IllegalArgumentException("Invalid player inbox list");
@@ -206,10 +219,8 @@ public class PlayerSaveData extends SavedData implements EntityRelationship {
         if (storedVersion == null) {
             // The old writer used a flat filename; the native-component writer uses namespaced storage.
             version = canonicalPath ? currentVersion : LEGACY_MAIL_DATA_VERSION;
-        } else if (storedVersion instanceof IntTag dataVersion && dataVersion.value() >= 0 && dataVersion.value() <= currentVersion) {
-            version = dataVersion.value();
         } else {
-            throw new IllegalArgumentException("Invalid player mail data version");
+            version = ((IntTag) storedVersion).value();
         }
 
         DynamicOps<Tag> ops = registries.createSerializationContext(NbtOps.INSTANCE);
@@ -643,6 +654,7 @@ public class PlayerSaveData extends SavedData implements EntityRelationship {
             Letter letter = inbox.removeFirst();
             ItemStack stack = new ItemStack(ItemsMCA.LETTER, 1);
             stack.set(DataComponentsMCA.BOOK_PAGES, letter.pages());
+            setDirty();
             return stack;
         } else {
             return null;

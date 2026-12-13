@@ -14,6 +14,7 @@ import java.util.UUID;
 
 import static net.conczin.mca.FamilyTreeTestSupport.uuid;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class FamilyTreeNodeRelationshipTest {
@@ -38,6 +39,15 @@ class FamilyTreeNodeRelationshipTest {
         assertEquals(PARTNER, person.partner());
         assertEquals(RelationshipState.WIDOW, person.getRelationshipState());
         assertTrue(person.activePartner().isEmpty());
+    }
+
+    @Test
+    void overlongUuidCannotSilentlyReassignAFamilyMember() {
+        for (String key : new String[]{"id", "father", "mother", "spouse"}) {
+            CompoundTag saved = node(PERSON).save();
+            saved.putIntArray(key, new int[]{1, 2, 3, 4, 5});
+            assertThrows(IllegalArgumentException.class, () -> new FamilyTreeNode(null, saved), key);
+        }
     }
 
     @Test

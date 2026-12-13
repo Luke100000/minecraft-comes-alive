@@ -22,7 +22,7 @@ import net.minecraft.client.model.player.PlayerModel;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.OutlineBufferSource;
 import net.minecraft.client.renderer.SubmitNodeStorage;
-import net.minecraft.client.renderer.entity.state.AvatarRenderState;
+import net.minecraft.client.renderer.entity.LivingEntityRenderer;
 import net.minecraft.client.renderer.feature.ModelFeatureRenderer;
 import net.minecraft.client.renderer.rendertype.RenderType;
 import net.minecraft.client.renderer.rendertype.RenderTypes;
@@ -30,6 +30,7 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.core.Direction;
 import net.minecraft.server.Bootstrap;
 import org.junit.jupiter.api.Test;
+import sun.misc.Unsafe;
 
 import java.util.EnumSet;
 import java.util.HashMap;
@@ -41,12 +42,12 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 class ThirdPersonPoseSubmissionTest {
     @Test
-    void clothingLegFollowsSkinWhenAnimationChangesDuringDeferredDraw() {
+    void clothingLegFollowsSkinWhenAnimationChangesDuringDeferredDraw() throws ReflectiveOperationException {
         assertClothingFollowsSkin(false, Identifier.parse("mca:test_skin"), Identifier.parse("mca:temp"), false);
     }
 
     @Test
-    void unrelatedPlayerModelSubmissionDoesNotReplaceTheSkinPose() {
+    void unrelatedPlayerModelSubmissionDoesNotReplaceTheSkinPose() throws ReflectiveOperationException {
         assertClothingFollowsSkin(false, Identifier.parse("mca:test_skin"), Identifier.parse("mca:temp"), true);
     }
 
@@ -65,14 +66,14 @@ class ThirdPersonPoseSubmissionTest {
             buckets.put(a, true);
             buckets.put(b, false);
             if (buckets.keySet().iterator().next() == b) {
-                assertOutlineWithAvailableClothing(first, second);
+                assertClothingFollowsSkin(true, first, second, false);
                 return;
             }
             buckets.clear();
             buckets.put(b, true);
             buckets.put(a, false);
             if (buckets.keySet().iterator().next() == a) {
-                assertOutlineWithAvailableClothing(second, first);
+                assertClothingFollowsSkin(true, second, first, false);
                 return;
             }
         }
@@ -80,15 +81,17 @@ class ThirdPersonPoseSubmissionTest {
     }
 
     @SuppressWarnings("unchecked")
-    private static void assertOutlineWithAvailableClothing(Identifier skin, Identifier clothing)
-            throws ReflectiveOperationException {
+    private static void assertClothingFollowsSkin(boolean outlineOnly, Identifier skin, Identifier clothing,
+                                                  boolean submitUnrelatedModel) throws ReflectiveOperationException {
+        SharedConstants.tryDetectVersion();
+        Bootstrap.bootStrap();
         // The headless fixture tests draw order. Supply a resource lookup result without a GPU.
         var field = VillagerLayer.class.getDeclaredField("TEXTURE_EXIST_CACHE");
         field.setAccessible(true);
         var availability = (Map<Identifier, Boolean>) field.get(null);
         Boolean previous = availability.put(clothing, true);
         try {
-            assertClothingFollowsSkin(true, skin, clothing, false);
+            drawClothing(outlineOnly, skin, clothing, submitUnrelatedModel);
         } finally {
             if (previous == null) {
                 availability.remove(clothing);
@@ -98,10 +101,20 @@ class ThirdPersonPoseSubmissionTest {
         }
     }
 
-    private static void assertClothingFollowsSkin(boolean outlineOnly, Identifier skinTexture,
-                                                  Identifier clothingTexture, boolean submitUnrelatedModel) {
-        SharedConstants.tryDetectVersion();
-        Bootstrap.bootStrap();
+    private static VillagerEntityMCARenderer headlessRenderer(PlayerModel skin) throws ReflectiveOperationException {
+        // Only getModel() and clothingTexture(state) are used; a full renderer needs a live graphics context.
+        var unsafeField = Unsafe.class.getDeclaredField("theUnsafe");
+        unsafeField.setAccessible(true);
+        var renderer = (VillagerEntityMCARenderer) ((Unsafe) unsafeField.get(null))
+                .allocateInstance(VillagerEntityMCARenderer.class);
+        var model = LivingEntityRenderer.class.getDeclaredField("model");
+        model.setAccessible(true);
+        model.set(renderer, skin);
+        return renderer;
+    }
+
+    private static void drawClothing(boolean outlineOnly, Identifier skinTexture, Identifier clothingTexture,
+                                     boolean submitUnrelatedModel) throws ReflectiveOperationException {
         ModelPart baked = LayerDefinition.create(PlayerModel.createMesh(CubeDeformation.NONE, false),
                 64, 64).bakeRoot();
         ModelPart leg = baked.getChild("right_leg");
@@ -121,10 +134,9 @@ class ThirdPersonPoseSubmissionTest {
         PlayerModel skin = new PlayerModel(new ModelPart(List.of(drawAnimation), children), false);
         VillagerOverlayModel clothing = new VillagerOverlayModel(LayerDefinition.create(
                 MCAModelGeometry.overlayData(new CubeDeformation(0.0625F), false), 64, 64).bakeRoot(), false);
-        // Supply an already resolved texture for the headless fixture.
-        VillagerLayer.cached("clothes:" + clothingTexture + ":normal", ignored -> clothingTexture);
-        ClothingLayer layer = new ClothingLayer(() -> skin, clothing, "normal");
-        AvatarRenderState state = new VillagerRenderState();
+        ClothingLayer layer = new ClothingLayer(headlessRenderer(skin), clothing, false);
+        var state = new VillagerRenderState();
+        state.body = new DynamicSkinCache.BodyTextures(skinTexture, clothingTexture, 0xFFFFFFFF, false);
         VillagerStateHolder.require(state).mca$setVillagerRenderData(new VillagerRenderData(
                 VillagerLike.PlayerModel.VILLAGER, visuals(clothingTexture)));
         state.ageInTicks = 20.25F;

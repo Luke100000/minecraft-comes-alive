@@ -34,7 +34,8 @@ public enum AgeState implements VillagerDimensions {
     }
 
     public static int getMaxAge() {
-        return Config.getServerConfig().villagerMaxAgeTime;
+        // Four growth stages must each have at least one tick.
+        return Math.max(4, Config.getServerConfig().villagerMaxAgeTime);
     }
 
     public static int getStageDuration() {

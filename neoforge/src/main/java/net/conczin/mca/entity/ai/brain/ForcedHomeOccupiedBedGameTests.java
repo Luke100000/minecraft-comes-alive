@@ -4,6 +4,7 @@ import com.mojang.datafixers.util.Pair;
 import net.conczin.mca.entity.VillagerEntityMCA;
 import net.conczin.mca.entity.VillagerFactory;
 import net.conczin.mca.entity.ai.MemoryModuleTypeMCA;
+import net.conczin.mca.gametest.GameTestTerrain;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.GlobalPos;
@@ -15,12 +16,11 @@ import net.minecraft.world.entity.ai.memory.MemoryModuleType;
 import net.minecraft.world.entity.ai.memory.WalkTarget;
 import net.minecraft.world.level.block.BedBlock;
 import net.minecraft.world.level.block.Blocks;
-import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.level.block.state.properties.BedPart;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.conczin.mca.neoforge.gametest.GameTest;
 import net.conczin.mca.neoforge.gametest.PrefixGameTestTemplate;
+
 @PrefixGameTestTemplate(false)
 public final class ForcedHomeOccupiedBedGameTests {
     private ForcedHomeOccupiedBedGameTests() {
@@ -140,14 +140,75 @@ public final class ForcedHomeOccupiedBedGameTests {
     }
 
     private static BlockPos placeBed(GameTestHelper helper, BlockPos foot, Direction facing) {
-        BlockPos head = foot.relative(facing);
         helper.getLevel().setBlock(foot.below(), Blocks.STONE.defaultBlockState(), 3);
-        helper.getLevel().setBlock(head.below(), Blocks.STONE.defaultBlockState(), 3);
-        BlockState footState = Blocks.RED_BED.defaultBlockState()
-                .setValue(BedBlock.FACING, facing)
-                .setValue(BedBlock.PART, BedPart.FOOT);
-        helper.getLevel().setBlock(foot, footState, 3);
-        helper.getLevel().setBlock(head, footState.setValue(BedBlock.PART, BedPart.HEAD), 3);
-        return head;
+        helper.getLevel().setBlock(foot.relative(facing).below(), Blocks.STONE.defaultBlockState(), 3);
+        return GameTestTerrain.placeBed(helper.getLevel(), foot, facing, Blocks.RED_BED.defaultBlockState());
+    }
+
+    @GameTest(batch = "mca_baseline_rest", templateNamespace = "minecraft", template = "bastion/blocks/air", timeoutTicks = 80)
+    public static void forcedHomeCheckLeavesDistantChunkAsleep(GameTestHelper helper) {
+        var level = helper.getLevel();
+        BlockPos feet = helper.absolutePos(new BlockPos(3, 1, 3));
+        var villager = spawnVillager(helper, feet);
+        try {
+            var home = GlobalPos.of(level.dimension(), feet.west(320));
+            villager.getBrain().setMemory(MemoryModuleType.HOME, home);
+            villager.getBrain().setMemory(MemoryModuleTypeMCA.FORCED_HOME, true);
+            helper.assertTrue(!level.isLoaded(home.pos()), "fixture: home chunk already loaded");
+            runRestMovementAndSleepTasks(helper, villager);
+            helper.assertTrue(!level.isLoaded(home.pos()), "REST movement or sleep checks loaded the distant HOME chunk");
+            helper.assertTrue(!villager.isSleeping(), "An unloaded home must not be used for sleep");
+            helper.assertTrue(villager.getBrain().getMemoryInternal(MemoryModuleType.HOME).filter(home::equals).isPresent(),
+                    "Checking an unloaded home must not erase the assignment");
+            helper.succeed();
+        } finally {
+            villager.discard();
+        }
+    }
+
+    @GameTest(batch = "mca_baseline_rest", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void forcedHomeCanWalkTowardDistantLoadedBedWithoutSleeping(GameTestHelper helper) {
+        BlockPos feet = helper.absolutePos(new BlockPos(3, 1, 3));
+        BlockPos head = placeBed(helper, feet.west(48), Direction.WEST);
+        VillagerEntityMCA villager = spawnVillager(helper, feet);
+        try {
+            var level = helper.getLevel();
+            var home = GlobalPos.of(level.dimension(), head);
+            helper.assertTrue(level.isLoaded(head), "Fixture bed must already be loaded");
+            villager.getBrain().setMemory(MemoryModuleType.HOME, home);
+            villager.getBrain().setMemory(MemoryModuleTypeMCA.FORCED_HOME, true);
+            runRestMovementAndSleepTasks(helper, villager);
+            helper.assertTrue(!villager.isSleeping(), "A distant assigned bed is not yet a sleep position");
+            helper.assertTrue(villager.getBrain().getMemoryInternal(MemoryModuleType.HOME).filter(home::equals).isPresent()
+                            && villager.getBrain().getMemoryInternal(MemoryModuleType.WALK_TARGET)
+                            .filter(walk -> walk.getTarget().currentBlockPosition().equals(head)).isPresent(),
+                    "A distant loaded bed should still be the movement goal");
+            helper.succeed();
+        } finally {
+            villager.discard();
+        }
+    }
+
+    @GameTest(batch = "mca_baseline_rest", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void forcedHomeCanSleepWhenAssignedBedIsNearbyAndLoaded(GameTestHelper helper) {
+        BlockPos foot = helper.absolutePos(new BlockPos(5, 1, 5));
+        // The small air template does not clear a previous test's blocks at this offset.
+        for (BlockPos pos : BlockPos.betweenClosed(foot.north(), foot.east().above(2))) {
+            helper.getLevel().setBlock(pos, Blocks.AIR.defaultBlockState(), 3);
+        }
+        BlockPos head = placeBed(helper, foot, Direction.EAST);
+        VillagerEntityMCA villager = spawnVillager(helper, head.north());
+        try {
+            helper.assertTrue(helper.getLevel().noCollision(villager), "Fixture must leave the sleeper room to stand");
+            villager.getBrain().setMemory(MemoryModuleType.HOME, GlobalPos.of(helper.getLevel().dimension(), head));
+            villager.getBrain().setMemory(MemoryModuleTypeMCA.FORCED_HOME, true);
+            runRestMovementAndSleepTasks(helper, villager);
+            helper.assertTrue(villager.isSleeping() && villager.getSleepingPos().filter(head::equals).isPresent(),
+                    "A nearby loaded bed should still start sleep");
+            helper.succeed();
+        } finally {
+            if (villager.isSleeping()) villager.stopSleeping();
+            villager.discard();
+        }
     }
 }

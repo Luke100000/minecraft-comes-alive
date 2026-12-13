@@ -5,6 +5,7 @@ import net.conczin.mca.MCA;
 import net.conczin.mca.client.resources.VillagerAppearance;
 import net.conczin.mca.client.gui.immersive_library.SkinCache;
 import net.conczin.mca.client.model.VillagerOverlayModel;
+import net.conczin.mca.client.render.DynamicSkinCache;
 import net.conczin.mca.client.render.VillagerVisuals;
 import net.minecraft.client.model.player.PlayerModel;
 import net.minecraft.client.renderer.SubmitNodeCollector;
@@ -19,17 +20,25 @@ public class HairLayer extends VillagerLayer {
     }
 
     @Override
-    protected AvatarRenderState captureModel(AvatarRenderState state, VillagerVisuals visuals) {
-        return model.capture(getParentModel(), state, visuals, true, true, false);
-    }
-
-    @Override
     protected void renderFinal(PoseStack poseStack, SubmitNodeCollector collector, int light, AvatarRenderState state,
-                               AvatarRenderState modelState, VillagerVisuals visuals, float tickDelta, Visibility visibility) {
+                               VillagerVisuals visuals, float tickDelta, Visibility visibility) {
+        var modelState = model.capture(getParentModel(), state, visuals, true, true, false);
         int overlay = LivingEntityRenderer.getOverlayCoords(state, 0.0F);
         int color = VillagerAppearance.hairColor(visuals, tickDelta);
         VillagerAppearance.forEachHairLayer(visuals, identifier -> {
             Identifier texture = getTexture(identifier);
+            if (SkinCache.isLibraryIdentifier(identifier) || DynamicSkinCache.LIBRARY_CANVAS.equals(texture)) {
+                if (!canUse(texture)) return;
+                var layers = DynamicSkinCache.libraryHair(texture);
+                if (layers == null) return;
+                if (layers.tinted() != null) {
+                    renderModel(poseStack, collector, light, state, modelState, color, layers.tinted(), overlay, visibility);
+                }
+                if (layers.fixed() != null) {
+                    renderModel(poseStack, collector, light, state, modelState, 0xFFFFFFFF, layers.fixed(), overlay, visibility);
+                }
+                return;
+            }
             if (canUse(texture)) {
                 renderModel(poseStack, collector, light, state, modelState, color, texture, overlay, visibility);
             }

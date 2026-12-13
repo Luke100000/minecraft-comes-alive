@@ -66,7 +66,9 @@ import net.conczin.mca.server.DestinyLocationResolverGameTests;
 import net.conczin.mca.server.PlayerMarriageGameTests;
 import net.conczin.mca.network.BabyNamingValidationGameTests;
 import net.conczin.mca.network.EditorAuthorizationGameTests;
+import net.conczin.mca.network.VillagerTrackerGameTests;
 import net.conczin.mca.network.WhistleAuthorizationGameTests;
+import net.conczin.mca.server.VillagerLifecycleMaintenanceGameTests;
 import net.conczin.mca.server.command.AdminCooldownGameTests;
 import net.conczin.mca.server.world.data.PlayerSaveDataDimensionGameTests;
 import net.conczin.mca.server.world.data.PlayerSaveDataSafetyGameTests;
@@ -213,7 +215,9 @@ public final class McaGameTestRegistration {
             HuntingTaskGameTests.class,
             BabyNamingValidationGameTests.class,
             EditorAuthorizationGameTests.class,
+            VillagerTrackerGameTests.class,
             WhistleAuthorizationGameTests.class,
+            VillagerLifecycleMaintenanceGameTests.class,
             AdminCooldownGameTests.class,
             PlayerSaveDataDimensionGameTests.class,
             PlayerSaveDataSafetyGameTests.class,

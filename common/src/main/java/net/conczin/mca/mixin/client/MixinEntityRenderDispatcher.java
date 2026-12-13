@@ -1,7 +1,8 @@
 package net.conczin.mca.mixin.client;
 
 import com.llamalad7.mixinextras.injector.ModifyReturnValue;
-import net.conczin.mca.client.render.DynamicSkinCache;
+import net.conczin.mca.MCAClient;
+import net.conczin.mca.client.render.PlayerRenderState;
 import net.conczin.mca.client.render.VillagerRenderState;
 import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.client.renderer.entity.EntityRenderDispatcher;
@@ -55,12 +56,16 @@ public abstract class MixinEntityRenderDispatcher {
     @Unique
     private @Nullable AvatarRenderer<AbstractClientPlayer> mca$selectPlayerRenderer(EntityRenderer<?, ?> original,
                                                                                     AbstractClientPlayer player) {
-        if (original != playerRenderers.get(PlayerModelType.SLIM)
-                && original != playerRenderers.get(PlayerModelType.WIDE)) {
-            return null;
-        }
-        var baked = DynamicSkinCache.getBakedPlayerSkin(player);
-        return baked == null ? null : playerRenderers.get(baked.model());
+        var slim = playerRenderers.get(PlayerModelType.SLIM);
+        var wide = playerRenderers.get(PlayerModelType.WIDE);
+        if (original != slim && original != wide || player instanceof PlayerRenderState.AccountPreview
+                || PlayerRenderState.renderedClient(player) == null) return null;
+
+        var appearance = MCAClient.getRenderedVillagerPlayerData(player.getUUID()).orElse(null);
+        if (appearance == null) return null;
+        var expected = appearance.isSlim() ? slim : wide;
+        if (expected == null || expected == original) return null;
+        return PlayerRenderState.skin(player) == null ? null : expected;
     }
 
     @Inject(method = "getRenderer(Lnet/minecraft/client/renderer/entity/state/EntityRenderState;)Lnet/minecraft/client/renderer/entity/EntityRenderer;",

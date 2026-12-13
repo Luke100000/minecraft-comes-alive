@@ -1,8 +1,8 @@
 package net.conczin.mca.client.render.layer;
 
-import com.google.common.collect.Maps;
 import com.mojang.blaze3d.vertex.PoseStack;
 import net.conczin.mca.MCA;
+import net.conczin.mca.client.model.MCAModelLayers;
 import net.conczin.mca.client.model.VillagerOverlayModel;
 import net.conczin.mca.client.render.DynamicSkinCache;
 import net.conczin.mca.client.render.GeneratedTextures;
@@ -11,8 +11,11 @@ import net.conczin.mca.client.render.VillagerStateHolder;
 import net.conczin.mca.client.render.VillagerVisuals;
 import net.minecraft.IdentifierException;
 import net.minecraft.client.Minecraft;
+import net.conczin.mca.util.MaxSizeHashMap;
+import net.minecraft.client.model.geom.ModelLayerLocation;
 import net.minecraft.client.model.player.PlayerModel;
 import net.minecraft.client.renderer.SubmitNodeCollector;
+import net.minecraft.client.renderer.entity.EntityRendererProvider;
 import net.minecraft.client.renderer.entity.LivingEntityRenderer;
 import net.minecraft.client.renderer.entity.RenderLayerParent;
 import net.minecraft.client.renderer.entity.layers.RenderLayer;
@@ -23,22 +26,32 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.util.ARGB;
 import org.jetbrains.annotations.Nullable;
 
+import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
 
 public abstract class VillagerLayer extends RenderLayer<AvatarRenderState, PlayerModel> {
-    private static final Map<String, Identifier> TEXTURE_CACHE = Maps.newHashMap();
-    private static final Map<Identifier, Boolean> TEXTURE_EXIST_CACHE = Maps.newHashMap();
-
-    static {
-        TEXTURE_EXIST_CACHE.put(MCA.locate("temp"), true);
-    }
+    private static final int MAX_RESOURCE_LOOKUPS = 4096;
+    private static final Map<String, Identifier> TEXTURE_CACHE = new MaxSizeHashMap<>(MAX_RESOURCE_LOOKUPS);
+    private static final Map<Identifier, Boolean> TEXTURE_EXIST_CACHE = new MaxSizeHashMap<>(MAX_RESOURCE_LOOKUPS);
 
     public final VillagerOverlayModel model;
 
     public VillagerLayer(RenderLayerParent<AvatarRenderState, PlayerModel> renderer, VillagerOverlayModel model) {
         super(renderer);
         this.model = model;
+    }
+
+    /** Attachments precede armor; NPC clothing sits between the face and hair. */
+    public static void install(EntityRendererProvider.Context context,
+                               LivingEntityRenderer<?, AvatarRenderState, PlayerModel> renderer,
+                               List<RenderLayer<AvatarRenderState, PlayerModel>> layers,
+                               ModelLayerLocation face, ModelLayerLocation hair, boolean slim,
+                               VillagerLayer... clothing) {
+        layers.add(0, new MorphologyLayer(renderer, context.bakeLayer(MCAModelLayers.PLAYER_ATTACHMENTS)));
+        layers.add(new FaceLayer(renderer, new VillagerOverlayModel(context.bakeLayer(face), slim).hideWears()));
+        for (var layer : clothing) layers.add(layer);
+        layers.add(new HairLayer(renderer, new VillagerOverlayModel(context.bakeLayer(hair), false)));
     }
 
     protected boolean isTranslucent() {
@@ -48,8 +61,6 @@ public abstract class VillagerLayer extends RenderLayer<AvatarRenderState, Playe
     protected boolean accepts(AvatarRenderState state) {
         return true;
     }
-
-    protected abstract AvatarRenderState captureModel(AvatarRenderState state, VillagerVisuals visuals);
 
     @Override
     public void submit(PoseStack poseStack, SubmitNodeCollector collector, int light, AvatarRenderState state, float yRot, float xRot) {
@@ -61,34 +72,43 @@ public abstract class VillagerLayer extends RenderLayer<AvatarRenderState, Playe
                 && (state.skin == null || !DynamicSkinCache.isBakedPlayerTexture(state.skin.body().texturePath()))) {
             return;
         }
-        VillagerVisuals visuals = VillagerVisuals.require(state);
-        AvatarRenderState modelState = captureModel(state, visuals);
         Visibility visibility = Visibility.of(state);
+        if (visibility == Visibility.HIDDEN) return;
+        VillagerVisuals visuals = VillagerVisuals.require(state);
         float tickDelta = state.ageInTicks - (float)Math.floor(state.ageInTicks);
-        renderFinal(poseStack, collector, light, state, modelState, visuals, tickDelta, visibility);
+        renderFinal(poseStack, collector, light, state, visuals, tickDelta, visibility);
     }
 
-    protected record Visibility(boolean visible, boolean translucent, boolean glowing) {
+    protected enum Visibility {
+        VISIBLE, TRANSLUCENT, OUTLINE, HIDDEN;
+
         static Visibility of(AvatarRenderState state) {
-            return new Visibility(!state.isInvisible, state.isInvisible && !state.isInvisibleToPlayer, state.appearsGlowing());
+            if (!state.isInvisible) return VISIBLE;
+            if (!state.isInvisibleToPlayer) return TRANSLUCENT;
+            return state.appearsGlowing() ? OUTLINE : HIDDEN;
+        }
+
+        @Nullable RenderType renderType(PlayerModel model, Identifier texture, boolean translucentLayer) {
+            return switch (this) {
+                case VISIBLE -> translucentLayer ? RenderTypes.entityTranslucentCullItemTarget(texture) : model.renderType(texture);
+                case TRANSLUCENT -> RenderTypes.entityTranslucentCullItemTarget(texture);
+                case OUTLINE -> RenderTypes.outline(texture);
+                case HIDDEN -> null;
+            };
+        }
+
+        int tint(int color) {
+            return this == TRANSLUCENT ? ARGB.multiply(color, 0x26FFFFFF) : color;
         }
     }
 
     protected abstract void renderFinal(PoseStack poseStack, SubmitNodeCollector collector, int light, AvatarRenderState state,
-                                        AvatarRenderState modelState, VillagerVisuals visuals, float tickDelta, Visibility visibility);
+                                        VillagerVisuals visuals, float tickDelta, Visibility visibility);
     protected void renderModel(PoseStack poseStack, SubmitNodeCollector collector, int light, AvatarRenderState state,
                                AvatarRenderState modelState, int color, Identifier texture, int overlay, Visibility visibility) {
-        RenderType layer;
-        if (visibility.translucent()) {
-            layer = RenderTypes.entityTranslucentCullItemTarget(texture);
-        } else if (visibility.visible()) {
-            layer = isTranslucent() ? RenderTypes.entityTranslucentCullItemTarget(texture) : model.renderType(texture);
-        } else if (visibility.glowing()) {
-            layer = RenderTypes.outline(texture);
-        } else {
-            return;
-        }
-        int tint = visibility.translucent() ? ARGB.multiply(color, 0x26FFFFFF) : color;
+        RenderType layer = visibility.renderType(model, texture, isTranslucent());
+        if (layer == null) return;
+        int tint = visibility.tint(color);
         // Solid outline buckets have no guaranteed texture order. Draw dependent
         // outlines after the skin without changing translucent depth sorting.
         var orderedCollector = layer.isOutline() ? collector.order(1) : collector;
@@ -99,13 +119,13 @@ public abstract class VillagerLayer extends RenderLayer<AvatarRenderState, Playe
     public static void clearTextureCaches() {
         TEXTURE_CACHE.clear();
         TEXTURE_EXIST_CACHE.clear();
-        TEXTURE_EXIST_CACHE.put(MCA.locate("temp"), true);
     }
 
     public static boolean canUse(@Nullable Identifier texture) {
         if (texture == null || MCA.isBlankString(texture.getPath())) {
             return false;
         }
+        if (DynamicSkinCache.LIBRARY_CANVAS.equals(texture)) return true;
         Minecraft client = Minecraft.getInstance();
         if (texture.getNamespace().equals("immersive_library")
                 || (texture.getNamespace().equals(MCA.MOD_ID) && texture.getPath().startsWith("dynamic/"))) {

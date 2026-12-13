@@ -1,5 +1,6 @@
 package net.conczin.mca.client.model;
 
+import com.mojang.blaze3d.vertex.PoseStack;
 import net.conczin.mca.Config;
 import net.conczin.mca.entity.VillagerLike;
 import net.conczin.mca.entity.ai.relationship.Gender;
@@ -28,7 +29,7 @@ public final class MCAModelMorphology {
 
     public static void applyBreastDimensions(VillagerVisuals visuals, ModelPart transform) {
         applyBreastDimensions(transform, visuals.breastSize(), visuals.dimensions().getBreasts(),
-                Config.getInstance().enableBoobs && visuals.female());
+                hasVisibleBreasts(visuals));
     }
 
     static void applyBreastDimensions(ModelPart transform, float rawBreastSize, float dimensionScale, boolean visible) {
@@ -46,6 +47,26 @@ public final class MCAModelMorphology {
         // so the X rotation commutes with that scale.
         transform.setPos(0.25F * scaleX, breastY * scaleYZ, breastZ * scaleYZ);
         setScale(transform, scaleX, scaleYZ, scaleYZ);
+    }
+
+    public record BabyPose(float limbAngle, float limbDistance, float headYaw) {
+        public static BabyPose at(float progress, float headYaw) {
+            return new BabyPose((float) Math.cos(progress / 9.0F) * 3.0F,
+                    (float) Math.sin(progress / 12.0F), headYaw + (float) Math.sin(progress / 2.0F));
+        }
+    }
+
+    public static void applyBodyScale(PoseStack poseStack, VillagerVisuals visuals, boolean passenger) {
+        float width = visuals.rawHorizontalScaleFactor();
+        poseStack.scale(width, visuals.rawVerticalScaleFactor(), width);
+        if (visuals.baby() && !passenger) {
+            poseStack.translate(0.0F, 0.6F, 0.0F);
+        }
+    }
+
+    public static boolean hasVisibleBreasts(VillagerVisuals visuals) {
+        return Config.getInstance().enableBoobs && visuals.female()
+                && visuals.breastSize() * visuals.dimensions().getBreasts() > 0.0F;
     }
 
     public static void applyHeadScale(ModelPart head, ModelPart hat, float scale) {

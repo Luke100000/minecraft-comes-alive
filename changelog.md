@@ -1,3 +1,61 @@
+# Unreleased
+
+* We recommend backing up your world before updating.
+
+* Internal improvements and optimisations.
+
+## Appearance
+* Sleeping villagers now stand upright in the Villager Editor preview.
+* Removed two duplicate hairstyles, including the extra bald option. Both styles are now under Neutral. (7/19 png files)
+* Closed Eyes is back in the Villager Editor for both players and villagers.
+* Fixed the Villager Editor's Vanilla (V) button. It made players too short and gave villagers the wrong proportions.
+* Fixed the Villager Editor preview keeping your custom proportions when you switched from Player to Vanilla. It now shows vanilla proportions right away.
+* Fixed a bug that made some baby villagers' heads look too big.
+* Dyeing hair from the Skin Library now changes only the grayscale parts. Details like flowers keep their original colors, even when you export the skin.
+* Fixed a bug that could make exported skins use a different Skin Library texture from the one shown in the editor.
+* Resource packs can now use a separate eye texture for Heterochromia.
+
+## Villagers
+* Set Home improvements.
+* Villagers avoid shortcuts down stairs that could make them take fall damage.
+* Villagers keep their home village when they travel through portals. Moving to a new village frees up their old bed and removes them from the old resident list, even across dimensions or after a village merger.
+* Fixed a bug that could interrupt a villager's walk when they looked for a bed or workstation.
+* The Villager Tracker no longer points to the previous villager when you switch to someone it can't locate.
+* Woodcutters stop chopping when their axe breaks.
+* Fixed a conflict with Lithium that could make villagers stop fleeing right after taking damage.
+* Archers are better at retreating around corners and avoiding dead ends.
+
+## Villager conversion
+* Vanilla villagers keep their inventory, including food and seeds, when MCA converts them. Villagers and zombie villagers also keep their trades, trading experience and reputation.
+* MCA can convert whitelisted villagers from other mods if their items fit in the first 27 slots. If any extra slot contains an item, MCA leaves the villager alone.
+* MCA now lets you finish curing a vanilla zombie villager if you've already started.
+* If another mod prevents an infection or cure, the villager or zombie villager no longer disappears.
+* Fixed a bug that could bring dying villagers and zombies back to life during conversion.
+
+## Families and cribs
+* For pregnancies that start after this update, the family tree remembers both parents even if they remarry, turn into zombies or get cured. Restarting the server won't erase that information.
+* A villager can still give birth if the other parent dies. If you resurrect both parents, the family tree links them to their child again.
+* If your inventory is full, the baby stays in the crib and you'll see a message.
+* You keep the crib if you can't place it.
+* Fixed a bug that let players accept the same `/mca procreate` request more than once. The player who sent the request needs a free inventory slot for the baby.
+* A divorce now uses just one sheet of divorce papers.
+
+## Villages and saves
+* Collected mail no longer reappears when you reopen the world.
+* If MCA can't read your family tree, Civil Registry, inbox or appearance data, it won't overwrite the affected save file.
+* If MCA can't read your local `mca.json`, it warns you once at startup and leaves the file untouched. MCA uses default settings until you fix the file and restart Minecraft.
+* If you restart the server while summoning the Reaper, the ritual resumes when the area loads.
+* Inn guests try another spot if their first choice chunk hasn't loaded yet.
+* Tax chests now accept items that fit even when there's no room for the rest. MCA also skips invalid tax prices.
+
+## Server settings and commands
+* Setting `villagerMaxAgeTime` below four ticks now gives each growth stage one tick.
+* If several villages share a name, the delete command now tells you how to remove the right one. Run `/mca-admin listVillages` in that dimension, then use `/mca-admin removeVillageWithId <id>`.
+* Fixed ChatAI remembering recent conversations after leaving and reopening a world.
+* Disabling villager actions in ChatAI now takes effect even if you're still waiting for a reply.
+
+# 7.8.1
+
 # 8.2.1
 
 * Back up your world before updating.
