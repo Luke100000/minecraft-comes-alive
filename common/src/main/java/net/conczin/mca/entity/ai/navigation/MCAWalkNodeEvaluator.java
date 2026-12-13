@@ -16,6 +16,7 @@ import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.level.CollisionGetter;
 import net.minecraft.world.level.PathNavigationRegion;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.LiquidBlock;
@@ -419,7 +420,7 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
             if (candidate == null) {
                 continue;
             }
-            if (requiresGroundJumpFromFlowingWater(origin, candidate) || dropsThroughScaffoldFrame(origin, candidate)) {
+            if (requiresGroundJumpFromFlowingWater(origin, candidate) || hasUnsafeDrop(origin, candidate)) {
                 continue;
             }
 
@@ -475,7 +476,7 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
         return writeIndex;
     }
 
-    private boolean dropsThroughScaffoldFrame(Node origin, Node destination) {
+    private boolean hasUnsafeDrop(Node origin, Node destination) {
         if (destination.y >= origin.y
                 || isClimbable(origin.x, origin.y, origin.z)
                 || isClimbable(destination.x, destination.y, destination.z)) {
@@ -488,7 +489,26 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
                 return true;
             }
         }
-        return false;
+        // Vanilla counts whole node levels. At the limit an actor can land on a
+        // lower tread, including by overhanging the far edge of the block.
+        int limit = this.mob.getMaxFallDistance();
+        if (origin.y - destination.y < limit || destination.type != PathType.WALKABLE) return false;
+
+        var level = this.currentContext.level();
+        BlockPos support = this.collisionPos.set(destination.x, destination.y - 1, destination.z);
+        VoxelShape shape = this.currentContext.getBlockState(support)
+                .getCollisionShape(level, support, CollisionContext.of(this.mob));
+        if (shape.isEmpty() || Block.isFaceFull(shape, Direction.UP)) return false;
+
+        // Could the body fit just below the safe height while still overlapping this tile?
+        // The collision region also includes proposed blocks and any neighboring stops.
+        AABB body = getDepartureBox(origin);
+        double y = body.minY - limit - 2 * FLOOR_EPSILON + body.getYsize() / 2;
+        Vec3 center = new Vec3(destination.x + 0.5D, y, destination.z + 0.5D);
+        var centers = AABB.ofSize(center, 1 + body.getXsize() - 2 * FLOOR_EPSILON, FLOOR_EPSILON,
+                1 + body.getZsize() - 2 * FLOOR_EPSILON);
+        return level.findFreePosition(this.mob, Shapes.create(centers), center,
+                body.getXsize(), body.getYsize(), body.getZsize()).isPresent();
     }
 
     private boolean requiresGroundJumpFromFlowingWater(Node origin, Node candidate) {
