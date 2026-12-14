@@ -353,15 +353,15 @@ public final class NavigationPhysicalSafetyGameTests {
         Traits.all().forEach(traveler.getTraits()::removeTrait);
         traveler.refreshDimensions();
         traveler.updateAttributes();
-        traveler.setPathfindingMalus(PathType.DAMAGE_FIRE, -1.0F);
-        traveler.setPathfindingMalus(PathType.DANGER_FIRE, 0.0F);
+        traveler.setPathfindingMalus(PathType.FIRE, -1.0F);
+        traveler.setPathfindingMalus(PathType.FIRE_IN_NEIGHBOR, 0.0F);
         helper.assertTrue(traveler.getMaxFallDistance() == 3, "Expected ordinary three-level fall limit");
         var evaluator = new MCAWalkNodeEvaluator();
         try {
             evaluator.prepare(new PathNavigationRegion(level, ground.offset(-5, -2, -5),
                     ground.offset(5, 12, 5)), traveler);
             var start = evaluator.getStart();
-            helper.assertTrue(start.asBlockPos().equals(fire) && start.type == PathType.DAMAGE_FIRE && start.costMalus < 0,
+            helper.assertTrue(start.asBlockPos().equals(fire) && start.type == PathType.FIRE && start.costMalus < 0,
                     "Test must genuinely start at the negative-malus fire node, got " + start.type + "/" + start.costMalus);
             var buffer = new Node[32];
             int count = evaluator.getNeighbors(buffer, start);

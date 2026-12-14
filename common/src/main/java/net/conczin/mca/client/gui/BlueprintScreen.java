@@ -18,8 +18,6 @@ import net.conczin.mca.util.compat.ButtonWidget;
 import net.conczin.mca.util.localization.FlowingText;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.ActiveTextCollector;
-import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
@@ -33,7 +31,6 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.resources.Identifier;
 import net.minecraft.tags.TagKey;
-import net.minecraft.util.FormattedCharSequence;
 import net.minecraft.util.Mth;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Block;
@@ -236,21 +233,23 @@ public class BlueprintScreen extends ExtendedScreen {
         removeRoomButton = null;
         removeBuildingButton = null;
 
-        addRenderableWidget(new NavigationButton(5, 5, 20, "gui.button.backarrow", b -> setPage("close")));
+        addRenderableWidget(Button.builder(Component.translatable("gui.button.backarrow"), b -> setPage("close"))
+                .bounds(5, 5, 20, 20).build());
 
         //page selection
         int layoutY = layoutBaseY();
         int bx = width / 2 - MAP_NAVIGATION_OFFSET;
         int by = height / 2 - 56;
         if (page.equals("empty")) {
-            var addBuilding = new NavigationButton(width / 2 - 48, layoutY + 5, 96, "gui.blueprint.addBuilding",
-                    b -> Network.sendToServer(new ReportBuildingMessage(ReportBuildingMessage.Action.ADD_BUILDING)));
-            addBuilding.setTooltip(Tooltip.create(Component.translatable("gui.blueprint.addBuilding.tooltip")));
-            addRenderableWidget(addBuilding);
+            addRenderableWidget(Button.builder(Component.translatable("gui.blueprint.addBuilding"),
+                            b -> Network.sendToServer(new ReportBuildingMessage(ReportBuildingMessage.Action.ADD_BUILDING)))
+                    .bounds(width / 2 - 48, layoutY + 5, 96, 20)
+                    .tooltip(Tooltip.create(Component.translatable("gui.blueprint.addBuilding.tooltip")))
+                    .build());
         } else if (!page.equals("rename") && !page.equals("waiting")) {
             for (String p : new String[]{"map", "rank", "catalog", "villagers", "rules"}) {
-                ButtonWidget widget = new NavigationButton(bx, by, NAVIGATION_WIDTH, "gui.blueprint." + p, b -> setPage(p));
-                addRenderableWidget(widget);
+                Button widget = addRenderableWidget(Button.builder(Component.translatable("gui.blueprint." + p), b -> setPage(p))
+                        .bounds(bx, by, NAVIGATION_WIDTH, 20).build());
                 if (page.equals(p) || ("advanced".equals(page) && "map".equals(p))) {
                     widget.active = false;
                 }
@@ -454,36 +453,6 @@ public class BlueprintScreen extends ExtendedScreen {
                     setPage("map");
                 }));
                 break;
-        }
-    }
-
-    static final class NavigationButton extends ButtonWidget {
-        private FormattedCharSequence measuredText;
-        private Font measuredFont;
-        private int textWidth;
-
-        NavigationButton(int x, int y, int width, String key, OnPress onPress) {
-            super(x, y, width, 20, Component.translatable(key), onPress);
-        }
-
-        @Override
-        protected void extractContents(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
-            extractDefaultSprite(graphics);
-            extractLabel(graphics.textRendererForWidget(this, GuiGraphicsExtractor.HoveredTextEffects.NONE),
-                    Minecraft.getInstance().font);
-        }
-
-        void extractLabel(ActiveTextCollector output, Font font) {
-            var message = getMessage();
-            var text = message.getVisualOrderText();
-            if (text != measuredText || font != measuredFont) {
-                textWidth = font.width(text);
-                measuredText = text;
-                measuredFont = font;
-            }
-            // Native deferred text carries its own clipping; no manual flush is needed.
-            output.defaultScrollingHelper(message, getX() + getWidth() / 2, getX() + 2, getX() + getWidth() - 2,
-                    getY(), getY() + getHeight(), textWidth, font.lineHeight, output.defaultParameters());
         }
     }
 
