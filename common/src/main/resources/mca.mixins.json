@@ -36,6 +36,7 @@
     "MixinTranslatableContents",
     "MixinTypedInstance",
     "MixinVillager",
+    "MixinWalkNodeEvaluator",
     "MixinZombie",
     "MixinZombieVillager"
   ],

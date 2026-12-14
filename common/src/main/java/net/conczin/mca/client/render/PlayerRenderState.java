@@ -21,27 +21,36 @@ public final class PlayerRenderState implements AutoCloseable {
     }
 
     private final Holder owner;
-    private final @Nullable PlayerRenderState previous;
-    private final @Nullable VillagerRenderData data;
-    private final @Nullable PlayerBodySkin skin;
+    private @Nullable VillagerRenderData data;
+    private @Nullable PlayerBodySkin skin;
+    private boolean resolved;
 
-    public PlayerRenderState(AbstractClientPlayer player) {
-        this.owner = (Holder) player;
-        this.previous = owner.mca$getRenderState();
-        if (previous != null) {
-            data = previous.data;
-            skin = previous.skin;
-        } else {
-            data = snapshot(player, appearance(player));
-            skin = bake(player, data);
-        }
+    private PlayerRenderState(Holder owner) {
+        this.owner = owner;
         owner.mca$setRenderState(this);
+    }
+
+    /** Nested lookups share the extraction; a hidden hand pass never needs to resolve a skin. */
+    public static @Nullable PlayerRenderState openIfNeeded(@Nullable AbstractClientPlayer player) {
+        if (player == null || (!(player instanceof AccountPreview) && renderedClient(player) == null)) return null;
+        Holder owner = (Holder) player;
+        return owner.mca$getRenderState() == null ? new PlayerRenderState(owner) : null;
+    }
+
+    private void resolve(AbstractClientPlayer player) {
+        if (resolved) return;
+        data = snapshot(player, appearance(player));
+        skin = bake(player, data);
+        resolved = true;
     }
 
     public static @Nullable PlayerBodySkin skin(AbstractClientPlayer player) {
         if (player instanceof AccountPreview || renderedClient(player) == null) return null;
         PlayerRenderState scoped = ((Holder) player).mca$getRenderState();
-        if (scoped != null) return scoped.skin;
+        if (scoped != null) {
+            scoped.resolve(player);
+            return scoped.skin;
+        }
 
         var appearance = MCAClient.getRenderedVillagerPlayerData(player.getUUID()).orElse(null);
         return bake(player, snapshot(player, appearance));
@@ -50,7 +59,10 @@ public final class PlayerRenderState implements AutoCloseable {
     public static @Nullable VillagerRenderData data(Player player) {
         if (player instanceof Holder holder) {
             PlayerRenderState scoped = holder.mca$getRenderState();
-            if (scoped != null) return scoped.data;
+            if (scoped != null && player instanceof AbstractClientPlayer clientPlayer) {
+                scoped.resolve(clientPlayer);
+                return scoped.data;
+            }
         }
         return snapshot(player, appearance(player));
     }
@@ -86,6 +98,6 @@ public final class PlayerRenderState implements AutoCloseable {
 
     @Override
     public void close() {
-        owner.mca$setRenderState(previous);
+        owner.mca$setRenderState(null);
     }
 }

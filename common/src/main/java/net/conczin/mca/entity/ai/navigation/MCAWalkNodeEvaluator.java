@@ -514,12 +514,21 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
         return false;
     }
 
+    @Override
+    protected boolean isNeighborValid(@Nullable Node neighbor, Node origin) {
+        // A villager may start in danger, but must leave it via a valid destination.
+        return neighbor != null && !neighbor.closed && neighbor.type != PathType.BLOCKED
+                && neighbor.costMalus >= 0.0F;
+    }
+
     private boolean hasUnsafeDrop(Node origin, Node destination) {
         if (destination.y >= origin.y
                 || isClimbable(origin.x, origin.y, origin.z)
                 || isClimbable(destination.x, destination.y, destination.z)) {
             return false;
         }
+        int limit = this.mob.getMaxFallDistance();
+        if (origin.y - destination.y > limit) return true;
         // Ground movement cannot drop through the bottom plate of a suspended scaffold in the landing column.
         for (int y = origin.y; y > destination.y; y--) {
             BlockState state = this.currentContext.getBlockState(this.collisionPos.set(destination.x, y, destination.z));
@@ -529,7 +538,6 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
         }
         // Vanilla counts whole node levels. At the limit an actor can land on a
         // lower tread, including by overhanging the far edge of the block.
-        int limit = this.mob.getMaxFallDistance();
         if (origin.y - destination.y < limit || destination.type != PathType.WALKABLE) return false;
 
         var level = this.currentContext.level();

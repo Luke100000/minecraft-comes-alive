@@ -17,6 +17,8 @@
 * Resource packs can now use a separate eye texture for Heterochromia.
 
 ## Villagers
+* Villagers avoid unsafe drops without overlooking nearby safe routes.
+* Fixed extra wooden hoe drops from MCA farmers when Smarter Farmers is installed.
 * Set Home improvements.
 * Improved pathfinding so villagers are less likely to turn back and retrace their steps.
 * Villagers avoid shortcuts down stairs that could make them take fall damage.
