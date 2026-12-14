@@ -1,12 +1,15 @@
 package net.conczin.mca.entity.ai.navigation;
 
+import net.conczin.mca.entity.ai.PathingBlockInteraction;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.CollisionGetter;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.TrapDoorBlock;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.Half;
 import net.minecraft.world.level.pathfinder.PathComputationType;
 import net.minecraft.world.level.pathfinder.WalkNodeEvaluator;
 import net.minecraft.world.phys.AABB;
@@ -44,6 +47,39 @@ public final class PathNodeGeometry {
         AABB box = mob.getBoundingBox();
         return box.move(feet.x - (box.minX + box.maxX) * 0.5D,
                 feet.y - box.minY, feet.z - (box.minZ + box.maxZ) * 0.5D);
+    }
+
+    /** Recheck a horizontal step against the live blocks before the Brain operates its hatch. */
+    public static boolean canOpenStepHatch(CollisionGetter level, Mob mob, BlockPos lower, BlockPos upper) {
+        if (lower.getY() != upper.getY() || lower.distManhattan(upper) != 1) return false;
+        AABB low = bodyAt(mob, walkingPosition(level, lower, mob));
+        AABB high = bodyAt(mob, walkingPosition(level, upper, mob));
+        return canOpenStepHatch(level, mob, lower, upper, low, high);
+    }
+
+    static boolean canOpenStepHatch(CollisionGetter level, Mob mob, BlockPos lower, BlockPos upper, AABB low, AABB high) {
+        BlockPos hatch = lower.above();
+        BlockState state = level.getBlockState(hatch);
+        double rise = high.minY - low.minY;
+        if (!PathingBlockInteraction.isHandOpenableTrapDoor(state) || state.getValue(TrapDoorBlock.OPEN)
+                || state.getValue(TrapDoorBlock.HALF) != Half.TOP || state.getValue(TrapDoorBlock.POWERED)
+                || state.getValue(TrapDoorBlock.WATERLOGGED) || rise <= FLOOR_EPSILON
+                || rise > mob.maxUpStep() + FLOOR_EPSILON) return false;
+
+        AABB lift = low.expandTowards(0, rise, 0);
+        VoxelShape panel = state.getCollisionShape(level, hatch, CollisionContext.of(mob));
+        if (!Shapes.joinIsNotEmpty(panel.move(hatch.getX(), hatch.getY(), hatch.getZ()), Shapes.create(lift), BooleanOp.AND)) {
+            return false; // The villager already fits under the closed panel.
+        }
+        // Opening can turn an overhead obstruction into a wall across the step.
+        var opened = new PathingCollisionView(level, lower, upper, mob, hatch);
+        return clearsStep(opened, mob, lift, high);
+    }
+
+    static boolean clearsStep(CollisionGetter level, Mob mob, AABB lift, AABB high) {
+        // An upright panel can split two clear endpoints. Sweep the high body back over the low tread.
+        return level.noBlockCollision(mob, lift)
+                && level.noBlockCollision(mob, high.expandTowards(lift.minX - high.minX, 0, lift.minZ - high.minZ));
     }
 
     static boolean hasStandingSupport(CollisionGetter level, Mob mob, AABB body) {

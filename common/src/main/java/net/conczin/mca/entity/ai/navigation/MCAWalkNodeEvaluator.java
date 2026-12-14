@@ -494,12 +494,15 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
         if (step <= FLOOR_EPSILON + BOX_EPSILON || step > this.mob.maxUpStep() + FLOOR_EPSILON) {
             return true;
         }
-        AABB low = from.minY < to.minY ? from : to;
-        AABB high = from.minY < to.minY ? to : from;
+        boolean ascending = from.minY < to.minY;
+        AABB low = ascending ? from : to;
+        AABB high = ascending ? to : from;
         var collisions = new PathingCollisionView(this.currentContext.level(), origin, candidate, this.mob);
         // A short overhang can end before the actual step. Do not require lifting in place.
-        return collisions.noBlockCollision(this.mob, low.expandTowards(0.0D, step, 0.0D))
-                || canStepUpTo(low, high, new Vec3(high.minX - low.minX, 0.0D, high.minZ - low.minZ), collisions, false);
+        return PathNodeGeometry.clearsStep(collisions, this.mob, low.expandTowards(0.0D, step, 0.0D), high)
+                || canStepUpTo(low, high, new Vec3(high.minX - low.minX, 0.0D, high.minZ - low.minZ), collisions, false)
+                || PathNodeGeometry.canOpenStepHatch(this.currentContext.level(), this.mob,
+                        (ascending ? origin : candidate).asBlockPos(), (ascending ? candidate : origin).asBlockPos(), low, high);
     }
 
     private boolean hasOverheadBlock(Node node) {

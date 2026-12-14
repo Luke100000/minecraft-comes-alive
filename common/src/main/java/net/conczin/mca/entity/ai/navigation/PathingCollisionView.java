@@ -30,12 +30,18 @@ final class PathingCollisionView implements CollisionGetter {
     private final BlockPos first;
     private final BlockPos second;
     private final int bodyHeight;
+    @Nullable private final BlockPos openedHatch;
 
     PathingCollisionView(CollisionGetter level, Node first, Node second, Mob mob) {
         this(level, first.asBlockPos(), second.asBlockPos(), mob);
     }
 
     PathingCollisionView(CollisionGetter level, BlockPos first, BlockPos second, Mob mob) {
+        this(level, first, second, mob, null);
+    }
+
+    PathingCollisionView(CollisionGetter level, BlockPos first, BlockPos second, Mob mob, @Nullable BlockPos openedHatch) {
+        this.openedHatch = openedHatch;
         this.level = level;
         this.first = first;
         this.second = second;
@@ -44,6 +50,7 @@ final class PathingCollisionView implements CollisionGetter {
 
     PathingCollisionView(CollisionGetter level, BlockPos node, Mob mob) {
         this.level = level;
+        this.openedHatch = null;
         this.first = node;
         this.second = node;
         this.bodyHeight = Math.max(
@@ -57,13 +64,14 @@ final class PathingCollisionView implements CollisionGetter {
         BlockState state = this.level.getBlockState(pos);
         if (state.getBlock() instanceof TrapDoorBlock) {
             if (!PathingBlockInteraction.isHandOpenableTrapDoor(state)) return state;
+            if (pos.equals(this.openedHatch)) return state.setValue(TrapDoorBlock.OPEN, true);
             if (this.first.getX() == this.second.getX()
                     && this.first.getZ() == this.second.getZ()
                     && this.first.getY() != this.second.getY()
                     && pos.getX() == this.first.getX() && pos.getZ() == this.first.getZ()
                     && pos.getY() > Math.min(this.first.getY(), this.second.getY())
                     && pos.getY() < Math.max(this.first.getY(), this.second.getY())) {
-                // A hatch is part of the route only for a same-column descent/ascent.
+                // A vertical hatch lies between nodes of the same column.
                 return state.setValue(TrapDoorBlock.OPEN, true);
             }
             if ((pos.equals(this.first)

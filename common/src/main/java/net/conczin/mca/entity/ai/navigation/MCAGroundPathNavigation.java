@@ -1570,10 +1570,31 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
         return !PathNodeGeometry.hasStandingSupport(this.level, this.mob, body.move(dx * approach, 0.0D, dz * approach));
     }
 
+    /** The centre can enter the last block before the trailing edge steps off the previous support. */
+    public boolean needsFinalStepDown(WalkTarget command) {
+        if (command != this.admittedWalkTarget || command.getCloseEnoughDist() != 0
+                || !(command.getTarget() instanceof PersistentPathTarget) || this.path == null || !this.path.canReach()
+                || this.path.getNodeCount() < 2 || this.path.getNextNodeIndex() != this.path.getNodeCount() - 1) return false;
+
+        BlockPos target = command.getTarget().currentBlockPosition();
+        if (!target.equals(this.mob.blockPosition()) || !target.equals(this.path.getNextNodePos())
+                || this.mob.getY() <= target.getY() + PathNodeGeometry.FLOOR_EPSILON
+                || !this.mob.onGround() || this.mob.isInLiquid() || this.mob.onClimbable()
+                || !this.level.isEmptyBlock(target)) return false;
+
+        BlockPos previous = this.path.getNodePos(this.path.getNodeCount() - 2);
+        if (!this.mob.isSupportedBy(previous.below()) && !this.mob.isSupportedBy(previous)) return false;
+        AABB landing = PathNodeGeometry.bodyAt(this.mob, Vec3.atBottomCenterOf(target));
+        return PathNodeGeometry.hasStandingSupport(this.level, this.mob, landing)
+                && this.level.noBlockCollision(this.mob, landing);
+    }
+
     private boolean hasUnreachedFinalTarget() {
         if (this.path == null || !this.path.canReach() || this.path.getNodeCount() == 0) return false;
         WalkTarget walkTarget = this.mob.getBrain().getMemoryInternal(MemoryModuleType.WALK_TARGET).orElse(null);
-        return walkTarget != null && walkTarget.getTarget() instanceof MultiTargetPositionTracker target
+        if (walkTarget == null) return false;
+        if (needsFinalStepDown(walkTarget)) return true;
+        return walkTarget.getTarget() instanceof MultiTargetPositionTracker target
                 && target.getPathTargets(this.mob).contains(this.path.getTarget())
                 && !target.isReached(this.mob, 0);
     }
