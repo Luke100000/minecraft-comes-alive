@@ -18,6 +18,9 @@ public final class OptionalModMixinPlugin implements IMixinConfigPlugin {
             "net.conczin.mca.mixin.compat",
             new OptionalMixins("fuzs.opentogether.common.world.level.block.DoubleFenceGateLogic",
                     List.of("MixinOpenTogetherFenceGate"), false),
+            "net.conczin.mca.mixin.compat.smarterfarmers",
+            new OptionalMixins("net.mehvahdjukaar.smarterfarmers.SFHarvestFarmland",
+                    List.of("MixinSmarterFarmersHarvest"), false),
             "net.conczin.mca.mixin.client.journeymap",
             new OptionalMixins("journeymap.client.render.draw.DrawEntityStep",
                     List.of("MixinDrawEntityStep", "MixinEntityDTO"), true)

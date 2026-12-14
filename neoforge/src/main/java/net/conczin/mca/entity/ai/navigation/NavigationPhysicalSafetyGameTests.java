@@ -269,6 +269,117 @@ public final class NavigationPhysicalSafetyGameTests {
         descendStairwell(helper, false);
     }
 
+    @GameTest(batch = CLIMB_SAFETY_BATCH, templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 80)
+    public static void fourBlockDropAboveWalkableLedgeDoesNotPoisonLowerNodeIntoAirDrops(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var ground = helper.absolutePos(new BlockPos(16, 2, 16));
+        var landing = ground.above(13);
+        var lowerApproach = landing.south();
+        var upperPerch = landing.west().above(4);
+        var forced = new ArrayList<ChunkPos>();
+        GameTestTerrain.prepareFlatArea(helper, ground, 4, 20, forced);
+        CLIMB_SAFETY_CHUNKS.addAll(forced);
+        for (var feet : List.of(landing, lowerApproach, upperPerch)) {
+            level.setBlock(feet.below(), Blocks.STONE.defaultBlockState(), 3);
+        }
+        var traveler = spawnScaffoldingTraveler(level, lowerApproach);
+        CLIMB_SAFETY_ACTORS.add(traveler);
+        Traits.all().forEach(traveler.getTraits()::removeTrait);
+        traveler.refreshDimensions();
+        traveler.updateAttributes();
+        helper.assertTrue(traveler.getMaxFallDistance() == 3, "Expected ordinary three-level fall limit");
+
+        // A* can hold the canonical lower node while expanding a different parent.
+        // Control expansion order without fabricating a lower node or relying on A* tie breaks.
+        var evaluator = new MCAWalkNodeEvaluator();
+        try {
+            evaluator.prepare(new PathNavigationRegion(level, ground.offset(-5, -2, -5),
+                    ground.offset(5, 21, 5)), traveler);
+            var lowerStart = evaluator.getStart();
+            helper.assertTrue(lowerStart.asBlockPos().equals(lowerApproach), "Invalid lower approach fixture");
+            var buffer = new Node[32];
+            Node lower = null;
+            int count = evaluator.getNeighbors(buffer, lowerStart);
+            for (int i = 0; i < count; i++) {
+                if (buffer[i].asBlockPos().equals(landing)) {
+                    lower = buffer[i];
+                    break;
+                }
+            }
+            helper.assertTrue(lower != null && lower.type == PathType.WALKABLE && lower.costMalus >= 0.0F,
+                    "The lower ledge must first be offered as a real walkable destination");
+            var before = lower.costMalus;
+            var high = evaluator.findAcceptedNode(upperPerch.getX(), upperPerch.getY(), upperPerch.getZ(),
+                    0, upperPerch.getY(), Direction.WEST, PathType.WALKABLE);
+            helper.assertTrue(high != null && high.type == PathType.WALKABLE, "Invalid upper perch fixture");
+            helper.assertTrue(!offered(evaluator, high).contains(landing), "Four-level descent must not be offered");
+            helper.assertTrue(lower.type == PathType.WALKABLE && !lower.closed && lower.costMalus == before,
+                    "Rejected upper descent mutated the already-offered lower ledge: " + lower.type + "/" + lower.costMalus);
+            helper.assertTrue(offered(evaluator, lowerStart).contains(landing), "Lost independent safe lower approach");
+        } finally {
+            evaluator.done();
+        }
+        var navigation = (MCAGroundPathNavigation) traveler.getNavigation();
+        var path = navigation.createPathForPersistentIntent(Set.of(landing), 0);
+        helper.assertTrue(path != null && path.canReach() && path.getEndNode().asBlockPos().equals(landing)
+                        && navigation.moveTo(path, 0.6D),
+                "Lower approach must still have a real native route " + describePath(path));
+        requireUndamagedDescent(helper, traveler);
+        helper.succeedWhen(() -> helper.assertTrue(traveler.onGround() && traveler.blockPosition().equals(landing),
+                "Expected physical arrival at the independently reachable lower ledge"));
+    }
+
+    @GameTest(batch = CLIMB_SAFETY_BATCH, templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 80)
+    public static void villagerEscapingFireHazardStepsOntoWalkableNotBlockedDrop(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var ground = helper.absolutePos(new BlockPos(16, 2, 16));
+        var fire = ground.above(4);
+        var safe = fire.east();
+        var forced = new ArrayList<ChunkPos>();
+        GameTestTerrain.prepareFlatArea(helper, ground, 4, 11, forced);
+        CLIMB_SAFETY_CHUNKS.addAll(forced);
+        level.setBlock(fire.below(), Blocks.STONE.defaultBlockState(), 3);
+        level.setBlock(safe.below(), Blocks.STONE.defaultBlockState(), 3);
+        level.setBlock(fire, Blocks.FIRE.defaultBlockState(), 3);
+        var traveler = spawnScaffoldingTraveler(level, fire);
+        CLIMB_SAFETY_ACTORS.add(traveler);
+        Traits.all().forEach(traveler.getTraits()::removeTrait);
+        traveler.refreshDimensions();
+        traveler.updateAttributes();
+        traveler.setPathfindingMalus(PathType.DAMAGE_FIRE, -1.0F);
+        traveler.setPathfindingMalus(PathType.DANGER_FIRE, 0.0F);
+        helper.assertTrue(traveler.getMaxFallDistance() == 3, "Expected ordinary three-level fall limit");
+        var evaluator = new MCAWalkNodeEvaluator();
+        try {
+            evaluator.prepare(new PathNavigationRegion(level, ground.offset(-5, -2, -5),
+                    ground.offset(5, 12, 5)), traveler);
+            var start = evaluator.getStart();
+            helper.assertTrue(start.asBlockPos().equals(fire) && start.type == PathType.DAMAGE_FIRE && start.costMalus < 0,
+                    "Test must genuinely start at the negative-malus fire node, got " + start.type + "/" + start.costMalus);
+            var buffer = new Node[32];
+            int count = evaluator.getNeighbors(buffer, start);
+            boolean offeredSafe = false;
+            for (int i = 0; i < count; i++) {
+                var next = buffer[i];
+                offeredSafe |= next.asBlockPos().equals(safe);
+                helper.assertTrue(!next.closed && next.type != PathType.BLOCKED && next.costMalus >= 0
+                                && start.y - next.y <= traveler.getMaxFallDistance(),
+                        "Negative-malus origin admitted an invalid destination " + next.asBlockPos() + "/" + next.type);
+            }
+            helper.assertTrue(offeredSafe, "Hazard-origin filtering must still offer the safe exit");
+        } finally {
+            evaluator.done();
+        }
+        var navigation = (MCAGroundPathNavigation) traveler.getNavigation();
+        var path = navigation.createPathForPersistentIntent(Set.of(safe), 0);
+        helper.assertTrue(path != null && path.canReach() && path.getEndNode().asBlockPos().equals(safe)
+                        && navigation.moveTo(path, 0.6D), "Must move off the hazard onto the supported exit " + describePath(path));
+        helper.succeedWhen(() -> helper.assertTrue(traveler.isAlive() && traveler.onGround()
+                        && traveler.blockPosition().equals(safe), "Expected actual safe departure, not just a path flag"));
+    }
+
     private static void requireUndamagedDescent(GameTestHelper helper, VillagerEntityMCA traveler) {
         var last = new Vec3[]{traveler.position()};
         helper.onEachTick(() -> {

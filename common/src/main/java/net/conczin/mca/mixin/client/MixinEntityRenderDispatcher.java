@@ -4,7 +4,6 @@ import com.llamalad7.mixinextras.injector.ModifyReturnValue;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.mojang.blaze3d.vertex.PoseStack;
-import net.conczin.mca.MCAClient;
 import net.conczin.mca.client.render.PlayerRenderState;
 import net.conczin.mca.client.render.SkinTintBuffers;
 import net.conczin.mca.client.render.VillagerLikeEntityMCARenderer;
@@ -45,7 +44,7 @@ public abstract class MixinEntityRenderDispatcher {
         // availability if a skin provider or renderer cache picked the other arm width.
         Minecraft client = Minecraft.getInstance();
         if (client == null || !client.isSameThread() || player.level() != client.level) return original;
-        var appearance = MCAClient.getRenderedVillagerPlayerData(player.getUUID()).orElse(null);
+        var appearance = PlayerRenderState.villagerAppearance(player);
         if (appearance == null) return original;
         var expected = appearance.isSlim() ? slim : wide;
         if (expected == null || expected == original) return original;

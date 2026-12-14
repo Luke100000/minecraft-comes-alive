@@ -36,6 +36,7 @@
     "MixinTranslatableContents",
     "MixinValidateNearbyPoi",
     "MixinVillager",
+    "MixinWalkNodeEvaluator",
     "MixinZombie",
     "MixinZombieVillager"
   ],

@@ -9,13 +9,20 @@ import net.conczin.mca.resources.data.BuildingType;
 import net.conczin.mca.server.world.data.*;
 import net.minecraft.SharedConstants;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.Font;
+import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.Renderable;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.FormattedText;
+import net.minecraft.util.FormattedCharSequence;
+import org.joml.Matrix4f;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.block.Blocks;
@@ -35,6 +42,71 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.*;
 
 class BlueprintScreenLifecycleTest {
+    @Test
+    void emptyPageBatchesFittingLabelsAndRemeasuresOnlyChangedText() throws Exception {
+        BlueprintScreen screen = new BlueprintScreen();
+        screen.width = 640;
+        screen.height = 480;
+        Method setPage = BlueprintScreen.class.getDeclaredMethod("setPage", String.class);
+        setPage.setAccessible(true);
+        setPage.invoke(screen, "empty");
+
+        var font = new Font(ignored -> null, false) {
+            int measurements;
+            final List<Float> positions = new ArrayList<>();
+
+            @Override
+            public int width(FormattedText text) {
+                measurements++;
+                return 10;
+            }
+
+            @Override
+            public int width(FormattedCharSequence text) {
+                measurements++;
+                return 10;
+            }
+
+            @Override
+            public int drawInBatch(FormattedCharSequence text, float x, float y, int color, boolean shadow,
+                                   Matrix4f pose, MultiBufferSource buffers, DisplayMode mode, int background, int light) {
+                positions.add(x);
+                return (int) x + 10;
+            }
+        };
+        var graphics = new GuiGraphics(allocate(Minecraft.class), null) {
+            int flushes;
+
+            @Override
+            public void flush() {
+                flushes++;
+            }
+        };
+        Field renderables = Screen.class.getDeclaredField("renderables");
+        renderables.setAccessible(true);
+        // Exercise the real render order without sending button sprites to OpenGL.
+        for (int frame = 0; frame < 2; frame++) {
+            for (Object widget : (List<?>) renderables.get(screen)) {
+                if (widget instanceof Button button) {
+                    button.renderString(graphics, font, 0xffffffff);
+                } else {
+                    ((Renderable) widget).render(graphics, 0, 0, 0);
+                }
+            }
+        }
+        assertEquals(List.of(10f, 315f, 10f, 315f), font.positions);
+        assertAll(
+                () -> assertEquals(2, graphics.flushes, "one label batch per frame"),
+                () -> assertEquals(2, font.measurements, "one measurement per unchanged label")
+        );
+        Button back = (Button) screen.children().getFirst();
+        back.setMessage(Component.literal("X"));
+        back.setX(25);
+        back.renderString(graphics, font, 0xffffffff);
+        assertEquals(3, font.measurements);
+        assertEquals(30f, font.positions.getLast());
+    }
+
     @BeforeAll
     static void bootstrapMinecraft() {
         SharedConstants.tryDetectVersion();

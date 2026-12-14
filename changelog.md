@@ -1,3 +1,9 @@
+# 7.8.4
+
+* Villagers avoid unsafe drops without overlooking nearby safe routes.
+* General optimisations / bug fixes
+* Fixed extra wooden hoe drops from MCA farmers when Smarter Farmers is installed.
+
 # 7.8.3
 
 * Adjusted villager and player armor so chestplates fit better and clip less at the back.

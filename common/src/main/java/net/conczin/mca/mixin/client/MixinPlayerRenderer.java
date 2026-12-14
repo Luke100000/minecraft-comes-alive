@@ -69,7 +69,7 @@ public abstract class MixinPlayerRenderer extends LivingEntityRenderer<AbstractC
 
         PlayerModel<AbstractClientPlayer> playerModel = getModel();
         var headScale = MCAModelMorphology.HeadScale.capture(playerModel);
-        try (var state = new PlayerRenderState(player, appearance)) {
+        try (var state = PlayerRenderState.openIfNeeded(player, appearance)) {
             original.call(player, yaw, tickDelta, matrices, buffers, light);
         } finally {
             headScale.restore(playerModel);

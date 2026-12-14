@@ -60,16 +60,16 @@ class VillagerHeadPoseTest {
         var adult = villager(AgeState.ADULT);
         var baby = villager(AgeState.BABY);
 
-        try (var outerDraw = new PlayerRenderState(outer, adult)) {
+        try (var outerDraw = PlayerRenderState.push(outer, adult)) {
             assertThrows(IllegalStateException.class, () -> {
-                try (var innerDraw = new PlayerRenderState(inner, baby)) {
+                try (var innerDraw = PlayerRenderState.push(inner, baby)) {
                     assertSame(baby, PlayerRenderState.appearance(inner));
                     assertSame(adult, PlayerRenderState.appearance(outer));
                     throw new IllegalStateException("Interrupted nested draw");
                 }
             });
             assertSame(adult, PlayerRenderState.appearance(outer));
-            try (var nested = new PlayerRenderState(outer, baby)) {
+            try (var nested = PlayerRenderState.push(outer, baby)) {
                 assertSame(baby, PlayerRenderState.appearance(outer));
             }
             assertSame(adult, PlayerRenderState.appearance(outer));
