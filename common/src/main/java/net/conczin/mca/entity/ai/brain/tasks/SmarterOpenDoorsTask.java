@@ -172,8 +172,8 @@ public class SmarterOpenDoorsTask extends Behavior<LivingEntity> {
         return false;
     }
 
-    private static void restoreFoldedUprightTrapdoors(ServerLevel world, LivingEntity entity,
-                                                       @Nullable Node lastNode, @Nullable Node currentNode) {
+    private static void restoreTrapdoors(ServerLevel world, LivingEntity entity,
+                                         @Nullable Node lastNode, @Nullable Node currentNode) {
         Brain<?> brain = entity.getBrain();
         List<Pair<GlobalPos, BlockState>> folded = brain.getMemory(MemoryModuleTypeMCA.FOLDED_TRAPDOORS).orElse(List.of());
         if (folded.isEmpty()) return;
@@ -189,16 +189,19 @@ public class SmarterOpenDoorsTask extends Behavior<LivingEntity> {
                 continue;
             }
             BlockState state = world.getBlockState(pos);
-            // Only restore the recorded post-fold state. If the state changes,
-            // another actor may have taken over this panel.
+            // Only undo our own toggle. A player or redstone may have taken over.
             if (state != entry.getSecond()) {
                 continue;
             }
-            if (bodyIntersectsBlock(entity, pos) || hasOtherMobReachedToggleable(entity, pos)) {
+            boolean opened = state.getValue(BlockStateProperties.OPEN);
+            if (bodyIntersectsBlock(entity, pos) || hasOtherMobReachedToggleable(entity, pos)
+                    || opened && (isInPathBodyClearance(lastNode, pos, entity)
+                    || isInPathBodyClearance(currentNode, pos, entity)
+                    || !world.getEntitiesOfClass(LivingEntity.class, new AABB(pos)).isEmpty())) {
                 remaining.add(entry);
                 continue;
             }
-            PathingBlockInteraction.setOpen(entity, world, state, pos, true);
+            PathingBlockInteraction.setOpen(entity, world, state, pos, !opened);
         }
         if (remaining.size() != folded.size()) {
             brain.setMemory(MemoryModuleTypeMCA.FOLDED_TRAPDOORS, List.copyOf(remaining));
@@ -265,7 +268,7 @@ public class SmarterOpenDoorsTask extends Behavior<LivingEntity> {
         Node adjacentNode = previous ? nextNode : previousNode;
         BlockPos blockPos = pathNode.asBlockPos();
         BlockState blockState = world.getBlockState(blockPos);
-        this.openFenceGatesInBodyClearance(world, entity, blockPos, blockState, previous);
+        this.openBodyClearance(world, entity, blockPos, blockState, adjacentNode, previous);
         if (PathingBlockInteraction.canInteractWithFenceGate(blockState)) {
             return;
         }
@@ -294,13 +297,7 @@ public class SmarterOpenDoorsTask extends Behavior<LivingEntity> {
         }
         boolean changed = PathingBlockInteraction.setOpen(entity, world, blockState, blockPos, shouldBeOpen);
         if (changed && !shouldBeOpen && PathingBlockInteraction.isHandOpenableTrapDoor(blockState)) {
-            Brain<?> brain = entity.getBrain();
-            GlobalPos position = GlobalPos.of(world.dimension(), blockPos);
-            List<Pair<GlobalPos, BlockState>> folded = new ArrayList<>(
-                    brain.getMemory(MemoryModuleTypeMCA.FOLDED_TRAPDOORS).orElse(List.of()));
-            folded.removeIf(entry -> entry.getFirst().equals(position));
-            folded.add(Pair.of(position, blockState.setValue(BlockStateProperties.OPEN, false)));
-            brain.setMemory(MemoryModuleTypeMCA.FOLDED_TRAPDOORS, List.copyOf(folded));
+            rememberTrapdoor(world, entity, blockPos, blockState);
         }
         boolean rememberExistingOpenState = previous
                 && wasAlreadyOpen
@@ -308,6 +305,16 @@ public class SmarterOpenDoorsTask extends Behavior<LivingEntity> {
         if (shouldBeOpen && (changed || rememberExistingOpenState)) {
             this.rememberToCloseToggleable(world, entity, blockPos);
         }
+    }
+
+    private static void rememberTrapdoor(ServerLevel world, LivingEntity entity, BlockPos pos, BlockState original) {
+        Brain<?> brain = entity.getBrain();
+        GlobalPos position = GlobalPos.of(world.dimension(), pos);
+        List<Pair<GlobalPos, BlockState>> changed = new ArrayList<>(
+                brain.getMemory(MemoryModuleTypeMCA.FOLDED_TRAPDOORS).orElse(List.of()));
+        changed.removeIf(entry -> entry.getFirst().equals(position));
+        changed.add(Pair.of(position, original.cycle(BlockStateProperties.OPEN)));
+        brain.setMemory(MemoryModuleTypeMCA.FOLDED_TRAPDOORS, List.copyOf(changed));
     }
 
     private static boolean closedDoorBlocksMovement(ServerLevel world, Mob mob, BlockPos waypoint,
@@ -398,12 +405,18 @@ public class SmarterOpenDoorsTask extends Behavior<LivingEntity> {
         }
     }
 
-    private void openFenceGatesInBodyClearance(ServerLevel world, LivingEntity entity, BlockPos pathPos,
-                                               BlockState pathState, boolean rememberIfAlreadyOpen) {
+    private void openBodyClearance(ServerLevel world, LivingEntity entity, BlockPos pathPos,
+                                   BlockState pathState, @Nullable Node adjacent, boolean rememberIfAlreadyOpen) {
         int bodyHeightBlocks = Mth.ceil(entity.getBbHeight());
         for (int offset = 0; offset < bodyHeightBlocks; offset++) {
             BlockPos pos = offset == 0 ? pathPos : pathPos.above(offset);
             BlockState state = offset == 0 ? pathState : world.getBlockState(pos);
+            if (offset == 1 && adjacent != null && entity instanceof Mob mob
+                    && PathingBlockInteraction.isHandOpenableTrapDoor(state)
+                    && PathNodeGeometry.canOpenStepHatch(world, mob, pathPos, adjacent.asBlockPos())
+                    && PathingBlockInteraction.setOpen(entity, world, state, pos, true)) {
+                rememberTrapdoor(world, entity, pos, state);
+            }
             if (!PathingBlockInteraction.canInteractWithFenceGate(state)) {
                 continue;
             }
@@ -422,7 +435,7 @@ public class SmarterOpenDoorsTask extends Behavior<LivingEntity> {
             boolean recentPathLoss = lastActivePathTick != Long.MIN_VALUE
                     && time - lastActivePathTick <= LOST_PATH_GRACE_TICKS;
             closeDoors(world, entity, null, null, recentPathLoss);
-            restoreFoldedUprightTrapdoors(world, entity, null, null);
+            restoreTrapdoors(world, entity, null, null);
             return;
         }
         this.pathNode = path.getNextNode();
@@ -438,7 +451,7 @@ public class SmarterOpenDoorsTask extends Behavior<LivingEntity> {
         // anything needed by the current transition. Otherwise a lookahead hatch
         // can be opened and immediately closed again in this same invocation.
         closeDoors(world, entity, previousNode, nextNode);
-        restoreFoldedUprightTrapdoors(world, entity, previousNode, nextNode);
+        restoreTrapdoors(world, entity, previousNode, nextNode);
 
         // Vanilla remembers a door after the mob has passed through it even when
         // that door was already open. It only remembers the upcoming door when it

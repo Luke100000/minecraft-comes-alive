@@ -72,7 +72,7 @@ public final class PathingBlockInteraction {
     }
 
     public static boolean isFenceGate(BlockState state) {
-        return state.is(BlockTags.FENCE_GATES, candidate -> candidate.getBlock() instanceof FenceGateBlock);
+        return state.getBlock() instanceof FenceGateBlock && state.is(BlockTags.FENCE_GATES);
     }
 
     public static boolean canInteractWithFenceGate(BlockState state) {
