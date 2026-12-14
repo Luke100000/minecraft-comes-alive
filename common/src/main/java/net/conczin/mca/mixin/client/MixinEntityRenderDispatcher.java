@@ -1,7 +1,8 @@
 package net.conczin.mca.mixin.client;
 
 import com.llamalad7.mixinextras.injector.ModifyReturnValue;
-import net.conczin.mca.MCAClient;
+import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import net.conczin.mca.client.render.PlayerRenderState;
 import net.conczin.mca.client.render.VillagerRenderState;
 import net.minecraft.client.player.AbstractClientPlayer;
@@ -29,6 +30,15 @@ public abstract class MixinEntityRenderDispatcher {
 
     @Shadow
     private Map<PlayerModelType, AvatarRenderer<AbstractClientPlayer>> playerRenderers;
+
+    // Select the renderer and extract the avatar from the same immutable appearance.
+    @WrapMethod(method = "extractEntity(Lnet/minecraft/world/entity/Entity;F)Lnet/minecraft/client/renderer/entity/state/EntityRenderState;")
+    private EntityRenderState mca$extractPlayer(Entity entity, float partialTicks, Operation<EntityRenderState> original) {
+        if (!(entity instanceof AbstractClientPlayer player)) return original.call(entity, partialTicks);
+        try (var scope = PlayerRenderState.openIfNeeded(player)) {
+            return original.call(entity, partialTicks);
+        }
+    }
 
     // Renderer caches can bypass the vanilla avatar lookup during render-state extraction.
     @ModifyReturnValue(
@@ -58,14 +68,9 @@ public abstract class MixinEntityRenderDispatcher {
                                                                                     AbstractClientPlayer player) {
         var slim = playerRenderers.get(PlayerModelType.SLIM);
         var wide = playerRenderers.get(PlayerModelType.WIDE);
-        if (original != slim && original != wide || player instanceof PlayerRenderState.AccountPreview
-                || PlayerRenderState.renderedClient(player) == null) return null;
-
-        var appearance = MCAClient.getRenderedVillagerPlayerData(player.getUUID()).orElse(null);
-        if (appearance == null) return null;
-        var expected = appearance.isSlim() ? slim : wide;
-        if (expected == null || expected == original) return null;
-        return PlayerRenderState.skin(player) == null ? null : expected;
+        if (original != slim && original != wide) return null;
+        var skin = PlayerRenderState.skin(player);
+        return skin == null ? null : playerRenderers.get(skin.model());
     }
 
     @Inject(method = "getRenderer(Lnet/minecraft/client/renderer/entity/state/EntityRenderState;)Lnet/minecraft/client/renderer/entity/EntityRenderer;",

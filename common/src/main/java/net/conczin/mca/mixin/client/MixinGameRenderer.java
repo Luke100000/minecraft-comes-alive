@@ -1,17 +1,22 @@
 package net.conczin.mca.mixin.client;
 
+import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import net.conczin.mca.Config;
 import net.conczin.mca.MCAClient;
 import net.conczin.mca.client.render.GeneratedTextures;
+import net.conczin.mca.client.render.PlayerRenderState;
 import net.conczin.mca.entity.VillagerLike;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.renderer.GameRenderer;
+import net.minecraft.client.renderer.state.level.CameraRenderState;
 import net.minecraft.resources.Identifier;
 import net.minecraft.util.Tuple;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
 import org.jetbrains.annotations.Nullable;
+import org.joml.Matrix4fc;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
@@ -37,6 +42,14 @@ public abstract class MixinGameRenderer {
 
     @Unique
     private Tuple<String, Identifier> mca$currentShader;
+
+    // The light and hand lookups use the same local player.
+    @WrapMethod(method = "renderItemInHand(Lnet/minecraft/client/renderer/state/level/CameraRenderState;FLorg/joml/Matrix4fc;)V")
+    private void mca$sharePlayerSkinForHands(CameraRenderState camera, float delta, Matrix4fc modelView, Operation<Void> original) {
+        try (var scope = PlayerRenderState.openIfNeeded(minecraft.player)) {
+            original.call(camera, delta, modelView);
+        }
+    }
 
     // Vanilla resets world-owned render resources on the client thread.
     @Inject(method = "resetData", at = @At("TAIL"))

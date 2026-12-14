@@ -68,11 +68,11 @@ class VillagerHeadPoseTest {
     void nestedPlayerDrawRestoresOuterAppearanceAfterFailure() throws Exception {
         var outer = preview(AgeState.ADULT);
         var inner = preview(AgeState.BABY);
-        try (var outerDraw = new PlayerRenderState(outer)) {
+        try (var outerDraw = PlayerRenderState.openIfNeeded(outer)) {
             var adult = PlayerRenderState.data(outer);
             assertFalse(adult.visuals().baby());
             assertThrows(IllegalStateException.class, () -> {
-                try (var innerDraw = new PlayerRenderState(inner)) {
+                try (var innerDraw = PlayerRenderState.openIfNeeded(inner)) {
                     assertTrue(PlayerRenderState.data(inner).visuals().baby());
                     assertSame(adult, PlayerRenderState.data(outer));
                     throw new IllegalStateException("Interrupted nested draw");
@@ -81,8 +81,9 @@ class VillagerHeadPoseTest {
             assertNull(inner.mca$getRenderState());
             assertSame(adult, PlayerRenderState.data(outer));
             outer.draft = inner.draft;
-            try (var nested = new PlayerRenderState(outer)) {
-                assertSame(nested, outer.mca$getRenderState());
+            try (var nested = PlayerRenderState.openIfNeeded(outer)) {
+                assertNull(nested, "nested extraction must not replace the active scope");
+                assertSame(outerDraw, outer.mca$getRenderState());
                 assertSame(adult, PlayerRenderState.data(outer), "nested extraction reuses its immutable snapshot");
             }
             assertSame(outerDraw, outer.mca$getRenderState());

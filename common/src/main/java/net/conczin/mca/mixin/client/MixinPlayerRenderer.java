@@ -44,7 +44,7 @@ public abstract class MixinPlayerRenderer extends LivingEntityRenderer<LivingEnt
             original.call(entity, state, partialTicks);
             return;
         }
-        try (var appearance = new PlayerRenderState(player)) {
+        try (var appearance = PlayerRenderState.openIfNeeded(player)) {
             original.call(entity, state, partialTicks);
             if (player instanceof PlayerRenderState.AccountPreview) {
                 state.nameTag = null;
