@@ -211,6 +211,7 @@ abstract class MixinMoveToTargetSink {
         if (walkTarget.getTarget() instanceof MultiTargetPositionTracker multiTarget) {
             return multiTarget.isReached(mob, walkTarget.getCloseEnoughDist());
         }
-        return original;
+        return original && (!(mob.getNavigation() instanceof MCAGroundPathNavigation navigation)
+                || !navigation.needsFinalStepDown(walkTarget));
     }
 }

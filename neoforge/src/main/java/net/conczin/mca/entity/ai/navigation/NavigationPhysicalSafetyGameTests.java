@@ -1281,35 +1281,70 @@ public final class NavigationPhysicalSafetyGameTests {
 
     @GameTest(batch = "mca_slab_seam", templateNamespace = "mca", template = "gametest/isolated_ai_arena", timeoutTicks = 100)
     public static void cappedSlabSeamRejectsFalseAscent(GameTestHelper helper) {
-        walkSlabSeam(helper, true, true, false, 0.589F);
+        walkSlabSeam(helper, true, slabCap(Blocks.IRON_TRAPDOOR, Direction.NORTH), SeamRoute.BLOCKED, 0.589F);
     }
 
     @GameTest(batch = "mca_slab_seam", templateNamespace = "mca", template = "gametest/isolated_ai_arena", timeoutTicks = 100)
     public static void cappedSlabSeamRejectsFalseDescent(GameTestHelper helper) {
-        walkSlabSeam(helper, false, true, false, 0.618F);
+        walkSlabSeam(helper, false, slabCap(Blocks.IRON_TRAPDOOR, Direction.NORTH), SeamRoute.BLOCKED, 0.618F);
     }
 
     @GameTest(batch = "mca_slab_seam", templateNamespace = "mca", template = "gametest/isolated_ai_arena", timeoutTicks = 100)
     public static void uncappedSlabSeamAllowsGroundedAscent(GameTestHelper helper) {
-        walkSlabSeam(helper, true, false, false, 0.589F);
+        walkSlabSeam(helper, true, Blocks.AIR.defaultBlockState(), SeamRoute.DIRECT, 0.589F);
     }
 
     @GameTest(batch = "mca_slab_seam", templateNamespace = "mca", template = "gametest/isolated_ai_arena", timeoutTicks = 100)
     public static void uncappedSlabSeamAllowsGroundedDescent(GameTestHelper helper) {
-        walkSlabSeam(helper, false, false, false, 0.618F);
+        walkSlabSeam(helper, false, Blocks.AIR.defaultBlockState(), SeamRoute.DIRECT, 0.618F);
     }
 
     @GameTest(batch = "mca_slab_seam", templateNamespace = "mca", template = "gametest/isolated_ai_arena", timeoutTicks = 100)
     public static void shorterAdultWalksUnderSlabSeamCap(GameTestHelper helper) {
-        walkSlabSeam(helper, true, true, false, 0.38F);
+        walkSlabSeam(helper, true, slabCap(Blocks.SPRUCE_TRAPDOOR, Direction.NORTH), SeamRoute.DIRECT, 0.38F);
     }
 
     @GameTest(batch = "mca_slab_seam", templateNamespace = "mca", template = "gametest/isolated_ai_arena", timeoutTicks = 100)
     public static void cappedSlabSeamKeepsWalkableDetour(GameTestHelper helper) {
-        walkSlabSeam(helper, true, true, true, 0.589F);
+        walkSlabSeam(helper, true, slabCap(Blocks.IRON_TRAPDOOR, Direction.NORTH), SeamRoute.DETOUR, 0.589F);
     }
 
-    private static void walkSlabSeam(GameTestHelper helper, boolean ascending, boolean capped, boolean detour, float size) {
+    @GameTest(batch = "mca_slab_seam", templateNamespace = "mca", template = "gametest/isolated_ai_arena", timeoutTicks = 100)
+    public static void slabSeamRejectsHatchThatSwingsIntoCrossing(GameTestHelper helper) {
+        walkSlabSeam(helper, false, slabCap(Blocks.SPRUCE_TRAPDOOR, Direction.EAST), SeamRoute.BLOCKED, 0.618F);
+    }
+
+    @GameTest(batch = "mca_slab_seam", templateNamespace = "mca", template = "gametest/isolated_ai_arena", timeoutTicks = 100)
+    public static void openPanelAcrossSlabSeamBlocksAscent(GameTestHelper helper) {
+        walkSlabSeam(helper, true, openSlabCap(Direction.EAST), SeamRoute.BLOCKED, 0.589F);
+    }
+
+    @GameTest(batch = "mca_slab_seam", templateNamespace = "mca", template = "gametest/isolated_ai_arena", timeoutTicks = 100)
+    public static void openPanelAcrossSlabSeamBlocksDescent(GameTestHelper helper) {
+        walkSlabSeam(helper, false, openSlabCap(Direction.EAST), SeamRoute.BLOCKED, 0.618F);
+    }
+
+    @GameTest(batch = "mca_slab_seam", templateNamespace = "mca", template = "gametest/isolated_ai_arena", timeoutTicks = 100)
+    public static void openPanelBesideSlabSeamAllowsAscent(GameTestHelper helper) {
+        walkSlabSeam(helper, true, openSlabCap(Direction.NORTH), SeamRoute.DIRECT, 0.589F);
+    }
+
+    @GameTest(batch = "mca_slab_seam", templateNamespace = "mca", template = "gametest/isolated_ai_arena", timeoutTicks = 100)
+    public static void openPanelBesideSlabSeamAllowsDescent(GameTestHelper helper) {
+        walkSlabSeam(helper, false, openSlabCap(Direction.NORTH), SeamRoute.DIRECT, 0.618F);
+    }
+
+    private enum SeamRoute { DIRECT, BLOCKED, DETOUR }
+
+    private static BlockState openSlabCap(Direction facing) {
+        return slabCap(Blocks.SPRUCE_TRAPDOOR, facing).setValue(TrapDoorBlock.OPEN, true);
+    }
+
+    private static BlockState slabCap(Block block, Direction facing) {
+        return block.defaultBlockState().setValue(TrapDoorBlock.HALF, Half.TOP).setValue(TrapDoorBlock.FACING, facing);
+    }
+
+    private static BlockPos buildSlabSeam(GameTestHelper helper, boolean detour) {
         ServerLevel level = helper.getLevel();
         BlockPos low = helper.absolutePos(new BlockPos(8, 2, 8));
         // Both path nodes have the same Y, but their floors differ by half a block.
@@ -1328,8 +1363,14 @@ public final class NavigationPhysicalSafetyGameTests {
                 }
             }
         }
-        BlockState cap = Blocks.SPRUCE_TRAPDOOR.defaultBlockState().setValue(TrapDoorBlock.HALF, Half.TOP)
-                .setValue(TrapDoorBlock.FACING, Direction.NORTH).setValue(TrapDoorBlock.OPEN, false);
+        return low;
+    }
+
+    private static void walkSlabSeam(GameTestHelper helper, boolean ascending, BlockState cap, SeamRoute route, float size) {
+        boolean detour = route == SeamRoute.DETOUR;
+        ServerLevel level = helper.getLevel();
+        BlockPos low = buildSlabSeam(helper, detour);
+        boolean capped = !cap.isAir();
         if (capped) level.setBlock(low.above(), cap, 3);
         BlockPos departure = ascending ? low : low.west();
         Vec3 start = Vec3.atBottomCenterOf(departure).add(0, ascending ? -0.5D : 0, 0);
@@ -1338,6 +1379,8 @@ public final class NavigationPhysicalSafetyGameTests {
         VillagerEntityMCA villager = VillagerFactory.newVillager(level).withAge(0).withGender(Gender.MALE)
                 .withPosition(start).spawn(EntitySpawnReason.STRUCTURE);
         villager.getTraits().removeTrait(Traits.DWARFISM);
+        villager.getTraits().removeTrait(Traits.TOUGH);
+        villager.getTraits().removeTrait(Traits.WEAK);
         villager.getGenetics().setGene(Genetics.SIZE, size);
         villager.getGenetics().setGene(Genetics.WIDTH, 0.5F);
         villager.refreshDimensions();
@@ -1348,7 +1391,6 @@ public final class NavigationPhysicalSafetyGameTests {
                         && level.noBlockCollision(villager, body) && !level.noBlockCollision(villager, body.move(0, -0.01D, 0)),
                 "Expected a supported unobstructed start at the requested height: " + body);
 
-        boolean blocked = capped && tooTall;
         boolean offered = neighborsAtPlannedNode(level, villager, departure).contains(ascending ? low.west() : low);
         Path path = ((MCAGroundPathNavigation) villager.getNavigation()).createPathForPersistentIntent(Set.of(goal), 0);
         boolean exact = path != null && path.canReach() && path.getEndNode() != null && path.getEndNode().asBlockPos().equals(goal);
@@ -1357,17 +1399,152 @@ public final class NavigationPhysicalSafetyGameTests {
         helper.onEachTick(() -> {
             Vec3 pos = villager.position();
             if (pos.z < low.getZ() - 1) usedDetour[0] = true;
-            if (capped) helper.assertTrue(level.getBlockState(low.above()) == cap, "The closed overhead hatch changed");
+            if (capped) helper.assertTrue(level.getBlockState(low.above()) == cap, "The overhead panel changed");
             boolean arrived = villager.onGround() && Math.abs(pos.y - finish.y) < 0.05D
                     && Math.abs(pos.x - finish.x) < 0.4D && Math.abs(pos.z - finish.z) < 0.4D;
             // The alternate aisle is ten edges instead of two. Keep the 60-tick direct crossing check.
             if (!arrived && helper.getTick() < (detour ? 90 : 60)) return;
             villager.discard();
-            boolean reachable = !blocked || detour;
-            helper.assertTrue(offered != blocked && exact == reachable && arrived == reachable && usedDetour[0] == detour,
+            boolean reachable = route != SeamRoute.BLOCKED;
+            helper.assertTrue(offered == (route == SeamRoute.DIRECT) && exact == reachable
+                            && arrived == reachable && usedDetour[0] == detour,
                     "Slab seam height=" + body.getYsize() + ", offered=" + offered + ", arrived=" + arrived
                             + ", detour=" + usedDetour[0] + ", pos=" + pos + ", " + describePath(path));
             helper.succeed();
+        });
+    }
+
+    @GameTest(batch = "mca_slab_seam", templateNamespace = "mca", template = "gametest/isolated_ai_arena", timeoutTicks = 100)
+    public static void slabHatchOpensForAscentAndClosesBeyondLip(GameTestHelper helper) {
+        walkThroughSlabHatch(helper, HatchWalk.ASCENT);
+    }
+
+    @GameTest(batch = "mca_slab_seam", templateNamespace = "mca", template = "gametest/isolated_ai_arena", timeoutTicks = 100)
+    public static void slabHatchOpensForDescentAndClosesBeyondLanding(GameTestHelper helper) {
+        walkThroughSlabHatch(helper, HatchWalk.DESCENT);
+    }
+
+    @GameTest(batch = "mca_slab_seam", templateNamespace = "mca", template = "gametest/isolated_ai_arena", timeoutTicks = 100)
+    public static void slabHatchWaitsForPeerBeforeClosing(GameTestHelper helper) {
+        walkThroughSlabHatch(helper, HatchWalk.PEER);
+    }
+
+    @GameTest(batch = "mca_slab_seam", templateNamespace = "mca", template = "gametest/isolated_ai_arena", timeoutTicks = 100)
+    public static void slabHatchYieldsToRedstoneAfterOpening(GameTestHelper helper) {
+        walkThroughSlabHatch(helper, HatchWalk.REDSTONE);
+    }
+
+    @GameTest(batch = "mca_slab_seam", templateNamespace = "mca", template = "gametest/isolated_ai_arena", timeoutTicks = 100)
+    public static void preopenedSlabHatchStaysOpenAfterDescent(GameTestHelper helper) {
+        walkThroughSlabHatch(helper, HatchWalk.OPEN);
+    }
+
+    @GameTest(batch = "mca_slab_seam", templateNamespace = "mca", template = "gametest/isolated_ai_arena", timeoutTicks = 100)
+    public static void slabHatchClosesBehindThroughRoute(GameTestHelper helper) {
+        walkThroughSlabHatch(helper, HatchWalk.THROUGH);
+    }
+
+    private enum HatchWalk { ASCENT, DESCENT, PEER, REDSTONE, OPEN, THROUGH }
+
+    private static void walkThroughSlabHatch(GameTestHelper helper, HatchWalk walk) {
+        ServerLevel level = helper.getLevel();
+        BlockPos low = buildSlabSeam(helper, false);
+        BlockPos cap = low.above();
+        BlockState closed = slabCap(Blocks.SPRUCE_TRAPDOOR, Direction.NORTH);
+        boolean firstOpen = walk == HatchWalk.OPEN;
+        BlockState initial = closed.setValue(TrapDoorBlock.OPEN, firstOpen);
+        level.setBlock(cap, initial, 3);
+        // The lower slab is still under the hatch. Continue north to the next supported step.
+        BlockPos landing = low.north().below();
+        BlockState top = Blocks.SPRUCE_SLAB.defaultBlockState().setValue(BlockStateProperties.SLAB_TYPE, SlabType.TOP);
+        level.setBlock(landing.below(), top, 3);
+        level.setBlock(landing, Blocks.AIR.defaultBlockState(), 3);
+        level.setBlock(landing.above(), Blocks.AIR.defaultBlockState(), 3);
+        level.setBlock(landing.above(2), top, 3);
+        boolean ascending = walk == HatchWalk.ASCENT;
+        Vec3 start = ascending ? Vec3.atBottomCenterOf(low).add(0, -0.5D, 0) : Vec3.atBottomCenterOf(low.west());
+        BlockPos targetStep = ascending ? low.west(2) : landing;
+        BlockPos goal = walk == HatchWalk.THROUGH ? landing.north() : targetStep;
+        if (walk == HatchWalk.THROUGH) {
+            level.setBlock(goal.below(), top, 3);
+            for (int dy = 0; dy <= 2; dy++) level.setBlock(goal.above(dy), Blocks.AIR.defaultBlockState(), 3);
+        }
+        BlockPos endWall = walk == HatchWalk.THROUGH ? goal.north() : landing.north();
+        for (int dy = 0; dy <= 2; dy++) level.setBlock(endWall.above(dy), Blocks.STONE.defaultBlockState(), 3);
+        Vec3 finish = Vec3.atBottomCenterOf(targetStep);
+        VillagerEntityMCA walker = VillagerFactory.newVillager(level).withAge(0).withGender(Gender.MALE)
+                .withPosition(start).spawn(EntitySpawnReason.STRUCTURE);
+        walker.getTraits().removeTrait(Traits.DWARFISM);
+        walker.getTraits().removeTrait(Traits.TOUGH);
+        walker.getTraits().removeTrait(Traits.WEAK);
+        walker.getGenetics().setGene(Genetics.SIZE, 0.61746144F);
+        walker.getGenetics().setGene(Genetics.WIDTH, 0.36019504F);
+        walker.refreshDimensions();
+        walker.setOnGround(true);
+        AABB body = walker.getBoundingBox();
+        helper.assertTrue(Math.abs(body.getYsize() - 1.905715D) < 0.006D && Math.abs(body.getXsize() - 0.558059D) < 0.006D
+                        && level.noBlockCollision(walker, body) && !level.noBlockCollision(walker, body.move(0, -0.01D, 0)),
+                "Expected a supported tall adult at the slab lip: " + body);
+        Path path = ((MCAGroundPathNavigation) walker.getNavigation()).createPathForPersistentIntent(Set.of(goal), 0);
+        helper.assertTrue(level.getBlockState(cap) == initial && walker.position().equals(start),
+                "A path search must not open the hatch or move the walker");
+        walker.getBrain().setMemory(MemoryModuleType.WALK_TARGET, new WalkTarget(new PersistentPathTarget(goal), 0.55F, 0));
+        helper.onEachTick(new Runnable() {
+            boolean opened;
+            long landed = -1;
+            VillagerEntityMCA peer;
+
+            @Override
+            public void run() {
+                Vec3 pos = walker.position();
+                BlockState state = level.getBlockState(cap);
+                if (firstOpen) helper.assertTrue(state == initial, "Should not claim an already-open hatch");
+                if (!opened && state.getValue(TrapDoorBlock.OPEN)) {
+                    opened = true;
+                    if (walk == HatchWalk.REDSTONE) {
+                        level.setBlock(cap.above(), Blocks.REDSTONE_BLOCK.defaultBlockState(), 3);
+                        state = level.getBlockState(cap);
+                    }
+                }
+                if (opened && walk == HatchWalk.REDSTONE) {
+                    helper.assertTrue(state.getValue(TrapDoorBlock.POWERED) && state.getValue(TrapDoorBlock.OPEN),
+                            "The redstone source must take over the open hatch");
+                }
+                if (opened && walk == HatchWalk.PEER && peer == null && landed < 0 && pos.z < low.getZ() + 0.1D) {
+                    peer = VillagerFactory.newVillager(level).withAge(0).withGender(Gender.MALE)
+                            .withPosition(Vec3.atBottomCenterOf(low).add(-0.65D, 0, 0)).spawn(EntitySpawnReason.STRUCTURE);
+                    peer.setNoAi(true);
+                }
+                if (peer != null) {
+                    helper.assertTrue(peer.getBoundingBox().intersects(new AABB(cap)), "The waiting peer left the hatch");
+                }
+                if (opened && (walker.getBoundingBox().intersects(new AABB(cap)) || peer != null)) {
+                    helper.assertTrue(state.getValue(TrapDoorBlock.OPEN), "The hatch closed on a crossing villager");
+                }
+                long tick = helper.getTick();
+                if (landed < 0 && walker.onGround() && Math.abs(pos.y - finish.y) < 0.05D
+                        && Math.abs(pos.x - finish.x) < 0.4D && Math.abs(pos.z - finish.z) < 0.4D) {
+                    helper.assertTrue(walk != HatchWalk.PEER || peer != null, "Peer did not occupy the hatch");
+                    landed = tick;
+                }
+                if (peer != null && landed >= 0 && tick == landed + 5) {
+                    peer.discard();
+                    peer = null;
+                }
+                boolean complete = landed >= 0 && switch (walk) {
+                    case REDSTONE -> tick >= landed + 45;
+                    case OPEN -> tick >= landed + 5 && state == initial;
+                    default -> state == closed;
+                };
+                if (!complete && tick < 95) return;
+                walker.discard();
+                if (peer != null) peer.discard();
+                helper.assertTrue(opened && complete && landed <= 60 && path != null && path.canReach()
+                                && path.getEndNode() != null && path.getEndNode().asBlockPos().equals(goal),
+                        "Hatch " + walk + " opened=" + opened + ", landed=" + landed + ", state=" + state
+                                + ", pos=" + pos + ", " + describePath(path));
+                helper.succeed();
+            }
         });
     }
 
