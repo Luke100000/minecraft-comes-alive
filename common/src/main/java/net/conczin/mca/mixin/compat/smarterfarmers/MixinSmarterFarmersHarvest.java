@@ -14,9 +14,18 @@ import org.spongepowered.asm.mixin.injection.At;
 @Pseudo
 @Mixin(targets = "net.mehvahdjukaar.smarterfarmers.SFHarvestFarmland")
 abstract class MixinSmarterFarmersHarvest {
+    // Match the optional mod without giving Loom its class hierarchy.
+    // NeoForge and named dev runs use Mojang names; production Fabric uses intermediary.
     @WrapOperation(
-            method = "start(Lnet/minecraft/server/level/ServerLevel;Lnet/minecraft/world/entity/npc/Villager;J)V",
-            at = @At(value = "INVOKE", target = "Lnet/minecraft/world/entity/npc/Villager;setItemSlot(Lnet/minecraft/world/entity/EquipmentSlot;Lnet/minecraft/world/item/ItemStack;)V"),
+            method = {
+                    "start{0,1}(Lnet/minecraft/server/level/ServerLevel;Lnet/minecraft/world/entity/npc/Villager;J)V",
+                    "method_20392{0,1}(Lnet/minecraft/class_3218;Lnet/minecraft/class_1646;J)V"
+            },
+            at = {
+                    @At(value = "INVOKE", target = "Lnet/minecraft/world/entity/npc/Villager;setItemSlot(Lnet/minecraft/world/entity/EquipmentSlot;Lnet/minecraft/world/item/ItemStack;)V", remap = false),
+                    @At(value = "INVOKE", target = "Lnet/minecraft/class_1646;method_5673(Lnet/minecraft/class_1304;Lnet/minecraft/class_1799;)V", remap = false)
+            },
+            remap = false,
             require = 0
     )
     private void mca$markFarmDisplay(Villager villager, EquipmentSlot slot, ItemStack display, Operation<Void> original) {

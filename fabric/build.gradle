@@ -23,8 +23,6 @@ dependencies {
     modLocalRuntime "maven.modrinth:packet-fixer:${packetfixer_version}"
     modLocalRuntime "maven.modrinth:entity-model-features:${emf_version}"
     modLocalRuntime "maven.modrinth:entitytexturefeatures:${etf_version}"
-    // Loom needs the target override hierarchy to remap the optional mixin when packaging.
-    modCompileOnly "maven.modrinth:Bh6ZOMvp:bsYbob1i"
     modCompileOnly "net.conczin:immersive_melodies:${immersive_melodies_version}+${minecraft_version}+fabric"
     modLocalRuntime "net.conczin:immersive_melodies:${immersive_melodies_version}+${minecraft_version}+fabric"
 }
