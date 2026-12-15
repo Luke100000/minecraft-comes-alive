@@ -6,6 +6,7 @@ import net.minecraft.SharedConstants;
 import net.minecraft.client.model.player.PlayerModel;
 import net.minecraft.client.model.geom.LayerDefinitions;
 import net.minecraft.client.model.geom.ModelLayerLocation;
+import net.minecraft.client.model.geom.ModelLayers;
 import net.minecraft.client.model.geom.ModelPart;
 import net.minecraft.client.model.geom.builders.CubeDeformation;
 import net.minecraft.client.model.geom.builders.LayerDefinition;
@@ -128,13 +129,12 @@ class VillagerOverlayModelTest {
 
     @Test
     void armorShellMatchesVanillaPlayerGeometry() {
-        var vanilla = PlayerModel.createArmorMeshSet(LayerDefinitions.INNER_ARMOR_DEFORMATION,
-                LayerDefinitions.OUTER_ARMOR_DEFORMATION);
+        var vanilla = LayerDefinitions.createRoots();
         var layers = new HashMap<ModelLayerLocation, Supplier<LayerDefinition>>();
         MCALayerDefinitions.register(layers::put);
         for (var set : List.of(MCAModelLayers.PLAYER_ARMOR, MCAModelLayers.VILLAGER_ARMOR)) {
             for (var slot : List.of(EquipmentSlot.HEAD, EquipmentSlot.CHEST, EquipmentSlot.LEGS, EquipmentSlot.FEET)) {
-                var expected = LayerDefinition.create(vanilla.get(slot), 64, 32).bakeRoot();
+                var expected = vanilla.get(ModelLayers.PLAYER_ARMOR.get(slot)).bakeRoot();
                 var actual = layers.get(set.get(slot)).get().bakeRoot();
                 assertEquals(placedArmorVertices(expected), placedArmorVertices(actual), set.get(slot).toString());
             }
