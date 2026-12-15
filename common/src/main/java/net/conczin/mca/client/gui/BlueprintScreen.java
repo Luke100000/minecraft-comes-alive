@@ -20,6 +20,8 @@ import net.conczin.mca.util.compat.ButtonWidget;
 import net.conczin.mca.util.localization.FlowingText;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.ActiveTextCollector;
+import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
@@ -33,6 +35,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.resources.Identifier;
 import net.minecraft.tags.TagKey;
+import net.minecraft.util.FormattedCharSequence;
 import net.minecraft.util.Mth;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Block;
@@ -45,6 +48,8 @@ import java.util.function.Consumer;
 
 @SuppressWarnings("deprecation")
 public class BlueprintScreen extends ExtendedScreen {
+    private static final Component WAITING = Component.translatable("gui.blueprint.waiting");
+    private static final Component EMPTY = Component.translatable("gui.blueprint.empty");
     private static Object sessionLevelIdentity;
 
     public static void maintainSessionState(Minecraft client) {
@@ -233,16 +238,20 @@ public class BlueprintScreen extends ExtendedScreen {
         removeRoomButton = null;
         removeBuildingButton = null;
 
-        // back button
-        addRenderableWidget(new ButtonWidget(5, 5, 20, 20, Component.translatable("gui.button.backarrow"), b -> setPage("close")));
+        addRenderableWidget(new NavigationButton(5, 5, 20, "gui.button.backarrow", b -> setPage("close")));
 
         //page selection
         int layoutY = layoutBaseY();
         int bx = width / 2 - MAP_NAVIGATION_OFFSET;
         int by = height / 2 - 56;
-        if (!page.equals("rename") && (!page.equals("empty") && !page.equals("waiting"))) {
+        if (page.equals("empty")) {
+            var addBuilding = new NavigationButton(width / 2 - 48, layoutY + 5, 96, "gui.blueprint.addBuilding",
+                    b -> Network.sendToServer(new ReportBuildingMessage(ReportBuildingMessage.Action.ADD_BUILDING)));
+            addBuilding.setTooltip(Tooltip.create(Component.translatable("gui.blueprint.addBuilding.tooltip")));
+            addRenderableWidget(addBuilding);
+        } else if (!page.equals("rename") && !page.equals("waiting")) {
             for (String p : new String[]{"map", "rank", "catalog", "villagers", "rules"}) {
-                ButtonWidget widget = new ButtonWidget(bx, by, NAVIGATION_WIDTH, 20, Component.translatable("gui.blueprint." + p), b -> setPage(p));
+                ButtonWidget widget = new NavigationButton(bx, by, NAVIGATION_WIDTH, "gui.blueprint." + p, b -> setPage(p));
                 addRenderableWidget(widget);
                 if (page.equals(p) || ("advanced".equals(page) && "map".equals(p))) {
                     widget.active = false;
@@ -252,13 +261,6 @@ public class BlueprintScreen extends ExtendedScreen {
         }
 
         switch (page) {
-            case "empty":
-                bx = width / 2 - 48;
-                by = layoutY;
-                addRenderableWidget(new TooltipButtonWidget(bx, by + 5, 96, 20, "gui.blueprint.addBuilding", b -> {
-                    Network.sendToServer(new ReportBuildingMessage(ReportBuildingMessage.Action.ADD_BUILDING));
-                }));
-                break;
             case "map", "advanced": {
                 bx = width / 2 + mapHalfSize() + MAP_SIDE_CONTROL_GUTTER;
                 int floorControlY = layoutY + 8 + mapHalfSize() + 4;
@@ -457,6 +459,36 @@ public class BlueprintScreen extends ExtendedScreen {
         }
     }
 
+    static final class NavigationButton extends ButtonWidget {
+        private FormattedCharSequence measuredText;
+        private Font measuredFont;
+        private int textWidth;
+
+        NavigationButton(int x, int y, int width, String key, OnPress onPress) {
+            super(x, y, width, 20, Component.translatable(key), onPress);
+        }
+
+        @Override
+        protected void extractContents(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
+            extractDefaultSprite(graphics);
+            extractLabel(graphics.textRendererForWidget(this, GuiGraphicsExtractor.HoveredTextEffects.NONE),
+                    Minecraft.getInstance().font);
+        }
+
+        void extractLabel(ActiveTextCollector output, Font font) {
+            var message = getMessage();
+            var text = message.getVisualOrderText();
+            if (text != measuredText || font != measuredFont) {
+                textWidth = font.width(text);
+                measuredText = text;
+                measuredFont = font;
+            }
+            // Native deferred text carries its own clipping; no manual flush is needed.
+            output.defaultScrollingHelper(message, getX() + getWidth() / 2, getX() + 2, getX() + getWidth() - 2,
+                    getY(), getY() + getHeight(), textWidth, font.lineHeight, output.defaultParameters());
+        }
+    }
+
     private void selectBuilding(BuildingType b) {
         selectedBuilding = b;
     }
@@ -488,9 +520,9 @@ public class BlueprintScreen extends ExtendedScreen {
 
         switch (page) {
             case "waiting" ->
-                    context.centeredText(font, Component.translatable("gui.blueprint.waiting"), width / 2, layoutBaseY(), 0xffaaaaaa);
+                    context.centeredText(font, WAITING, width / 2, layoutBaseY(), 0xffaaaaaa);
             case "empty" ->
-                    context.centeredText(font, Component.translatable("gui.blueprint.empty"), width / 2, layoutBaseY() - 20, 0xffaaaaaa);
+                    context.centeredText(font, EMPTY, width / 2, layoutBaseY() - 20, 0xffaaaaaa);
             case "map" -> {
                 renderStats(context);
                 renderName(context);

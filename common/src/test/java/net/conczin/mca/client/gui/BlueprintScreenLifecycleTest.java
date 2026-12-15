@@ -14,6 +14,9 @@ import net.conczin.mca.server.world.data.StructureFloor;
 import net.conczin.mca.server.world.data.Village;
 import net.minecraft.SharedConstants;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.ActiveTextCollector;
+import net.minecraft.client.gui.Font;
+import net.minecraft.client.gui.TextAlignment;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.KeyEvent;
@@ -23,6 +26,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.Bootstrap;
+import net.minecraft.util.FormattedCharSequence;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.LadderBlock;
@@ -41,6 +45,49 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.*;
 
 class BlueprintScreenLifecycleTest {
+    @Test
+    void emptyPageExtractsEachLabelOnceAndRemeasuresOnlyChangedText() throws Exception {
+        BlueprintScreen screen = new BlueprintScreen();
+        screen.width = 640;
+        screen.height = 480;
+        Method setPage = BlueprintScreen.class.getDeclaredMethod("setPage", String.class);
+        setPage.setAccessible(true);
+        setPage.invoke(screen, "empty");
+
+        var font = new Font(null) {
+            int measurements;
+
+            @Override
+            public int width(FormattedCharSequence text) {
+                measurements++;
+                return 10;
+            }
+        };
+        var labels = new ActiveTextCollector.ClickableStyleFinder(font, 0, 0) {
+            final List<Integer> centers = new ArrayList<>();
+
+            @Override
+            public void accept(TextAlignment alignment, int anchorX, int y, ActiveTextCollector.Parameters parameters,
+                               FormattedCharSequence text) {
+                assertEquals(TextAlignment.CENTER, alignment);
+                centers.add(anchorX);
+            }
+        };
+        for (int frame = 0; frame < 2; frame++) {
+            for (var widget : screen.children()) {
+                ((BlueprintScreen.NavigationButton) widget).extractLabel(labels, font);
+            }
+        }
+        assertEquals(List.of(15, 320, 15, 320), labels.centers);
+        assertEquals(2, font.measurements, "one measurement per unchanged label");
+        var back = (BlueprintScreen.NavigationButton) screen.children().getFirst();
+        back.setMessage(Component.literal("X"));
+        back.setX(25);
+        back.extractLabel(labels, font);
+        assertEquals(3, font.measurements);
+        assertEquals(35, labels.centers.getLast());
+    }
+
     @BeforeAll
     static void bootstrapMinecraft() {
         SharedConstants.tryDetectVersion();
