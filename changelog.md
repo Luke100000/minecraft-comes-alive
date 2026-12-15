@@ -18,7 +18,7 @@
 
 ## Villagers
 * Villagers avoid unsafe drops without overlooking nearby safe routes.
-* Fixed extra wooden hoe drops from MCA farmers when Smarter Farmers is installed.
+* Villagers can open a trapdoor above a step to get through and close it behind them.
 * Set Home improvements.
 * Improved pathfinding so villagers are less likely to turn back and retrace their steps.
 * Villagers avoid shortcuts down stairs that could make them take fall damage.
