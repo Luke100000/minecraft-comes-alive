@@ -28,11 +28,6 @@ on:
 
 permissions: {}
 
-# Queue releases for all Minecraft versions without dropping pending tags.
-concurrency:
-  group: mca-gradle-release
-  queue: max
-
 jobs:
   validate-tag:
     runs-on: ubuntu-latest
