@@ -222,6 +222,8 @@ class VillagerHeadPoseTest {
 
     private static TestPreview preview(AgeState age) throws ReflectiveOperationException {
         var preview = allocate(TestPreview.class);
+        preview.setId(-1); // The real editor assigns an ID to previews outside the world.
+        preview.tickCount = 1; // No level clock is available to this detached fixture.
         preview.draft = allocate(TestVillager.class);
         preview.draft.age = age;
         preview.draft.tickCount = 1;
