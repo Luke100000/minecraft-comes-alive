@@ -325,6 +325,14 @@ public class VillagerTasksMCA {
                 Pair.of(0,
                         new SayTask("villager.attack", 160, e -> !VillagerTasksMCA.guardTooHurt(e) && VillagerTasksMCA.getPreferredTarget(e).isPresent())
                 ),
+                // REST can stay active after target selection. Get up before self-defence
+                // or equipment runs, using the same off-duty rules as StartAttacking.
+                Pair.of(0, BehaviorBuilder.<VillagerEntityMCA>create(context -> context.point((world, guard, time) -> {
+                    if (!guard.isSleeping()) return false;
+                    if (!guard.getBrain().isActive(Activity.PANIC) && getPreferredTarget(guard).isEmpty()) return false;
+                    guard.stopSleeping();
+                    return true;
+                }))),
                 // self-defence while fleeing
                 Pair.of(0, new ConditionalTask<>(
                         new ExtendedMeleeAttackTask(15, 2.5F, MemoryModuleType.NEAREST_HOSTILE),
