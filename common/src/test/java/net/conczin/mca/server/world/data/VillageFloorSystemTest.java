@@ -305,7 +305,7 @@ class VillageFloorSystemTest {
             assertEquals(List.of("workshop"), matchingTypes);
             assertFalse(RoomTypeResolver.requiresTypeChoice(matchingTypes));
             assertEquals(Building.validationResult.SUCCESS,
-                    village.updateRoomInheritance(room, false, null));
+                    village.decideRoomInheritance(room, false, null).result());
             assertFalse(room.contributesToMain());
             assertEquals("workshop", room.getType());
             assertFalse(room.isTypeForced());
@@ -325,7 +325,7 @@ class VillageFloorSystemTest {
             boolean forcedBefore = room.isTypeForced();
 
             assertEquals(Building.validationResult.INVALID_TYPE,
-                    village.updateRoomInheritance(room, false, "not_eligible"));
+                    village.decideRoomInheritance(room, false, "not_eligible").result());
             assertTrue(room.contributesToMain());
             assertEquals(typeBefore, room.getType());
             assertEquals(forcedBefore, room.isTypeForced());
@@ -347,9 +347,9 @@ class VillageFloorSystemTest {
 
             assertTrue(RoomTypeResolver.requiresTypeChoice(matchingTypes));
             assertEquals(Building.validationResult.INVALID_TYPE,
-                    village.updateRoomInheritance(room, false, null));
+                    village.decideRoomInheritance(room, false, null).result());
             assertEquals(Building.validationResult.SUCCESS,
-                    village.updateRoomInheritance(room, false, "workshop"));
+                    village.decideRoomInheritance(room, false, "workshop").result());
             assertFalse(room.contributesToMain());
             assertEquals("workshop", room.getType());
             assertTrue(room.isTypeForced());

@@ -267,10 +267,7 @@ public class VillagerTasksMCA {
                     villager.getBrain().getMemoryInternal(MemoryModuleType.MEETING_POINT).ifPresent(p -> {
                         if (villager.level().dimension() == p.dimension()) {
                             VillageManager manager = VillageManager.get((ServerLevel) villager.level());
-                            if (!manager.cache.contains(p.pos())) {
-                                manager.cache.add(p.pos());
-                                manager.processBuilding(p.pos());
-                            }
+                            manager.reportBuildingImmediately(p.pos());
 
                             villager.getResidency().reconcileVillageMembership();
                         }
@@ -648,7 +645,8 @@ public class VillagerTasksMCA {
                         v -> !InteractTask.shouldRun(v)
                                 && (!(v.level() instanceof ServerLevel world)
                                 || v.getBrain().getMemory(MemoryModuleType.HOME)
-                                .map(home -> !isForcedHomeOccupiedByOtherSleeper(world, v, home))
+                                .map(home -> home.dimension() == world.dimension()
+                                            && !isForcedHomeOccupiedByOtherSleeper(world, v, home))
                                 .orElse(true)))),
                 //verify the bed, occupancies state and similar
                 Pair.of(3, new ConditionalTask<>(ValidateNearbyPoi.create(
@@ -663,6 +661,7 @@ public class VillagerTasksMCA {
                 Pair.of(3, new SleepInBed() {
                     @Override
                     protected boolean checkExtraStartConditions(ServerLevel world, LivingEntity villager) {
+                        if (villager.getBrain().hasMemoryValue(MemoryModuleType.ATTACK_TARGET)) return false;
                         GlobalPos home = villager.getBrain().getMemory(MemoryModuleType.HOME).orElse(null);
                         if (home == null || home.dimension() != world.dimension()) return false;
                         // All six BedApproachTarget columns are within two horizontal steps of
@@ -671,6 +670,11 @@ public class VillagerTasksMCA {
                         int steps = Math.abs(bed.getX() - villager.getBlockX()) + Math.abs(bed.getZ() - villager.getBlockZ());
                         return steps <= 2 && WorldUtils.getLoadedBlockState(world, bed) != null
                                 && super.checkExtraStartConditions(world, villager);
+                    }
+
+                    @Override
+                    protected boolean canStillUse(ServerLevel world, LivingEntity villager, long time) {
+                        return villager.isSleeping() && super.canStillUse(world, villager, time);
                     }
                 }),
                 // An already-active REST activity may linger for a tick after an

@@ -36,6 +36,8 @@ import net.minecraft.world.level.saveddata.SavedData;
 import net.minecraft.world.level.storage.DimensionDataStorage;
 import net.minecraft.world.level.storage.LevelResource;
 
+import org.jetbrains.annotations.Nullable;
+
 import java.io.File;
 import java.nio.file.Path;
 import java.util.*;
@@ -399,11 +401,21 @@ public class VillageManager extends SavedData implements Iterable<Village> {
     }
 
     public void reportBuilding(BlockPos pos) {
-        if (unreadableSavedData || pos == null) return;
+        BlockPos admitted = admitBuildingReport(pos);
+        if (admitted != null) buildingQueue.add(admitted);
+    }
+
+    /** Processes a new meeting-point report before the caller reconciles membership. */
+    public void reportBuildingImmediately(BlockPos pos) {
+        BlockPos admitted = admitBuildingReport(pos);
+        if (admitted != null) processBuilding(admitted);
+    }
+
+    @Nullable
+    private BlockPos admitBuildingReport(BlockPos pos) {
+        if (unreadableSavedData || pos == null) return null;
         BlockPos immutable = pos.immutable();
-        if (cache.add(immutable)) {
-            buildingQueue.add(immutable);
-        }
+        return cache.add(immutable) ? immutable : null;
     }
 
     public Building.validationResult processBuilding(BlockPos pos) {
