@@ -25,11 +25,12 @@ import net.minecraft.world.phys.Vec3;
 import org.joml.Quaternionf;
 
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /** Applies MCA skin tint to deferred submissions sampling the matching skin texture. */
 public final class SkinTintBuffers implements SubmitNodeCollector {
-    private static final ThreadLocal<TintContext> SUBMISSION_TINT = new ThreadLocal<>();
-    private static final ThreadLocal<TintContext> RENDER_TINT = new ThreadLocal<>();
+    private static final TintSlot SUBMISSION_TINT = new TintSlot();
+    private static final TintSlot RENDER_TINT = new TintSlot();
 
     private final SubmitNodeCollector root;
     private final OrderedSubmitNodeCollector delegate;
@@ -77,35 +78,50 @@ public final class SkinTintBuffers implements SubmitNodeCollector {
         TintContext mca$getSkinTint();
     }
 
+    private static final class TintSlot {
+        private final ThreadLocal<TintContext> value = new ThreadLocal<>();
+        private final AtomicInteger activeScopes = new AtomicInteger();
+
+        TintContext get() {
+            return activeScopes.get() == 0 ? null : value.get();
+        }
+
+        void with(TintContext context, Runnable action) {
+            TintContext previous = get();
+            set(previous, context);
+            try {
+                action.run();
+            } finally {
+                set(context, previous);
+            }
+        }
+
+        private void set(TintContext current, TintContext next) {
+            if (next == null) {
+                if (current != null) {
+                    value.remove();
+                    activeScopes.decrementAndGet();
+                }
+            } else {
+                if (current == null) {
+                    activeScopes.incrementAndGet();
+                }
+                value.set(next);
+            }
+        }
+    }
+
     public static TintContext currentSubmissionTint() {
         return SUBMISSION_TINT.get();
     }
 
     public static void withRenderedTint(Object submission, RenderType type, Runnable render) {
         TintContext context = submission instanceof TintSubmission tinted ? tinted.mca$getSkinTint() : null;
-        withTint(RENDER_TINT, type.isOutline() ? null : context, render);
+        RENDER_TINT.with(type.isOutline() ? null : context, render);
     }
 
     public static TintContext currentRenderTint() {
         return RENDER_TINT.get();
-    }
-
-    private static <T> void withTint(ThreadLocal<T> slot, T context, Runnable action) {
-        T previous = slot.get();
-        if (context == null) {
-            slot.remove();
-        } else {
-            slot.set(context);
-        }
-        try {
-            action.run();
-        } finally {
-            if (previous == null) {
-                slot.remove();
-            } else {
-                slot.set(previous);
-            }
-        }
     }
 
     @Override
@@ -117,7 +133,7 @@ public final class SkinTintBuffers implements SubmitNodeCollector {
     public <S> void submitModel(Model<? super S> model, S state, PoseStack poseStack, RenderType type,
                                 int light, int overlay, int color, TextureAtlasSprite sprite, int outline,
                                 ModelFeatureRenderer.CrumblingOverlay crumbling) {
-        withTint(SUBMISSION_TINT, type.isOutline() ? null : context, () -> delegate.submitModel(model, state, poseStack, type, light,
+        SUBMISSION_TINT.with(type.isOutline() ? null : context, () -> delegate.submitModel(model, state, poseStack, type, light,
                 overlay, color, sprite, outline, crumbling));
     }
 
@@ -125,14 +141,14 @@ public final class SkinTintBuffers implements SubmitNodeCollector {
     public void submitModelPart(ModelPart part, PoseStack poseStack, RenderType type, int light, int overlay,
                                 TextureAtlasSprite sprite, boolean sheeted, boolean hasFoil, int color,
                                 ModelFeatureRenderer.CrumblingOverlay crumbling, int outline) {
-        withTint(SUBMISSION_TINT, type.isOutline() ? null : context, () -> delegate.submitModelPart(part, poseStack, type, light,
+        SUBMISSION_TINT.with(type.isOutline() ? null : context, () -> delegate.submitModelPart(part, poseStack, type, light,
                 overlay, sprite, sheeted, hasFoil, color, crumbling, outline));
     }
 
     @Override
     public void submitCustomGeometry(PoseStack poseStack, RenderType type, CustomGeometryRenderer renderer) {
         delegate.submitCustomGeometry(poseStack, type, (pose, vertices) ->
-                withTint(RENDER_TINT, type.isOutline() ? null : context, () -> renderer.render(pose, vertices)));
+                RENDER_TINT.with(type.isOutline() ? null : context, () -> renderer.render(pose, vertices)));
     }
 
     @Override
