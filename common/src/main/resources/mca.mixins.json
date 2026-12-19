@@ -43,6 +43,7 @@
   "client": [
     "client.MixinAbstractClientPlayer",
     "client.MixinClientLanguage",
+    "client.MixinClientLevel",
     "client.MixinDeltaTrackerTimer",
     "client.MixinEntity",
     "client.MixinEntityRenderDispatcher",
