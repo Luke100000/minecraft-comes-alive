@@ -64,20 +64,16 @@ public class LazyFindPointOfInterestTask extends AcquirePoi {
                         };
 
                         Set<Pair<Holder<PoiType>, BlockPos>> set = pointOfInterestStorage.findAllClosestFirstWithType(poiPredicate, predicate2, entity.blockPosition(), 48, PoiManager.Occupancy.HAS_SPACE).limit(5L).collect(Collectors.toSet());
-                        Path path = findPathToPois(entity, set);
+                        Path path = ExtendedFindPointOfInterestTask.probePoiCandidates(entity, set);
                         if (path != null && path.canReach()) {
                             BlockPos blockPos = path.getTarget();
-                            pointOfInterestStorage.getType(blockPos).ifPresent(poiType -> {
-                                pointOfInterestStorage.take(poiPredicate, (registryEntry, blockPos2) -> {
-                                    return blockPos2.equals(blockPos);
-                                }, blockPos, 1);
-                                queryResult.set(GlobalPos.of(world.dimension(), blockPos));
-                                entityStatus.ifPresent(status -> {
-                                    world.broadcastEntityEvent(entity, status);
-                                });
-                                long2ObjectMap.clear();
-                                DebugPackets.sendPoiTicketCountPacket(world, blockPos);
-                            });
+                            pointOfInterestStorage.take(poiPredicate, (type, pos) -> pos.equals(blockPos), blockPos, 1)
+                                    .ifPresent(claimed -> {
+                                        queryResult.set(GlobalPos.of(world.dimension(), claimed));
+                                        entityStatus.ifPresent(status -> world.broadcastEntityEvent(entity, status));
+                                        long2ObjectMap.clear();
+                                        DebugPackets.sendPoiTicketCountPacket(world, claimed);
+                                    });
                         } else {
                             for (Pair<Holder<PoiType>, BlockPos> registryEntryBlockPosPair : set) {
                                 long2ObjectMap.computeIfAbsent(registryEntryBlockPosPair.getSecond().asLong(), m -> {

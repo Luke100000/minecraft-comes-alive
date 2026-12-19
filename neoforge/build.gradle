@@ -1,9 +1,14 @@
+import groovy.xml.XmlSlurper
+import java.nio.file.Files
+import java.time.Duration
+
 plugins {
     id 'multiloader-loader'
     id 'net.neoforged.moddev'
 }
 
 dependencies {
+    compileOnly "net.conczin:immersive_melodies:${immersive_melodies_version}+${minecraft_version}+neoforge"
     implementation(jarJar(
             "io.github.llamalad7:mixinextras-neoforge:${mixin_extras_version}"
     )) {
@@ -13,9 +18,57 @@ dependencies {
         }
     }
     runtimeOnly "maven.modrinth:sodium:${sodium_neoforge_version}"
+    runtimeOnly "maven.modrinth:lithium:${lithium_neoforge_version}"
     //runtimeOnly "maven.modrinth:iris:${iris_neoforge_version}"
     runtimeOnly "maven.modrinth:ferrite-core:${ferritecore_neoforge_version}"
     //runtimeOnly "maven.modrinth:packet-fixer:${packetfixer_neoforge_version}"
+    runtimeOnly "maven.modrinth:entity-model-features:${emf_neoforge_version}"
+    runtimeOnly "maven.modrinth:entitytexturefeatures:${etf_neoforge_version}"
+}
+
+def focusedGameTest = providers.gradleProperty('mcaGameTest')
+// Java registration resolves classes, methods and native test names. Do not parse Java source here.
+def validateFocusedGameTest = { String rawSelector ->
+    if (!(rawSelector.trim() ==~ /[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*(?:#[A-Za-z_$][\w$]*)?/)) {
+        throw new GradleException("Invalid mcaGameTest selector '$rawSelector'; expected ClassName or ClassName#methodName")
+    }
+}
+
+def expectedTests = file('run-gametest/gametest-expected.txt')
+def gameTestReport = file('run-gametest/gametest-results.xml')
+tasks.matching { it.name == 'runGameTestServer' }.configureEach {
+    // Vanilla can wait for chunks before the gameplay timeout starts. Bound the whole JVM separately.
+    timeout.set(Duration.ofMinutes(60))
+    outputs.upToDateWhen { false }
+    doFirst {
+        Files.deleteIfExists(expectedTests.toPath())
+        Files.deleteIfExists(gameTestReport.toPath())
+    }
+    doLast {
+        if (!expectedTests.isFile() || !gameTestReport.isFile()) {
+            throw new GradleException('GameTest server did not produce both a fresh MCA test selection and XML report')
+        }
+        def expected = expectedTests.readLines('UTF-8') as Set
+        if (!expected || expected.contains('')) {
+            throw new GradleException('No eligible MCA GameTests were selected')
+        }
+        // NeoForge 1.21.1 uses nested <testsuite> elements; classname is the template, not the test.
+        def report = new XmlSlurper(false, false, false).parse(gameTestReport)
+        def seen = new TreeSet<String>()
+        def duplicates = new TreeSet<String>()
+        def failed = new TreeSet<String>()
+        report.depthFirst().findAll { it.name() == 'testcase' }.each { row ->
+            String id = row.@name.text()
+            if (!seen.add(id)) duplicates.add(id)
+            if (row.failure.size() || row.error.size() || row.skipped.size()) failed.add(id)
+        }
+        def missing = expected - seen
+        def unexpected = seen - expected
+        if (missing || unexpected || duplicates || failed) {
+            throw new GradleException("MCA GameTest mismatch: missing=$missing unexpected=$unexpected duplicate=$duplicates failed/skipped=$failed")
+        }
+        logger.lifecycle("Verified all ${seen.size()} MCA GameTests against the fresh XML report")
+    }
 }
 
 neoForge {
@@ -39,6 +92,48 @@ neoForge {
         server {
             server()
         }
+        gameTestServer {
+            type.set('gameTestServer')
+            gameDirectory = file('run-gametest/')
+            ideName = "NeoForge GameTest Server (${project.path})"
+            systemProperty('neoforge.enabledGameTestNamespaces', "${mod_id},minecraft")
+            systemProperty('mca.gametest.enabled', 'true')
+            focusedGameTest.orNull?.with { selectedGameTest ->
+                selectedGameTest.split(',', -1).each { validateFocusedGameTest(it) }
+                systemProperty('mca.gametest.select', selectedGameTest)
+            }
+        }
+        benchmarkGameTestServer {
+            type.set('gameTestServer')
+            gameDirectory = file('run-abbenchmark/')
+            ideName = "NeoForge A/B GameTest Server (${project.path})"
+            systemProperty('neoforge.enabledGameTestNamespaces', 'mca_ab')
+            systemProperty('mca.pathABBenchmark', 'true')
+        }
+        benchmarkOpenGameTestServer {
+            type.set('gameTestServer')
+            gameDirectory = file('run-abopen/')
+            ideName = "NeoForge Open-Only Path Benchmark (${project.path})"
+            systemProperty('neoforge.enabledGameTestNamespaces', 'mca_ab')
+            systemProperty('mca.pathABBenchmark', 'true')
+            systemProperty('mca.pathABOpenOnly', 'true')
+        }
+        searchBudgetGameTestServer {
+            type.set('gameTestServer')
+            def horizon = providers.gradleProperty('mcaSearchHorizon').getOrElse('160')
+            def nodeCap = providers.gradleProperty('mcaSearchNodeCap').getOrElse('0')
+            def runLabel = providers.gradleProperty('mcaSearchRun').getOrElse('first')
+            if (!(horizon ==~ /\d+/) || !(nodeCap ==~ /\d+/) || !(runLabel ==~ /[a-z0-9-]+/)) {
+                throw new GradleException('Search experiment settings must be numeric with a simple run label')
+            }
+            // Each alternative gets its own disposable world; never use a player's save.
+            gameDirectory = file("run-searchbudget-${horizon}-${nodeCap}-${runLabel}/")
+            systemProperty('neoforge.enabledGameTestNamespaces', 'mca_ab')
+            systemProperty('mca.pathSearchBenchmark', 'true')
+            systemProperty('mca.pathSearchHorizon', horizon)
+            systemProperty('mca.pathSearchNodeCap', nodeCap)
+            // Work-count experiment, not a release CPU comparison: keep diagnostics enabled.
+        }
     }
     mods {
         "${mod_id}" {
@@ -54,6 +149,60 @@ tasks.named('processResources', ProcessResources) {
     from(project(':common').layout.buildDirectory.file('generated/accesstransformer.cfg')) {
         into 'META-INF'
     }
+}
+
+// Keep test-only code in the development classpath but out of all three published variants.
+def testPackages = ['net/conczin/mca/gametest/', 'net/conczin/mca/benchmark/']
+def testResources = ['data/mca/gametest/', 'data/mca/structure/gametest/', 'data/mca_ab/']
+def testSources = ['**/*GameTests*.java', '**/VillageIndexGameTestFixture*.java']
+def testPackageGlobs = testPackages.collect { it + '**' }
+def testResourceGlobs = testResources.collect { it + '**' }
+tasks.named('jar', Jar) {
+    exclude '**/*GameTests*.class', '**/VillageIndexGameTestFixture*.class'
+    exclude testPackageGlobs
+    exclude testResourceGlobs
+}
+tasks.named('sourcesJar', Jar) {
+    exclude testSources
+    exclude testPackageGlobs
+    exclude testResourceGlobs
+}
+tasks.named('javadoc', Javadoc) {
+    // Exclude the inputs so the generated indices do not reference the removed fixtures.
+    exclude testSources
+    exclude testPackageGlobs
+}
+
+def neoForgeArchives = ['jar', 'sourcesJar', 'javadocJar'].collect { name ->
+    tasks.named(name, Jar).flatMap { it.archiveFile }
+}
+def verifyGameTestIsolation = tasks.register('verifyGameTestIsolation') {
+    inputs.files(neoForgeArchives)
+    doLast {
+        inputs.files.files.each { artifact ->
+            new java.util.zip.ZipFile(artifact).withCloseable { archive ->
+                archive.entries().each { entry ->
+                    def path = entry.name
+                    def name = path.substring(path.lastIndexOf('/') + 1)
+                    if (!entry.directory && (testPackages.any { path.startsWith(it) }
+                            || testResources.any { path.startsWith(it) }
+                            || name ==~ /.*(?:GameTests|VillageIndexGameTestFixture).*\.(?:class|java|html)/)) {
+                        throw new GradleException("Development-only entry $path in $artifact")
+                    }
+                    if (path in ['type-search-index.js', 'member-search-index.js', 'package-search-index.js']) {
+                        def index = archive.getInputStream(entry).getText('UTF-8')
+                        if (index.contains('VillageIndexGameTestFixture') || index.contains('GameTests')
+                                || testPackages.any { index.contains(it.dropRight(1).replace('/', '.')) }) {
+                            throw new GradleException("GameTest references in $path of $artifact")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+tasks.named('check') {
+    dependsOn verifyGameTestIsolation
 }
 
 sourceSets.main.resources { srcDir 'src/generated/resources' }

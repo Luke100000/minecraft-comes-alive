@@ -65,13 +65,13 @@ public class CribItem extends Item {
 
             float f = (float) Mth.floor((Mth.wrapDegrees(context.getRotation() - 180.0f) + 22.5f) / 45.0f) * 45.0f;
             crib.moveTo(blockPos.getX() + 0.5f, blockPos.getY(), blockPos.getZ() + 0.5f, f, 0.0f);
-            serverWorld.addFreshEntityWithPassengers(crib);
+            if (!serverWorld.addFreshEntity(crib)) return InteractionResult.FAIL;
 
             world.playSound(null, crib.getX(), crib.getY(), crib.getZ(), SoundEvents.ARMOR_STAND_PLACE, SoundSource.BLOCKS, 0.75f, 0.8f);
             crib.gameEvent(GameEvent.ENTITY_PLACE, context.getPlayer());
+            itemStack.shrink(1);
         }
 
-        itemStack.shrink(1);
         return InteractionResult.sidedSuccess(world.isClientSide);
     }
 }

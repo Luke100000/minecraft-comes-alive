@@ -6,12 +6,16 @@ import net.conczin.mca.entity.ai.relationship.AgeState;
 import net.conczin.mca.entity.ai.relationship.Gender;
 import net.conczin.mca.item.BabyItem;
 import net.conczin.mca.registry.CriterionMCA;
+import net.conczin.mca.server.world.data.FamilyTree;
+import net.conczin.mca.server.world.data.FamilyTreeNode;
 import net.conczin.mca.server.world.data.Village;
 import net.conczin.mca.util.WorldUtils;
 import net.conczin.mca.util.network.datasync.CDataManager;
 import net.conczin.mca.util.network.datasync.CDataParameter;
 import net.conczin.mca.util.network.datasync.CParameter;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.entity.Entity;
@@ -21,14 +25,16 @@ import net.minecraft.world.item.ItemStack;
 
 import java.util.Objects;
 import java.util.Optional;
+import java.util.UUID;
 
 /**
  * The progenator. Preg-genator? Preg-genator.
  */
 public class Pregnancy {
-    private static final CDataParameter<Boolean> HAS_BABY = CParameter.create("HasBaby", false);
+    static final CDataParameter<Boolean> HAS_BABY = CParameter.create("HasBaby", false);
     private static final CDataParameter<Boolean> IS_BABY_MALE = CParameter.create("IsBabyMale", false);
     private static final CDataParameter<Integer> BABY_AGE = CParameter.create("BabyAge", 0);
+    public static final String CONCEPTION_NBT_KEY = "PregnancyConception";
     private final VillagerEntityMCA mother;
 
     Pregnancy(VillagerEntityMCA entity) {
@@ -44,6 +50,9 @@ public class Pregnancy {
     }
 
     public void setPregnant(boolean pregnant) {
+        var relations = mother.getRelationships();
+        relations.updatePendingBirth(pregnant);
+        if (!pregnant) relations.conception = null;
         mother.setTrackedValue(HAS_BABY, pregnant);
     }
 
@@ -64,21 +73,48 @@ public class Pregnancy {
             return;
         }
 
-        setBabyAge(getBabyAge() + 60);
+        int gestationTime = Config.getInstance().babyItemGrowUpTime;
+        setBabyAge((int) Math.min((long) getBabyAge() + 60, gestationTime));
 
-        if (getBabyAge() < Config.getInstance().babyItemGrowUpTime) {
+        if (getBabyAge() < gestationTime) {
+            return;
+        }
+
+        ServerLevel level = (ServerLevel) mother.level();
+        FamilyTree tree = FamilyTree.get(level);
+        if (tree.hasUnreadableSavedData()) return;
+        CompoundTag conception = mother.getRelationships().conception;
+        UUID otherParent;
+        VillagerEntityMCA child;
+        if (conception != null) {
+            if (!conception.hasUUID("OtherParent")) return;
+            otherParent = conception.getUUID("OtherParent");
+            if (!FamilyTreeNode.isValid(otherParent) || otherParent.equals(mother.getUUID())) return;
+            child = newChild(getGender());
+            child.getGenetics().loadInheritance(conception);
+            child.getTraits().loadInheritance(conception);
+        } else {
+            // Old saves contain no conception information. Preserve the established
+            // loaded, reciprocal pair case; don't restart the timer or infer another parent.
+            VillagerEntityMCA legacyFather = getFather()
+                    .filter(partner -> partner.getRelationships().getPartnerUUID().filter(mother.getUUID()::equals).isPresent())
+                    .orElse(null);
+            if (legacyFather == null) return;
+            otherParent = legacyFather.getRelationships().getFamilyEntry().id();
+            child = prepareChild(getGender(), legacyFather);
+        }
+
+        child.setPos(mother.getX(), mother.getY(), mother.getZ());
+        if (!WorldUtils.trySpawnEntity(level, child, MobSpawnType.BREEDING)) {
+            tree.removeUnspawnedChild(child.getUUID());
             return;
         }
 
         setBabyAge(0);
-        getFather().ifPresent(father -> {
-            setPregnant(false);
-
-            VillagerEntityMCA child = createChild(getGender(), father);
-
-            child.setPos(mother.getX(), mother.getY(), mother.getZ());
-            WorldUtils.spawnEntity(mother.level(), child, MobSpawnType.BREEDING);
-        });
+        child.getRelationships().getFamilyEntry().clearParentsAndDiscardPlaceholders();
+        recordBirth(child, otherParent);
+        setPregnant(false);
+        child.moveToSafePositionIfSuffocating();
     }
 
     public boolean tryStartGestation() {
@@ -97,8 +133,14 @@ public class Pregnancy {
                 return father.getRelationships().getPregnancy().tryStartGestation();
             }
 
-            setPregnant(true);
             mother.setTrackedValue(IS_BABY_MALE, mother.level().random.nextBoolean());
+            VillagerEntityMCA expected = prepareChild(getGender(), father);
+            var inherited = new CompoundTag();
+            inherited.putUUID("OtherParent", father.getUUID());
+            expected.getGenetics().saveInheritance(inherited);
+            expected.getTraits().saveInheritance(inherited);
+            mother.getRelationships().conception = inherited;
+            setPregnant(true);
             return true;
         }).orElse(false);
     }
@@ -108,13 +150,31 @@ public class Pregnancy {
     }
 
     public VillagerEntityMCA createChild(Gender gender, VillagerEntityMCA partner) {
-        VillagerEntityMCA child = Objects.requireNonNull(gender.getVillagerType().create(mother.level()));
+        VillagerEntityMCA child = prepareChild(gender, partner);
+        recordBirth(child, partner.getRelationships().getFamilyEntry().id());
+        return child;
+    }
 
+    private VillagerEntityMCA prepareChild(Gender gender, VillagerEntityMCA partner) {
+        VillagerEntityMCA child = newChild(gender);
         child.getGenetics().combine(partner.getGenetics(), mother.getGenetics());
         child.getTraits().inherit(partner.getTraits());
         child.getTraits().inherit(mother.getTraits());
+        child.getGenetics().finishEyeExpression(EyeGenetics.seed(child.getUUID(), 0));
+        return child;
+    }
+
+    private VillagerEntityMCA newChild(Gender gender) {
+        VillagerEntityMCA child = Objects.requireNonNull(gender.getVillagerType().create(mother.level()));
         child.setAge(getNaturalChildStartingAge());
-        child.getRelationships().getFamilyEntry().replaceParents(mother.getRelationships(), partner.getRelationships());
+        return child;
+    }
+
+    private void recordBirth(VillagerEntityMCA child, UUID otherParent) {
+        var partner = mother.getRelationships().getFamilyTree().getOrEmpty(otherParent);
+        var entry = child.getRelationships().getFamilyEntry();
+        entry.replaceParents(mother.getRelationships().getFamilyEntry(), partner);
+        if (partner.isEmpty()) entry.restoreMissingParent(otherParent);
 
         // advancement
         child.getRelationships().getFamily(2, 0)
@@ -123,9 +183,9 @@ public class Pregnancy {
                 .forEach(CriterionMCA.FAMILY::trigger);
 
         // civil entry
-        mother.getResidency().getHomeVillage().flatMap(Village::getCivilRegistry).ifPresent(r -> r.addText(Component.translatable("events.baby", mother.getName(), partner.getName())));
-
-        return child;
+        mother.getResidency().getHomeVillage().flatMap(Village::getCivilRegistry).ifPresent(r ->
+                r.addText(Component.translatable("events.baby", mother.getName(), partner.map(FamilyTreeNode::getName)
+                        .map(Component::literal).orElseGet(() -> Component.translatable("gui.interact.label.parentUnknown")))));
     }
 
     public VillagerEntityMCA createChild(Gender gender) {
@@ -138,27 +198,59 @@ public class Pregnancy {
                 .map(VillagerEntityMCA.class::cast);
     }
 
-    public void procreate(Entity spouse) {
-        RandomSource random = mother.getRandom();
+    /** Baby items are unstackable, so each child requires its own free inventory slot. */
+    public boolean hasRoomForBabies(Entity spouse, int count) {
+        int freeSlots = 0;
+        if (spouse instanceof Player player) {
+            for (ItemStack stack : player.getInventory().items) {
+                if (stack.isEmpty()) {
+                    freeSlots++;
+                }
+            }
+        }
+        for (int slot = 0; slot < mother.getInventory().getContainerSize(); slot++) {
+            if (mother.getInventory().getItem(slot).isEmpty()) {
+                freeSlots++;
+            }
+        }
+        return freeSlots >= count;
+    }
 
-        //make sure this villager is registered in the family tree
+    public int rollBabyCount() {
+        RandomSource random = mother.getRandom();
         int count = 1;
         while (random.nextFloat() < Config.getInstance().twinBabyChance && count < 8) {
             count++;
         }
+        return count;
+    }
 
-        // advancement
-        if (spouse instanceof ServerPlayer player) {
-            CriterionMCA.BABY.trigger(player, count);
+    public boolean procreate(Entity spouse) {
+        return procreate(spouse, rollBabyCount());
+    }
+
+    public boolean procreate(Entity spouse, int count) {
+        // Verify capacity for all children before generating any of them.
+        if (!hasRoomForBabies(spouse, count)) {
+            return false;
         }
 
-        long seed = random.nextLong();
+        long seed = mother.getRandom().nextLong();
         for (int i = 0; i < count; i++) {
             boolean flip = mother.getGenetics().getGender() == Gender.MALE;
             ItemStack stack = BabyItem.createItem(flip ? spouse : mother, flip ? mother : spouse, seed);
-            if (!(spouse instanceof Player player && player.addItem(stack))) {
-                mother.getInventory().addItem(stack);
+            // Creative mode can consume an item while reporting addItem() success when full.
+            if (!(spouse instanceof Player player && player.getInventory().getFreeSlot() >= 0 && player.addItem(stack))) {
+                ItemStack remainder = mother.getInventory().addItem(stack);
+                if (!remainder.isEmpty()) {
+                    return false;
+                }
             }
         }
+
+        if (spouse instanceof ServerPlayer player) {
+            CriterionMCA.BABY.trigger(player, count);
+        }
+        return true;
     }
 }

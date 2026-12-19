@@ -85,6 +85,11 @@ public class ChatAI {
         strategies.remove(villagerID);
     }
 
+    public static void clearServerSession() {
+        strategies.clear();
+        currentConversations.clear();
+    }
+
     private static String getName(VillagerEntityMCA villager) {
         return normalizeString(villager.getName().getString());
     }

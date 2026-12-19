@@ -5,6 +5,8 @@ import net.conczin.mca.network.s2c.*;
 public interface ClientHandler {
     void handleGuiRequest(OpenGuiRequest message);
 
+    void handleTombstoneEditor(OpenTombstoneEditorMessage message);
+
     void handleChatAIContextResponse(ChatAIContextResponse message);
 
     void handleFamilyTreeResponse(GetFamilyTreeResponse message);
@@ -33,7 +35,11 @@ public interface ClientHandler {
 
     void handlePlayerDataMessage(PlayerDataMessage response);
 
-    void handleCustomSkinListResponse(CustomSkinListResponse response);
+    void handleAppearanceCatalogSync(AppearanceCatalogSync response);
+
+    void handleAppearanceClothingUpdate(AppearanceClothingUpdate response);
+
+    void handleAppearanceHairUpdate(AppearanceHairUpdate response);
 
     void handleDestinyGuiRequest(OpenDestinyGuiRequest request);
 
@@ -42,8 +48,6 @@ public interface ClientHandler {
     void handleConfigResponse(ConfigResponse response);
 
     void handleVillagerMessage(VillagerMessage message);
-
-    void handleCustomSkinsChangedMessage(CustomSkinsChangedMessage message);
 
     void handleCivilRegistryResponse(CivilRegistryResponse response);
 

@@ -1,33 +1,38 @@
 package net.conczin.mca.client.render;
 
-import net.conczin.mca.client.model.VillagerEntityModelMCA;
-import net.conczin.mca.client.render.layer.ClothingLayer;
-import net.conczin.mca.client.render.layer.FaceLayer;
-import net.conczin.mca.client.render.layer.HairLayer;
-import net.conczin.mca.client.render.layer.SkinLayer;
+import com.mojang.blaze3d.vertex.PoseStack;
+import net.conczin.mca.client.model.MCAModelLayers;
+import net.conczin.mca.client.render.layer.VillagerFishingLineLayer;
 import net.conczin.mca.entity.VillagerEntityMCA;
-import net.minecraft.client.model.geom.ModelLayers;
-import net.minecraft.client.model.geom.builders.CubeDeformation;
-import net.minecraft.client.model.geom.builders.LayerDefinition;
-import net.minecraft.client.model.geom.builders.MeshDefinition;
+import net.conczin.mca.entity.VillagerLike;
 import net.minecraft.client.renderer.entity.EntityRendererProvider;
+import net.minecraft.core.Direction;
+import net.minecraft.world.entity.Pose;
 
 public class VillagerEntityMCARenderer extends VillagerLikeEntityMCARenderer<VillagerEntityMCA> {
     public VillagerEntityMCARenderer(EntityRendererProvider.Context ctx) {
-        super(ctx, createAnimationModel(ctx).hideWears());
-
-        // The parent drives external animation; visible layers keep MCA geometry and textures.
-        layers.add(0, new SkinLayer<>(this, createVisibleModel(VillagerEntityModelMCA.bodyData(CubeDeformation.NONE)).hideWears()));
-        addLayer(new FaceLayer<>(this, createVisibleModel(VillagerEntityModelMCA.bodyData(new CubeDeformation(0.01F))).hideWears(), "normal"));
-        addLayer(new ClothingLayer<>(this, createVisibleModel(VillagerEntityModelMCA.bodyData(new CubeDeformation(0.0625F))), "normal"));
-        addLayer(new HairLayer<>(this, createVisibleModel(VillagerEntityModelMCA.hairData(new CubeDeformation(0.125F)))));
+        super(ctx, MCAModelLayers.VILLAGER_FACE, MCAModelLayers.VILLAGER_CLOTHING,
+                MCAModelLayers.VILLAGER_CLOTHING_SLIM, MCAModelLayers.VILLAGER_HAIR);
+        addLayer(new VillagerFishingLineLayer(this));
     }
 
-    private static VillagerEntityModelMCA<VillagerEntityMCA> createAnimationModel(EntityRendererProvider.Context ctx) {
-        return new VillagerEntityModelMCA<>(ctx.bakeLayer(ModelLayers.PLAYER));
-    }
+    @Override
+    protected void setupRotations(VillagerEntityMCA villager, PoseStack poseStack, float bob, float bodyRot,
+                                  float partialTick, float scale) {
+        if (villager.hasPose(Pose.SLEEPING)) {
+            Direction direction = villager.getBedOrientation();
+            if (direction != null) {
+                // Vanilla already offset by the physical eye height; add the uncapped visual remainder.
+                float correction = VillagerLike.PLAYER_MODEL_EYE_HEIGHT
+                        * (villager.getVisualVerticalScaleFactor() - villager.getPhysicalVerticalScaleFactor());
+                poseStack.translate(
+                        -direction.getStepX() * correction,
+                        0.0,
+                        -direction.getStepZ() * correction
+                );
+            }
+        }
 
-    private static VillagerEntityModelMCA<VillagerEntityMCA> createVisibleModel(MeshDefinition data) {
-        return new VillagerEntityModelMCA<>(LayerDefinition.create(data, 64, 64).bakeRoot());
+        super.setupRotations(villager, poseStack, bob, bodyRot, partialTick, scale);
     }
 }

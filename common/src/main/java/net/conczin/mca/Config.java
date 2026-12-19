@@ -3,25 +3,27 @@ package net.conczin.mca;
 import com.google.common.collect.ImmutableMap;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
-import com.google.gson.JsonSyntaxException;
+import com.google.gson.JsonParseException;
 import net.conczin.mca.entity.EquipmentSet;
 import net.conczin.mca.entity.ai.Traits;
 import net.minecraft.util.Mth;
 
 import java.io.File;
-import java.io.FileReader;
-import java.io.FileWriter;
 import java.io.IOException;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.UUID;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.util.*;
 
 public final class Config extends CommonConfig {
     private static final int VERSION = 2;
+    private static final int DEFAULTS_VERSION = 1;
+    private static final Gson FILE_GSON = new GsonBuilder().setPrettyPrinting().create();
     private static final Config INSTANCE = loadOrCreate();
 
-    private static CommonConfig serverConfig;
+    private static volatile CommonConfig serverConfig;
+    private transient boolean preserveOriginal;
 
     @SuppressWarnings("unused")
     public String README = "https://github.com/Luke100000/minecraft-comes-alive/wiki";
@@ -129,6 +131,16 @@ public final class Config extends CommonConfig {
     public boolean giveAdvancementBooks = true;
 
     /**
+     * Chance (0–1) that a villager plays Immersive Melodies during a socializing attempt. Set to 0 to disable it.
+     */
+    public float immersiveMelodiesChance = 0.05f;
+
+    /**
+     * Namespace of Immersive Melodies songs villagers may play. Use "*" to allow all server-known melodies.
+     */
+    public String immersiveMelodiesNamespace = "*";
+
+    /**
      * The number of hearts required for a villager to consider the player a friend.
      */
     public int heartsToBeConsideredAsFriend = 40;
@@ -200,12 +212,13 @@ public final class Config extends CommonConfig {
     public double villagerMinTeleportationDistance = 128;
 
     /**
-     * Maximum pathfinding distance used when villagers walk to long-range memories such as beds.
+     * Maximum geometric path horizon used for long-range villager destinations such as beds.
+     * This is separate from the vanilla FOLLOW_RANGE attribute and does not increase sensing range.
      */
-    public int villagerPathfindingDistance = 80;
+    public int villagerPathfindingDistance = 160;
 
     /**
-     * Maximum follow-range attribute for villagers. Affects how far they pursue entities and how large the pathfinding search budget is.
+     * Vanilla follow-range attribute for villagers. Affects how far they pursue entities and the baseline pathfinder search budget.
      * Smaller values improve performance at the cost of reduced detection range.
      */
     public int villagerFollowRange = 48;
@@ -352,6 +365,11 @@ public final class Config extends CommonConfig {
     public float coloredHairChance = 0.02f;
 
     /**
+     * Chance (0–1) that a newly spawned or bred MCA villager has the slim body type.
+     */
+    public float slimVillagerSpawnChance = 0.0f;
+
+    /**
      * Minimum hearts required for a villager to automatically appear
      * on a tombstone when they die.
      * Family members always appear regardless of this threshold.
@@ -365,6 +383,9 @@ public final class Config extends CommonConfig {
      * "golden_upright_headstone", "golden_slanted_headstone", "deepslate_upright_headstone", "deepslate_slanted_headstone"
      */
     public String defaultHeadstoneType = "cross_headstone";
+
+    /** Enables personal and ambient villager mourning at occupied graves. */
+    public boolean enableMourning = true;
 
     /**
      * Enables smarter villager door AI,
@@ -626,6 +647,15 @@ public final class Config extends CommonConfig {
     public List<String> villagerDimensionBlacklist = List.of();
 
     /**
+     * Villagers carrying any of these scoreboard tags are never converted into MCA villagers.
+     * Used to leave tagged villagers of other mods untouched, e.g. From the Fog's door ghosts.
+     */
+    public List<String> villagerTagBlacklist = List.of(
+            "doorGhost",
+            "herobrineEntity"
+    );
+
+    /**
      * List of allowed spawn reasons for villager conversion.
      */
     public List<String> allowedSpawnReasons = List.of(
@@ -726,8 +756,7 @@ public final class Config extends CommonConfig {
      * List of valid blocks that can serve as the base of trees.
      */
     public List<String> validTreeSources = List.of(
-            "minecraft:grass_block",
-            "minecraft:dirt"
+            "#minecraft:dirt"
     );
 
     //////////////////////////
@@ -763,6 +792,13 @@ public final class Config extends CommonConfig {
      * Player can select the villager model.
      */
     public boolean enableVillagerPlayerModel = true;
+
+    /**
+     * False keeps MCA blinking and animated rainbow eye colours.
+     * True paints open eyes into the local player's Villager-mode skin for mods such as Punchy Expressions.
+     * Baked eyes use their saved dye or genetic colours and stay open without an eye animator.
+     */
+    public boolean bakePlayerFace = false;
 
     /**
      * Forces the player model to look like a villager.
@@ -828,21 +864,6 @@ public final class Config extends CommonConfig {
     );
 
     /**
-     * Blocks or tags that should trigger exact villager body clearance checks during pathfinding.
-     * Use this for small decorative blocks with awkward collision shapes, such as lanterns.
-     */
-    public List<String> villagerPathfindingCollisionCheckBlocks = List.of(
-            "#mca:villager_pathfinding_collision_checks"
-    );
-
-    /**
-     * If enabled, villagers run exact body clearance checks for every accepted path node.
-     * This can help with unusual modded collision issues, but it is more expensive in busy villages.
-     * For example, modded lanterns, it'd probably save a bit of performance keeping this off.
-     */
-    public boolean villagerPathfindingCheckAllNodeCollisions = false;
-
-    /**
      * Structures that can be mentioned in Rumors conversation options.
      */
     public List<String> structuresInRumors = List.of(
@@ -872,7 +893,13 @@ public final class Config extends CommonConfig {
      * Maps modded professions to MCA professions for clothing conversion.
      * Only adult clothing is used; toddlers and children remain unchanged.
      */
-    public Map<String, String> professionConversionsMap = Map.of();
+    public Map<String, String> professionConversionsMap = Map.of(
+            "villagersplus:alchemist", "minecraft:cleric",
+            "villagersplus:horticulturist", "minecraft:farmer",
+            "villagersplus:miner", "mca:miner",
+            "villagersplus:oceanographer", "minecraft:fisherman",
+            "villagersplus:occultist", "mca:cultist"
+    );
 
     /**
      * Maps traits to shader locations, applied to players when camera entity has the trait.
@@ -885,13 +912,14 @@ public final class Config extends CommonConfig {
 
     /**
      * Player renderer elements that can be disabled for certain mods.
-     * Supported values: arms, left_arm, right_arm, all, block_player, block_villager
+     * Renderer blocks: all, block_player, block_villager.
+     * Shader blocks: shaders, or a shader key.
      */
     public Map<String, String> playerRendererBlacklist = Map.of(
-            "morph", "arms",
-            "firstpersonmod", "arms",
-            "firstperson", "arms",
-            "epicfight", "all"
+            "epicfight", "all",
+            "mowziesmobs", "all",
+            "cpm", "all",
+            "mobends", "all"
     );
 
     /**
@@ -911,35 +939,92 @@ public final class Config extends CommonConfig {
         return INSTANCE;
     }
 
+    boolean isUsingTemporaryDefaults() {
+        return preserveOriginal;
+    }
+
     public static File getConfigFile() {
         return new File("./config/mca.json");
     }
 
+    /**
+     * Which set of default map entries this config has already been migrated to; 0 means it
+     * predates the migration. Persisted so a default a user removes is not restored on reload.
+     */
+    public int configDefaultsVersion;
+
+    /**
+     * Adds default map entries a config file predates without dropping any it already has.
+     */
+    private static <K, V> Map<K, V> mergeDefaults(Map<K, V> current, Map<K, V> defaults) {
+        Map<K, V> merged = new LinkedHashMap<>(defaults);
+        merged.putAll(current);
+        return merged;
+    }
+
     public static Config loadOrCreate() {
-        File file = getConfigFile();
-        if (file.exists()) {
-            try (FileReader reader = new FileReader(file)) {
-                Gson gson = new GsonBuilder().setPrettyPrinting().create();
-                Config config = gson.fromJson(reader, Config.class);
-                if (config == null || config.version != VERSION) {
-                    config = new Config();
-                }
-                config.save();
-                return config;
-            } catch (JsonSyntaxException e) {
-                MCA.LOGGER.error("");
-                MCA.LOGGER.error("|||||||||||||||||||||||||||||||||||||||||||||||||||||||||");
-                MCA.LOGGER.error("Minecraft Comes Alive config (mca.json) failed to launch!");
-                MCA.LOGGER.error(e);
-                MCA.LOGGER.error("|||||||||||||||||||||||||||||||||||||||||||||||||||||||||");
-                MCA.LOGGER.error("");
-            } catch (IOException e) {
-                MCA.LOGGER.error(e);
-            }
+        return loadOrCreate(getConfigFile());
+    }
+
+    static Config loadOrCreate(File file) {
+        Path path = file.toPath();
+        if (Files.notExists(path)) {
+            Config config = new Config();
+            config.save(file);
+            return config;
         }
 
+        Config config;
+        try (var reader = Files.newBufferedReader(path)) {
+            config = FILE_GSON.fromJson(reader, Config.class);
+        } catch (IOException | JsonParseException e) {
+            MCA.LOGGER.error("MCA could not read {}.", path, e);
+            return temporaryDefaults(path);
+        }
+
+        if (config == null || config.version != VERSION) {
+            MCA.LOGGER.error("MCA could not use {}: missing or unsupported config version (expected {}).",
+                    path, VERSION);
+            return temporaryDefaults(path);
+        }
+        // Missing keys keep their initialized defaults. Reject explicit nulls before a migration
+        // can hide them or the writer can drop them from the original file.
+        if (!config.hasRequiredCollections()) {
+            MCA.LOGGER.error("MCA could not use {}: a required list or map is null.", path);
+            return temporaryDefaults(path);
+        }
+        if (config.configDefaultsVersion < DEFAULTS_VERSION) {
+            Config defaults = new Config();
+            config.professionConversionsMap = mergeDefaults(config.professionConversionsMap, defaults.professionConversionsMap);
+            config.playerRendererBlacklist = mergeDefaults(config.playerRendererBlacklist, defaults.playerRendererBlacklist);
+            config.configDefaultsVersion = DEFAULTS_VERSION;
+        }
+        // The reader is closed before replacing the file on Windows.
+        try {
+            writeConfig(file, config.serializeForSave());
+            return config;
+        } catch (IllegalArgumentException | JsonParseException e) {
+            MCA.LOGGER.error("MCA could not use invalid settings in {}.", path, e);
+            return temporaryDefaults(path);
+        }
+    }
+
+    private boolean hasRequiredCollections() {
+        return villagerDimensionBlacklist != null && allowedSpawnReasons != null && villagerTagBlacklist != null
+                && moddedVillagerWhitelist != null && moddedZombieVillagerWhitelist != null
+                && villagerInteractionItemBlacklist != null && unSafeBlocksToTeleportOn != null
+                && validTreeSources != null && maxTreeTicks != null && guardsTargetEntities != null
+                && structuresInRumors != null && professionConversionsMap != null
+                && playerRendererBlacklist != null && shaderLocationsMap != null
+                && inworldAIResourceNames != null && elevenlabsMaleVoices != null && elevenlabsFemaleVoices != null
+                && destinySpawnLocations != null && destinySpawnLocationBlacklist != null
+                && destinyDimensionBlacklist != null && destinyLocationsToTranslationMap != null;
+    }
+
+    private static Config temporaryDefaults(Path path) {
+        MCA.LOGGER.warn("Using MCA defaults for this session without overwriting {}. Repair the file and restart.", path);
         Config config = new Config();
-        config.save();
+        config.preserveOriginal = true;
         return config;
     }
 
@@ -982,14 +1067,51 @@ public final class Config extends CommonConfig {
     }
 
     public void save() {
-        autocomplete();
+        save(getConfigFile());
+    }
 
-        try (FileWriter writer = new FileWriter(getConfigFile())) {
-            version = VERSION;
-            Gson gson = new GsonBuilder().setPrettyPrinting().create();
-            gson.toJson(this, writer);
+    void save(File file) {
+        if (preserveOriginal) return;
+        try {
+            writeConfig(file, serializeForSave());
+        } catch (IllegalArgumentException | JsonParseException e) {
+            MCA.LOGGER.error("MCA could not save invalid settings to {}.", file, e);
+        }
+    }
+
+    private String serializeForSave() {
+        if (enabledTraits == null) throw new JsonParseException("enabledTraits must be a map");
+        autocomplete();
+        version = VERSION;
+        configDefaultsVersion = DEFAULTS_VERSION;
+        // Gson's standard JSON writer rejects non-finite numbers, including nested tax prices.
+        return FILE_GSON.toJson(this);
+    }
+
+    private static void writeConfig(File file, String json) {
+        Path destination = file.toPath().toAbsolutePath();
+        Path pending = null;
+        try {
+            // Preserve a user-managed symlink rather than replacing it with a new file.
+            if (Files.isSymbolicLink(destination)) destination = destination.toRealPath();
+            Path folder = Files.createDirectories(destination.getParent());
+            pending = Files.createTempFile(folder, "mca-", ".tmp");
+            Files.writeString(pending, json);
+            try {
+                Files.move(pending, destination, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            } catch (AtomicMoveNotSupportedException e) {
+                Files.move(pending, destination, StandardCopyOption.REPLACE_EXISTING);
+            }
         } catch (IOException e) {
-            MCA.LOGGER.error(e);
+            MCA.LOGGER.error("MCA could not save {}.", destination, e);
+        } finally {
+            if (pending != null) {
+                try {
+                    Files.deleteIfExists(pending);
+                } catch (IOException e) {
+                    MCA.LOGGER.warn("Could not remove temporary MCA config {}.", pending, e);
+                }
+            }
         }
     }
 }
