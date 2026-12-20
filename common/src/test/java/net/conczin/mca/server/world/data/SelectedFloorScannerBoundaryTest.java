@@ -40,6 +40,28 @@ class SelectedFloorScannerBoundaryTest {
     }
 
     @Test
+    void loadedCubicRoomCanExtendBeyondTheCarrierHeight() {
+        for (int y : new int[]{1694, -34}) {
+            ChunkBlocks blocks = new ChunkBlocks(16);
+            BlockPos feet = new BlockPos(8, y, 5);
+            for (BlockPos pos : BlockPos.betweenClosed(feet.offset(-3, -1, -3), feet.offset(3, 3, 3))) {
+                if (pos.getY() == y - 1 || pos.getY() == y + 3
+                        || Math.abs(pos.getX() - feet.getX()) == 3 || Math.abs(pos.getZ() - feet.getZ()) == 3) {
+                    blocks.put(pos, Blocks.OAK_PLANKS.defaultBlockState());
+                }
+            }
+            // A loaded horizontal chunk alone says nothing about cubes outside the carrier.
+            assertEquals(Building.validationResult.NOT_IN_BUILDING,
+                    SelectedFloorScanner.scan(blocks.loadedView(), feet, 512, 16).result());
+            blocks.loadedCubeBase = y & ~15;
+            var scan = SelectedFloorScanner.scan(blocks.loadedView(), feet, 512, 16);
+            assertEquals(Building.validationResult.SUCCESS, scan.result());
+            assertEquals(25, scan.floor().cells().size());
+            assertEquals(y + 3, scan.floor().cellAt(feet).orElseThrow().ceilingY());
+        }
+    }
+
+    @Test
     void loadedOnlyBlockViewUsesTheSameEnclosureProofAsLevelReader() {
         for (int minPorchZ : new int[]{4, 5}) {
             ChunkBlocks blocks = houseWithPorch(16, minPorchZ, minPorchZ == 4 ? 7 : 6);
@@ -176,6 +198,7 @@ class SelectedFloorScannerBoundaryTest {
         private final Map<BlockPos, BlockState> blocks = new HashMap<>();
         private final int loadedWidth;
         private BlockPos firstMissingBlock;
+        private Integer loadedCubeBase;
         private int maxReadX = Integer.MIN_VALUE;
 
         private ChunkBlocks(int loadedWidth) { this.loadedWidth = loadedWidth; }
@@ -194,6 +217,12 @@ class SelectedFloorScannerBoundaryTest {
                     new Class<?>[]{LevelReader.class}, (proxy, method, args) -> switch (method.getName()) {
                         case "hasChunk" -> (int) args[0] >= 0
                                 && ((int) args[0] << 4) < loadedWidth && (int) args[1] == 0;
+                        // The selected floor and its roof occupy two consecutive loaded cubes.
+                        case "hasChunksAt" -> loadedCubeBase != null && args.length == 6
+                                ? (int) args[1] >= loadedCubeBase && (int) args[4] < loadedCubeBase + 32
+                                    && hasColumn(new BlockPos((int) args[0], (int) args[1], (int) args[2]))
+                                    && hasColumn(new BlockPos((int) args[3], (int) args[4], (int) args[5]))
+                                : InvocationHandler.invokeDefault(proxy, method, args);
                         case "getBlockState" -> getBlockState((BlockPos) args[0]);
                         case "getFluidState" -> getFluidState((BlockPos) args[0]);
                         case "getBlockEntity" -> null;

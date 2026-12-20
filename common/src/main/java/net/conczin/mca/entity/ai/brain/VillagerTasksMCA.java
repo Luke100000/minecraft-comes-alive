@@ -243,16 +243,8 @@ public class VillagerTasksMCA {
                 Pair.of(1, new WanderOrTeleportToTargetTask()),
                 Pair.of(3, new InteractTask(speedModifier)),
                 Pair.of(10, new ExtendedFindPointOfInterestTask(registryEntry -> registryEntry.is(PoiTypes.HOME), MemoryModuleType.HOME, false, Optional.of((byte) 14),
-                        villager -> villager.getResidency().onHomeClaimed(), (entity, pos) -> {
-                    // verify that this bed is not blocked
-                    VillageManager manager = VillageManager.get((ServerLevel) entity.level());
-                    if (entity.requiresHome()) {
-                        return manager.findNearestVillage(entity).filter(v -> !v.isPositionValidBed(pos)).isEmpty();
-                    } else {
-                        //villagers without the need of a home may only settle in inns
-                        return manager.findNearestVillage(entity).filter(v -> v.getBuildingAt(pos).filter(b -> v.getEffectiveBuildingType(b).name().equals("inn")).isPresent()).isPresent();
-                    }
-                }))
+                        villager -> villager.getResidency().onHomeClaimed(),
+                        (entity, pos) -> entity.getResidency().canClaimNewHome(VillageManager.get((ServerLevel) entity.level()), pos)))
         );
     }
 

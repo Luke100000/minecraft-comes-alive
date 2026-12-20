@@ -207,6 +207,20 @@ public class VillageManager extends SavedData implements Iterable<Village> {
         return ambiguousLegacyOwner ? Optional.empty() : Optional.ofNullable(legacyOwner);
     }
 
+    /** Only the old HOME dimension owns the numeric ID. Any surviving roster makes deletion uncertain. */
+    public boolean confirmsLegacyVillageGone(int id, UUID resident) {
+        if (unreadableSavedData || villages.containsKey(id)) return false;
+        for (ServerLevel level : world.getServer().getAllLevels()) {
+            VillageManager index = level == world ? this : get(level);
+            if (index.hasUnreadableSavedData()) return false;
+            for (Village village : index) {
+                if (village.getResidentNames().containsKey(resident)
+                        || (level == world && village.absorbedVillageIds().contains(id))) return false;
+            }
+        }
+        return true;
+    }
+
     public boolean removeVillage(int id) {
         if (villages.remove(id) != null) {
             cache.clear();

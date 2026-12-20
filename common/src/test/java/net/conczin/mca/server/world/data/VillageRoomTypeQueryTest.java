@@ -173,7 +173,7 @@ class VillageRoomTypeQueryTest {
         Village village = village(main, child);
         main.poiReads = child.poiReads = 0;
 
-        assertEquals(Building.validationResult.SUCCESS, village.decideRoomInheritance(child, false, null).result());
+        assertEquals(Building.validationResult.SUCCESS, village.updateRoomInheritance(child, false, null).result());
         assertFalse(child.contributesToMain());
         assertEquals("house", child.getType());
         assertFalse(child.isTypeForced());

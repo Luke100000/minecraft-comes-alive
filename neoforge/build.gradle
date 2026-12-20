@@ -7,6 +7,17 @@ plugins {
     id 'net.neoforged.moddev'
 }
 
+def focusedGameTest = providers.gradleProperty('mcaGameTest')
+if (focusedGameTest.getOrElse('').toLowerCase(Locale.ROOT).contains('sablenavigationgametests')) {
+    sourceSets.main.java.srcDir('src/sableTest/java')
+    dependencies {
+        // Sable 2.0.6 is only needed to assemble a moving structure in this GameTest.
+        def sable = 'maven.modrinth:sable:fg9dTRz9'
+        compileOnly sable
+        runtimeOnly sable
+    }
+}
+
 dependencies {
     compileOnly "net.conczin:immersive_melodies:${immersive_melodies_version}+${minecraft_version}+neoforge"
     implementation(jarJar(
@@ -26,7 +37,6 @@ dependencies {
     runtimeOnly "maven.modrinth:entitytexturefeatures:${etf_neoforge_version}"
 }
 
-def focusedGameTest = providers.gradleProperty('mcaGameTest')
 // Java registration resolves classes, methods and native test names. Do not parse Java source here.
 def validateFocusedGameTest = { String rawSelector ->
     if (!(rawSelector.trim() ==~ /[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*(?:#[A-Za-z_$][\w$]*)?/)) {

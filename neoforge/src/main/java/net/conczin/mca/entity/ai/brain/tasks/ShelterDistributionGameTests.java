@@ -289,6 +289,22 @@ public final class ShelterDistributionGameTests {
     }
 
     @GameTest(batch = BATCH, templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void projectedShelterRouteCountsOnlyPhysicalApproach(GameTestHelper helper) {
+        var villager = spawn(helper, helper.absolutePos(new BlockPos(4, 1, 4)));
+        Node first = new Node(10, 2, 10);
+        Node last = new Node(13, 2, 14);
+        Path path = new Path(List.of(first, last), last.asBlockPos(), true) {
+            @Override
+            public Vec3 getNextEntityPos(Entity entity) {
+                return villager.position().add(2, 0, 0);
+            }
+        };
+        helper.assertTrue(Math.abs(SeekIndoorShelterTask.routeLength(villager, path) - 7.0D) < 1.0E-6D,
+                "expected a two-block approach and five blocks along the local route");
+        helper.succeed();
+    }
+
+    @GameTest(batch = BATCH, templateNamespace = "minecraft", template = "bastion/blocks/air")
     public static void routeLengthUsesNativeNodePositionsAndScale(GameTestHelper helper) {
         BlockPos center = arena(helper, 22);
         var villager = spawn(helper, center);

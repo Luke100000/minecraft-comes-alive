@@ -29,6 +29,7 @@ import net.conczin.mca.util.network.datasync.CDataParameter;
 import net.conczin.mca.util.network.datasync.CParameter;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.GlobalPos;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.particles.ItemParticleOption;
@@ -1340,6 +1341,28 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
         if (vehicle instanceof Player) {
             this.refreshDimensions();
         }
+    }
+
+    /** Maximum horizontal displacement from the centre of a supported block for a sneaking interaction. */
+    public double getSneakEdgeOffset() {
+        return moveControl instanceof MCAMoveControl control ? control.sneakEdgeOffset() : 0.0D;
+    }
+
+    /** A local interaction, renewed by the caller only while it still needs the exposed face. */
+    public boolean sneakToEdge(BlockPos support, Direction face) {
+        return moveControl instanceof MCAMoveControl control && control.sneakToEdge(support, face);
+    }
+
+    public boolean isSneakingOn(BlockPos support) {
+        return moveControl instanceof MCAMoveControl control && control.isSneakingOn(support);
+    }
+
+    @Override
+    protected Vec3 maybeBackOffFromEdge(Vec3 movement, MoverType type) {
+        if (type == MoverType.SELF && moveControl instanceof MCAMoveControl control) {
+            return control.limitLedgeStep(movement);
+        }
+        return super.maybeBackOffFromEdge(movement, type);
     }
 
     @Override

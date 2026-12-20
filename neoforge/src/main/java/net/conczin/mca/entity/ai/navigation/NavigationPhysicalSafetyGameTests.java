@@ -21,7 +21,11 @@ import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.MobSpawnType;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.Pose;
+import net.minecraft.world.entity.animal.Chicken;
+import net.minecraft.world.entity.vehicle.ChestBoat;
 import net.minecraft.world.entity.npc.Villager;
 import net.minecraft.world.entity.ai.behavior.Behavior;
 import net.minecraft.world.entity.ai.behavior.BehaviorUtils;
@@ -31,6 +35,7 @@ import net.minecraft.world.entity.ai.memory.WalkTarget;
 import net.minecraft.world.entity.ai.village.poi.PoiTypes;
 import net.minecraft.world.entity.schedule.Activity;
 import net.minecraft.world.level.BlockGetter;
+import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.PathNavigationRegion;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Block;
@@ -45,11 +50,14 @@ import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.block.state.properties.BedPart;
 import net.minecraft.world.level.block.state.properties.Half;
 import net.minecraft.world.level.block.state.properties.SlabType;
+import net.minecraft.world.level.block.state.properties.StairsShape;
+import net.minecraft.world.level.block.state.properties.WallSide;
 import net.minecraft.world.level.pathfinder.Node;
 import net.minecraft.world.level.pathfinder.Path;
 import net.minecraft.world.level.pathfinder.PathType;
 import net.minecraft.world.level.pathfinder.WalkNodeEvaluator;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.CollisionContext;
 import net.minecraft.world.phys.shapes.Shapes;
@@ -74,7 +82,7 @@ public final class NavigationPhysicalSafetyGameTests {
     private static Block westFacingShelf;
     private static final String CLIMB_SAFETY_BATCH = "mca_climb_pose_hazards";
     private static final Set<ChunkPos> CLIMB_SAFETY_CHUNKS = new HashSet<>();
-    private static final List<VillagerEntityMCA> CLIMB_SAFETY_ACTORS = new ArrayList<>();
+    private static final List<Entity> CLIMB_SAFETY_ACTORS = new ArrayList<>();
     private static final Map<BlockPos, BlockState> CLIMB_SAFETY_BLOCKS = new HashMap<>();
 
     private NavigationPhysicalSafetyGameTests() {
@@ -82,7 +90,7 @@ public final class NavigationPhysicalSafetyGameTests {
 
     @AfterBatch(batch = CLIMB_SAFETY_BATCH)
     public static void cleanupClimbSafetyFixtures(ServerLevel level) {
-        CLIMB_SAFETY_ACTORS.forEach(VillagerEntityMCA::discard);
+        CLIMB_SAFETY_ACTORS.forEach(Entity::discard);
         CLIMB_SAFETY_ACTORS.clear();
         CLIMB_SAFETY_BLOCKS.forEach((pos, state) -> level.setBlock(pos, state, 3));
         CLIMB_SAFETY_BLOCKS.clear();
@@ -190,6 +198,497 @@ public final class NavigationPhysicalSafetyGameTests {
                 "climber did not descend away from fire: pos=" + villager.position()));
     }
 
+    @GameTest(batch = CLIMB_SAFETY_BATCH, templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 70)
+    public static void sneakingVillagerCanExposeSideFaceAndRetreat(GameTestHelper helper) {
+        exerciseLedge(helper, false);
+    }
+
+    @GameTest(batch = CLIMB_SAFETY_BATCH, templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 90)
+    public static void sneakingVillagerCanAdvanceOntoNewSupport(GameTestHelper helper) {
+        exerciseLedge(helper, true);
+    }
+
+    @GameTest(batch = CLIMB_SAFETY_BATCH, templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 90)
+    public static void changedLedgeCancelsOutwardMotion(GameTestHelper helper) {
+        var level = helper.getLevel();
+        BlockPos support = prepareClimbSafetyFixture(helper).north(2).above(4);
+        placeLedgeFixtureBlock(level, support, Blocks.STONE.defaultBlockState());
+        var worker = spawnClimbSafetyVillager(level, support.above());
+        float health = worker.getHealth();
+        helper.onEachTick(new Runnable() {
+            private boolean replaced;
+
+            @Override
+            public void run() {
+                helper.assertTrue(worker.getHealth() == health && worker.getY() >= support.getY() + 1,
+                        "worker fell during the change of support");
+                if (!worker.onGround()) return;
+                if (!replaced) {
+                    helper.assertTrue(worker.sneakToEdge(support, Direction.EAST), "solid support rejected");
+                    if (worker.getX() <= support.getX() + 1.0D) return;
+                    // The top slab keeps the same feet height and supporting position.
+                    level.setBlockAndUpdate(support, Blocks.STONE_SLAB.defaultBlockState()
+                            .setValue(BlockStateProperties.SLAB_TYPE, SlabType.TOP));
+                    helper.assertTrue(!worker.sneakToEdge(support, Direction.EAST),
+                            "same-position slab replacement still accepted a ledge request");
+                    replaced = true;
+                } else if (!worker.isShiftKeyDown()) {
+                    helper.assertTrue(worker.isSupportedBy(support) && worker.getBoundingBox().maxX < support.getX() + 1,
+                            "worker released sneak before returning inboard");
+                    helper.succeed();
+                }
+            }
+        });
+    }
+
+    private static void exerciseLedge(GameTestHelper helper, boolean extend) {
+        var level = helper.getLevel();
+        BlockPos support = prepareClimbSafetyFixture(helper).north(2).above(4);
+        CLIMB_SAFETY_BLOCKS.put(support, level.getBlockState(support));
+        level.setBlockAndUpdate(support, Blocks.STONE.defaultBlockState());
+        var worker = spawnClimbSafetyVillager(level, support.above());
+        float health = worker.getHealth();
+        helper.onEachTick(new Runnable() {
+            private int held;
+            private BlockPos footing = support;
+            private Vec3 previous = worker.position();
+
+            @Override
+            public void run() {
+                Vec3 beforeMovement = previous;
+                previous = worker.position();
+                helper.assertTrue(worker.getY() >= support.getY() + 1 && worker.getHealth() == health,
+                        "Lost the starting block while sneaking at " + worker.position());
+                if (!worker.onGround()) return;
+                double edge = footing.getX() + 1.0D;
+                if (held < 6) {
+                    helper.assertTrue(worker.sneakToEdge(footing, Direction.EAST),
+                            "Stable ledge refused at " + worker.position() + " support=" + worker.mainSupportingBlockPos
+                                    + " target=" + footing + " sneak=" + worker.isShiftKeyDown()
+                                    + " navDone=" + worker.getNavigation().isDone());
+                    if (worker.getX() <= edge) return;
+                    var aim = Vec3.atCenterOf(footing).add(0.4999D, 0, 0);
+                    var hit = level.clip(new ClipContext(worker.getEyePosition(), aim,
+                            ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, worker));
+                    helper.assertTrue(worker.isShiftKeyDown() && worker.isSupportedBy(footing)
+                                    && hit.getType() == HitResult.Type.BLOCK
+                                    && hit.getBlockPos().equals(footing) && hit.getDirection() == Direction.EAST,
+                            "Expected a supported, visible side hit from " + worker.position());
+                    if (extend && footing.equals(support)) {
+                        footing = support.east();
+                        CLIMB_SAFETY_BLOCKS.put(footing, level.getBlockState(footing));
+                        level.setBlockAndUpdate(footing, Blocks.OAK_PLANKS.defaultBlockState());
+                        return;
+                    }
+                    held++;
+                } else if (!worker.isShiftKeyDown() && worker.getBoundingBox().maxX < edge && worker.isSupportedBy(footing)) {
+                    if (!extend) {
+                        helper.assertTrue(worker.getNavigation().isDone()
+                                        && beforeMovement.distanceToSqr(Vec3.atBottomCenterOf(footing.above())) < 0.15D * 0.15D,
+                                "Ordinary cancellation must finish recentering without a replacement route: " + beforeMovement);
+                    }
+                    helper.succeed();
+                }
+            }
+        });
+    }
+
+    @GameTest(batch = CLIMB_SAFETY_BATCH, templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 100)
+    public static void cancelledLedgeRetreatReleasesSafeFooting(GameTestHelper helper) {
+        exerciseBlockedLedgeRetreat(helper, false);
+    }
+
+    @GameTest(batch = CLIMB_SAFETY_BATCH, templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 100)
+    public static void cancelledLedgeRetreatKeepsUnsafeOverhangCrouched(GameTestHelper helper) {
+        exerciseBlockedLedgeRetreat(helper, true);
+    }
+
+    private static void exerciseBlockedLedgeRetreat(GameTestHelper helper, boolean trapped) {
+        ServerLevel level = helper.getLevel();
+        BlockPos support = prepareClimbSafetyFixture(helper).north(2).above(4);
+        BlockPos start = support.above();
+        placeLedgeFixtureBlock(level, support, Blocks.STONE.defaultBlockState());
+        placeLedgeFixtureBlock(level, support.west(), Blocks.STONE.defaultBlockState());
+        // Leave standing headroom at the original footing, but not above the boat.
+        placeLedgeFixtureBlock(level, start.above(2), Blocks.STONE.defaultBlockState());
+        placeLedgeFixtureBlock(level, start.west().above(2), Blocks.STONE.defaultBlockState());
+        BlockState stop = trapped ? Blocks.IRON_TRAPDOOR.defaultBlockState()
+                .setValue(TrapDoorBlock.OPEN, true).setValue(TrapDoorBlock.FACING, Direction.EAST)
+                : Blocks.STONE.defaultBlockState();
+        placeLedgeFixtureBlock(level, trapped ? start.west() : start.west(2), stop);
+
+        var worker = spawnClimbSafetyVillager(level, start);
+        var standing = worker.getDimensions(Pose.STANDING);
+        float health = worker.getHealth();
+        double edge = support.getX() + 1.0D;
+        Vec3 center = Vec3.atBottomCenterOf(start);
+        BlockPos exit = start.east(2);
+
+        helper.onEachTick(new Runnable() {
+            private Vec3 previous = worker.position();
+            private ChestBoat blocker;
+            private int ticksSinceCancellation;
+            private int blockedTicks;
+            private boolean installedExit;
+
+            @Override
+            public void run() {
+                helper.assertTrue(worker.isAlive() && worker.getHealth() == health && !worker.isPassenger()
+                                && worker.getY() >= start.getY() - 0.01D
+                                && previous.distanceToSqr(worker.position()) < 0.25D,
+                        "The ordinary worker fell, boarded, snapped or took damage: feet=" + worker.position()
+                                + ", previous=" + previous + ", health=" + worker.getHealth()
+                                + ", passenger=" + worker.isPassenger());
+                previous = worker.position();
+                if (blocker == null) {
+                    if (!worker.onGround()) return;
+                    if (!worker.isSneakingOn(support) || worker.getX() <= edge) {
+                        helper.assertTrue(worker.sneakToEdge(support, Direction.EAST),
+                                "Fixture could not renew the real native sneak-bridge");
+                        return;
+                    }
+                    Vec3 face = Vec3.atCenterOf(support).add(0.4999D, 0, 0);
+                    var hit = level.clip(new ClipContext(worker.getEyePosition(), face,
+                            ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, worker));
+                    helper.assertTrue(hit.getType() == HitResult.Type.BLOCK && hit.getBlockPos().equals(support)
+                                    && hit.getDirection() == Direction.EAST,
+                            "Fixture never exposed the same placement face as Builder");
+                    // A filled chest boat is a vanilla collider, but cannot auto-board this worker.
+                    // Its west side is against a bulkhead, so retreat cannot push it away.
+                    double westStop = support.getX() + (trapped ? -0.8125D : -1.0D);
+                    blocker = new ChestBoat(level, westStop + 0.6875D + 0.003D, start.getY(), center.z);
+                    helper.assertTrue(level.noBlockCollision(worker, standing.makeBoundingBox(center).deflate(1.0E-6D))
+                                    && !level.noBlockCollision(worker, standing.makeBoundingBox(center.add(0, blocker.getBbHeight(), 0))),
+                            "Fixture needs standing room at footing height, but no room to step onto the obstacle");
+                    Chicken occupant = new Chicken(EntityType.CHICKEN, level);
+                    occupant.setPos(blocker.getX(), blocker.getY(), blocker.getZ());
+                    CLIMB_SAFETY_ACTORS.add(blocker);
+                    CLIMB_SAFETY_ACTORS.add(occupant);
+                    helper.assertTrue(level.addFreshEntity(blocker) && level.addFreshEntity(occupant)
+                                    && occupant.startRiding(blocker, true),
+                            "Fixture could not place a full vanilla chest boat");
+                    return; // Cancel the placement by stopping renewal; never move the worker by hand.
+                }
+
+                ticksSinceCancellation++;
+                AABB body = standing.makeBoundingBox(worker.position());
+                boolean centerBlocked = blocker.getBoundingBox().intersects(standing.makeBoundingBox(center));
+                boolean groundedOnLedge = worker.onGround() && worker.isSupportedBy(support);
+                boolean footprintInboard = body.minX >= support.getX() && body.maxX <= edge
+                        && body.minZ >= support.getZ() && body.maxZ <= support.getZ() + 1.0D;
+                if (groundedOnLedge && centerBlocked && worker.horizontalCollision
+                        && (trapped ? body.maxX > edge : footprintInboard)) {
+                    blockedTicks++;
+                }
+
+                if (trapped) {
+                    helper.assertTrue(worker.isSneakingOn(support), "Released while the only footing still overhung air");
+                    if (blockedTicks >= 12) helper.succeed();
+                } else if (!installedExit && groundedOnLedge && centerBlocked && footprintInboard) {
+                    helper.assertTrue(level.noCollision(worker, body.deflate(1.0E-6D))
+                                    && worker.position().distanceToSqr(center) > 0.15D * 0.15D,
+                            "Fixture didn't provide a clear standing pocket short of the blocked center");
+                    placeLedgeFixtureBlock(level, support.east(), Blocks.STONE.defaultBlockState());
+                    placeLedgeFixtureBlock(level, support.east(2), Blocks.STONE.defaultBlockState());
+                    Path route = worker.getNavigation().createPath(Set.of(exit), 0);
+                    helper.assertTrue(route != null && route.canReach() && worker.getNavigation().moveTo(route, 0.6D),
+                            "Fixture has no real route away from the interrupted bridge");
+                    installedExit = true;
+                } else if (installedExit && !worker.isShiftKeyDown() && worker.onGround() && worker.blockPosition().equals(exit)) {
+                    helper.succeed();
+                }
+                if (ticksSinceCancellation == 42) {
+                    helper.assertTrue(trapped ? blockedTicks >= 12 : installedExit,
+                            "Fixture did not establish the intended collision and support: feet=" + worker.position()
+                                    + " body=" + body + " blocker=" + blocker.getBoundingBox() + " blockedTicks=" + blockedTicks);
+                    helper.fail("Worker ignored its ordinary alternate route after cancellation from safe footing: feet="
+                            + worker.position() + " crouched=" + worker.isShiftKeyDown() + " blockedTicks=" + blockedTicks);
+                }
+            }
+        });
+    }
+
+    private static void placeLedgeFixtureBlock(ServerLevel level, BlockPos pos, BlockState state) {
+        CLIMB_SAFETY_BLOCKS.putIfAbsent(pos, level.getBlockState(pos));
+        level.setBlockAndUpdate(pos, state);
+    }
+
+    @GameTest(batch = CLIMB_SAFETY_BATCH, templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 90)
+    public static void scaffoldDescentUnderCeilingPrecedesHigherSideExit(GameTestHelper helper) {
+        var level = helper.getLevel();
+        BlockPos start = prepareClimbSafetyFixture(helper).east(2).above(4);
+        for (int y = 4; y > 0; y--) placeScaffold(level, start.below(y));
+        placeScaffold(level, start.north().below());
+        placeScaffold(level, start.north());
+        CLIMB_SAFETY_BLOCKS.put(start.above(2), level.getBlockState(start.above(2)));
+        level.setBlockAndUpdate(start.above(2), Blocks.STONE.defaultBlockState());
+        checkScaffoldCrossing(helper, start, start.north().above(), start.below());
+    }
+
+    @GameTest(batch = CLIMB_SAFETY_BATCH, templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 120)
+    public static void stepDownOntoScaffoldArmKeepsFeetOnTop(GameTestHelper helper) {
+        var level = helper.getLevel();
+        BlockPos middle = prepareClimbSafetyFixture(helper).east(2).above(4);
+        for (int y = -4; y <= 1; y++) placeScaffold(level, middle.above(y));
+        for (int dz = 1; dz <= 4; dz++) {
+            placeScaffold(level, middle.north(dz));
+            placeScaffold(level, middle.south(dz).below());
+        }
+        checkScaffoldCrossing(helper, middle.north(4).above(), middle.south(4), middle.south());
+    }
+
+    @GameTest(batch = CLIMB_SAFETY_BATCH, templateNamespace = "mca",
+            template = "gametest/isolated_shelter_lookup", timeoutTicks = 240)
+    public static void descendAcrossStackedScaffoldBridge(GameTestHelper helper) {
+        crossStackedScaffolds(helper, 8, Gender.MALE, 0.65430474F, 0.26953775F);
+    }
+
+    @GameTest(batch = CLIMB_SAFETY_BATCH, templateNamespace = "mca",
+            template = "gametest/isolated_shelter_lookup", timeoutTicks = 240)
+    public static void descendAcrossStackedScaffoldBridgeShortAdult(GameTestHelper helper) {
+        crossStackedScaffolds(helper, 8, Gender.FEMALE, 0.931885F, 0.14632934F);
+    }
+
+    @GameTest(batch = CLIMB_SAFETY_BATCH, templateNamespace = "mca",
+            template = "gametest/isolated_shelter_lookup", timeoutTicks = 240)
+    public static void descendAcrossStackedScaffoldBridgeTallAdult(GameTestHelper helper) {
+        crossStackedScaffolds(helper, 8, Gender.MALE, 0.77277064F, 0.4768709F);
+    }
+
+    @GameTest(batch = CLIMB_SAFETY_BATCH, templateNamespace = "mca",
+            template = "gametest/isolated_shelter_lookup", timeoutTicks = 240)
+    public static void descendAcrossStackedScaffoldBridgeNarrowAdult(GameTestHelper helper) {
+        crossStackedScaffolds(helper, 8, Gender.MALE, 0.034678996F, 0.2234785F);
+    }
+
+    @GameTest(batch = CLIMB_SAFETY_BATCH, templateNamespace = "mca",
+            template = "gametest/isolated_shelter_lookup", timeoutTicks = 240)
+    public static void descendAcrossStackedScaffoldBridgeLowerExit(GameTestHelper helper) {
+        crossStackedScaffolds(helper, 7, Gender.MALE, 0.65430474F, 0.26953775F);
+    }
+
+    // The middle of the suspended bridge has two frames. Its walking surface is above the upper frame.
+    private static void crossStackedScaffolds(GameTestHelper helper, int exitTop, Gender gender,
+                                              float widthGene, float sizeGene) {
+        var level = helper.getLevel();
+        var base = helper.absolutePos(new BlockPos(16, 1, 16));
+        var forced = new ArrayList<ChunkPos>();
+        GameTestTerrain.prepareFlatArea(helper, base, 4, 18, forced);
+        CLIMB_SAFETY_CHUNKS.addAll(forced);
+        for (int y = 0; y <= exitTop; y++) placeScaffold(level, base.above(y));
+        var middle = base.east().above(5);
+        placeScaffold(level, base.east());
+        placeScaffold(level, middle);
+        placeScaffold(level, middle.above());
+        for (int y = 5; y <= 14; y++) placeScaffold(level, base.east(2).above(y));
+
+        var start = base.east(2).above(15);
+        var ground = base.north();
+        var traveler = VillagerFactory.newVillager(level).withAge(0).withGender(gender)
+                .withPosition(Vec3.atBottomCenterOf(start)).spawn(MobSpawnType.STRUCTURE);
+        CLIMB_SAFETY_ACTORS.add(traveler);
+        Traits.all().forEach(traveler.getTraits()::removeTrait);
+        traveler.getGenetics().setGene(Genetics.WIDTH, widthGene);
+        traveler.getGenetics().setGene(Genetics.SIZE, sizeGene);
+        traveler.refreshDimensions();
+        traveler.updateAttributes();
+        traveler.refreshBrain(level);
+        traveler.getBrain().removeAllBehaviors();
+        requireUndamagedDescent(helper, traveler);
+
+        // Vanilla assigns the bottom plates on scheduled scaffold ticks.
+        helper.runAfterDelay(3, () -> {
+            helper.assertTrue(level.getBlockState(middle).getValue(ScaffoldingBlock.BOTTOM)
+                            && !level.getBlockState(middle.above()).getValue(ScaffoldingBlock.BOTTOM)
+                            && level.getBlockState(start.below()).getValue(ScaffoldingBlock.DISTANCE) == 2
+                            && traveler.isSupportedBy(start.below()),
+                    "The two-frame bridge and tall starting column must be stable");
+            var nav = (MCAGroundPathNavigation) traveler.getNavigation();
+            Path path = nav.createPathForPersistentIntent(Set.of(ground), 0);
+            helper.assertTrue(path != null && path.canReach() && path.getEndNode().asBlockPos().equals(ground),
+                    "No exact descent across the stacked bridge, exit height=" + exitTop
+                            + ", body=" + traveler.getDimensions(traveler.getPose()) + ", route=" + describePath(path));
+            helper.assertTrue(nav.moveTo(path, 0.5D), "Could not start bridge descent");
+            helper.succeedWhen(() -> helper.assertTrue(traveler.onGround() && traveler.isSupportedBy(ground.below())
+                            && traveler.blockPosition().equals(ground) && !traveler.onClimbable(),
+                    "Did not walk off the grounded column at " + ground + ", feet=" + traveler.position()
+                            + ", next=" + path.getNextNodeIndex() + ", route=" + describePath(path)));
+        });
+    }
+
+    @GameTest(batch = CLIMB_SAFETY_BATCH, templateNamespace = "mca",
+            template = "gametest/isolated_shelter_lookup", timeoutTicks = 120)
+    public static void suspendedLipKeepsPartialApproachSafe(GameTestHelper helper) {
+        crossSuspendedLip(helper, new BlockPos(4, 10, 7), true);
+    }
+
+    @GameTest(batch = CLIMB_SAFETY_BATCH, templateNamespace = "mca",
+            template = "gametest/isolated_shelter_lookup", timeoutTicks = 120)
+    public static void suspendedLipReachesSameEndpointDirectly(GameTestHelper helper) {
+        crossSuspendedLip(helper, new BlockPos(0, 8, 2), false);
+    }
+
+    @GameTest(batch = CLIMB_SAFETY_BATCH, templateNamespace = "mca",
+            template = "gametest/isolated_shelter_lookup", timeoutTicks = 120)
+    public static void suspendedLipAllowsReturnToColumnTop(GameTestHelper helper) {
+        crossSuspendedLip(helper, new BlockPos(0, 7, 0), false);
+    }
+
+    private static void crossSuspendedLip(GameTestHelper helper, BlockPos goalOffset, boolean partial) {
+        var level = helper.getLevel();
+        var base = helper.absolutePos(new BlockPos(16, 1, 16));
+        var forced = new ArrayList<ChunkPos>();
+        GameTestTerrain.prepareFlatArea(helper, base, 9, 13, forced);
+        CLIMB_SAFETY_CHUNKS.addAll(forced);
+        for (int y = 0; y <= 6; y++) placeScaffold(level, base.above(y));
+        placeScaffold(level, base.east().above(6));
+        placeScaffold(level, base.east().above(7));
+        for (int y = 6; y <= 8; y++) placeScaffold(level, base.south().above(y));
+        placeScaffold(level, base.south(2).above(7));
+        var lip = base.east().south().above(8);
+        placeScaffold(level, lip);
+        // The far stand is supported on the disconnected solid wall in the recorded approach.
+        int[] heights = {11, 11, 11, 11, 11, 10, 11, 10};
+        for (int z = 0; z < heights.length; z++) {
+            for (int y = 0; y < heights[z]; y++) {
+                var pos = base.offset(4, y, z + 2);
+                CLIMB_SAFETY_BLOCKS.put(pos, level.getBlockState(pos));
+                level.setBlockAndUpdate(pos, Blocks.STONE.defaultBlockState());
+            }
+        }
+
+        var start = base.east().above(8);
+        var goal = base.offset(goalOffset);
+        var landing = partial ? base.south(2).above(8) : goal;
+        var traveler = spawnClimbSafetyVillager(level, start);
+        Traits.all().forEach(traveler.getTraits()::removeTrait);
+        traveler.getGenetics().setGene(Genetics.WIDTH, 0.77277064F);
+        traveler.getGenetics().setGene(Genetics.SIZE, 0.4768709F);
+        traveler.refreshDimensions();
+        traveler.updateAttributes();
+        var nav = (MCAGroundPathNavigation) traveler.getNavigation();
+        requireUndamagedDescent(helper, traveler);
+        helper.runAfterDelay(3, () -> {
+            helper.assertTrue(level.getBlockState(lip).getValue(ScaffoldingBlock.BOTTOM)
+                            && level.getBlockState(lip).getValue(ScaffoldingBlock.DISTANCE) == 2
+                            && traveler.isSupportedBy(start.below())
+                            && Math.abs(traveler.getBbHeight() - 1.7791837F) < 0.001F,
+                    "Expected the supported tall adult and a suspended bottom plate");
+            // First installed-path sample, before the descent. No further motion is supplied.
+            traveler.setPos(start.getX() + 0.1212904994197386D, start.getY(), start.getZ() + 0.5D);
+            traveler.setDeltaMovement(0.044930324845511294D, -0.0784000015258789D, 0);
+            Path path = nav.createPathForPersistentIntent(Set.of(goal), 0);
+            helper.assertTrue(path != null && path.canReach() != partial && path.getEndNode() != null
+                            && path.getEndNode().asBlockPos().equals(landing),
+                    "Expected landing " + landing + " for " + goal + ", got " + describePath(path));
+            helper.assertTrue(nav.moveTo(path, 0.55F), "Could not start " + describePath(path));
+            helper.succeedWhen(() -> helper.assertTrue(traveler.onGround() && traveler.isSupportedBy(landing.below())
+                            && traveler.blockPosition().equals(landing),
+                    "Missed " + landing + " across " + lip + ", feet=" + traveler.position()
+                            + ", next=" + path.getNextNodeIndex() + ", route=" + describePath(path)));
+        });
+    }
+
+    @GameTest(batch = CLIMB_SAFETY_BATCH, templateNamespace = "mca",
+            template = "gametest/isolated_shelter_lookup", timeoutTicks = 260)
+    public static void climbsOffsetShaftFromGroundedColumnAndReturns(GameTestHelper helper) {
+        crossOffsetShaft(helper, false);
+    }
+
+    @GameTest(batch = CLIMB_SAFETY_BATCH, templateNamespace = "mca",
+            template = "gametest/isolated_shelter_lookup", timeoutTicks = 260)
+    public static void climbsOffsetShaftWithLowerConnectingRungAndReturns(GameTestHelper helper) {
+        crossOffsetShaft(helper, true);
+    }
+
+    // One column ends beside a taller frame. Its extra lower connection can be removed independently.
+    private static void crossOffsetShaft(GameTestHelper helper, boolean lowerConnection) {
+        var level = helper.getLevel();
+        var base = helper.absolutePos(new BlockPos(16, 1, 16));
+        var forced = new ArrayList<ChunkPos>();
+        GameTestTerrain.prepareFlatArea(helper, base, 4, 16, forced);
+        CLIMB_SAFETY_CHUNKS.addAll(forced);
+        for (int y = 0; y <= 6; y++) placeScaffold(level, base.above(y));
+        for (int y = lowerConnection ? 5 : 6; y <= 12; y++) placeScaffold(level, base.west().above(y));
+        var upper = base.west().above(13);
+        var ground = base.north();
+        var actor = spawnClimbSafetyVillager(level, ground);
+        var nav = (MCAGroundPathNavigation) actor.getNavigation();
+        helper.onEachTick(new Runnable() {
+            private BlockPos goal;
+            private Vec3 last = actor.position();
+
+            @Override public void run() {
+                helper.assertTrue(actor.isAlive() && actor.getLastDamageSource() == null
+                                && actor.position().distanceToSqr(last) < 4,
+                        "Injury or unexpected displacement at " + actor.position() + " from " + last);
+                last = actor.position();
+                if (helper.getTick() < 3) return;
+                if (goal == null) {
+                    helper.assertTrue(level.getBlockState(base.west().above(6)).getValue(ScaffoldingBlock.BOTTOM) != lowerConnection
+                                    && level.getBlockState(base.above(6)).getValue(ScaffoldingBlock.DISTANCE) == 0,
+                            "Expected a grounded column beside the settled upper shaft");
+                    goal = upper;
+                } else {
+                    if (!actor.onGround() || !actor.isSupportedBy(goal.below()) || !actor.blockPosition().equals(goal)) return;
+                    if (goal.equals(ground)) {
+                        helper.succeed();
+                        return;
+                    }
+                    goal = ground;
+                }
+                var path = nav.createPathForPersistentIntent(Set.of(goal), 0);
+                helper.assertTrue(path != null && path.canReach() && path.getEndNode().asBlockPos().equals(goal),
+                        "Offset shaft from " + actor.position() + " to " + goal + " stopped at " + describePath(path));
+                helper.assertTrue(nav.moveTo(path, 0.5D), "Could not begin " + describePath(path));
+            }
+        });
+    }
+
+    private static void placeScaffold(ServerLevel level, BlockPos pos) {
+        CLIMB_SAFETY_BLOCKS.put(pos, level.getBlockState(pos));
+        level.setBlockAndUpdate(pos, Blocks.SCAFFOLDING.defaultBlockState()
+                .setValue(ScaffoldingBlock.DISTANCE, ScaffoldingBlock.getDistance(level, pos)));
+    }
+
+    private static void checkScaffoldCrossing(GameTestHelper helper, BlockPos start, BlockPos target, BlockPos step) {
+        var worker = spawnClimbSafetyVillager(helper.getLevel(), start);
+        var navigation = worker.getNavigation();
+        float health = worker.getHealth();
+        // Allow vanilla's scaffold distance and bottom-plate updates to settle.
+        helper.onEachTick(new Runnable() {
+            private List<BlockPos> nodes;
+
+            @Override
+            public void run() {
+                if (helper.getTick() < 3) return;
+                if (nodes == null) {
+                    Path path = navigation.createPath(Set.of(target), 0);
+                    helper.assertTrue(path != null && path.canReach(), "No exact route from " + start + " to " + target);
+                    nodes = java.util.stream.IntStream.range(0, path.getNodeCount())
+                            .mapToObj(i -> path.getNode(i).asBlockPos()).toList();
+                    helper.assertTrue(nodes.contains(step), "Expected the physical step via " + step + ", got " + nodes);
+                    helper.assertTrue(navigation.moveTo(path, 0.5D), "Unable to start " + nodes);
+                }
+                helper.assertTrue(worker.getHealth() == health && worker.hurtTime == 0, "Damage on the scaffold steps");
+                if (navigation.isDone() || helper.getTick() >= 85) {
+                    helper.assertTrue(navigation.isDone() && worker.onGround() && worker.isSupportedBy(target.below())
+                                    && Math.abs(worker.getY() - target.getY()) < 0.001D,
+                            "Did not land on " + target + " via " + nodes + ", feet=" + worker.position()
+                                    + ", path=" + navigation.getPath() + ", velocity=" + worker.getDeltaMovement());
+                    helper.succeed();
+                }
+            }
+        });
+    }
+
     private static BlockPos prepareClimbSafetyFixture(GameTestHelper helper) {
         BlockPos base = helper.absolutePos(new BlockPos(16, 1, 16));
         ChunkPos min = new ChunkPos(base.offset(-4, 0, -4));
@@ -267,6 +766,167 @@ public final class NavigationPhysicalSafetyGameTests {
             template = "gametest/isolated_ai_arena", timeoutTicks = 180)
     public static void fullLandingAtSafeDropLimitRemainsUsable(GameTestHelper helper) {
         descendStairwell(helper, false);
+    }
+
+    @GameTest(batch = CLIMB_SAFETY_BATCH, templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 120)
+    public static void laterWallTopCannotTakeDamagingDiagonal(GameTestHelper helper) {
+        traverseLaterDrop(helper, true, false);
+    }
+
+    @GameTest(batch = CLIMB_SAFETY_BATCH, templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 120)
+    public static void fullTopKeepsNominalThreeBlockDiagonal(GameTestHelper helper) {
+        traverseLaterDrop(helper, false, false);
+    }
+
+    @GameTest(batch = CLIMB_SAFETY_BATCH, templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 120)
+    public static void laterWallTopKeepsSupportedDetour(GameTestHelper helper) {
+        traverseLaterDrop(helper, true, true);
+    }
+
+    private static void traverseLaterDrop(GameTestHelper helper, boolean raisedWall, boolean detour) {
+        ServerLevel level = helper.getLevel();
+        BlockPos ground = helper.absolutePos(new BlockPos(16, 1, 16));
+        BlockPos perch = ground.above(detour ? 4 : 3);
+        BlockPos start = detour ? perch.east(3) : perch.east(2).above(2);
+        BlockPos landing = perch.north().west().below(3);
+        BlockPos goal = detour ? landing : perch.west(2).north(5).below(2);
+        var forced = new ArrayList<ChunkPos>();
+        GameTestTerrain.prepareFlatArea(helper, ground, detour ? 5 : 6, 9, forced);
+        CLIMB_SAFETY_CHUNKS.addAll(forced);
+
+        if (detour) {
+            BlockState stone = Blocks.STONE.defaultBlockState();
+            for (int dx = 1; dx <= 3; dx++) level.setBlock(perch.east(dx).below(), stone, 3);
+            level.setBlock(perch.below(), Blocks.COBBLESTONE_WALL.defaultBlockState(), 3);
+            level.setBlock(landing.below(), Blocks.COARSE_DIRT.defaultBlockState(), 3);
+            // The supported descent starts on the far side of the wall, not from the approach.
+            level.setBlock(ground.south().above(2), stone, 3);
+            level.setBlock(ground.south().west().above(), stone, 3);
+            for (int dy = 2; dy <= 6; dy++) level.setBlock(ground.east().south().above(dy), stone, 3);
+        } else {
+            prepareSmithyWallDrop(level, perch, raisedWall);
+        }
+
+        var traveler = spawnScaffoldingTraveler(level, start);
+        CLIMB_SAFETY_ACTORS.add(traveler);
+        Traits.all().forEach(traveler.getTraits()::removeTrait);
+        traveler.refreshDimensions();
+        traveler.updateAttributes();
+        helper.assertTrue(traveler.getMaxFallDistance() == 3
+                        && traveler.getAttributeValue(Attributes.SAFE_FALL_DISTANCE) == 3,
+                "Fixture needs an ordinary three-block fall tolerance");
+
+        var nav = (MCAGroundPathNavigation) traveler.getNavigation();
+        Path approach = nav.createPathForPersistentIntent(Set.of(perch), 0);
+        helper.assertTrue(approach != null && approach.canReach() && approach.getNodeCount() >= 3
+                        && approach.getEndNode().asBlockPos().equals(perch),
+                "Fixture does not have a real multi-node approach to the perch: " + describePath(approach));
+
+        Path route = nav.createPathForPersistentIntent(Set.of(goal), 0);
+        boolean exact = route != null && route.canReach() && route.getEndNode().asBlockPos().equals(goal);
+        if (raisedWall && !detour && !exact) {
+            helper.succeed();
+            return;
+        }
+        helper.assertTrue(exact, "The known " + (detour ? "supported detour" : "safe full-top descent")
+                + " is not reachable: " + describePath(route));
+        String planned = describePath(route);
+        int wallIndex = -1;
+        for (int i = 1; i < route.getNodeCount() - 1; i++) {
+            if (route.getNodePos(i).equals(perch)) wallIndex = i;
+        }
+        boolean direct = wallIndex > 0 && route.getNodePos(wallIndex + 1).equals(landing);
+        helper.assertTrue(detour ? wallIndex > 0 : (raisedWall || direct),
+                "Fixture missed the later perch on its matched route: " + planned);
+        helper.assertTrue(nav.moveTo(route, detour ? 0.65D : 0.55D),
+                "Fixture could not install the native path: " + planned);
+
+        float health = traveler.getHealth();
+        double perchY = perch.getY() + (raisedWall ? 0.5D : 0.0D);
+        boolean[] stoodOnPerch = {false};
+        boolean[] usedLowerTread = {false};
+        Vec3[] last = {traveler.position()};
+        String[] departure = {"no grounded sample"};
+        helper.onEachTick(() -> {
+            if (traveler.onGround() && traveler.getHealth() == health) {
+                Path active = nav.getPath();
+                departure[0] = traveler.position() + " support=" + traveler.mainSupportingBlockPos
+                        + " sameRoute=" + (active == route) + " index="
+                        + (active == null ? -1 : active.getNextNodeIndex())
+                        + " next=" + (active == null || active.isDone() ? null : active.getNextNodePos());
+            }
+            if (traveler.onGround()) {
+                stoodOnPerch[0] |= traveler.isSupportedBy(perch.below())
+                        && Math.abs(traveler.getY() - perchY) < 1.0E-4D;
+                usedLowerTread[0] |= traveler.isSupportedBy(ground.south().above(2))
+                        || traveler.isSupportedBy(ground.south().west().above());
+            }
+            helper.assertTrue(traveler.isAlive() && traveler.getHealth() == health
+                            && traveler.position().distanceToSqr(last[0]) < 4.0D,
+                    "Damaging or relocated native descent: stoodOnPerch=" + stoodOnPerch[0]
+                            + ", feet=" + traveler.position() + ", health=" + health + "->" + traveler.getHealth()
+                            + ", cause=" + traveler.getLastDamageSource() + ", preceding grounded="
+                            + departure[0] + ", transitionToLanding=" + direct + ", planned=" + planned);
+            last[0] = traveler.position();
+        });
+        helper.succeedWhen(() -> {
+            helper.assertTrue(traveler.onGround() && traveler.blockPosition().equals(goal),
+                    "No physical arrival: feet=" + traveler.position() + ", stoodOnPerch=" + stoodOnPerch[0]
+                            + ", route=" + planned);
+            helper.assertTrue((!direct && !detour) || stoodOnPerch[0],
+                    "The traveler did not stand on the modeled perch: " + planned);
+            helper.assertTrue(!detour || usedLowerTread[0], "The traveler did not use a supported lower tread: " + planned);
+            helper.assertTrue(!raisedWall || !direct, "Accepted an exact 3.5-block diagonal from the later wall");
+        });
+    }
+
+    private static void prepareSmithyWallDrop(ServerLevel level, BlockPos perch, boolean raisedWall) {
+        // Stopped Smithy fixture's saved crop, relative to its wall node. The floor
+        // materials with identical full shapes share coarse dirt; keep actual steps,
+        // wall connections and hazards. Only the top support differs in the control.
+        BlockState dirt = Blocks.COARSE_DIRT.defaultBlockState();
+        for (int x = -3; x <= 3; x++) {
+            for (int z = -5; z <= 2; z++) placeDropCrop(level, perch, dirt, x, -4, z);
+        }
+        BlockState full = Blocks.COBBLED_DEEPSLATE.defaultBlockState();
+        for (int y = -3; y <= 0; y++) placeDropCrop(level, perch, full, 0, y, 1, 0, y, 2);
+        placeDropCrop(level, perch, full, 1, 0, 0, 1, -4, 1, 1, 0, 1, 1, 1, 1, 1, 1, 2,
+                2, 1, 0, 2, -4, 1, 2, 0, 1, 2, 1, 1, 3, 1, 0, 3, -4, 1, 3, 0, 1, 3, 1, 1);
+        BlockState upperStair = Blocks.COBBLED_DEEPSLATE_STAIRS.defaultBlockState()
+                .setValue(BlockStateProperties.HALF, Half.TOP)
+                .setValue(BlockStateProperties.HORIZONTAL_FACING, Direction.WEST);
+        placeDropCrop(level, perch, upperStair, 1, -1, 0, 1, 0, 2, 2, 0, 0);
+        placeDropCrop(level, perch, upperStair.setValue(BlockStateProperties.HORIZONTAL_FACING, Direction.EAST), 3, 0, 0);
+        BlockState brickStair = Blocks.DEEPSLATE_BRICK_STAIRS.defaultBlockState()
+                .setValue(BlockStateProperties.HORIZONTAL_FACING, Direction.WEST);
+        placeDropCrop(level, perch, brickStair, 1, -3, -1, 1, -3, 0);
+        placeDropCrop(level, perch, brickStair.setValue(BlockStateProperties.HORIZONTAL_FACING, Direction.NORTH)
+                .setValue(BlockStateProperties.STAIRS_SHAPE, StairsShape.INNER_LEFT), 1, -3, -2);
+        placeDropCrop(level, perch, Blocks.DEEPSLATE_BRICK_SLAB.defaultBlockState(), 2, -3, -2, 3, -3, -2);
+        placeDropCrop(level, perch, Blocks.MAGMA_BLOCK.defaultBlockState(), 2, -4, -1, 2, -4, 0, 3, -4, -1, 3, -4, 0);
+        BlockState goalStair = Blocks.POLISHED_ANDESITE_STAIRS.defaultBlockState()
+                .setValue(BlockStateProperties.HORIZONTAL_FACING, Direction.WEST)
+                .setValue(BlockStateProperties.STAIRS_SHAPE, StairsShape.INNER_LEFT);
+        placeDropCrop(level, perch, goalStair, -2, -3, -5);
+        placeDropCrop(level, perch, goalStair.setValue(BlockStateProperties.HORIZONTAL_FACING, Direction.SOUTH)
+                .setValue(BlockStateProperties.STAIRS_SHAPE, StairsShape.STRAIGHT), -1, -3, -5);
+        BlockState wall = Blocks.COBBLED_DEEPSLATE_WALL.defaultBlockState();
+        placeDropCrop(level, perch, wall.setValue(BlockStateProperties.EAST_WALL, WallSide.LOW)
+                .setValue(BlockStateProperties.SOUTH_WALL, WallSide.TALL), 0, -3, 0);
+        placeDropCrop(level, perch, wall.setValue(BlockStateProperties.SOUTH_WALL, WallSide.TALL), 0, -2, 0);
+        placeDropCrop(level, perch, raisedWall ? wall.setValue(BlockStateProperties.EAST_WALL, WallSide.LOW)
+                .setValue(BlockStateProperties.SOUTH_WALL, WallSide.LOW) : full, 0, -1, 0);
+    }
+
+    private static void placeDropCrop(ServerLevel level, BlockPos origin, BlockState state, int... offsets) {
+        for (int i = 0; i < offsets.length; i += 3) {
+            // Preserve actual saved stair/connection shapes independent of fixture insertion order.
+            level.setBlock(origin.offset(offsets[i], offsets[i + 1], offsets[i + 2]), state,
+                    Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE);
+        }
     }
 
     @GameTest(batch = CLIMB_SAFETY_BATCH, templateNamespace = "mca",
@@ -995,9 +1655,18 @@ public final class NavigationPhysicalSafetyGameTests {
         });
     }
 
-    /** Rounded fence starts must not test departure from a hypothetical body embedded in the support. */
+    /** The rounded start may advance along the fence, but must not commit to the 3.5-block drop. */
     @GameTest(batch = "mca_fence_departure", templateNamespace = "minecraft", template = "bastion/blocks/air", timeoutTicks = 100)
     public static void roundedFenceStartKeepsSupportedDeparture(GameTestHelper helper) {
+        checkFenceDeparture(helper, false);
+    }
+
+    @GameTest(batch = "mca_safe_fence_departure", templateNamespace = "minecraft", template = "bastion/blocks/air", timeoutTicks = 100)
+    public static void fenceTopAllowsTwoAndHalfBlockDrop(GameTestHelper helper) {
+        checkFenceDeparture(helper, true);
+    }
+
+    private static void checkFenceDeparture(GameTestHelper helper, boolean safeLanding) {
         ServerLevel level = helper.getLevel();
         BlockPos fence = helper.absolutePos(new BlockPos(8, 2, 8));
         // The neighboring ground is outside the start node's permitted fall; the first exit must follow the fence.
@@ -1012,13 +1681,30 @@ public final class NavigationPhysicalSafetyGameTests {
         helper.assertTrue(level.isPositionEntityTicking(villager.blockPosition()) && level.noCollision(villager)
                         && !level.noBlockCollision(villager, villager.getBoundingBox().move(0, -0.01D, 0)),
                 "The villager must start ticking in actual contact with the clear fence surface");
-        BlockPos target = fence.east(3).below(2);
+        // The fence stands 1.5 blocks high. Keep the surrounding drop at 3.5 and
+        // raise only the intended landing to give the safe case a 2.5-block exit.
+        BlockPos target = fence.east(3).below(safeLanding ? 1 : 2);
+        if (safeLanding) level.setBlock(target.below(), Blocks.STONE.defaultBlockState(), 3);
+        helper.assertTrue(villager.getMaxFallDistance() == 3 && villager.getAttributeValue(Attributes.SAFE_FALL_DISTANCE) == 3,
+                "expected the ordinary three-block fall limit");
+        float health = villager.getHealth();
         Path path = villager.getNavigation().createPath(target, 0);
-        helper.assertTrue(path != null && path.canReach(),
-                "A grounded villager must retain the supported exit along the fence: "
-                        + (path == null ? "none" : path.getNodePos(0) + "/" + path.getNode(0).type
-                        + " nodes=" + path.getNodeCount()));
-        helper.assertTrue(villager.getNavigation().moveTo(path, 0.5D), "The fence departure must start");
+        helper.assertTrue(path != null && path.canReach() == safeLanding,
+                "incorrect reachability for a " + (villager.getY() - target.getY()) + "-block drop: " + describePath(path));
+        helper.assertTrue(villager.getNavigation().moveTo(path, 0.5D), "The supported fence route must start");
+        helper.onEachTick(() -> helper.assertTrue(villager.isAlive() && villager.getHealth() == health,
+                "villager took damage following the fence route"));
+        if (!safeLanding) {
+            helper.assertTrue(path.getEndNode() != null && path.getEndNode().asBlockPos().equals(fence.east(2).above()),
+                    "the path must follow the fence but stop before the damaging drop: " + describePath(path));
+            helper.runAfterDelay(70, () -> {
+                helper.assertTrue(villager.onGround() && villager.isSupportedBy(fence.east(2)),
+                        "villager did not stop on the last fence: " + villager.position());
+                villager.discard();
+                helper.succeed();
+            });
+            return;
+        }
         helper.succeedWhen(() -> {
             helper.assertTrue(villager.distanceToSqr(Vec3.atBottomCenterOf(target)) < 0.75D
                             && villager.getY() < fence.getY() + 0.5D && villager.onGround(),

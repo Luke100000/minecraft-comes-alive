@@ -101,6 +101,12 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
 
     @Override
     public @NotNull Node getStart() {
+        if (!this.currentContext.mobPosition().equals(this.mob.blockPosition())) {
+            // Sable localizes vanilla's start, but the live bounding box remains in world space.
+            // Use modeled geometry for the first edge too, so neither sweep crosses frames.
+            this.startNode = null;
+            return super.getStart();
+        }
         if (this.canFloat() && this.mob.isInWater()) {
             BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
             int y = this.mob.getBlockY();
@@ -129,6 +135,22 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
                 if (!this.currentContext.getBlockState(candidate)
                         .isPathfindable(PathComputationType.LAND)) {
                     break;
+                }
+            }
+        }
+
+        // A controlled step onto a scaffold lip can be rising when a block update
+        // triggers a replan. Vanilla's airborne scan skips the shaft all the way to ground.
+        if (!this.mob.onGround() && this.mob.getNavigation() instanceof MCAGroundPathNavigation navigation
+                && navigation.isControllingClimbableMovement()) {
+            boolean descending = this.mob.getDeltaMovement().y < 0.0D;
+            int searchDepth = descending ? MAX_CLIMBABLE_VERTICAL_OFFSET : 0;
+            for (int drop = 0; drop <= searchDepth; drop++) {
+                BlockPos landing = mobPos.below(drop);
+                if (!this.currentContext.getBlockState(landing).isAir()) break;
+                if (getScaffoldingSupport(landing) == SCAFFOLDING_SUPPORT_GROUNDED
+                        && (descending || stableDryScaffold(this.currentContext.getBlockState(landing.below())))) {
+                    return captureStartNode(this.getStartNode(landing));
                 }
             }
         }
@@ -218,7 +240,11 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
         }
         int nodeCount = collectGroundNeighbors(nodes, origin);
         if (!isClimbable(origin.x, origin.y, origin.z)) {
-            nodeCount = addDescendingClimbableEntries(nodes, nodeCount, origin.asBlockPos());
+            BlockPos feet = origin.asBlockPos();
+            if (origin.type == PathType.WALKABLE) {
+                nodeCount = addFirstLadderRung(nodes, nodeCount, origin, feet);
+            }
+            nodeCount = addDescendingClimbableEntries(nodes, nodeCount, feet);
             return addClosedHatchDescent(nodes, nodeCount, origin);
         }
 
@@ -250,6 +276,24 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
         }
 
         return nodeCount;
+    }
+
+    // A ladder may start one block above the floor, leaving the hall clear.
+    // Only bridge the entry from a real standing surface within jump height.
+    private int addFirstLadderRung(Node[] nodes, int count, Node origin, BlockPos feet) {
+        BlockState rung = this.currentContext.getBlockState(this.climbablePos.set(origin.x, origin.y + 1, origin.z));
+        if (!rung.is(Blocks.LADDER)) return count;
+        BlockPos first = feet.above();
+        Direction facing = rung.getValue(LadderBlock.FACING);
+        BlockPos backing = first.relative(facing.getOpposite());
+        if (origin == this.startNode && !this.mob.onGround()
+                || !this.currentContext.getBlockState(feet).isAir() || !rung.getFluidState().isEmpty()
+                || !this.currentContext.getBlockState(backing).isFaceSturdy(this.currentContext.level(), backing, facing)) return count;
+        AABB from = origin == this.startNode ? this.mob.getBoundingBox()
+                : PathNodeGeometry.bodyAt(this.mob, PathNodeGeometry.walkingPosition(this.currentContext.level(), feet, this.mob));
+        if (first.getY() - from.minY > PathNodeGeometry.jumpHeight(this.mob)
+                || !PathNodeGeometry.hasStandingSupport(this.currentContext.level(), this.mob, from)) return count;
+        return addClimbableEntry(nodes, count, feet, first);
     }
 
     private int collectGroundNeighbors(Node[] nodes, Node origin) {
@@ -309,7 +353,8 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
     }
 
     int addDescendingClimbableEntries(Node[] nodes, int nodeCount, BlockPos origin) {
-        if (getScaffoldingSupport(origin) == SCAFFOLDING_SUPPORT_GROUNDED) {
+        byte support = getScaffoldingSupport(origin);
+        if (support == SCAFFOLDING_SUPPORT_GROUNDED) {
             BlockPos below = origin.below();
             Node destination = getClimbableNode(below);
             AABB to = PathNodeGeometry.bodyAt(this.mob, PathNodeGeometry.climbingPosition(below))
@@ -319,7 +364,18 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
                 nodeCount = addClimbableNode(nodes, nodeCount, destination, below);
             }
         }
+        // Entering the neighboring shaft can start an ascent before the body leaves this
+        // platform. Check room to rise here regardless of how the platform is supported.
+        boolean platform = support != SCAFFOLDING_SUPPORT_NONE && stableDryScaffold(this.currentContext.getBlockState(origin.below()));
         for (Direction direction : HORIZONTAL_DIRECTIONS) {
+            if (platform) {
+                BlockPos next = origin.relative(direction);
+                if (stableDryScaffold(this.currentContext.getBlockState(next))
+                        && stableDryScaffold(this.currentContext.getBlockState(next.below()))
+                        && hasExactBlockClearance(PathNodeGeometry.bodyAt(this.mob, PathNodeGeometry.climbingPosition(origin.above())))) {
+                    nodeCount = addClimbableEntry(nodes, nodeCount, origin, next);
+                }
+            }
             for (int drop = 1; drop <= MAX_CLIMBABLE_VERTICAL_OFFSET; drop++) {
                 BlockPos candidate = this.descendingPos.set(
                         origin.getX() + direction.getStepX(),
@@ -327,7 +383,7 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
                         origin.getZ() + direction.getStepZ());
                 long key = candidate.asLong();
                 if (this.climbableCache.get(key)) {
-                    nodeCount = addDescendingClimbableNode(nodes, nodeCount, origin, candidate);
+                    nodeCount = addClimbableEntry(nodes, nodeCount, origin, candidate);
                     break;
                 }
 
@@ -339,7 +395,7 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
                     boolean climbable = state.is(BlockTags.CLIMBABLE);
                     this.climbableCache.put(key, climbable);
                     if (climbable) {
-                        nodeCount = addDescendingClimbableNode(nodes, nodeCount, origin, candidate);
+                        nodeCount = addClimbableEntry(nodes, nodeCount, origin, candidate);
                         break;
                     }
                     probe = PathingBlockInteraction.isHandOpenableTrapDoor(state)
@@ -355,7 +411,12 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
         return nodeCount;
     }
 
-    private int addDescendingClimbableNode(Node[] nodes, int nodeCount, BlockPos origin, BlockPos target) {
+    private static boolean stableDryScaffold(BlockState state) {
+        return state.is(Blocks.SCAFFOLDING) && state.getFluidState().isEmpty()
+                && state.getValue(ScaffoldingBlock.DISTANCE) < ScaffoldingBlock.STABILITY_MAX_DISTANCE;
+    }
+
+    private int addClimbableEntry(Node[] nodes, int nodeCount, BlockPos origin, BlockPos target) {
         BlockState targetState = this.currentContext.getBlockState(target);
         if (targetState.is(Blocks.SCAFFOLDING) && targetState.getValue(ScaffoldingBlock.BOTTOM)) {
             return nodeCount;
@@ -367,7 +428,14 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
                 .move(0.0D, FLOOR_EPSILON, 0.0D);
         CollisionGetter collisions = new PathingCollisionView(
                 this.currentContext.level(), departure, destination, this.mob);
-        if (!canSweepTo(from, to, collisions)
+        if (departure != this.startNode && origin.getY() == target.getY()
+                && Math.abs(from.minY - to.minY) <= RAISED_START_EPSILON) {
+            // Sweep this modeled cardinal step at platform height. The live mob may
+            // still be a block higher, where the entered frame acts as a solid lid.
+            if (!hasScaffoldingClimbClearance(destination, from.minmax(to), collisions)) {
+                return nodeCount;
+            }
+        } else if (!canSweepTo(from, to, collisions)
                 || !hasScaffoldingClimbClearance(destination,
                         to.expandTowards(0.0D, Math.max(0.0D, from.minY - to.minY), 0.0D), collisions)) {
             return nodeCount;
@@ -509,14 +577,14 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
 
 
     private boolean hasUnsafeDrop(Node origin, Node destination) {
-        if (destination.y >= origin.y
-                || isClimbable(origin.x, origin.y, origin.z)
-                || isClimbable(destination.x, destination.y, destination.z)) {
+        if (destination.y >= origin.y || isClimbable(destination.x, destination.y, destination.z)) {
             return false;
         }
+        boolean leavingClimbable = isClimbable(origin.x, origin.y, origin.z);
         int limit = this.mob.getMaxFallDistance();
-        if (origin.y - destination.y > limit) return true;
-        // Ground movement cannot drop through the bottom plate of a suspended scaffold in the landing column.
+        if (!leavingClimbable && origin.y - destination.y > limit) return true;
+        // Even a climber stepping off sideways cannot land underneath a suspended
+        // bottom plate: the plate catches its feet above the planned waypoint.
         for (int y = origin.y; y > destination.y; y--) {
             BlockState state = this.currentContext.getBlockState(this.collisionPos.set(destination.x, y, destination.z));
             if (state.is(Blocks.SCAFFOLDING) && state.getValue(ScaffoldingBlock.BOTTOM)) {
@@ -525,18 +593,23 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
         }
         // Vanilla counts whole node levels. At the limit an actor can land on a
         // lower tread, including by overhanging the far edge of the block.
-        if (origin.y - destination.y < limit || destination.type != PathType.WALKABLE) return false;
+        if (leavingClimbable || origin.y - destination.y < limit || destination.type != PathType.WALKABLE) return false;
 
         var level = this.currentContext.level();
         BlockPos support = this.collisionPos.set(destination.x, destination.y - 1, destination.z);
         VoxelShape shape = this.currentContext.getBlockState(support)
                 .getCollisionShape(level, support, CollisionContext.of(this.mob));
-        if (shape.isEmpty() || Block.isFaceFull(shape, Direction.UP)) return false;
+        if (shape.isEmpty()) return false;
+
+        // Even a full landing can be too low if the departure stands above its node
+        // (for example, on a wall top). Use the same physical threshold for both shapes.
+        AABB body = getDepartureBox(origin);
+        double safeLandingY = body.minY - limit - 2 * FLOOR_EPSILON;
+        if (Block.isFaceFull(shape, Direction.UP)) return destination.y < safeLandingY;
 
         // Could the body fit just below the safe height while still overlapping this tile?
         // The collision region also includes proposed blocks and any neighboring stops.
-        AABB body = getDepartureBox(origin);
-        double y = body.minY - limit - 2 * FLOOR_EPSILON + body.getYsize() / 2;
+        double y = safeLandingY + body.getYsize() / 2;
         Vec3 center = new Vec3(destination.x + 0.5D, y, destination.z + 0.5D);
         var centers = AABB.ofSize(center, 1 + body.getXsize() - 2 * FLOOR_EPSILON, FLOOR_EPSILON,
                 1 + body.getZsize() - 2 * FLOOR_EPSILON);
@@ -741,7 +814,8 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
     }
 
     private int addUpperFloorExits(Node[] nodes, int nodeCount, BlockPos climbable) {
-        if (this.currentContext.getBlockState(climbable).is(Blocks.SCAFFOLDING)) {
+        boolean scaffold = this.currentContext.getBlockState(climbable).is(Blocks.SCAFFOLDING);
+        if (scaffold) {
             Node top = getStartNode(climbable.above());
             if (top.type != PathType.OPEN && top.costMalus >= 0.0F && hasBlockClearance(top)
                     && !top.closed && nodeCount < nodes.length) {
@@ -750,9 +824,15 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
         }
         for (Direction direction : HORIZONTAL_DIRECTIONS) {
             for (int rise = 1; rise <= MAX_CLIMBABLE_VERTICAL_OFFSET; rise++) {
-                Node node = getStartNode(climbable.relative(direction).above(rise));
+                BlockPos landing = climbable.relative(direction).above(rise);
+                Node node = getStartNode(landing);
                 if (node.type == PathType.OPEN || node.costMalus < 0.0F || !hasBlockClearance(node)) {
                     continue;
+                }
+                // A fence lip can be half a block taller than the waypoint. Use
+                // the same jump limit as walking from the top of the scaffold.
+                if (scaffold && getFloorLevel(landing) - (climbable.getY() + 1) > PathNodeGeometry.jumpHeight(this.mob)) {
+                    break;
                 }
 
                 if (!node.closed && nodeCount < nodes.length) {

@@ -10,6 +10,7 @@ import net.minecraft.core.Direction;
 import net.minecraft.core.GlobalPos;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.MobSpawnType;
@@ -1110,6 +1111,48 @@ public final class NavigationRecoveryGameTests {
     }
 
     @GameTest(templateNamespace = "minecraft", template = "bastion/blocks/air", timeoutTicks = 20)
+    public static void fallRejectsOverflowDistanceBeforeCheckingLanding(GameTestHelper helper) {
+        BlockPos start = helper.absolutePos(new BlockPos(10, 1, 10));
+        prepareFlatArea(helper, start, 4, 5);
+        VillagerEntityMCA villager = spawnStationary(helper, start);
+        try {
+            BlockPos landing = start.east(65_536);
+            Path stale = new Path(List.of(node(start.above(3)), node(landing)), landing, true) {
+                @Override
+                public Vec3 getEntityPosAtNode(Entity entity, int index) {
+                    // Stop before a regression can load distant terrain or scan the intervening blocks.
+                    helper.assertTrue(index != 1, "fall recovery attempted a 65,536-block landing check");
+                    return super.getEntityPosAtNode(entity, index);
+                }
+            };
+            NavigationProbe navigation = new NavigationProbe(villager);
+            navigation.recoverAfterDisplacement(stale);
+            helper.assertTrue(navigation.isDone(), "kept a path with no nearby landing");
+        } finally {
+            villager.discard();
+        }
+        helper.succeed();
+    }
+
+    @GameTest(templateNamespace = "minecraft", template = "bastion/blocks/air", timeoutTicks = 20)
+    public static void projectedPartialMustAdvanceInPathCoordinates(GameTestHelper helper) {
+        BlockPos local = new BlockPos(10, 2, 10);
+        BlockPos target = local.east(4);
+        // Sable projects node positions, while the path target and remaining distance stay local.
+        for (int step : new int[]{-1, 1}) {
+            Path partial = new Path(List.of(node(local), node(local.east(step))), target, false) {
+                @Override
+                public BlockPos getNodePos(int index) {
+                    return super.getNodePos(index).east(100);
+                }
+            };
+            helper.assertTrue(MCAGroundPathNavigation.isUsefulPartialPath(partial, target) == (step > 0),
+                    "projecting a path changed whether it approached its target, step=" + step);
+        }
+        helper.succeed();
+    }
+
+    @GameTest(templateNamespace = "minecraft", template = "bastion/blocks/air", timeoutTicks = 20)
     public static void fallKeepsNearbySafeLowWaypoint(GameTestHelper helper) {
         checkFallRecovery(helper, true);
     }
@@ -1591,6 +1634,12 @@ public final class NavigationRecoveryGameTests {
     private static final class NavigationProbe extends MCAGroundPathNavigation {
         private NavigationProbe(VillagerEntityMCA mob) {
             super(mob, mob.level());
+        }
+
+        private void recoverAfterDisplacement(Path stale) {
+            // The route was already active before displacement. Avoid trimming it in the new location.
+            this.path = stale;
+            followThePath();
         }
 
         private void recomputeNow() {

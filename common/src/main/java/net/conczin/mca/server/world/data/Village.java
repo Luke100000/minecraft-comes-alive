@@ -1297,7 +1297,7 @@ public class Village implements Iterable<Building> {
         });
     }
 
-    InheritanceChange decideRoomInheritance(Building room, boolean enabled, String forcedType) {
+    InheritanceChange updateRoomInheritance(Building room, boolean enabled, String forcedType) {
         if (room == null || !room.isFunctionalRoom() || buildings.get(room.getId()) != room) {
             return InheritanceChange.completed(Building.validationResult.NOT_IN_BUILDING);
         }

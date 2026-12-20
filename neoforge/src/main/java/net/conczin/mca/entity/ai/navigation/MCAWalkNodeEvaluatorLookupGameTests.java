@@ -609,6 +609,55 @@ public final class MCAWalkNodeEvaluatorLookupGameTests {
         });
     }
 
+    @GameTest(templateNamespace = "minecraft", template = "bastion/blocks/air", timeoutTicks = 100)
+    public static void transformedStartDoesNotSweepFromWorldPosition(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        BlockPos center = helper.absolutePos(new BlockPos(8, 2, 8));
+        BlockPos worldFeet = center.west(3);
+        BlockPos localFeet = center.east(3);
+        prepareTransitionFloor(level, center);
+        // This wall lies between coordinate frames, outside the actual local step.
+        level.setBlock(center, Blocks.STONE.defaultBlockState(), 3);
+        VillagerEntityMCA villager = VillagerFactory.newVillager(level).withAge(0)
+                .withPosition(Vec3.atBottomCenterOf(worldFeet).add(0, 0.25, 0)).spawn(MobSpawnType.STRUCTURE);
+        villager.setNoAi(true);
+        villager.setOnGround(true);
+        PathNavigationRegion region = new PathNavigationRegion(level, center.offset(-5, -3, -5), center.offset(5, 4, 5));
+        // Model Sable's redirects of the context position and vanilla start selection.
+        MCAWalkNodeEvaluator evaluator = new MCAWalkNodeEvaluator() {
+            private boolean selectingStart = true;
+
+            @Override
+            public void prepare(PathNavigationRegion region, Mob mob) {
+                super.prepare(region, mob);
+                this.currentContext = new PathfindingContext(region, mob) {
+                    @Override
+                    public BlockPos mobPosition() {
+                        return localFeet;
+                    }
+                };
+            }
+
+            @Override
+            protected Node getStartNode(BlockPos pos) {
+                if (!selectingStart) return super.getStartNode(pos);
+                selectingStart = false;
+                return super.getStartNode(localFeet);
+            }
+        };
+        try {
+            evaluator.prepare(region, villager);
+            Node start = evaluator.getStart();
+            helper.assertTrue(start.asBlockPos().equals(localFeet), "lost the transformed path start");
+            helper.assertTrue(transitionNeighbors(evaluator, start).contains(localFeet.north()),
+                    "world-space obstruction blocked a clear local step");
+            helper.succeed();
+        } finally {
+            evaluator.done();
+            villager.discard();
+        }
+    }
+
     private static void prepareTransitionFloor(ServerLevel level, BlockPos origin) {
         for (int x = -4; x <= 4; x++) {
             for (int z = -4; z <= 4; z++) {

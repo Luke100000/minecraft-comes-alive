@@ -111,15 +111,23 @@ public final class ResidencySetHomeGameTests {
 
     @GameTest(templateNamespace = "minecraft", template = "bastion/blocks/air")
     public static void manualHomeRespectsInheritedInnRestriction(GameTestHelper helper) {
-        checkInheritedInnBed(helper, false);
+        checkInheritedInnBed(helper, InitialHome.NONE);
     }
 
     @GameTest(templateNamespace = "minecraft", template = "bastion/blocks/air")
     public static void pinnedOwnerCanReselectNewlyRestrictedBed(GameTestHelper helper) {
-        checkInheritedInnBed(helper, true);
+        checkInheritedInnBed(helper, InitialHome.PINNED);
     }
 
-    private static void checkInheritedInnBed(GameTestHelper helper, boolean previousOwner) {
+    @GameTest(templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void automaticOwnerCanReselectNewlyRestrictedBed(GameTestHelper helper) {
+        checkInheritedInnBed(helper, InitialHome.AUTOMATIC);
+    }
+
+    private enum InitialHome { NONE, AUTOMATIC, PINNED }
+
+    private static void checkInheritedInnBed(GameTestHelper helper, InitialHome initial) {
+        boolean previousOwner = initial != InitialHome.NONE;
         placeFloor(helper, 1, 8, 3, 7);
         var world = helper.getLevel();
         var foot = helper.absolutePos(new BlockPos(5, 1, 5));
@@ -162,8 +170,17 @@ public final class ResidencySetHomeGameTests {
                 var residency = villager.getResidency();
                 var poi = world.getPoiManager();
                 if (previousOwner) {
-                    residency.setHome(player);
-                    assertHome(helper, villager, head);
+                    if (initial == InitialHome.AUTOMATIC) {
+                        helper.assertTrue(poi.take(type -> type.is(PoiTypes.HOME), (type, pos) -> pos.equals(head),
+                                head, 1).isPresent(), "could not reserve the automatic home");
+                        villager.getBrain().setMemory(MemoryModuleType.HOME, GlobalPos.of(world.dimension(), head));
+                        residency.onHomeClaimed();
+                        helper.assertTrue(!villager.getBrain().hasMemoryValue(MemoryModuleTypeMCA.FORCED_HOME),
+                                "automatic home was already pinned");
+                    } else {
+                        residency.setHome(player);
+                        assertHome(helper, villager, head);
+                    }
                     helper.assertTrue(index.forceRoomType(taproomCell, "inn", 11) == VillageManager.BuildingEditResult.SUCCESS,
                             "fixture: could not change the existing main room into an inn");
                 }
@@ -172,7 +189,7 @@ public final class ResidencySetHomeGameTests {
 
                 if (previousOwner) {
                     helper.assertTrue(residency.trySetHome(world, player.blockPosition()),
-                            "the pinned owner could not reselect the same bed");
+                            "the existing owner could not reselect the same bed");
                     assertHome(helper, villager, head);
                     helper.assertTrue(poi.getFreeTickets(head) == 0 && registered.ownsResidentHome(villager.getUUID(), head)
                                     && villager.getBrain().isMemoryValue(MemoryModuleTypeMCA.FORCED_HOME, true),

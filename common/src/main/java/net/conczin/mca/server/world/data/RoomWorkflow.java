@@ -128,7 +128,7 @@ public final class RoomWorkflow {
                     : Building.validationResult.NOT_IN_BUILDING, source, expectedRoomId);
         }
 
-        var decision = village.decideRoomInheritance(room, enabled, selectedType);
+        var decision = village.updateRoomInheritance(room, enabled, selectedType);
         if (!decision.choices().isEmpty()) {
             return Outcome.requiresTypeSelection(source, decision.choices(), room.getId());
         }

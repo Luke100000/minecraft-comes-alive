@@ -4,9 +4,7 @@
   "package": "net.conczin.mca.mixin.compat.smarterfarmers",
   "plugin": "net.conczin.mca.mixin.OptionalModMixinPlugin",
   "compatibilityLevel": "JAVA_21",
-  "mixins": [
-    "MixinSmarterFarmersHarvest"
-  ],
+  "mixins": [],
   "injectors": {
     "defaultRequire": 0
   }

@@ -1,6 +1,7 @@
 package net.conczin.mca.entity.ai.navigation;
 
 import net.conczin.mca.Config;
+import net.conczin.mca.MCA;
 import net.conczin.mca.entity.VillagerEntityMCA;
 import net.conczin.mca.entity.ai.PathingBlockInteraction;
 import net.conczin.mca.entity.ai.brain.WalkTargetFailureMemory;
@@ -226,7 +227,7 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
             // logical destination before discarding the invalidated detour.
             clearDetour();
             if (!(walkTarget.getTarget() instanceof MultiTargetPositionTracker)) {
-                return super.createPath(walkTarget.getTarget().currentBlockPosition(), reachRange);
+                return super.createPath(searchBlock(walkTarget.getTarget().currentBlockPosition()), reachRange);
             }
         }
         if (this.recomputingPath && walkTarget != null
@@ -238,7 +239,13 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
         if (isExactStaticWalkTarget(target, walkTarget)) {
             return this.createPath(Set.of(target), 8, false, reachRange);
         }
-        return super.createPath(target, reachRange);
+        return super.createPath(searchBlock(target), reachRange);
+    }
+
+    // GroundPathNavigation normalizes air and solid blocks before Sable sees the set of targets.
+    private BlockPos searchBlock(BlockPos target) {
+        SablePathSpace space = pathSpace(this.mob);
+        return space == null ? target : space.local(target);
     }
 
     /** Probe with the persistent movement budget without changing the active journey. */
@@ -255,7 +262,7 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
 
     @Nullable
     private Path probePersistentIntent(Set<BlockPos> targets, int reachRange, Map<BlockPos, BlockState> proposedStates) {
-        return probe(targets, 8, false, reachRange, getExtendedPathLength(getOrdinaryPathLength(this.mob)), proposedStates);
+        return probe(targets, reachRange, getExtendedPathLength(getOrdinaryPathLength(this.mob)), proposedStates);
     }
 
     /** Reachability query for MCA navigation, with the navigator's normal search as the fallback. */
@@ -274,7 +281,7 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
     /** Addon navigators override this operation with their own verified reachability query. */
     @Nullable
     public Path probePath(Set<BlockPos> targets, int reachRange) {
-        return probe(targets, 8, false, reachRange, getOrdinaryPathLength(this.mob));
+        return probe(targets, reachRange, getOrdinaryPathLength(this.mob), Map.of());
     }
 
     @Nullable
@@ -283,26 +290,34 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
         boolean previous = this.probingPath;
         this.probingPath = true;
         try {
-            return super.createPath(target, reachRange);
+            return super.createPath(searchBlock(target), reachRange);
         } finally {
             this.probingPath = previous;
         }
     }
 
     @Nullable
-    private Path probe(Set<BlockPos> targets, int radiusOffset, boolean above, int reachRange, float pathLength) {
-        return probe(targets, radiusOffset, above, reachRange, pathLength, Map.of());
+    private static SablePathSpace pathSpace(Mob mob) {
+        return MCA.platformHelper.isModLoaded("sable") ? SablePathSpace.tracking(mob) : null;
     }
 
     @Nullable
-    private Path probe(Set<BlockPos> targets, int radiusOffset, boolean above, int reachRange, float pathLength,
+    private Path probe(Set<BlockPos> targets, int reachRange, float pathLength,
                        Map<BlockPos, BlockState> proposedStates) {
         PathRequestDiagnostics.recordNavigationRequest(this.mob);
         if (targets.isEmpty() || this.mob.getY() < this.level.getMinBuildHeight() || !canUpdatePath()) {
             return null;
         }
-        BlockPos origin = above ? this.mob.blockPosition().above() : this.mob.blockPosition();
-        int radius = (int)(pathLength + radiusOffset);
+        // Detached probes bypass Sable's PathNavigation.createPath injection. Search the same
+        // terrain as the evaluator without modifying the active route or its retry timers.
+        SablePathSpace space = pathSpace(this.mob);
+        BlockPos origin = this.mob.blockPosition();
+        if (space != null) {
+            origin = BlockPos.containing(space.local(this.mob.position()));
+            targets = space.localTargets(targets);
+            proposedStates = space.localStates(proposedStates);
+        }
+        int radius = (int)(pathLength + 8);
         var profiler = this.level.getProfiler();
         profiler.push("pathfind");
         try {
@@ -313,7 +328,7 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
                     : new ProjectedPathNavigationRegion(this.level, min, max, proposedStates);
             Path result = this.pathFinder.findPath(region, this.mob, targets, pathLength, reachRange,
                     this.maxVisitedNodesMultiplier);
-            return result == null || result instanceof ProbePath ? result : new ProbePath(result, reachRange);
+            return result == null || result instanceof ProbePath ? result : new ProbePath(result, reachRange, space);
         } finally {
             profiler.pop();
         }
@@ -336,10 +351,14 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
                         maxPathLength * VISITED_NODES_PER_BLOCK / ordinaryBudget
                 );
                 float effectiveMultiplier = visitedNodesMultiplier * rangeMultiplier;
-                if (maxPathLength > getOrdinaryPathLength(mob)) {
+                SablePathSpace space = pathSpace(mob);
+                float ordinary = getOrdinaryPathLength(mob);
+                if (maxPathLength > ordinary) {
+                    // The finder receives plot-local targets, including for detached searches.
+                    BlockPos origin = space == null ? mob.blockPosition() : BlockPos.containing(space.local(mob.position()));
                     boolean nearbyApproach = false;
                     for (BlockPos target : targets) {
-                        if (!requiresExtendedPath(mob, target) && hasWalkableApproach(target)) {
+                        if (origin.distSqr(target) <= ordinary * ordinary && hasWalkableApproach(target)) {
                             nearbyApproach = true;
                             break;
                         }
@@ -361,11 +380,11 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
                         effectiveMultiplier);
                 if (diagnosticsEnabled) {
                     PathRequestDiagnostics.recordSearch(mob, System.nanoTime() - startedNanos,
-                            maxPathLength > getOrdinaryPathLength(mob), evaluator.expandedNodes());
+                            maxPathLength > ordinary, evaluator.expandedNodes());
                 }
                 result = trimUnsupportedPartialClimb(result, region, mob, evaluator);
                 // A normal search result can also be queued while the caller searches for another destination.
-                return result == null ? null : new ProbePath(result, reachRange);
+                return result == null ? null : new ProbePath(result, reachRange, space);
             }
         };
     }
@@ -598,6 +617,7 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
     }
 
     public static boolean isUsefulPartialPath(Path path, BlockPos destination) {
+        if (path instanceof ProbePath probe) destination = probe.inPathSpace(destination);
         if (path == null
                 || path.canReach()
                 || path.getNodeCount() < 2
@@ -609,18 +629,16 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
         // GroundPathNavigation can move the requested Y to the surface or above
         // a solid destination, including a bed. Measure against the pathfinder's
         // actual target, while keeping a flank waypoint distinct by its column.
-        return path.getDistToTarget() < path.getNodePos(0).distManhattan(path.getTarget());
+        // The stored distance and target use path coordinates even when getNodePos projects into the world.
+        return path.getDistToTarget() < path.getNode(0).distanceManhattan(path.getTarget());
     }
 
     private static boolean isUsefulPartialPath(Path path, Set<BlockPos> requestedTargets) {
         if (path == null) {
             return false;
         }
-        BlockPos pathTarget = path.getTarget();
         for (BlockPos target : requestedTargets) {
-            if (target.getX() == pathTarget.getX() && target.getZ() == pathTarget.getZ()) {
-                return isUsefulPartialPath(path, pathTarget);
-            }
+            if (isUsefulPartialPath(path, target)) return true;
         }
         return false;
     }
@@ -644,8 +662,8 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
         }
 
         int index = this.path.getNextNodeIndex();
-        int currentY = this.path.getNode(index).y;
-        int followingY = this.path.getNode(index + 1).y;
+        int currentY = this.path.getNextNodePos().getY();
+        int followingY = this.path.getNodePos(index + 1).getY();
         if (followingY <= currentY) {
             return true;
         }
@@ -845,11 +863,19 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
             PathRequestDiagnostics.recordBlockRecompute(this.mob, changed, this.path);
             return true;
         }
-        if (!super.shouldRecomputePath(changed)) {
+        Path activePath = this.path;
+        Vec3 position = this.mob.position();
+        if (activePath instanceof ProbePath probe && probe.isProjected()) {
+            if (this.hasDelayedRecomputation || probe.isDone()) return false;
+            // Vanilla's radius test uses the raw end node. A plot edit and the mob
+            // must be compared in that same frame before checking individual nodes.
+            Node end = probe.getEndNode();
+            position = probe.inPathSpace(position);
+            Vec3 middle = position.lerp(new Vec3(end.x, end.y, end.z), 0.5D);
+            if (!changed.closerToCenterThan(middle, probe.getNodeCount() - probe.getNextNodeIndex())) return false;
+        } else if (!super.shouldRecomputePath(changed)) {
             return false;
         }
-
-        Path activePath = this.path;
         boolean shouldRecompute;
         if (activePath == null || !activePath.canReach()) {
             // A change outside a partial path can make its destination reachable.
@@ -877,7 +903,7 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
                 }
             }
             if (!shouldRecompute) {
-                shouldRecompute = changed.closerToCenterThan(this.mob.position(), horizontalClearance + 1.0D);
+                shouldRecompute = changed.closerToCenterThan(position, horizontalClearance + 1.0D);
             }
         }
 
@@ -1202,7 +1228,9 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
 
     static boolean isUsefulPartialBeyondDetourOrigin(@Nullable Path path, BlockPos origin, BlockPos destination) {
         if (!isUsefulPartialPath(path, destination)) return false;
-        BlockPos end = path.getEndNode().asBlockPos();
+        // The detour began at the mob's world position. Compare both ends in that same space.
+        if (path instanceof ProbePath probe) destination = probe.worldTarget();
+        BlockPos end = path.getNodePos(path.getNodeCount() - 1);
         double goalX = (double) destination.getX() - origin.getX();
         double goalZ = (double) destination.getZ() - origin.getZ();
         double goalDistanceSqr = goalX * goalX + goalZ * goalZ;
@@ -1234,8 +1262,9 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
         double flankX = -dz / horizontalDistance * probeDistance;
         double flankZ = dx / horizontalDistance * probeDistance;
         int preferredSide = ((physicalTarget.getX() ^ physicalTarget.getZ() ^ this.mob.getId()) & 1) == 0 ? 1 : -1;
-        Path partialPath = null;
-        BlockPos partialCandidate = null;
+        Path selected = null;
+        BlockPos selectedStep = null;
+        double selectedDistance = 0.0D;
         for (int side : new int[]{preferredSide, -preferredSide}) {
             BlockPos candidate = BlockPos.containing(
                     this.mob.getX() + flankX * side,
@@ -1243,33 +1272,20 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
                     this.mob.getZ() + flankZ * side
             );
             Path path = this.probePath(candidate, 0);
-            if (path != null && path.getNodeCount() > 1 && path.getEndNode() != null
-                    && (path.canReach() || isUsefulPartialPath(path, candidate))
-                    && avoidsUnrecoverableDetourDrop(path)) {
-                double progress = horizontalDistance(origin, path.getEndNode().asBlockPos());
-                if (progress < 1.0D) {
-                    continue;
-                }
-                if (path.canReach()) {
-                    this.detour = new Detour(destination, physicalTarget, origin, candidate.subtract(origin), progress);
-                    this.moveToPath(path, walkTarget.getSpeedModifier());
-                    return true;
-                }
-                if (partialPath == null) {
-                    partialPath = path;
-                    partialCandidate = candidate;
-                }
-            }
+            if (path == null) continue;
+            // Keep the first useful partial unless the other side offers a complete route.
+            if (selected != null && !path.canReach()) continue;
+            double progress = flankProgress(origin, candidate, path);
+            if (progress < 1.0D) continue;
+            selected = path;
+            selectedStep = candidate.subtract(origin);
+            selectedDistance = progress;
+            if (path.canReach()) break;
         }
-        // Keep the opposite side's complete route preferable to a bounded
-        // partial search, but retain useful progress when neither side finishes.
-        if (partialPath != null) {
-            this.detour = new Detour(destination, physicalTarget, origin, partialCandidate.subtract(origin),
-                    horizontalDistance(origin, partialPath.getEndNode().asBlockPos()));
-            this.moveToPath(partialPath, walkTarget.getSpeedModifier());
-            return true;
-        }
-        return false;
+        if (selected == null) return false;
+        this.detour = new Detour(destination, physicalTarget, origin, selectedStep, selectedDistance);
+        this.moveToPath(selected, walkTarget.getSpeedModifier());
+        return true;
     }
 
     static PathType getLivePathType(Mob mob, BlockPos pos) {
@@ -1331,20 +1347,20 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
                 this.mob.getZ() + flankZ
         );
         Path path = this.probePath(candidate, 0);
-        if (path == null
-                || path.getNodeCount() < 2
-                || (!path.canReach() && !isUsefulPartialPath(path, candidate))
-                || path.getEndNode() == null
-                || !avoidsUnrecoverableDetourDrop(path)) {
-            return null;
-        }
-
-        double progress = horizontalDistance(origin, path.getEndNode().asBlockPos());
+        if (path == null) return null;
+        double progress = flankProgress(origin, candidate, path);
         if (progress < 1.0D) {
             return null;
         }
         this.detour.distance += progress;
         return path;
+    }
+
+    private static double flankProgress(BlockPos origin, BlockPos candidate, Path path) {
+        if (path.getNodeCount() < 2 || path.getEndNode() == null
+                || (!path.canReach() && !isUsefulPartialPath(path, candidate))
+                || !avoidsUnrecoverableDetourDrop(path)) return 0.0D;
+        return horizontalDistance(origin, path.getNodePos(path.getNodeCount() - 1));
     }
 
     static boolean avoidsUnrecoverableDetourDrop(Path path) {
@@ -1410,9 +1426,8 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
             return walkTarget.getTarget().currentBlockPosition();
         }
         Set<BlockPos> endpoints = multiTarget.getPathTargets(this.mob);
-        if (this.path != null && endpoints.contains(this.path.getTarget())) {
-            return this.path.getTarget();
-        }
+        BlockPos selected = matchingEndpoint(endpoints);
+        if (selected != null) return selected;
         BlockPos mobPos = this.mob.blockPosition();
         BlockPos nearest = null;
         double bestDistSqr = Double.POSITIVE_INFINITY;
@@ -1424,6 +1439,19 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
             }
         }
         return nearest;
+    }
+
+    @Nullable
+    private BlockPos matchingEndpoint(Set<BlockPos> endpoints) {
+        if (this.path == null) return null;
+        BlockPos target = this.path.getTarget();
+        if (endpoints.contains(target)) return target;
+        if (this.path instanceof ProbePath probe && probe.isProjected()) {
+            for (BlockPos endpoint : endpoints) {
+                if (target.equals(probe.inPathSpace(endpoint))) return endpoint;
+            }
+        }
+        return null;
     }
 
     private void failPersistentJourney(BlockPos destination) {
@@ -1547,16 +1575,14 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
         if (walkTarget == null) return false;
         if (needsFinalStepDown(walkTarget)) return true;
         return walkTarget.getTarget() instanceof MultiTargetPositionTracker target
-                && target.getPathTargets(this.mob).contains(this.path.getTarget())
+                && matchingEndpoint(target.getPathTargets(this.mob)) != null
                 && !target.isReached(this.mob, 0);
     }
 
     @Override
     protected void doStuckDetection(Vec3 position) {
         if (this.path != null && !this.path.isDone()) {
-            Node next = this.path.getNextNode();
-            if (next.x != this.timeoutCachedNode.getX() || next.y != this.timeoutCachedNode.getY()
-                    || next.z != this.timeoutCachedNode.getZ()) {
+            if (!this.path.getNextNodePos().equals(this.timeoutCachedNode)) {
                 // Vanilla accumulates this timer across waypoints. Long MCA routes
                 // then time out despite steady progress; time only the current node.
                 // Keep vanilla's separate physical-progress check and stalled-node limit.
@@ -1655,8 +1681,8 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
     }
 
     private static boolean isHorizontallyNear(BlockPos first, BlockPos second) {
-        int dx = first.getX() - second.getX();
-        int dz = first.getZ() - second.getZ();
+        long dx = (long) first.getX() - second.getX();
+        long dz = (long) first.getZ() - second.getZ();
         return dx * dx + dz * dz <= FALL_RESYNC_HORIZONTAL_DISTANCE * FALL_RESYNC_HORIZONTAL_DISTANCE;
     }
 

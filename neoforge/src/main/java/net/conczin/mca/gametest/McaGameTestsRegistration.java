@@ -320,6 +320,15 @@ public final class McaGameTestsRegistration {
     }
 
     private static Class<?> findClass(String requestedName) {
+        // The optional fixture and its mod are only on the classpath for this selector.
+        String sableTest = "net.conczin.mca.entity.ai.navigation.SableNavigationGameTests";
+        if (requestedName.equalsIgnoreCase("SableNavigationGameTests") || requestedName.equalsIgnoreCase(sableTest)) {
+            try {
+                return Class.forName(sableTest);
+            } catch (ClassNotFoundException e) {
+                throw new IllegalStateException("Run with -PmcaGameTest=SableNavigationGameTests", e);
+            }
+        }
         Class<?> selected = null;
         for (Class<?> testClass : java.util.stream.Stream.concat(GAME_TEST_CLASSES.stream(), PROFILES.stream()).toList()) {
             boolean matches = testClass.getSimpleName().equalsIgnoreCase(requestedName)

@@ -241,9 +241,11 @@ public final class SeekIndoorShelterTask extends EnterBuildingTask {
     }
 
     static double routeLength(VillagerEntityMCA villager, Path path) {
-        double length = 0.0D;
-        Vec3 previous = villager.position();
-        for (int i = 0; i < path.getNodeCount(); i++) {
+        if (path.isDone()) return 0.0D;
+        // Use the live waypoint for the approach, then measure the remaining indexed segments.
+        double length = villager.position().distanceTo(path.getNextEntityPos(villager));
+        Vec3 previous = path.getEntityPosAtNode(villager, path.getNextNodeIndex());
+        for (int i = path.getNextNodeIndex() + 1; i < path.getNodeCount(); i++) {
             Vec3 next = path.getEntityPosAtNode(villager, i);
             length += previous.distanceTo(next);
             previous = next;

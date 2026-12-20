@@ -450,14 +450,23 @@ public class Residency {
                 && claimHome(level, manager, poiManager, previousHome, firstUnloadedBed);
     }
 
-    private static boolean isAllowedHome(VillageManager manager, PoiManager pois,
-                                         Optional<BlockPos> rememberedHome, BlockPos candidate) {
+    private boolean isAllowedHome(VillageManager manager, PoiManager pois,
+                                  Optional<BlockPos> rememberedHome, BlockPos candidate) {
+        // A room can become an inn after the resident acquired this bed.
         if (rememberedHome.filter(candidate::equals).isPresent() && hasHomeTicket(pois, candidate)) {
             return true;
         }
-        // Use the bed's registered room, not the player's or villager's current village.
-        return manager.findVillages(village -> village.isWithinBorder(candidate, 0))
-                .noneMatch(village -> !village.isPositionValidBed(candidate));
+        return canClaimNewHome(manager, candidate);
+    }
+
+    /** Evaluate the bed's registered room, even if the villager is closer to a different village. */
+    public boolean canClaimNewHome(VillageManager manager, BlockPos candidate) {
+        var villages = manager.findVillages(village -> village.isWithinBorder(candidate, 0));
+        if (entity.requiresHome()) {
+            return villages.allMatch(village -> village.isPositionValidBed(candidate));
+        }
+        return villages.anyMatch(village -> village.getBuildingAt(candidate)
+                .map(village::getEffectiveBuildingType).filter(type -> type.name().equals("inn")).isPresent());
     }
 
     private static boolean hasHomeTicket(PoiManager pois, BlockPos pos) {
@@ -480,16 +489,27 @@ public class Residency {
         int previousId = entity.getTrackedValue(VILLAGE);
         if (!sameBed && previousId >= 0) {
             // Use the old HOME as legacy evidence before replacing it.
-            var sourceDimension = ResourceLocation.tryParse(resolveVillageDimension(level, previousId));
-            if (sourceDimension == null || entity.getTrackedValue(VILLAGE_DIMENSION).isEmpty()) return false;
-            var source = level.getServer().getLevel(ResourceKey.create(Registries.DIMENSION, sourceDimension));
-            if (source == null) return false;
-            var sourceManager = source == level ? manager : VillageManager.get(source);
-            if (sourceManager.hasUnreadableSavedData()) return false;
+            String dimension = resolveVillageDimension(level, previousId);
             var resident = entity.getUUID();
-            formerVillage = sourceManager.resolveResidentVillage(previousId, resident).orElse(null);
-            if (formerVillage == null && sourceManager.findVillages(village ->
-                    village.getResidentNames().containsKey(resident)).findAny().isPresent()) return false;
+            if (dimension.isEmpty()) {
+                // A deleted legacy village cannot corroborate its dimension. Only the old
+                // HOME can identify which index must prove that the village is gone.
+                var oldHome = previousHome.orElse(null);
+                if (oldHome == null) return false;
+                var source = level.getServer().getLevel(oldHome.dimension());
+                if (source == null || !VillageManager.get(source).confirmsLegacyVillageGone(previousId, resident)
+                        || !mayReleaseHomePoiAt(source, oldHome.pos())) return false;
+            } else {
+                var sourceDimension = ResourceLocation.tryParse(dimension);
+                if (sourceDimension == null) return false;
+                var source = level.getServer().getLevel(ResourceKey.create(Registries.DIMENSION, sourceDimension));
+                if (source == null) return false;
+                var sourceManager = source == level ? manager : VillageManager.get(source);
+                if (sourceManager.hasUnreadableSavedData()) return false;
+                formerVillage = sourceManager.resolveResidentVillage(previousId, resident).orElse(null);
+                if (formerVillage == null && sourceManager.findVillages(village ->
+                        village.getResidentNames().containsKey(resident)).findAny().isPresent()) return false;
+            }
         }
 
         if (!sameBed && previousHome.isPresent()) {

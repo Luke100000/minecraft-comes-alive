@@ -1,3 +1,15 @@
+# 7.8.5
+
+* Improved villager pathfinding on scaffolding and stairs.
+* Villagers avoid unsafe drops from walls and fences.
+* Set Home no longer lets you assign inn beds to new residents. Villagers keep their beds if you turn their house into an inn.
+* Using Set Home to move a villager outside the village now frees up their old bed and removes them from the resident list.
+* Villagers no longer forget their bed if they're in another dimension at bedtime.
+* Sleeping guards and archers now wake up to fight nearby threats.
+* MCA zombie villagers and the Grim Reaper now count as undead.
+* Improved compatibility with mods that check player data when you join a world.
+* Fixed compatibility with Sable and Earth Platform.
+* Improved Pathfinding + Fixed pathfinding bugs with Sable installed.
 # 7.8.4
 
 * Villagers avoid unsafe drops without overlooking nearby safe routes.

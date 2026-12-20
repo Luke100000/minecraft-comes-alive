@@ -355,14 +355,20 @@ final class SelectedFloorScanner {
 
     private static Optional<SurfaceCell> resolveSeedCell(
             BlockGetter world, BlockPos seed, FloorCeilingResolver ceilings) {
-        if (world.isOutsideBuildHeight(seed) || !isLoadedColumn(world, seed)) return Optional.empty();
+        if (!isLoadedColumn(world, seed) || !ceilings.canReadHeight(seed)) return Optional.empty();
         // Jumping or flying selects the surface below in this column, without crossing
         // collision shapes or fluids into another floor. Keep the original source in Result.
-        while (seed.getY() > world.getMinBuildHeight()
-                && isOpen(world, seed) && isOpen(world, seed.below())) {
-            seed = seed.below();
-        }
         BlockPos below = seed.below();
+        // Beyond the carrier height there is no reliable world bottom. A floor farther
+        // down than the ceiling ray can reach cannot enclose the selected position.
+        int descentLimit = world.isOutsideBuildHeight(seed)
+                ? FloorCeilingResolver.MAX_SCAN_HEIGHT : world.getHeight();
+        while (isOpen(world, seed)) {
+            if (descentLimit-- <= 0 || !ceilings.canReadHeight(below)) return Optional.empty();
+            if (!isOpen(world, below)) break;
+            seed = below;
+            below = seed.below();
+        }
         if (isLowObstacle(world, below)) {
             Optional<SurfaceCell> underlying = inspectSurfaceCell(world, below, ceilings, true);
             if (underlying.isPresent()) return underlying;
@@ -1200,9 +1206,9 @@ final class SelectedFloorScanner {
     }
 
     @SuppressWarnings("deprecation") // LevelReader's non-loading chunk availability contract.
-    private static boolean isLoadedColumn(BlockGetter world, BlockPos pos) {
+    static boolean isLoadedColumn(BlockGetter world, BlockPos pos) {
         if (world instanceof LoadedColumns loaded) return loaded.hasColumn(pos);
-        return !(world instanceof LevelReader reader) || reader.hasChunk(pos.getX() >> 4, pos.getZ() >> 4);
+        return !(world instanceof LevelReader reader) || reader.hasChunksAt(pos, pos);
     }
 
     private static void collectVerticalConnectors(

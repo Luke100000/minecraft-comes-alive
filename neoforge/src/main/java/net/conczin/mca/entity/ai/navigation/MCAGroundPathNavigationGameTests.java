@@ -19,6 +19,7 @@ import net.minecraft.gametest.framework.AfterBatch;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.MobSpawnType;
 import net.minecraft.world.entity.Mob;
@@ -39,10 +40,12 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.pathfinder.Node;
 import net.minecraft.world.level.pathfinder.Path;
+import net.minecraft.world.level.pathfinder.PathType;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.VoxelShape;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -515,6 +518,29 @@ public final class MCAGroundPathNavigationGameTests {
     @GameTest(templateNamespace = "minecraft", template = "bastion/blocks/air", timeoutTicks = 20)
     public static void unchangedWaypointStillTimesOut(GameTestHelper helper) {
         checkNodeTimeout(helper, false, false);
+    }
+
+    @GameTest(templateNamespace = "minecraft", template = "bastion/blocks/air", timeoutTicks = 20)
+    public static void unchangedProjectedWaypointStillTimesOut(GameTestHelper helper) {
+        BlockPos start = helper.absolutePos(new BlockPos(4, 1, 4));
+        VillagerEntityMCA villager = VillagerFactory.newVillager(helper.getLevel())
+                .withAge(0).withPosition(Vec3.atBottomCenterOf(start)).spawn(MobSpawnType.STRUCTURE);
+        try {
+            Node local = new Node(10, 2, 10);
+            Node world = new Node(start.getX() + 1, start.getY(), start.getZ());
+            Path path = new Path(List.of(local), local.asBlockPos(), true) {
+                @Override
+                public BlockPos getNextNodePos() {
+                    return world.asBlockPos();
+                }
+            };
+            NodeTimeoutProbe navigation = new NodeTimeoutProbe(villager);
+            navigation.check(path, world, false);
+            helper.assertTrue(navigation.isDone(), "local coordinates reset the unchanged world waypoint timer");
+        } finally {
+            villager.discard();
+        }
+        helper.succeed();
     }
 
     @GameTest(templateNamespace = "minecraft", template = "bastion/blocks/air", timeoutTicks = 20)
@@ -2159,6 +2185,110 @@ public final class MCAGroundPathNavigationGameTests {
         return Blocks.SCAFFOLDING.defaultBlockState()
                 .setValue(ScaffoldingBlock.DISTANCE, 0)
                 .setValue(ScaffoldingBlock.BOTTOM, false);
+    }
+
+    @GameTest(templateNamespace = "minecraft", template = "bastion/blocks/air", timeoutTicks = 20)
+    public static void projectedClimbTracksMovingRungAndWaitsForArrival(GameTestHelper helper) {
+        BlockPos feet = helper.absolutePos(new BlockPos(4, 5, 4));
+        BlockPos local = feet.east(4).below(3);
+        placeStableScaffoldingColumn(helper, local);
+        helper.getLevel().setBlock(feet, stableScaffolding(), 3);
+        VillagerEntityMCA villager = VillagerFactory.newVillager(helper.getLevel())
+                .withAge(0).withPosition(Vec3.atBottomCenterOf(feet)).spawn(MobSpawnType.STRUCTURE);
+        try {
+            helper.assertTrue(villager.onClimbable(), "villager must be in contact with the structure");
+            ProjectedClimbPath path = new ProjectedClimbPath(feet, local, local.above());
+            path.setNextNodeIndex(1);
+            ClimbTraversal traversal = new ClimbTraversal(villager, helper.getLevel());
+            helper.assertTrue(traversal.followPath(path) && !path.isDone(),
+                    "reached the stored rung before reaching its world height");
+            traversal.tick(path, 0.5D, 1);
+            Vec3 motion = villager.getDeltaMovement();
+            helper.assertTrue(motion.y > 0 && motion.horizontalDistanceSqr() < 1.0E-8D,
+                    "a centered villager must climb straight up: " + motion);
+            path.shiftX = -0.25D;
+            traversal.tick(path, 0.5D, 2);
+            helper.assertTrue(villager.getDeltaMovement().x < 0, "ignored movement within the same block");
+            villager.setPos(Vec3.atBottomCenterOf(feet.above()).add(path.shiftX, 0, 0));
+            helper.getLevel().setBlock(feet.above(), stableScaffolding(), 3);
+            helper.assertTrue(traversal.followPath(path) && path.isDone(), "did not finish at the world rung");
+        } finally {
+            villager.discard();
+        }
+        helper.succeed();
+    }
+
+    @GameTest(templateNamespace = "minecraft", template = "bastion/blocks/air", timeoutTicks = 20)
+    public static void projectedClimbSteersThroughRotatedExit(GameTestHelper helper) {
+        BlockPos feet = helper.absolutePos(new BlockPos(4, 5, 4));
+        BlockPos local = feet.east(4).below(3);
+        placeStableScaffoldingColumn(helper, local);
+        helper.getLevel().setBlock(feet.above(), stableScaffolding(), 3);
+        VillagerEntityMCA villager = VillagerFactory.newVillager(helper.getLevel())
+                .withAge(0).withPosition(Vec3.atBottomCenterOf(feet.above())).spawn(MobSpawnType.STRUCTURE);
+        try {
+            helper.assertTrue(villager.onClimbable(), "villager must be at the upper rung");
+            Path path = new ProjectedClimbPath(feet, local, local.above(), local.above().east());
+            path.setNextNodeIndex(1);
+            new ClimbTraversal(villager, helper.getLevel()).tick(path, 0.5D, 1);
+            Vec3 motion = villager.getDeltaMovement();
+            helper.assertTrue(motion.z > 0 && Math.abs(motion.x) < 1.0E-6D,
+                    "local east exit should steer south in the world: " + motion);
+        } finally {
+            villager.discard();
+        }
+        helper.succeed();
+    }
+
+    @GameTest(templateNamespace = "minecraft", template = "bastion/blocks/air", timeoutTicks = 20)
+    public static void projectedCornerChecksHeadroomAtWorldHeight(GameTestHelper helper) {
+        BlockPos feet = helper.absolutePos(new BlockPos(4, 5, 4));
+        BlockPos local = feet.east(4).below(3);
+        prepareFlatArea(helper, feet, 2, 5);
+        VillagerEntityMCA villager = VillagerFactory.newVillager(helper.getLevel())
+                .withAge(0).withPosition(Vec3.atBottomCenterOf(feet)).spawn(MobSpawnType.STRUCTURE);
+        try {
+            var navigation = villager.getNavigation();
+            Path path = new ProjectedClimbPath(feet, local, local.east().above());
+            helper.assertTrue(navigation.moveTo(path, 0.5D), "projected path must start");
+            helper.assertTrue(navigation.canCutCorner(PathType.WALKABLE), "clear corner was blocked");
+            helper.getLevel().setBlock(feet.above(2), Blocks.STONE.defaultBlockState(), 3);
+            helper.assertTrue(!navigation.canCutCorner(PathType.WALKABLE),
+                    "corner ignored a ceiling above the world-space ascent");
+        } finally {
+            villager.discard();
+        }
+        helper.succeed();
+    }
+
+    /** Sable exposes stored nodes, projected block positions and a precise moving waypoint. */
+    private static final class ProjectedClimbPath extends Path {
+        private final BlockPos origin;
+        private final BlockPos world;
+        private double shiftX;
+
+        ProjectedClimbPath(BlockPos world, BlockPos... nodes) {
+            super(Arrays.stream(nodes).map(pos -> new Node(pos.getX(), pos.getY(), pos.getZ())).toList(),
+                    nodes[nodes.length - 1], true);
+            this.origin = nodes[0];
+            this.world = world;
+        }
+
+        @Override
+        public BlockPos getNodePos(int index) {
+            BlockPos offset = super.getNodePos(index).subtract(origin);
+            return world.offset(-offset.getZ(), offset.getY(), offset.getX());
+        }
+
+        @Override
+        public BlockPos getNextNodePos() {
+            return getNodePos(getNextNodeIndex());
+        }
+
+        @Override
+        public Vec3 getNextEntityPos(Entity entity) {
+            return Vec3.atBottomCenterOf(getNextNodePos()).add(shiftX, 0, 0);
+        }
     }
 
     private static void placeStableScaffoldingColumn(GameTestHelper helper, BlockPos bottom) {
