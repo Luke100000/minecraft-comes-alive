@@ -351,7 +351,9 @@ final class ClimbTraversal {
             );
         }
 
-        if (isLowerExit(context) && hasClearedClimbableSupportTowardExit(context)) {
+        if (isLowerExit(context)
+                && hasEnteredClimbableForDescent(context)
+                && hasClearedClimbableSupportTowardExit(context)) {
             return true;
         }
 
@@ -410,8 +412,16 @@ final class ClimbTraversal {
         return !this.mob.onClimbable()
                 && context.exitsClimbable()
                 && context.verticalDirection() < 0
+                && hasEnteredClimbableForDescent(context)
                 && (progressTowardExit(context) > 0.0D
                 || isLowerExit(context) && isAtExitHeight(context, context.targetNode().y));
+    }
+
+    private boolean hasEnteredClimbableForDescent(Context context) {
+        // Horizontal progress toward a lower exit is only a downward exit after the mob has
+        // descended below the top of the climbable block; approaching from an overhang above
+        // the exit shares the same X/Z side and must enter the climbable first.
+        return this.mob.getY() < context.climbableNode().y + 1.0D - EXIT_CROSSING_TOLERANCE;
     }
 
     private static double horizontalVelocity(double delta) {

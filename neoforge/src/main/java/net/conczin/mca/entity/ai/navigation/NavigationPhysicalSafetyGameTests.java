@@ -331,6 +331,63 @@ public final class NavigationPhysicalSafetyGameTests {
     }
 
     @GameTest(batch = CLIMB_SAFETY_BATCH, templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 100)
+    public static void scaffoldDescentTurningUnderStartingSlabDoesNotSkipScaffold(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        BlockPos ground = helper.absolutePos(new BlockPos(16, 1, 16));
+        BlockPos underSlab = ground;
+        BlockPos slab = underSlab.above(2);
+        BlockPos start = slab.above();
+        BlockPos shaftBase = underSlab.north();
+        BlockPos shaftTop = shaftBase.above();
+        BlockPos goal = underSlab.south(2);
+        var forced = new ArrayList<ChunkPos>();
+        GameTestTerrain.prepareFlatArea(helper, ground, 5, 8, forced);
+        CLIMB_SAFETY_CHUNKS.addAll(forced);
+
+        // Top slab 3 blocks above ground, with a 2-high scaffold descent directly north
+        // and walls blocking east/west/south at slab height so the route must descend
+        // north via the scaffold and then walk south underneath the starting slab.
+        BlockState topSlab = Blocks.OAK_SLAB.defaultBlockState()
+                .setValue(BlockStateProperties.SLAB_TYPE, SlabType.TOP);
+        level.setBlock(slab, topSlab, 3);
+        BlockState stone = Blocks.STONE.defaultBlockState();
+        for (BlockPos side : List.of(start.south(), start.east(), start.west())) {
+            level.setBlock(side, stone, 3);
+            level.setBlock(side.above(), stone, 3);
+        }
+        level.setBlock(shaftBase, Blocks.SCAFFOLDING.defaultBlockState(), 3);
+        level.setBlock(shaftTop, Blocks.SCAFFOLDING.defaultBlockState(), 3);
+
+        var traveler = spawnScaffoldingTraveler(level, start);
+        CLIMB_SAFETY_ACTORS.add(traveler);
+        var nav = (MCAGroundPathNavigation) traveler.getNavigation();
+        Path route = nav.createPathForPersistentIntent(Set.of(goal), 0);
+        String planned = describePath(route);
+        helper.assertTrue(route != null && route.canReach() && route.getEndNode().asBlockPos().equals(goal),
+                "Fixture route should reach goal under slab: " + planned);
+        int scaffoldIdx = -1;
+        for (int i = 1; i < route.getNodeCount() - 1; i++) {
+            if (route.getNodePos(i).equals(shaftTop) && route.getNodePos(i + 1).equals(underSlab)) {
+                scaffoldIdx = i;
+                break;
+            }
+        }
+        helper.assertTrue(scaffoldIdx > 0,
+                "Fixture must model scaffold descent turning back under the starting slab: " + planned);
+        helper.assertTrue(nav.moveTo(route, 0.55D), "Fixture could not install path: " + planned);
+
+        float health = traveler.getHealth();
+        helper.onEachTick(() -> helper.assertTrue(traveler.isAlive() && traveler.getHealth() == health,
+                "Traveler suffered damage descending scaffold under slab: feet=" + traveler.position()));
+        helper.succeedWhen(() -> helper.assertTrue(traveler.onGround() && traveler.blockPosition().equals(goal),
+                "Traveler stalled above slab instead of descending scaffold: feet=" + traveler.position()
+                        + ", nextIndex=" + (nav.getPath() == null ? -1 : nav.getPath().getNextNodeIndex())
+                        + ", next=" + (nav.getPath() == null || nav.getPath().isDone() ? null : nav.getPath().getNextNodePos())
+                        + ", route=" + planned));
+    }
+
+    @GameTest(batch = CLIMB_SAFETY_BATCH, templateNamespace = "mca",
             template = "gametest/isolated_ai_arena", timeoutTicks = 80)
     public static void villagerEscapingFireHazardStepsOntoWalkableNotBlockedDrop(GameTestHelper helper) {
         var level = helper.getLevel();
