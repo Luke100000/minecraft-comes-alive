@@ -499,6 +499,60 @@ public final class StairDoorNavigationGameTests {
     }
 
     @GameTest(batch = BATCH, templateNamespace = "mca", template = "gametest/isolated_ai_arena", timeoutTicks = 180)
+    public static void groundedOverhangRejectsJumpAcrossUnsupportedGap(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        BlockPos arena = helper.absolutePos(new BlockPos(40, 3, 40));
+        prepareArea(helper, arena, 5, 7);
+        BlockPos feet = arena.above(3);
+        level.setBlock(feet.below(), Blocks.SPRUCE_SLAB.defaultBlockState().setValue(SlabBlock.TYPE, SlabType.BOTTOM), 3);
+        level.setBlock(feet.east().below(), Blocks.SPRUCE_SLAB.defaultBlockState().setValue(SlabBlock.TYPE, SlabType.TOP), 3);
+        level.setBlock(feet.west().below(), Blocks.WHITE_TERRACOTTA.defaultBlockState(), 3);
+        level.setBlock(feet.west(), Blocks.WHITE_TERRACOTTA.defaultBlockState(), 3);
+        VillagerEntityMCA actor = spawnProbe(helper, Vec3.atBottomCenterOf(feet).add(0.45D, 0.0D, 0.0D));
+        BlockPos target = feet.west().above();
+        helper.assertTrue(actor.onGround() && actor.blockPosition().equals(feet)
+                        && Math.abs(actor.getY() - feet.getY()) < 0.02D,
+                "actor must start grounded on the east top-slab overhang above the lower slab: " + actor.position());
+        double dx = (target.getX() + 0.5D) - actor.getX();
+        double dz = (target.getZ() + 0.5D) - actor.getZ();
+        helper.assertTrue(dx * dx + dz * dz > Math.max(1.0F, actor.getBbWidth()),
+                "actor must start outside MoveControl jump range");
+
+        Path path = actor.getNavigation().createPath(target, 0);
+        helper.assertTrue(path == null || !path.canReach(),
+                "the villager drops onto the lower slab before MoveControl enters jump range: " + describe(path));
+        helper.succeed();
+    }
+
+    @GameTest(batch = BATCH, templateNamespace = "mca", template = "gametest/isolated_ai_arena", timeoutTicks = 180)
+    public static void groundedOverhangInJumpRangeCanJumpToFullBlock(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        BlockPos arena = helper.absolutePos(new BlockPos(40, 3, 40));
+        prepareArea(helper, arena, 5, 7);
+        BlockPos feet = arena.above(3);
+        level.setBlock(feet.below(), Blocks.SPRUCE_SLAB.defaultBlockState().setValue(SlabBlock.TYPE, SlabType.BOTTOM), 3);
+        level.setBlock(feet.south().below(), Blocks.SPRUCE_SLAB.defaultBlockState().setValue(SlabBlock.TYPE, SlabType.TOP), 3);
+        level.setBlock(feet.west().below(), Blocks.WHITE_TERRACOTTA.defaultBlockState(), 3);
+        level.setBlock(feet.west(), Blocks.WHITE_TERRACOTTA.defaultBlockState(), 3);
+        VillagerEntityMCA actor = spawnProbe(helper, Vec3.atBottomCenterOf(feet).add(-0.15D, 0.0D, 0.45D));
+        BlockPos target = feet.west().above();
+        helper.assertTrue(actor.onGround() && actor.blockPosition().equals(feet)
+                        && Math.abs(actor.getY() - feet.getY()) < 0.02D,
+                "actor must start grounded on the south top-slab overhang above the lower slab: " + actor.position());
+        double dx = (target.getX() + 0.5D) - actor.getX();
+        double dz = (target.getZ() + 0.5D) - actor.getZ();
+        helper.assertTrue(dx * dx + dz * dz <= Math.max(1.0F, actor.getBbWidth()),
+                "actor must start inside MoveControl jump range");
+
+        Path path = actor.getNavigation().createPath(target, 0);
+        helper.assertTrue(path != null && path.canReach() && path.getEndNode().asBlockPos().equals(target),
+                "the overhang inside jump range must still admit the jump: " + describe(path));
+        startWalking(helper, actor, target, true);
+        helper.succeedWhen(() -> helper.assertTrue(actor.onGround() && actor.blockPosition().equals(target),
+                "villager must physically jump onto the adjacent full block: " + actor.position()));
+    }
+
+    @GameTest(batch = BATCH, templateNamespace = "mca", template = "gametest/isolated_ai_arena", timeoutTicks = 180)
     public static void fourLayerSnowUnderTwoBlockEaveRejectsImpossibleJumpAndTakesOpenDetour(GameTestHelper helper) {
         ServerLevel level = helper.getLevel();
         BlockPos snow = helper.absolutePos(new BlockPos(40, 3, 40));

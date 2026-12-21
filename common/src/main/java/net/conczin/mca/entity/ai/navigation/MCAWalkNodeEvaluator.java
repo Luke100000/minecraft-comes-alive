@@ -1234,10 +1234,30 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
             if (canStepUpTo(startBox, destinationBox, travel, collisions, overhangingDeparture)) {
                 return true;
             }
-            if (!collisions.noBlockCollision(this.mob, startBox.expandTowards(0.0D, rise, 0.0D))) {
+            AABB jumpStart = startBox;
+            Vec3 jumpTravel = travel;
+            int jumpSteps = steps;
+            if (overhangingDeparture) {
+                double travelSqr = travel.x * travel.x + travel.z * travel.z;
+                double jumpRangeSqr = Math.max(1.0F, this.mob.getBbWidth());
+                if (travelSqr > jumpRangeSqr) {
+                    // MoveControl does not jump until within jumpRangeSqr; verify continuous footing
+                    // along the pre-jump approach so an overhang does not drop onto a lower floor first.
+                    double approachFraction = 1.0D - Math.sqrt(jumpRangeSqr / travelSqr);
+                    Vec3 approach = travel.scale(approachFraction);
+                    AABB approachTarget = startBox.move(approach);
+                    if (!canStepUpTo(startBox, approachTarget, approach, collisions, true)) {
+                        return false;
+                    }
+                    jumpStart = approachTarget;
+                    jumpTravel = travel.subtract(approach);
+                    jumpSteps = Math.max(1, Mth.ceil(jumpTravel.length() / jumpStart.getSize()));
+                }
+            }
+            if (!collisions.noBlockCollision(this.mob, jumpStart.expandTowards(0.0D, rise, 0.0D))) {
                 return false;
             }
-            return canJumpSweepTo(startBox, rise, travel, steps, collisions);
+            return canJumpSweepTo(jumpStart, rise, jumpTravel, jumpSteps, collisions);
         }
 
         if (overhangingDeparture && rise > RAISED_START_EPSILON) {
