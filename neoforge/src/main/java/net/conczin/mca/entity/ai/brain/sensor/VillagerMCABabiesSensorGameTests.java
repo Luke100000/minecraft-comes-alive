@@ -36,7 +36,7 @@ public final class VillagerMCABabiesSensorGameTests {
         try {
             BlockPos origin = helper.absolutePos(new BlockPos(3, 2, 3));
             GameTestTerrain.prepareFlatArea(helper, origin.east(2), 8, 3);
-            VillagerEntityMCA observer = spawnMcaVillager(helper, origin, Gender.MALE, 0);
+            VillagerEntityMCA observer = spawnMcaVillager(helper, origin, Gender.MALE, AgeState.TEEN.toAge());
             VillagerEntityMCA nearestBaby = spawnMcaVillager(
                     helper, origin.east(2), Gender.FEMALE, AgeState.BABY.toAge());
             VillagerEntityMCA adult = spawnMcaVillager(helper, origin.east(3), Gender.MALE, 0);
@@ -66,12 +66,19 @@ public final class VillagerMCABabiesSensorGameTests {
                     "baby sensor must keep only visible MCA babies in nearest-first order; actual=" + babies
             );
 
+            var visible = observer.getBrain().getMemory(MemoryModuleType.NEAREST_VISIBLE_LIVING_ENTITIES).orElseThrow();
             observer.getBrain().eraseMemory(MemoryModuleType.NEAREST_VISIBLE_LIVING_ENTITIES);
             new VillagerMCABabiesSensor().doTick(helper.getLevel(), observer);
             helper.assertTrue(
                     observer.getBrain().getMemory(MemoryModuleType.VISIBLE_VILLAGER_BABIES).orElse(List.of()).isEmpty(),
                     "baby sensor must publish an empty list when nearest-visible memory is absent"
             );
+            observer.setAge(0);
+            observer.getBrain().setMemory(MemoryModuleType.NEAREST_VISIBLE_LIVING_ENTITIES, visible);
+            observer.getBrain().setMemory(MemoryModuleType.VISIBLE_VILLAGER_BABIES, babies);
+            new VillagerMCABabiesSensor().doTick(helper.getLevel(), observer);
+            helper.assertTrue(!observer.getBrain().hasMemoryValue(MemoryModuleType.VISIBLE_VILLAGER_BABIES),
+                    "adult must drop the playmate list after growing up");
             helper.succeed();
         } finally {
             cleanupTestEntities();

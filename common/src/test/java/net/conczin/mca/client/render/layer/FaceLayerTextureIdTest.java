@@ -222,4 +222,72 @@ class FaceLayerTextureIdTest {
                 .mapToObj(height -> FaceLayer.eyeTextureId(eye, "primary", EyeTextureLayers.Side.FULL, height))
                 .distinct().count());
     }
+
+    @Test
+    void staticEyesRenderInSinglePassMatchingMultiPassPixelsAndReuseCachedTexture() {
+        var id = ResourceLocation.parse("test:composed_eyes.png");
+        var key = new FaceLayer.EyeLayerKey(id, 0);
+        var definition = new EyeDefinition(id, null, 1, Map.of(
+                1, new EyeDefinition.Tones(0xFF102030, 0xFF405060, 0xFF708090),
+                2, new EyeDefinition.Tones(0xFF203040, 0xFF506070, 0xFF8090A0)));
+        try (var textures = new TextureManager(null); var image = new NativeImage(8, 2, true)) {
+            image.setPixelRGBA(0, 0, 0xFFFFFFFF);
+            image.setPixelRGBA(1, 0, 0xFE00FF00);
+            image.setPixelRGBA(6, 0, 0xFE00FF00);
+            image.setPixelRGBA(1, 1, 0xFE0000FF);
+            image.setPixelRGBA(6, 1, 0xFE0000FF);
+            var layers = FaceLayer.generateLayers(key, image, EyeTextureLayers.findBounds(image), textures);
+            for (int left : new int[]{1, 2}) {
+                int[] expected = new int[image.getWidth() * image.getHeight()];
+                FaceLayer.DrawTone multiPass = (texture, tint) -> {
+                    var mask = ((DynamicTexture) textures.getTexture(texture)).getPixels();
+                    for (int y = 0; y < image.getHeight(); y++) {
+                        for (int x = 0; x < image.getWidth(); x++) {
+                            int pixel = mask.getPixelRGBA(x, y);
+                            if ((pixel >>> 24) == 0) continue;
+                            expected[y * image.getWidth() + x] = EyeTextureLayers.multiplyPixel(pixel, tint);
+                        }
+                    }
+                };
+                layers.renderTones(definition, left, 1, 0.5F, multiPass);
+                if (layers.fixed() != null) multiPass.draw(layers.fixed(), 0xFFFFFFFF);
+
+                Map<ResourceLocation, Integer> firstDraws = new LinkedHashMap<>();
+                FaceLayer.drawEyes(textures, definition, layers, left, 1, 0.5F, false, firstDraws::put);
+                assertEquals(1, firstDraws.size(), "Static eyes should render in a single draw call");
+                var composedEntry = firstDraws.entrySet().iterator().next();
+                assertEquals(0xFFFFFFFF, composedEntry.getValue());
+
+                NativeImage composed = ((DynamicTexture) textures.getTexture(composedEntry.getKey())).getPixels();
+                for (int y = 0; y < image.getHeight(); y++) {
+                    for (int x = 0; x < image.getWidth(); x++) {
+                        assertEquals(expected[y * image.getWidth() + x], composed.getPixelRGBA(x, y));
+                    }
+                }
+
+                Map<ResourceLocation, Integer> secondDraws = new LinkedHashMap<>();
+                FaceLayer.drawEyes(textures, definition, layers, left, 1, 0.5F, false, secondDraws::put);
+                assertEquals(firstDraws, secondDraws, "Repeated static eye renders should reuse the cached texture");
+            }
+            layers.release(textures);
+        }
+    }
+
+    @Test
+    void rainbowEyesKeepMultiPassRenderingInsteadOfCachingPerFrameTextures() {
+        var id = ResourceLocation.parse("test:rainbow_eyes.png");
+        var key = new FaceLayer.EyeLayerKey(id, 0);
+        var definition = new EyeDefinition(id, null, 1, Map.of(
+                1, new EyeDefinition.Tones(0xFF102030, 0xFF405060, 0xFF708090)));
+        try (var textures = new TextureManager(null); var image = new NativeImage(8, 2, true)) {
+            image.setPixelRGBA(0, 0, 0xFFFFFFFF);
+            image.setPixelRGBA(1, 0, 0xFE00FF00);
+            image.setPixelRGBA(6, 0, 0xFE00FF00);
+            var layers = FaceLayer.generateLayers(key, image, EyeTextureLayers.findBounds(image), textures);
+            Map<ResourceLocation, Integer> draws = new LinkedHashMap<>();
+            FaceLayer.drawEyes(textures, definition, layers, 1, 1, 0.5F, true, draws::put);
+            assertEquals(2, draws.size(), "Rainbow eyes should stay multi-pass without uploading per-frame textures");
+            layers.release(textures);
+        }
+    }
 }

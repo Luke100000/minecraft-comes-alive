@@ -24,23 +24,38 @@ import net.minecraft.world.entity.LivingEntity;
 
 import java.io.InputStream;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 
 public class FaceLayer<T extends LivingEntity> extends VillagerLayer<T> {
     private static final int OPAQUE_WHITE = 0xFFFFFFFF;
+    private static final int MAX_COMPOSED_EYES = 256;
+    private static final AtomicLong COMPOSED_EYE_COUNTER = new AtomicLong();
     private static final Map<EyeLayerKey, EyeLayerTextures> EYE_TEXTURE_CACHE = new ConcurrentHashMap<>();
     private static final Map<Integer, ResourceLocation> BLINK_TEXTURE_CACHE = new ConcurrentHashMap<>();
+    private static final Map<ComposedEyeKey, ResourceLocation> COMPOSED_EYE_CACHE =
+            new LinkedHashMap<>(MAX_COMPOSED_EYES, 0.75F, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<ComposedEyeKey, ResourceLocation> eldest) {
+                    if (size() <= MAX_COMPOSED_EYES) return false;
+                    if (Minecraft.getInstance() != null) {
+                        DynamicSkinCache.releaseAfterRender(eldest.getValue());
+                    }
+                    return true;
+                }
+            };
 
     public FaceLayer(RenderLayerParent<T, PlayerModel<T>> renderer, VillagerOverlayModel<T> model) {
         super(renderer, model);
     }
 
     @Override
-    protected boolean isTranslucent() {
+    protected boolean cullBackFaces() {
         return true;
     }
 
@@ -57,43 +72,75 @@ public class FaceLayer<T extends LivingEntity> extends VillagerLayer<T> {
         ResourceLocation style = EyeTextureLayers.resolveTexture(appearance);
         var artwork = EyeTextureLayers.resolveArtwork(style, appearance);
         if (isBlinking(villager, appearance, style)) {
-            ResourceLocation blink = getBlinkSkin(artwork.height());
-            if (canUse(blink)) {
+            if (canUse(EyeTextureLayers.BLINK_TEXTURE)) {
+                ResourceLocation blink = getBlinkSkin(artwork.height());
                 renderModel(transform, provider, light, OPAQUE_WHITE, blink, overlay, visibility);
             }
             return;
         }
 
         ResourceLocation skin = artwork.texture();
-        if (canUse(skin)) {
-            if (artwork.definition() == null) {
+        if (artwork.definition() == null) {
+            if (canUse(skin)) {
                 renderModel(transform, provider, light, OPAQUE_WHITE, skin, overlay, visibility);
-            } else {
-                EyeLayerTextures layers = getOrGenerateEyeLayers(skin, artwork.height());
-                renderEyes(transform, provider, light, appearance, tickDelta, visibility, overlay, artwork.definition(), layers);
             }
+            return;
         }
 
+        EyeLayerTextures layers = getOrGenerateEyeLayers(skin, artwork.height());
+        if (layers.masks.length == 0) {
+            if (layers.fixed != null) {
+                renderModel(transform, provider, light, OPAQUE_WHITE, layers.fixed, overlay, visibility);
+            }
+            return;
+        }
+
+        boolean rainbow = appearance.getTraits().hasTrait(Traits.RAINBOW_EYES);
+        int right = EyeTextureLayers.getBaseEyeColor(appearance, false, tickDelta, artwork.heterochromia(), rainbow);
+        int left = artwork.heterochromia()
+                ? EyeTextureLayers.getBaseEyeColor(appearance, true, tickDelta, true, rainbow) : right;
+        float brightness = appearance.getGenetics().getGene(Genetics.EYE_BRIGHTNESS);
+        drawEyes(Minecraft.getInstance().getTextureManager(), artwork.definition(), layers, left, right, brightness, rainbow,
+                (texture, tint) -> renderModel(transform, provider, light, tint, texture, overlay, visibility));
     }
 
-    private void renderEyes(PoseStack transform, MultiBufferSource provider, int light, VillagerLike<?> appearance,
-                            float tickDelta, Visibility visibility, int overlay, EyeDefinition definition, EyeLayerTextures layers) {
+    static void drawEyes(TextureManager textures, EyeDefinition definition, EyeLayerTextures layers,
+                         int left, int right, float brightness, boolean rainbow, DrawTone draw) {
         if (layers.masks.length != 0) {
-            int right = EyeTextureLayers.getBaseEyeColor(appearance, false, tickDelta);
-            int left = appearance.getTraits().hasTrait(Traits.HETEROCHROMIA)
-                    ? EyeTextureLayers.getBaseEyeColor(appearance, true, tickDelta) : right;
-            float brightness = appearance.getGenetics().getGene(Genetics.EYE_BRIGHTNESS);
-            layers.renderTones(definition, left, right, brightness, (texture, tint) ->
-                    renderModel(transform, provider, light, tint, texture, overlay, visibility));
+            if (!rainbow) {
+                var rightTones = EyeTextureLayers.resolveTones(definition, right, brightness);
+                var leftTones = left == right ? rightTones : EyeTextureLayers.resolveTones(definition, left, brightness);
+                ResourceLocation composed = getOrComposeEyeTexture(textures, layers, rightTones, leftTones);
+                if (composed != null) {
+                    draw.draw(composed, OPAQUE_WHITE);
+                    return;
+                }
+            }
+            layers.renderTones(definition, left, right, brightness, draw);
         }
         if (layers.fixed != null) {
-            renderModel(transform, provider, light, OPAQUE_WHITE, layers.fixed, overlay, visibility);
+            draw.draw(layers.fixed, OPAQUE_WHITE);
         }
+    }
+
+    private static ResourceLocation getOrComposeEyeTexture(TextureManager textures, EyeLayerTextures layers,
+                                                           EyeDefinition.Tones rightTones,
+                                                           EyeDefinition.Tones leftTones) {
+        ComposedEyeKey key = new ComposedEyeKey(layers.masks[0].key, rightTones, leftTones);
+        ResourceLocation cached = COMPOSED_EYE_CACHE.get(key);
+        if (cached != null && textures.getTexture(cached, null) != null) {
+            return cached;
+        }
+        ResourceLocation composed = layers.compose(textures, rightTones, leftTones);
+        if (composed != null) {
+            COMPOSED_EYE_CACHE.put(key, composed);
+        }
+        return composed;
     }
 
     private ResourceLocation getBlinkSkin(int height) {
         ResourceLocation blink = EyeTextureLayers.BLINK_TEXTURE;
-        if (height == 0 || !canUse(blink)) {
+        if (height == 0) {
             return blink;
         }
         return BLINK_TEXTURE_CACHE.computeIfAbsent(height, offset -> generateBlink(blink, offset));
@@ -120,6 +167,8 @@ public class FaceLayer<T extends LivingEntity> extends VillagerLayer<T> {
 
     public static void clearGeneratedEyeTextureCache() {
         var textures = Minecraft.getInstance().getTextureManager();
+        COMPOSED_EYE_CACHE.values().forEach(textures::release);
+        COMPOSED_EYE_CACHE.clear();
         EYE_TEXTURE_CACHE.values().forEach(layers -> layers.release(textures));
         EYE_TEXTURE_CACHE.clear();
         BLINK_TEXTURE_CACHE.values().stream().filter(id -> id.getPath().startsWith("dynamic/eye/")).distinct().forEach(textures::release);
@@ -132,6 +181,7 @@ public class FaceLayer<T extends LivingEntity> extends VillagerLayer<T> {
     }
 
     private EyeLayerTextures generateEyeLayers(EyeLayerKey key) {
+        if (!canUse(key.id())) return new EyeLayerTextures(null, new ToneMask[0]);
         try {
             return generateSingle(key);
         } catch (Exception exception) {
@@ -229,6 +279,8 @@ public class FaceLayer<T extends LivingEntity> extends VillagerLayer<T> {
 
     record EyeLayerKey(ResourceLocation id, int height) {}
 
+    record ComposedEyeKey(EyeLayerKey eye, EyeDefinition.Tones rightTones, EyeDefinition.Tones leftTones) {}
+
     interface DrawTone {
         void draw(ResourceLocation texture, int color);
     }
@@ -250,7 +302,77 @@ public class FaceLayer<T extends LivingEntity> extends VillagerLayer<T> {
             }
         }
 
+        ResourceLocation compose(TextureManager textures, EyeDefinition.Tones rightTones, EyeDefinition.Tones leftTones) {
+            NativeImage fixedPixels = fixed != null && textures.getTexture(fixed, null) instanceof DynamicTexture dt
+                    ? dt.getPixels() : null;
+            NativeImage reference = fixedPixels;
+            if (reference == null && masks.length != 0
+                    && textures.getTexture(masks[0].full, null) instanceof DynamicTexture dt) {
+                reference = dt.getPixels();
+            }
+            if (reference == null) {
+                return null;
+            }
+            int width = reference.getWidth();
+            int height = reference.getHeight();
+            NativeImage composed = new NativeImage(width, height, true);
+            boolean registered = false;
+            try {
+                if (fixedPixels != null) {
+                    for (int y = 0; y < height; y++) {
+                        for (int x = 0; x < width; x++) {
+                            int pixel = fixedPixels.getPixelRGBA(x, y);
+                            if ((pixel >>> 24) != 0) {
+                                composed.setPixelRGBA(x, y, pixel);
+                            }
+                        }
+                    }
+                }
+                for (ToneMask mask : masks) {
+                    if (!(textures.getTexture(mask.full, null) instanceof DynamicTexture dt)) {
+                        return null;
+                    }
+                    NativeImage maskPixels = dt.getPixels();
+                    if (maskPixels == null) {
+                        return null;
+                    }
+                    int rightColor = mask.toneColor(rightTones);
+                    int leftColor = mask.toneColor(leftTones);
+                    for (int y = 0; y < height; y++) {
+                        for (int x = 0; x < width; x++) {
+                            int pixel = maskPixels.getPixelRGBA(x, y);
+                            if ((pixel >>> 24) == 0) continue;
+                            int tint = x >= mask.splitX ? leftColor : rightColor;
+                            composed.setPixelRGBA(x, y, EyeTextureLayers.multiplyPixel(pixel, tint));
+                        }
+                    }
+                }
+                ResourceLocation id = ResourceLocation.fromNamespaceAndPath(
+                        MCA.MOD_ID,
+                        "dynamic/eye/composed/" + COMPOSED_EYE_COUNTER.incrementAndGet()
+                );
+                DynamicSkinCache.registerTexture(textures, id, composed);
+                registered = true;
+                return id;
+            } catch (RuntimeException failure) {
+                MCA.LOGGER.warn("Failed to compose eye texture; falling back to multi-pass eye rendering", failure);
+                return null;
+            } finally {
+                if (!registered) {
+                    composed.close();
+                }
+            }
+        }
+
         void release(TextureManager textures) {
+            if (masks.length != 0) {
+                EyeLayerKey key = masks[0].key;
+                COMPOSED_EYE_CACHE.entrySet().removeIf(entry -> {
+                    if (!key.equals(entry.getKey().eye())) return false;
+                    textures.release(entry.getValue());
+                    return true;
+                });
+            }
             if (fixed != null) textures.release(fixed);
             for (ToneMask mask : masks) {
                 textures.release(mask.full);
@@ -283,13 +405,16 @@ public class FaceLayer<T extends LivingEntity> extends VillagerLayer<T> {
             this.right = right;
         }
 
-        int color(EyeDefinition.Tones tones, float brightness) {
-            int base = switch (tone) {
+        int toneColor(EyeDefinition.Tones tones) {
+            return switch (tone) {
                 case SHADOW -> tones.shadow();
                 case PRIMARY -> tones.primary();
                 case HIGHLIGHT -> tones.highlight();
             };
-            return EyeTextureLayers.applyBrightness(base, brightness);
+        }
+
+        int color(EyeDefinition.Tones tones, float brightness) {
+            return EyeTextureLayers.applyBrightness(toneColor(tones), brightness);
         }
 
         boolean ensureSplit() {

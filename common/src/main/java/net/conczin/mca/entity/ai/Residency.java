@@ -439,13 +439,14 @@ public class Residency {
         // Only the explicit Set Home interaction may wait for a saved chunk. An old POI
         // record alone does not justify generating missing terrain.
         if (!level.getChunkSource().chunkMap.isExistingChunkFull(chunk)) return false;
-        var loaded = level.getChunk(chunk.x, chunk.z);
-        return entity.level() == level && entity.isAlive() && entity.requiresHome()
+        level.getChunk(chunk.x, chunk.z);
+        var state = WorldUtils.getLoadedBlockState(level, firstUnloadedBed);
+        return state != null && entity.level() == level && entity.isAlive() && entity.requiresHome()
                 && player.level() == level && player.blockPosition().equals(searchOrigin)
                 && getHome().equals(previousHome)
                 && isAllowedHome(manager, poiManager,
                         rememberedHome.filter(home -> mayReleaseHomePoiAt(level, home)), firstUnloadedBed)
-                && BedPoiCompatibility.isAvailableHomePoiState(loaded.getBlockState(firstUnloadedBed))
+                && BedPoiCompatibility.isAvailableHomePoiState(state)
                 && canReachBed(level, firstUnloadedBed)
                 && claimHome(level, manager, poiManager, previousHome, firstUnloadedBed);
     }

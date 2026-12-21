@@ -373,6 +373,29 @@ public final class StairDoorNavigationGameTests {
     }
 
     @GameTest(batch = BATCH, templateNamespace = "mca", template = "gametest/isolated_ai_arena", timeoutTicks = 180)
+    public static void villagerLeavesDoorwayWithoutReplanning(GameTestHelper helper) {
+        BlockPos door = prepareSnowDoorCorridor(helper).east();
+        ServerLevel level = helper.getLevel();
+        level.setBlock(door, level.getBlockState(door).setValue(DoorBlock.FACING, Direction.WEST), 3);
+        VillagerEntityMCA actor = spawnProbe(helper, Vec3.atBottomCenterOf(door).add(0, 0, -0.15D));
+        helper.assertTrue(level.noCollision(actor), "villager must fit inside the closed doorway");
+        BlockPos target = door.east(4);
+        var before = PathRequestDiagnostics.recomputeSnapshot(actor);
+        startWalking(helper, actor, target, true);
+        boolean[] opened = {false};
+        helper.onEachTick(() -> {
+            opened[0] |= level.getBlockState(door).getValue(DoorBlock.OPEN);
+            if (actor.distanceToSqr(Vec3.atBottomCenterOf(target)) < 0.64D && actor.onGround()) {
+                helper.assertTrue(opened[0], "villager bypassed the closed panel");
+                helper.assertTrue(PathRequestDiagnostics.recomputeSnapshot(actor).equals(before),
+                        "opening the first path node invalidated the route");
+                actor.discard();
+                helper.succeed();
+            }
+        });
+    }
+
+    @GameTest(batch = BATCH, templateNamespace = "mca", template = "gametest/isolated_ai_arena", timeoutTicks = 180)
     public static void raisedSnowStartWalksThroughClosedDoor(GameTestHelper helper) {
         BlockPos snow = prepareSnowDoorCorridor(helper);
         VillagerEntityMCA actor = spawnProbe(helper, Vec3.atBottomCenterOf(snow).add(0, 0.25D, 0));
@@ -944,6 +967,7 @@ public final class StairDoorNavigationGameTests {
         helper.assertTrue(!level.noBlockCollision(actor, actor.getBoundingBox().move(0, -0.02D, 0)),
                 "stair start has no physical support");
         BlockPos target = door.east(3);
+        var before = PathRequestDiagnostics.recomputeSnapshot(actor);
         startWalking(helper, actor, target, mca);
         int[] openings = {0};
         int[] jumps = {0};
@@ -962,6 +986,8 @@ public final class StairDoorNavigationGameTests {
             wasOpen[0] = open;
             Path path = actor.getNavigation().getPath();
             if (actor.distanceToSqr(Vec3.atBottomCenterOf(target)) < 0.64D && actor.onGround()) {
+                helper.assertTrue(!mca || PathRequestDiagnostics.recomputeSnapshot(actor).equals(before),
+                        "stair door invalidated the entry route");
                 helper.assertTrue(openings[0] == 1, "door cycled before entry: " + openings[0]);
                 helper.assertTrue(jumps[0] <= 1, "repeated jumping before entry: " + jumps[0]);
                 helper.assertTrue(crossedDoor[0], "actor reached the target without crossing the doorway");

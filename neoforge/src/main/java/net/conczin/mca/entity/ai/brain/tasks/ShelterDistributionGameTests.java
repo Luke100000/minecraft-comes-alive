@@ -824,6 +824,60 @@ public final class ShelterDistributionGameTests {
         });
     }
 
+    @GameTest(batch = BATCH, templateNamespace = "minecraft", template = "bastion/blocks/air", timeoutTicks = 200)
+    public static void stationaryFailedShelterSearchBacksOffUntilMovement(GameTestHelper helper) {
+        verifyShelterRetry(helper, 97, true);
+    }
+
+    @GameTest(batch = BATCH, templateNamespace = "minecraft", template = "bastion/blocks/air", timeoutTicks = 460)
+    public static void changedShelterFloorAndReopenedExitAllowRetry(GameTestHelper helper) {
+        verifyShelterRetry(helper, 98, false);
+    }
+
+    private static void verifyShelterRetry(GameTestHelper helper, int id, boolean move) {
+        var level = helper.getLevel();
+        BlockPos center = arena(helper, id);
+        house(level, center);
+        BlockPos trapped = center.east(2).south(11);
+        for (Direction side : Direction.Plane.HORIZONTAL) {
+            for (int y = 0; y < 3; y++) put(level, trapped.relative(side).above(y), Blocks.STONE.defaultBlockState());
+        }
+        var villager = spawn(helper, trapped);
+        var task = new SeekIndoorShelterTask(0.5F);
+        helper.assertTrue(task.tryStart(level, villager, level.getGameTime()), "missing shelter attempt");
+        task.doStop(level, villager, level.getGameTime());
+        int first = PathRequestDiagnostics.snapshot(villager).extendedSearches();
+        helper.assertTrue(first > 0 && !villager.getBrain().hasMemoryValue(MemoryModuleType.WALK_TARGET),
+                "sealed origin must fail a real shelter search");
+        helper.runAfterDelay(105, () -> {
+            if (!move) put(level, center.east(2).south(2), Blocks.STONE.defaultBlockState());
+            task.tryStart(level, villager, level.getGameTime());
+            task.doStop(level, villager, level.getGameTime());
+            if (!move) {
+                helper.assertTrue(PathRequestDiagnostics.snapshot(villager).extendedSearches() > first,
+                        "changed floor candidates must be evaluated");
+                for (int y = 0; y < 3; y++) put(level, trapped.north().above(y), Blocks.AIR.defaultBlockState());
+                helper.runAfterDelay(305, () -> {
+                    task.tryStart(level, villager, level.getGameTime());
+                    helper.assertTrue(villager.getBrain().hasMemoryValue(MemoryModuleType.WALK_TARGET),
+                            "a stationary villager must retry after the exit reopens");
+                    helper.succeed();
+                });
+                return;
+            }
+            helper.assertTrue(PathRequestDiagnostics.snapshot(villager).extendedSearches() == first,
+                    "same sealed origin probed the same house again");
+            villager.setPos(Vec3.atBottomCenterOf(center.east(2).south(8)));
+            villager.setOnGround(true);
+            helper.runAfterDelay(41, () -> {
+                task.tryStart(level, villager, level.getGameTime());
+                helper.assertTrue(villager.getBrain().hasMemoryValue(MemoryModuleType.WALK_TARGET),
+                        "moving out of the enclosure must permit a new shelter search");
+                helper.succeed();
+            });
+        });
+    }
+
     @GameTest(batch = BATCH, templateNamespace = "minecraft", template = "bastion/blocks/air")
     public static void comparesHouseRoutesInsteadOfFirstBatchedHit(GameTestHelper helper) {
         BlockPos center = arena(helper, 35);

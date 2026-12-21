@@ -7,6 +7,7 @@ import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import net.conczin.mca.entity.VillagerEntityMCA;
 import net.conczin.mca.entity.ai.BedPoiCompatibility;
 import net.conczin.mca.entity.ai.navigation.MCAGroundPathNavigation;
+import net.conczin.mca.util.WorldUtils;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.GlobalPos;
 import net.minecraft.core.Holder;
@@ -146,8 +147,8 @@ public class ExtendedFindPointOfInterestTask extends Behavior<VillagerEntityMCA>
         }
 
         // The POI index can report beds in unloaded chunks. Read only loaded terrain.
-        var chunk = level.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4);
-        return chunk != null && BedPoiCompatibility.isAvailableHomePoiState(chunk.getBlockState(pos));
+        var state = WorldUtils.getLoadedBlockState(level, pos);
+        return state != null && BedPoiCompatibility.isAvailableHomePoiState(state);
     }
 
     static class RetryMarker {

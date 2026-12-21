@@ -54,6 +54,9 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
     private final BlockPos.MutableBlockPos collisionPos = new BlockPos.MutableBlockPos();
     private final BlockPos.MutableBlockPos descendingPos = new BlockPos.MutableBlockPos();
     private final BlockPos.MutableBlockPos floorPos = new BlockPos.MutableBlockPos();
+    private PathfindingContext candidateContext;
+    private long candidateFeet;
+    private PathType candidateFootType;
     private Node startNode;
     private boolean countExpandedNodes;
     private int expandedNodes;
@@ -943,6 +946,19 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
 
     @Override
     public PathType getPathTypeOfMob(PathfindingContext context, int x, int y, int z, Mob mob) {
+        // Vanilla samples the feet in the body scan, then checks them again for
+        // OPEN. Reuse the raw classification only within this one evaluation.
+        this.candidateContext = context;
+        this.candidateFeet = BlockPos.asLong(x, y, z);
+        try {
+            return classifyBody(context, x, y, z, mob);
+        } finally {
+            this.candidateContext = null;
+            this.candidateFootType = null;
+        }
+    }
+
+    private PathType classifyBody(PathfindingContext context, int x, int y, int z, Mob mob) {
         PathType type = super.getPathTypeOfMob(context, x, y, z, mob);
         int sampledHeight = this.entityHeight;
         if (type != PathType.BLOCKED || context != this.currentContext || mob != this.mob
@@ -973,6 +989,12 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
 
     @Override
     public PathType getPathType(PathfindingContext context, int x, int y, int z) {
+        if (context == this.candidateContext && BlockPos.asLong(x, y, z) == this.candidateFeet) {
+            if (this.candidateFootType == null) {
+                this.candidateFootType = getPathType(context, x, y, z, this.mob);
+            }
+            return this.candidateFootType;
+        }
         return getPathType(context, x, y, z, this.mob);
     }
 

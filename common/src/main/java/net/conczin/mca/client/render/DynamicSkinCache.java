@@ -386,7 +386,7 @@ public final class DynamicSkinCache {
         }
     }
 
-    static void releaseAfterRender(ResourceLocation id) {
+    public static void releaseAfterRender(ResourceLocation id) {
         if (!id.getNamespace().equals(MCA.MOD_ID) || !id.getPath().startsWith("dynamic/")) {
             return;
         }

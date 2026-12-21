@@ -15,6 +15,7 @@ import net.conczin.mca.entity.ai.relationship.Gender;
 import net.conczin.mca.registry.BlocksMCA;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.GlobalPos;
 import net.minecraft.gametest.framework.AfterBatch;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
@@ -26,6 +27,7 @@ import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.ai.behavior.InsideBrownianWalk;
+import net.minecraft.world.entity.ai.behavior.SetWalkTargetFromBlockMemory;
 import net.minecraft.world.entity.ai.memory.MemoryModuleType;
 import net.minecraft.world.entity.ai.memory.WalkTarget;
 import net.minecraft.world.entity.npc.Villager;
@@ -34,6 +36,7 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.BedBlock;
 import net.minecraft.world.level.block.LadderBlock;
 import net.minecraft.world.level.block.state.properties.BedPart;
+import net.minecraft.world.level.block.state.properties.BellAttachType;
 import net.minecraft.world.level.block.ScaffoldingBlock;
 import net.minecraft.world.level.block.SnowLayerBlock;
 import net.minecraft.world.level.block.state.BlockState;
@@ -69,6 +72,55 @@ public final class MCAGroundPathNavigationGameTests {
         REPLAN_ACTORS.clear();
         REPLAN_FORCED_CHUNKS.forEach(chunk -> level.setChunkForced(chunk.x, chunk.z, false));
         REPLAN_FORCED_CHUNKS.clear();
+    }
+
+    @GameTest(batch = "mca_semantic_replan_admission", templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 80)
+    public static void hangingBellUsesMeetingRadiusInsteadOfRoof(GameTestHelper helper) {
+        var villager = prepareSemanticReplan(helper);
+        var level = helper.getLevel();
+        BlockPos bell = villager.blockPosition().east(9).above();
+        level.setBlock(bell.above(), Blocks.MOSSY_COBBLESTONE.defaultBlockState(), 3);
+        level.setBlock(bell, Blocks.BELL.defaultBlockState()
+                .setValue(BlockStateProperties.BELL_ATTACHMENT, BellAttachType.CEILING), 3);
+        villager.getBrain().setMemory(MemoryModuleType.MEETING_POINT, GlobalPos.of(level.dimension(), bell));
+        var meeting = SetWalkTargetFromBlockMemory.create(MemoryModuleType.MEETING_POINT, 0.5F, 6, 100, 200);
+        helper.assertTrue(meeting.tryStart(level, villager, level.getGameTime()), "meeting did not start");
+        var sink = new WanderOrTeleportToTargetTask();
+        helper.assertTrue(sink.tryStart(level, villager, level.getGameTime()), "no meeting walk");
+        Path path = villager.getNavigation().getPath();
+        helper.assertTrue(path != null && path.canReach() && path.getTarget().equals(bell)
+                        && path.getEndNode().asBlockPos().distManhattan(bell) <= 6,
+                "expected a reachable meeting approach, got " + (path == null ? null : path.getTarget()));
+        helper.assertTrue(!villager.getBrain().hasMemoryValue(MemoryModuleType.CANT_REACH_WALK_TARGET_SINCE),
+                "reachable meeting wrongly recorded as a failure");
+        villager.getNavigation().stop();
+        villager.getBrain().setMemory(MemoryModuleType.WALK_TARGET, new WalkTarget(bell, 0.5F, 0));
+        Path exact = villager.getNavigation().createPath(bell, 0);
+        helper.assertTrue(exact == null || !exact.canReach(), "exact walk inherited the meeting radius");
+        helper.succeed();
+    }
+
+    @GameTest(batch = "mca_semantic_replan_admission", templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 80)
+    public static void diagonalRouteIgnoresOffRouteOakDoor(GameTestHelper helper) {
+        var villager = prepareSemanticReplan(helper);
+        var start = villager.blockPosition();
+        var level = helper.getLevel();
+        var pos = start.east(5).south(3);
+        var door = Blocks.OAK_DOOR.defaultBlockState();
+        level.setBlock(pos, door, 3);
+        level.setBlock(pos.above(), door.setValue(BlockStateProperties.DOUBLE_BLOCK_HALF,
+                net.minecraft.world.level.block.state.properties.DoubleBlockHalf.UPPER), 3);
+        var nav = villager.getNavigation();
+        var path = nav.createPath(start.east(9).south(9), 0);
+        helper.assertTrue(path != null && path.canReach() && nav.moveTo(path, 0), "missing diagonal path");
+        var before = PathRequestDiagnostics.recomputeSnapshot(villager);
+        level.setBlock(pos, door.setValue(BlockStateProperties.OPEN, true), 3);
+        level.setBlock(pos, door, 3);
+        helper.assertTrue(nav.getPath() == path && PathRequestDiagnostics.recomputeSnapshot(villager).equals(before),
+                "oak door outside the diagonal sweep invalidated the route");
+        helper.succeed();
     }
 
     @GameTest(batch = "mca_semantic_replan_admission", templateNamespace = "mca",

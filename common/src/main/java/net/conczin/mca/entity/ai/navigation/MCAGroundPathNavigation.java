@@ -25,7 +25,6 @@ import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.FenceGateBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
-import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 import net.minecraft.world.level.pathfinder.*;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
@@ -235,6 +234,16 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
             // Brain retains the logical target and can refresh endpoints after a
             // block change; vanilla navigation remembers only its last chosen one.
             return multiTarget.createPath(this, this.mob, reachRange);
+        }
+        // MoveToTargetSink requests range zero even for a meeting. Keep the bell
+        // as the centre instead of letting ground navigation climb its support.
+        if (walkTarget != null && walkTarget.getCloseEnoughDist() > 0
+                && walkTarget.getTarget() instanceof BlockPosTracker
+                && walkTarget.getTarget().currentBlockPosition().equals(target)
+                && this.mob.getBrain().getMemory(MemoryModuleType.MEETING_POINT)
+                .filter(point -> point.dimension() == this.level.dimension() && point.pos().equals(target)).isPresent()
+                && this.level.isLoaded(target)) {
+            return this.createPath(Set.of(target), 8, false, walkTarget.getCloseEnoughDist());
         }
         if (isExactStaticWalkTarget(target, walkTarget)) {
             return this.createPath(Set.of(target), 8, false, reachRange);
@@ -855,6 +864,15 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
 
     public boolean shouldRecomputePath(BlockPos changed, @Nullable BlockState before, @Nullable BlockState after) {
         recordRetryInvalidation(changed);
+        // A centered villager clears the 3/16 panel on either side. Door interaction
+        // handles the swing even when the path starts or turns in the doorway.
+        if (after != null && after.getBlock().getClass() == DoorBlock.class && before != null
+                && isOnlyOpenToggle(before, after) && DoorBlock.isWoodenDoor(after)
+                && PathingBlockInteraction.canInteractWithDoor(after)
+                && this.nodeEvaluator.canOpenDoors() && this.nodeEvaluator.canPassDoors()
+                && this.mob.getBbWidth() <= 1.0F - 2 * (3.0F / 16.0F) && this.mob.getBbHeight() <= 2.0F) {
+            return false;
+        }
         if (this.detour != null && (changed.distSqr(this.detour.origin) <= FAILED_TARGET_INVALIDATION_RADIUS_SQR
                 || changed.distSqr(this.detour.destination) <= 100.0D)) {
             // A repaired approach near HOME can be far from both the active
@@ -878,11 +896,11 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
         }
         boolean shouldRecompute;
         if (activePath == null || !activePath.canReach()) {
-            // A change outside a partial path can make its destination reachable.
+            // Other changes outside a partial path can make its destination reachable.
             shouldRecompute = true;
         } else if (before != null && after != null && isOnlyOpenToggle(before, after)
                 && togglePreservesRoute(changed, before, after, activePath)) {
-            shouldRecompute = false;
+            return false;
         } else {
             // Vanilla's remaining-node-count radius can include blocks many blocks
             // away from an otherwise reachable route. Only invalidate such routes
@@ -924,23 +942,16 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
         if (PathingBlockInteraction.isHandOpenableTrapDoor(after)) {
             return trapdoorIsClearOfRoute(changed, before, after, route);
         }
-        boolean door = after.getBlock().getClass() == DoorBlock.class
-                && PathingBlockInteraction.canInteractWithDoor(after);
-        boolean gate = after.getBlock().getClass() == FenceGateBlock.class
-                && PathingBlockInteraction.canInteractWithFenceGate(after);
-        if ((!door && !gate) || this.mob.getBbWidth() >= 1.0F) return false;
-        if (door && clearedDoorToggleCannotAffectRoute(changed, before, after, route)) return true;
+        if (after.getBlock().getClass() != FenceGateBlock.class
+                || !PathingBlockInteraction.canInteractWithFenceGate(after) || this.mob.getBbWidth() >= 1.0F) return false;
 
-        BlockPos base = door && after.getValue(BlockStateProperties.DOUBLE_BLOCK_HALF) == DoubleBlockHalf.UPPER
-                ? changed.below() : changed;
         boolean crosses = false;
         for (int i = Math.max(0, route.getNextNodeIndex() - 1); i < route.getNodeCount(); i++) {
             Node node = route.getNode(i);
-            if (node.x != base.getX() || node.z != base.getZ()) continue;
+            if (node.x != changed.getX() || node.z != changed.getZ()) continue;
             // A block underneath a node may be supporting it. Turns and vertical
             // transitions also need the ordinary geometry invalidation.
-            if ((door && node.y != base.getY())
-                    || (gate && (base.getY() < node.y || base.getY() - node.y >= Mth.ceil(this.mob.getBbHeight())))
+            if (changed.getY() < node.y || changed.getY() - node.y >= Mth.ceil(this.mob.getBbHeight())
                     || i == 0 || i == route.getNodeCount() - 1) return false;
             Node previous = route.getNode(i - 1);
             Node next = route.getNode(i + 1);
@@ -948,65 +959,9 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
                     || previous.x + next.x != 2 * node.x || previous.z + next.z != 2 * node.z) return false;
             if (!(Math.abs(next.x - previous.x) == 2 && next.z == previous.z)
                     && !(Math.abs(next.z - previous.z) == 2 && next.x == previous.x)) return false;
-            if (door && !PathingBlockInteraction.shouldBeOpenForMovement(after,
-                    previous.x == next.x ? Direction.Axis.Z : Direction.Axis.X)) return false;
             crosses = true;
         }
         return crosses;
-    }
-
-    private boolean clearedDoorToggleCannotAffectRoute(BlockPos changed, BlockState before,
-                                                        BlockState after, Path route) {
-        if (!route.canReach() || route.isDone() || route.getNextNodeIndex() < 2
-                || !isOnlyOpenToggle(before, after)
-                || after.getBlock().getClass() != DoorBlock.class
-                || !PathingBlockInteraction.canInteractWithDoor(after)) return false;
-
-        BlockPos base = after.getValue(DoorBlock.HALF) == DoubleBlockHalf.UPPER
-                ? changed.below() : changed;
-        BlockPos otherHalf = changed.equals(base) ? base.above() : base;
-        if (!this.level.isLoaded(base) || !this.level.isLoaded(base.above())) return false;
-        BlockState otherState = this.level.getBlockState(otherHalf);
-        if (!otherState.is(after.getBlock())
-                || otherState.getValue(DoorBlock.HALF) == after.getValue(DoorBlock.HALF)
-                || otherState.getValue(DoorBlock.FACING) != after.getValue(DoorBlock.FACING)
-                || otherState.getValue(DoorBlock.HINGE) != after.getValue(DoorBlock.HINGE)) return false;
-
-        boolean passedDoorWaypoint = false;
-        for (int i = 0; i < route.getNodeCount(); i++) {
-            Node node = route.getNode(i);
-            if (node.x != base.getX() || node.z != base.getZ()) continue;
-            if (node.y != base.getY() || i >= route.getNextNodeIndex() - 1) return false;
-            passedDoorWaypoint = true;
-        }
-        if (!passedDoorWaypoint) return false;
-
-        CollisionContext context = CollisionContext.of(this.mob);
-        VoxelShape panels = Shapes.empty();
-        for (DoubleBlockHalf half : DoubleBlockHalf.values()) {
-            BlockPos position = half == DoubleBlockHalf.UPPER ? base.above() : base;
-            panels = Shapes.or(panels,
-                    before.setValue(DoorBlock.HALF, half).getCollisionShape(this.level, position, context)
-                            .move(position.getX(), position.getY(), position.getZ()),
-                    after.setValue(DoorBlock.HALF, half).getCollisionShape(this.level, position, context)
-                            .move(position.getX(), position.getY(), position.getZ()));
-        }
-
-        double verticalClearance = this.mob.maxUpStep() + 0.5D;
-        AABB previous = this.mob.getBoundingBox().inflate(0.0D, verticalClearance, 0.0D);
-        if (Shapes.joinIsNotEmpty(Shapes.create(previous), panels, BooleanOp.AND)) return false;
-        for (int i = route.getNextNodeIndex(); i < route.getNodeCount(); i++) {
-            BlockPos node = route.getNode(i).asBlockPos();
-            if (!this.level.isLoaded(node)) return false;
-            Vec3 walkingFeet = PathNodeGeometry.walkingPosition(this.level, node, this.mob);
-            if (!Double.isFinite(walkingFeet.y)) return false;
-            AABB next = PathNodeGeometry.bodyAt(this.mob, Vec3.atBottomCenterOf(node))
-                    .minmax(PathNodeGeometry.bodyAt(this.mob, walkingFeet))
-                    .inflate(0.0D, verticalClearance, 0.0D);
-            if (Shapes.joinIsNotEmpty(Shapes.create(previous.minmax(next)), panels, BooleanOp.AND)) return false;
-            previous = next;
-        }
-        return true;
     }
 
     private boolean trapdoorIsClearOfRoute(BlockPos changed, BlockState before, BlockState after, Path route) {

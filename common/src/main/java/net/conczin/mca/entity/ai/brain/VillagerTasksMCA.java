@@ -48,6 +48,7 @@ import net.minecraft.world.phys.AABB;
 import java.util.Optional;
 
 public class VillagerTasksMCA {
+    public static final int WANTED_ITEM_RANGE = 4;
     private static final float GRIEVING_WALK_SPEED = 0.5F;
     private static final int GRIEVING_PATH_TIMEOUT = 1200;
 
@@ -63,6 +64,7 @@ public class VillagerTasksMCA {
             MemoryModuleType.NEAREST_VISIBLE_PLAYER,
             MemoryModuleType.NEAREST_VISIBLE_ATTACKABLE_PLAYER,
             MemoryModuleType.NEAREST_VISIBLE_WANTED_ITEM,
+            MemoryModuleType.ITEM_PICKUP_COOLDOWN_TICKS,
             MemoryModuleType.WALK_TARGET,
             MemoryModuleType.LOOK_TARGET,
             MemoryModuleType.INTERACTION_TARGET,
@@ -120,6 +122,14 @@ public class VillagerTasksMCA {
 
     public static Brain.Provider<VillagerEntityMCA> createProfile() {
         return Brain.provider(MEMORY_TYPES, SENSOR_TYPES);
+    }
+
+    /** Only the default activity packages include item pursuit and bed play. */
+    public static boolean usesDefaultActivities(VillagerEntityMCA villager) {
+        return AgeState.byCurrentAge(villager.getAge()) != AgeState.BABY
+                && villager.requiresHome()
+                && !villager.getBrain().hasMemoryValue(MemoryModuleTypeMCA.STAYING)
+                && !villager.getBrain().hasMemoryValue(MemoryModuleTypeMCA.PLAYER_FOLLOWING);
     }
 
     public static Brain<VillagerEntityMCA> initializeTasks(VillagerEntityMCA villager, Brain<VillagerEntityMCA> brain) {
@@ -253,7 +263,7 @@ public class VillagerTasksMCA {
                 Pair.of(0, new GreetPlayerTask()),
                 Pair.of(0, ReactToBell.create()),
                 Pair.of(0, SetRaidStatus.create()),
-                Pair.of(5, GoToWantedItem.create(speedModifier, false, 4)),
+                Pair.of(5, GoToWantedItem.create(speedModifier, false, WANTED_ITEM_RANGE)),
                 Pair.of(10, new ExtendedFindPointOfInterestTask(registryEntry -> registryEntry.is(PoiTypes.MEETING), MemoryModuleType.MEETING_POINT, true, Optional.of((byte) 14), (villager) -> {
                     //report a town bell, the only building always added
                     villager.getBrain().getMemoryInternal(MemoryModuleType.MEETING_POINT).ifPresent(p -> {

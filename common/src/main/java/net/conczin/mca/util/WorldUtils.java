@@ -52,12 +52,16 @@ public interface WorldUtils {
         return world.getEntitiesOfClass(c, new AABB(pos, pos).inflate(range));
     }
 
-    /** Returns null when the full chunk is unavailable without acquiring a ticket. */
+    /** Read through the level so cubic worlds can supply blocks outside their carrier chunks. */
     @Nullable
     static BlockState getLoadedBlockState(ServerLevel level, BlockPos pos) {
-        LevelChunk chunk = level.getChunkSource().getChunkNow(SectionPos.blockToSectionCoord(pos.getX()),
-                SectionPos.blockToSectionCoord(pos.getZ()));
-        return chunk == null ? null : chunk.getBlockState(pos);
+        if (!level.isLoaded(pos)) return null;
+        // Vanilla isLoaded checks the ticket level, even while the full chunk is still pending.
+        if (!level.isOutsideBuildHeight(pos) && level.getChunkSource().getChunkNow(
+                SectionPos.blockToSectionCoord(pos.getX()), SectionPos.blockToSectionCoord(pos.getZ())) == null) {
+            return null;
+        }
+        return level.getBlockState(pos);
     }
 
     @SuppressWarnings("DataFlowIssue")

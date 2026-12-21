@@ -112,14 +112,17 @@ public class Genetics implements Iterable<Genetics.Gene> {
     }
 
     public int getNaturalEyeColor(boolean left) {
-        boolean heterochromia = entity.getTraits().hasTrait(Traits.HETEROCHROMIA);
+        return getNaturalEyeColor(left, entity.getTraits().hasTrait(Traits.HETEROCHROMIA));
+    }
+
+    public int getNaturalEyeColor(boolean left, boolean heterochromia) {
         boolean albinism = entity.getTraits().hasTrait(Traits.ALBINISM);
         if (albinism) return 0xFFE8A0A0;
         CompoundTag payload = entity.getTrackedValue(EYES);
         if (payload.contains("LegacyNatural")) return EyeGenetics.resolveLegacyNatural(payload.getCompound("LegacyNatural"), left, heterochromia, false);
         if (EyeGenetics.hasGenotype(payload)) {
             return EyeGenetics.resolveNatural(EyeGenetics.decodeGenotype(payload),
-                    heterochromia ? EyeGenetics.decodeLocalExpression(payload) : null, left);
+                    left && heterochromia ? EyeGenetics.decodeLocalExpression(payload) : null, left);
         }
         // Before the initial server snapshot (or with a future format) this is only a read-only preview.
         CompoundTag preview = new CompoundTag();

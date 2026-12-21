@@ -50,17 +50,22 @@ public final class EyeTextureLayers {
         return TEXTURE_EXISTS.computeIfAbsent(id, path -> resources.getResource(path).isPresent());
     }
 
-    public record Artwork(ResourceLocation texture, @Nullable EyeDefinition definition, int height) {}
+    public record Artwork(ResourceLocation texture, @Nullable EyeDefinition definition, int height, boolean heterochromia) {}
 
     public static Artwork resolveArtwork(ResourceLocation style, VillagerLike<?> villager) {
         EyeDefinition definition = ClientAppearanceCatalog.eyeDefinition(style);
-        ResourceLocation texture = openEyeImage(style, villager);
-        return new Artwork(texture, definition, effectiveHeight(texture, definition, villager));
+        boolean heterochromia = villager.getTraits().hasTrait(Traits.HETEROCHROMIA);
+        ResourceLocation texture = openEyeImage(style, villager, heterochromia);
+        return new Artwork(texture, definition, effectiveHeight(texture, definition, villager), heterochromia);
     }
 
     /** Keep the selected style for identity and tones; only the image and its bounds can vary. */
     public static ResourceLocation openEyeImage(ResourceLocation style, VillagerLike<?> villager) {
-        if (EyeStyles.CLOSED_EYES.equals(style) || !villager.getTraits().hasTrait(Traits.HETEROCHROMIA)
+        return openEyeImage(style, villager, villager.getTraits().hasTrait(Traits.HETEROCHROMIA));
+    }
+
+    private static ResourceLocation openEyeImage(ResourceLocation style, VillagerLike<?> villager, boolean heterochromia) {
+        if (EyeStyles.CLOSED_EYES.equals(style) || !heterochromia
                 || !style.equals(villager.getEyeTexture())) {
             return style;
         }
@@ -100,24 +105,22 @@ public final class EyeTextureLayers {
     }
 
     public static int getStaticEyeColor(VillagerLike<?> villager, boolean left) {
-        boolean heterochromia = villager.getTraits().hasTrait(Traits.HETEROCHROMIA);
-        int dye = left && heterochromia ? villager.getEyeLeftDye() : villager.getEyeDye();
-        return dye != NATURAL_DYE ? dye : getGeneticEyeColor(villager, left && heterochromia);
+        return getBaseEyeColor(villager, left, 0, villager.getTraits().hasTrait(Traits.HETEROCHROMIA), false);
     }
 
     public static int getBaseEyeColor(VillagerLike<?> villager, boolean left, float tickDelta) {
-        if (!villager.getTraits().hasTrait(Traits.RAINBOW_EYES)) {
-            return getStaticEyeColor(villager, left);
-        }
-
-        int offset = left && villager.getTraits().hasTrait(Traits.HETEROCHROMIA)
-                ? VillagerAppearance.RAINBOW_HALF_CYCLE_TICKS
-                : 0;
-        return VillagerAppearance.rainbowColor(villager.asEntity(), offset, tickDelta);
+        return getBaseEyeColor(villager, left, tickDelta, villager.getTraits().hasTrait(Traits.HETEROCHROMIA),
+                villager.getTraits().hasTrait(Traits.RAINBOW_EYES));
     }
 
-    private static int getGeneticEyeColor(VillagerLike<?> villager, boolean shifted) {
-        return villager.getGenetics().getNaturalEyeColor(shifted);
+    public static int getBaseEyeColor(VillagerLike<?> villager, boolean left, float tickDelta,
+                                      boolean heterochromia, boolean rainbow) {
+        if (rainbow) {
+            int offset = left && heterochromia ? VillagerAppearance.RAINBOW_HALF_CYCLE_TICKS : 0;
+            return VillagerAppearance.rainbowColor(villager.asEntity(), offset, tickDelta);
+        }
+        int dye = left && heterochromia ? villager.getEyeLeftDye() : villager.getEyeDye();
+        return dye != NATURAL_DYE ? dye : villager.getGenetics().getNaturalEyeColor(left && heterochromia, heterochromia);
     }
 
     public static DecodedPixel decodePixel(int pixel) {

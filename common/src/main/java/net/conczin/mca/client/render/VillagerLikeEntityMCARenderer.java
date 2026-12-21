@@ -147,7 +147,7 @@ public abstract class VillagerLikeEntityMCARenderer<T extends Mob & VillagerLike
             return RenderType.itemEntityTranslucentCull(skin);
         }
         if (showBody) {
-            return model.renderType(skin);
+            return RenderType.entityCutoutNoCull(skin);
         }
         return showOutline ? RenderType.outline(skin) : null;
     }

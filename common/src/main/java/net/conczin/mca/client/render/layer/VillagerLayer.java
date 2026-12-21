@@ -5,6 +5,7 @@ import com.mojang.blaze3d.vertex.VertexConsumer;
 import net.conczin.mca.MCA;
 import net.conczin.mca.client.model.MCAModelLayers;
 import net.conczin.mca.client.model.VillagerOverlayModel;
+import net.conczin.mca.client.model.VillagerPlayerModel;
 import net.conczin.mca.client.render.DynamicSkinCache;
 import net.conczin.mca.client.render.PlayerRenderState;
 import net.conczin.mca.entity.VillagerLike;
@@ -56,7 +57,7 @@ public abstract class VillagerLayer<T extends LivingEntity> extends RenderLayer<
         layers.add(new HairLayer<>(parent, new VillagerOverlayModel<>(context.bakeLayer(hair), false)));
     }
 
-    protected boolean isTranslucent() {
+    protected boolean cullBackFaces() {
         return false;
     }
 
@@ -85,9 +86,13 @@ public abstract class VillagerLayer<T extends LivingEntity> extends RenderLayer<
             return client.shouldEntityAppearGlowing(entity) ? OUTLINE : HIDDEN;
         }
 
-        @Nullable RenderType renderType(PlayerModel<?> model, ResourceLocation texture, boolean translucentLayer) {
+        @Nullable RenderType renderType(PlayerModel<?> model, ResourceLocation texture, boolean cullBackFaces) {
             return switch (this) {
-                case VISIBLE -> translucentLayer ? RenderType.itemEntityTranslucentCull(texture) : model.renderType(texture);
+                case VISIBLE -> cullBackFaces
+                        ? RenderType.entityCutout(texture)
+                        : model instanceof VillagerPlayerModel<?>
+                        ? RenderType.entityCutoutNoCull(texture)
+                        : model.renderType(texture);
                 case TRANSLUCENT -> RenderType.itemEntityTranslucentCull(texture);
                 case OUTLINE -> RenderType.outline(texture);
                 case HIDDEN -> null;
@@ -103,7 +108,7 @@ public abstract class VillagerLayer<T extends LivingEntity> extends RenderLayer<
                                         VillagerLike<?> appearance, float tickDelta, Visibility visibility);
 
     protected void renderModel(PoseStack transform, MultiBufferSource provider, int light, int color, ResourceLocation texture, int overlay, Visibility visibility) {
-        RenderType layer = visibility.renderType(model, texture, isTranslucent());
+        RenderType layer = visibility.renderType(model, texture, cullBackFaces());
         if (layer == null) return;
         VertexConsumer buffer = provider.getBuffer(layer);
         model.renderToBuffer(transform, buffer, light, overlay, visibility.tint(color));
