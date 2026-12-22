@@ -1692,19 +1692,23 @@ public final class NavigationPhysicalSafetyGameTests {
         helper.assertTrue(path != null && path.canReach() == safeLanding,
                 "incorrect reachability for a " + (villager.getY() - target.getY()) + "-block drop: " + describePath(path));
         helper.assertTrue(villager.getNavigation().moveTo(path, 0.5D), "The supported fence route must start");
-        helper.onEachTick(() -> helper.assertTrue(villager.isAlive() && villager.getHealth() == health,
-                "villager took damage following the fence route"));
         if (!safeLanding) {
             helper.assertTrue(path.getEndNode() != null && path.getEndNode().asBlockPos().equals(fence.east(2).above()),
                     "the path must follow the fence but stop before the damaging drop: " + describePath(path));
-            helper.runAfterDelay(70, () -> {
+        }
+        // Same-tick callbacks have no ordering guarantee. Check health before discarding the actor.
+        long finishTick = helper.getTick() + 70;
+        helper.onEachTick(() -> {
+            helper.assertTrue(villager.isAlive() && villager.getHealth() == health,
+                    "villager took damage following the fence route");
+            if (!safeLanding && helper.getTick() == finishTick) {
                 helper.assertTrue(villager.onGround() && villager.isSupportedBy(fence.east(2)),
                         "villager did not stop on the last fence: " + villager.position());
                 villager.discard();
                 helper.succeed();
-            });
-            return;
-        }
+            }
+        });
+        if (!safeLanding) return;
         helper.succeedWhen(() -> {
             helper.assertTrue(villager.distanceToSqr(Vec3.atBottomCenterOf(target)) < 0.75D
                             && villager.getY() < fence.getY() + 0.5D && villager.onGround(),

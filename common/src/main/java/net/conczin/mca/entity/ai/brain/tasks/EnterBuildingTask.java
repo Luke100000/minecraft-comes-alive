@@ -179,8 +179,9 @@ public class EnterBuildingTask extends Behavior<VillagerEntityMCA> {
     }
 
     private static boolean isIdleFloorSurface(Level world, BlockPos pos) {
-        return !world.getBlockState(pos).is(BlockTags.DOORS)
-                && !BedPoiCompatibility.isCompatibleBedState(world.getBlockState(pos))
+        var state = world.getBlockState(pos);
+        return !state.is(BlockTags.DOORS)
+                && !BedPoiCompatibility.isCompatibleBedState(state)
                 && !BedPoiCompatibility.isCompatibleBedState(world.getBlockState(pos.below()));
     }
 

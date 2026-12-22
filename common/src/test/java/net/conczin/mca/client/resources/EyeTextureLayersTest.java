@@ -71,6 +71,31 @@ class EyeTextureLayersTest {
         assertEquals(0xFFE8A0A0, EyeTextureLayers.getStaticEyeColor(villager, false));
     }
 
+    @Test void naturalColoursFollowSnapshotReplacementAndHeterochromiaChanges() {
+        var snapshot = new CompoundTag();
+        var genetics = preview(snapshot).getGenetics();
+        snapshot.putFloat("GeneEyeColor", 0.0F);
+        assertEquals(0xFF3A98E8, genetics.getNaturalEyeColor(false, false));
+        snapshot.putFloat("GeneEyeColor", 0.35F);
+        assertEquals(0xFF4CB346, genetics.getNaturalEyeColor(false, false));
+
+        var legacy = new CompoundTag();
+        legacy.putInt("Argb", 0xFF224466);
+        legacy.putInt("HeteroArgb", 0xFF115599);
+        legacy.putInt("HeteroLeftArgb", 0xFF557733);
+        var eyes = new CompoundTag();
+        eyes.put("LegacyNatural", legacy);
+        snapshot.put(EyeGenetics.KEY, eyes);
+        assertEquals(0xFF224466, genetics.getNaturalEyeColor(false, false));
+        assertEquals(0xFF115599, genetics.getNaturalEyeColor(false, true));
+        assertEquals(0xFF557733, genetics.getNaturalEyeColor(true, true));
+        assertEquals(0xFF224466, genetics.getNaturalEyeColor(true, false));
+
+        var genotype = new EyeGenetics.Genotype(new EyeGenetics.Locus(1, 1), new EyeGenetics.Locus(0, 1));
+        snapshot.put(EyeGenetics.KEY, EyeGenetics.encode(genotype, null, new CompoundTag()));
+        assertEquals(0xFF789959, genetics.getNaturalEyeColor(false, false));
+    }
+
     @Test void fixedColorAlternateMustBeVisibleAndBelongToAnExistingStyle(@TempDir Path root) throws Exception {
         var style = ResourceLocation.parse("pack:skins/face/normal/painted.png");
         var alternate = ResourceLocation.parse("pack:skins/face/normal/painted_hetero.png");

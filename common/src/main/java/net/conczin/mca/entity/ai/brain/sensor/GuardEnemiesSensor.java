@@ -114,7 +114,7 @@ public class GuardEnemiesSensor extends Sensor<LivingEntity> {
         villager.getBrain().setMemory(MemoryModuleType.NEAREST_LIVING_ENTITIES, nearbyEntities);
         villager.getBrain().setMemory(
                 MemoryModuleType.NEAREST_VISIBLE_LIVING_ENTITIES,
-                new NearestVisibleLivingEntities(villager, nearbyEntities)
+                new NearbyEntities(villager, nearbyEntities)
         );
 
         if (!shouldScan) {
@@ -252,6 +252,32 @@ public class GuardEnemiesSensor extends Sensor<LivingEntity> {
                 ? TARGET_CONDITIONS_IGNORE_INVISIBILITY
                 : TARGET_CONDITIONS;
         return conditions.test(rangeAnchor, target) && guard.getSensing().hasLineOfSight(target);
+    }
+
+    // Index the exact snapshot vanilla uses. A separately timed player sensor can be
+    // stale, and a player can move into interaction range between sensor updates.
+    private static final class NearbyEntities extends NearestVisibleLivingEntities {
+        private final List<LivingEntity> players;
+
+        NearbyEntities(LivingEntity observer, List<LivingEntity> nearby) {
+            super(observer, nearby);
+            List<LivingEntity> found = List.of();
+            for (var candidate : nearby) {
+                if (candidate.getType() != EntityType.PLAYER) continue;
+                if (found.isEmpty()) found = new ArrayList<>(1);
+                found.add(candidate);
+            }
+            players = found;
+        }
+    }
+
+    public static boolean hasPlayerInRange(VillagerEntityMCA villager, int range) {
+        var visible = villager.getBrain().getMemoryInternal(MemoryModuleType.NEAREST_VISIBLE_LIVING_ENTITIES).orElse(null);
+        if (!(visible instanceof NearbyEntities nearby)) return visible != null;
+        for (var player : nearby.players) {
+            if (player.distanceToSqr(villager) <= range * range) return true;
+        }
+        return false;
     }
 
     public static boolean isGuardEnemy(LivingEntity entity, LivingEntity guard) {

@@ -717,6 +717,36 @@ public final class MCAWalkNodeEvaluatorLookupGameTests {
         return positions;
     }
 
+    @GameTest(templateNamespace = "minecraft", template = "bastion/blocks/air", timeoutTicks = 100)
+    public static void descentAndTrapdoorChecksShareClassifiedBlocks(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var origin = helper.absolutePos(new BlockPos(8, 2, 8));
+        prepareFlatArea(helper, origin, 4, 3);
+        var villager = VillagerFactory.newVillager(level).withAge(0).withPosition(Vec3.atBottomCenterOf(origin))
+                .spawn(MobSpawnType.STRUCTURE);
+        villager.setNoAi(true);
+        villager.setOnGround(true);
+        var evaluator = new DescendingCountingEvaluator();
+        try {
+            evaluator.prepare(new PathNavigationRegion(level, origin.offset(-4, -3, -4), origin.offset(4, 3, 4)), villager);
+            var context = new CountingContext(level, villager);
+            evaluator.installContext(context);
+            for (Direction side : Direction.Plane.HORIZONTAL) {
+                var ground = origin.relative(side).below();
+                evaluator.classify(ground);
+                helper.assertTrue(!evaluator.isOpenTrapdoor(ground.getX(), ground.getY(), ground.getZ()),
+                        "solid ground treated as an open hatch");
+            }
+            int extra = evaluator.addDescendingClimbableEntries(new Node[32], 0, origin);
+            helper.assertTrue(extra == 0, "solid floor admitted a climb");
+            helper.assertTrue(context.lookups == 5, "expected four adjacent blocks and one support read, got " + context.lookups);
+            helper.succeed();
+        } finally {
+            evaluator.done();
+            villager.discard();
+        }
+    }
+
     private static final class DescendingCountingEvaluator extends MCAWalkNodeEvaluator {
         PathType classify(BlockPos pos) {
             return getPathType(this.currentContext, pos.getX(), pos.getY(), pos.getZ());

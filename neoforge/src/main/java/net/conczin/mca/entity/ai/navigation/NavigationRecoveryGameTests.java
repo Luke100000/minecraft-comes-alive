@@ -5,6 +5,8 @@ import net.conczin.mca.entity.VillagerEntityMCA;
 import net.conczin.mca.entity.VillagerFactory;
 import net.conczin.mca.entity.ai.brain.WalkTargetFailureMemory;
 import net.conczin.mca.entity.ai.brain.tasks.ExtendedWalkTowardsTask;
+import net.conczin.mca.entity.ai.relationship.Gender;
+import net.conczin.mca.registry.EntitiesMCA;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.GlobalPos;
@@ -19,7 +21,9 @@ import net.minecraft.world.entity.ai.memory.MemoryModuleType;
 import net.minecraft.world.entity.ai.memory.WalkTarget;
 import net.minecraft.world.level.block.BedBlock;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.state.properties.BedPart;
+import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 import net.minecraft.world.level.pathfinder.Node;
 import net.minecraft.world.level.pathfinder.Path;
 import net.minecraft.world.phys.Vec3;
@@ -1390,6 +1394,10 @@ public final class NavigationRecoveryGameTests {
         BlockPos start = helper.absolutePos(new BlockPos(35, 1, 35));
         BlockPos target = start.east(2);
         prepareFlatArea(helper, start, 30, 3);
+        BlockPos door = start.west(3);
+        var closed = Blocks.OAK_DOOR.defaultBlockState();
+        helper.getLevel().setBlock(door, closed, 3);
+        helper.getLevel().setBlock(door.above(), closed.setValue(DoorBlock.HALF, DoubleBlockHalf.UPPER), 3);
         for (int z = -23; z <= 23; z++) {
             for (int y = 0; y < 3; y++) {
                 helper.getLevel().setBlock(start.offset(1, y, z), Blocks.STONE.defaultBlockState(), 3);
@@ -1416,6 +1424,12 @@ public final class NavigationRecoveryGameTests {
             navigation.stop();
             helper.assertTrue(navigation.getPath() == null, "fixture must exercise a stopped navigator");
             WalkTargetFailureMemory.record(villager, target, helper.getLevel().getGameTime());
+
+            helper.getLevel().setBlock(door, closed.setValue(DoorBlock.OPEN, true), 3);
+            helper.assertTrue(helper.getLevel().getBlockState(door).getValue(DoorBlock.OPEN),
+                    "fixture door did not open");
+            helper.assertTrue(!navigation.consumeRetryInvalidation(target),
+                    "an operable wooden door woke a stopped failed search");
 
             // A non-colliding block update must not wake a stopped failed search.
             helper.getLevel().setBlock(start.north(2), Blocks.TRIPWIRE.defaultBlockState(), 3);
@@ -1569,6 +1583,36 @@ public final class NavigationRecoveryGameTests {
             config.villagerPathfindingDistance = previousDistance;
             villager.discard();
         }
+        helper.succeed();
+    }
+
+    @GameTest(batch = "mca_navigation_pinned_push", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void pinnedVillagersResumePushingWhenShaftOpens(GameTestHelper helper) {
+        BlockPos p = helper.absolutePos(new BlockPos(12, 1, 12));
+        prepareFlatArea(helper, p, 4, 3);
+        for (Direction side : Direction.Plane.HORIZONTAL) {
+            for (int i = 0; i < 2; i++) helper.getLevel().setBlock(p.relative(side).above(i), Blocks.STONE.defaultBlockState(), 3);
+        }
+        class Pusher extends VillagerEntityMCA {
+            Pusher() {
+                super(EntitiesMCA.MALE_VILLAGER, helper.getLevel(), Gender.MALE);
+            }
+            void pushNeighbor(VillagerEntityMCA other) { doPush(other); }
+        }
+        var a = new Pusher();
+        var b = spawnStationary(helper, p);
+        a.setOnGround(true);
+        a.setPos(p.getX() + a.getBbWidth() / 2.0, p.getY(), p.getZ() + a.getBbWidth() / 2.0);
+        b.setPos(p.getX() + 1.0 - b.getBbWidth() / 2, p.getY(), p.getZ() + 1.0 - b.getBbWidth() / 2);
+        a.setDeltaMovement(Vec3.ZERO);
+        b.setDeltaMovement(Vec3.ZERO);
+        a.pushNeighbor(b);
+        helper.assertTrue(a.getDeltaMovement().equals(Vec3.ZERO) && b.getDeltaMovement().equals(Vec3.ZERO),
+                "pinned villagers repeatedly accelerated into solid walls");
+        helper.getLevel().setBlock(p.west(), Blocks.AIR.defaultBlockState(), 3);
+        helper.getLevel().setBlock(p.west().above(), Blocks.AIR.defaultBlockState(), 3);
+        a.pushNeighbor(b);
+        helper.assertTrue(a.getDeltaMovement().x < 0 && b.getDeltaMovement().x > 0, "opening a wall did not restore pushing");
         helper.succeed();
     }
 

@@ -29,7 +29,6 @@ import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.MobCategory;
 import net.minecraft.world.entity.ai.Brain;
 import net.minecraft.world.entity.ai.behavior.*;
-import net.minecraft.world.entity.ai.behavior.declarative.BehaviorBuilder;
 import net.minecraft.world.entity.ai.memory.MemoryModuleType;
 import net.minecraft.world.entity.ai.memory.MemoryStatus;
 import net.minecraft.world.entity.ai.sensing.Sensor;
@@ -322,16 +321,19 @@ public class VillagerTasksMCA {
                         new SayTask("villager.retreat", 100, e -> VillagerTasksMCA.guardTooHurt(e) && e.getVillagerBrain().isPanicking())
                 ),
                 Pair.of(0,
-                        new SayTask("villager.attack", 160, e -> !VillagerTasksMCA.guardTooHurt(e) && VillagerTasksMCA.getPreferredTarget(e).isPresent())
+                        new SayTask("villager.attack", 160, e -> getPreferredTarget(e).isPresent())
                 ),
                 // REST can stay active after target selection. Get up before self-defence
                 // or equipment runs, using the same off-duty rules as StartAttacking.
-                Pair.of(0, BehaviorBuilder.<VillagerEntityMCA>create(context -> context.point((world, guard, time) -> {
-                    if (!guard.isSleeping()) return false;
-                    if (!guard.getBrain().isActive(Activity.PANIC) && getPreferredTarget(guard).isEmpty()) return false;
-                    guard.stopSleeping();
-                    return true;
-                }))),
+                Pair.of(0, new OneShot<VillagerEntityMCA>() {
+                    @Override
+                    public boolean trigger(ServerLevel world, VillagerEntityMCA guard, long time) {
+                        if (!guard.isSleeping()) return false;
+                        if (!guard.getBrain().isActive(Activity.PANIC) && getPreferredTarget(guard).isEmpty()) return false;
+                        guard.stopSleeping();
+                        return true;
+                    }
+                }),
                 // self-defence while fleeing
                 Pair.of(0, new ConditionalTask<>(
                         new ExtendedMeleeAttackTask(15, 2.5F, MemoryModuleType.NEAREST_HOSTILE),
@@ -548,8 +550,8 @@ public class VillagerTasksMCA {
 
     public static boolean isOnDuty(VillagerEntityMCA villager) {
         return isFollowingPlayer(villager)
-               || getActivity(villager) == Activity.WORK
                || villager.getBrain().getMemoryInternal(MemoryModuleType.ATTACK_TARGET).isPresent()
+               || getActivity(villager) == Activity.WORK
                || getPreferredTarget(villager).isPresent()
                || villager.isGuard() && guardTooHurt(villager) && hasActiveRangedPressure(villager);
     }
@@ -593,13 +595,16 @@ public class VillagerTasksMCA {
     }
 
     private static BehaviorControl<VillagerEntityMCA> updateScheduleOutsidePanic() {
-        return BehaviorBuilder.create(context -> context.point((level, villager, time) -> {
-            // A cached task list can run the previous activity's schedule update after PANIC starts.
-            var brain = villager.getBrain();
-            if (brain.isActive(Activity.PANIC)) return false;
-            brain.updateActivityFromSchedule(level.getDayTime(), level.getGameTime());
-            return true;
-        }));
+        return new OneShot<>() {
+            @Override
+            public boolean trigger(ServerLevel level, VillagerEntityMCA villager, long time) {
+                // A cached task list can run the previous activity's schedule update after PANIC starts.
+                var brain = villager.getBrain();
+                if (brain.isActive(Activity.PANIC)) return false;
+                brain.updateActivityFromSchedule(level.getDayTime(), time);
+                return true;
+            }
+        };
     }
 
     public static ImmutableList<Pair<Integer, ? extends BehaviorControl<? super VillagerEntityMCA>>> getPlayPackage(float speedModifier) {
@@ -622,16 +627,15 @@ public class VillagerTasksMCA {
 
     public static ImmutableList<Pair<Integer, ? extends BehaviorControl<? super VillagerEntityMCA>>> getRestPackage(float speed) {
         return ImmutableList.of(
-                Pair.of(1, BehaviorBuilder.create(context -> context.group(
-                        context.present(MemoryModuleType.HOME)
-                ).apply(context, homeMemory -> (world, villager, time) -> {
-                    if (!isForcedHomeOccupiedByOtherSleeper(world, villager, context.get(homeMemory))) {
-                        return false;
+                Pair.of(1, new OneShot<VillagerEntityMCA>() {
+                    @Override
+                    public boolean trigger(ServerLevel world, VillagerEntityMCA villager, long time) {
+                        var home = villager.getBrain().getMemory(MemoryModuleType.HOME).orElse(null);
+                        if (home == null || !isForcedHomeOccupiedByOtherSleeper(world, villager, home)) return false;
+                        ExtendedWalkTowardsTask.clearOwnedWalkTarget(villager, MemoryModuleType.HOME);
+                        return true;
                     }
-
-                    ExtendedWalkTowardsTask.clearOwnedWalkTarget(villager, MemoryModuleType.HOME);
-                    return true;
-                }))),
+                }),
                 // try to reach the bed, and if not a set home, forget if out of range
                 Pair.of(2, new ConditionalTask<>(ExtendedWalkTowardsTask.createWithFinalTarget(MemoryModuleType.HOME, speed, 1, 1200, (v) -> {
                     boolean forced = v.getBrain().hasMemoryValue(MemoryModuleTypeMCA.FORCED_HOME);
@@ -713,6 +717,14 @@ public class VillagerTasksMCA {
                         && sleeper.getSleepingPos().filter(home.pos()::equals).isPresent()).isEmpty();
     }
 
+    private static BehaviorControl<? super VillagerEntityMCA> lookAtNearbyPlayer() {
+        int range = 4;
+        var look = SetLookAndInteract.create(EntityType.PLAYER, range);
+        if (!(look instanceof OneShot<LivingEntity> shot)) return look;
+        return new ConditionalSingleTickTask<VillagerEntityMCA>(shot,
+                villager -> GuardEnemiesSensor.hasPlayerInRange(villager, range));
+    }
+
     public static ImmutableList<Pair<Integer, ? extends BehaviorControl<? super VillagerEntityMCA>>> getMeetPackage(float speedModifier) {
         var socializingTasks = ImmutableList.<Pair<? extends BehaviorControl<? super VillagerEntityMCA>, Integer>>builder()
                 .add(Pair.of(StrollAroundPoi.create(MemoryModuleType.MEETING_POINT, 0.4F, 40), 2))
@@ -729,7 +741,7 @@ public class VillagerTasksMCA {
                 // that hand for a bow. Guards retain their combat equipment.
                 Pair.of(10, new ConditionalTask<>(new ShowTradesToPlayer(400, 1600),
                         (VillagerEntityMCA v) -> !v.isGuard())),
-                Pair.of(10, SetLookAndInteract.create(EntityType.PLAYER, 4)),
+                Pair.of(10, lookAtNearbyPlayer()),
                 Pair.of(2, SetWalkTargetFromBlockMemory.create(MemoryModuleType.MEETING_POINT, speedModifier, 6, 100, 200)),
                 Pair.of(3, new GiveGiftToHero(100)),
                 Pair.of(3, ValidateNearbyPoi.create(registryEntry -> registryEntry.is(PoiTypes.MEETING), MemoryModuleType.MEETING_POINT)),
@@ -761,7 +773,7 @@ public class VillagerTasksMCA {
                         )
                 )),
                 Pair.of(3, new GiveGiftToHero(100)),
-                Pair.of(3, SetLookAndInteract.create(EntityType.PLAYER, 4)),
+                Pair.of(3, lookAtNearbyPlayer()),
                 Pair.of(3, new ConditionalTask<>(new ShowTradesToPlayer(400, 1600),
                         (VillagerEntityMCA v) -> !v.isGuard())),
                 Pair.of(3, new GrieveTask()),

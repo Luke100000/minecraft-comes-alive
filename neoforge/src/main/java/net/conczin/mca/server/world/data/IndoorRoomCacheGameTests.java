@@ -282,6 +282,29 @@ public final class IndoorRoomCacheGameTests {
                 "oversized dependency proof silently retained stale cached shelter beyond TTL")).thenSucceed();
     }
 
+    @GameTest(batch = BATCH, templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 240)
+    public static void unchangedRoomSurvivesExpiryButNewWallRefreshesIt(GameTestHelper helper) {
+        var level = helper.getLevel();
+        BlockPos min = helper.absolutePos(new BlockPos(40, 8, 40));
+        closedRoom(helper, min, 4);
+        BlockPos bed = min.offset(3, 0, 2);
+        var cache = new IndoorRoomCache(level);
+        var initial = cache.resolve(bed).orElseThrow();
+        helper.startSequence().thenIdle(101).thenExecute(() -> {
+            cache.tick(level.getGameTime() / 100 * 100);
+            helper.assertTrue(cache.resolve(bed).orElseThrow() == initial, "unchanged room was rediscovered");
+            helper.assertTrue(initial.floorCells().contains(min), "wall must replace a floor cell: " + initial.floorCells());
+            for (int y = 0; y < 4; y++) put(level, min.above(y), Blocks.STONE.defaultBlockState());
+            helper.assertTrue(!new IndoorRoomCache(level).resolve(bed).orElseThrow().floorCells().contains(min),
+                    "new wall did not remove the cell in fresh discovery");
+        }).thenIdle(101).thenExecute(() -> {
+            var refreshed = cache.resolve(bed).orElseThrow();
+            helper.assertTrue(initial.floorCells().contains(min) && !refreshed.floorCells().contains(min),
+                    "new wall was ignored after revalidation");
+        }).thenSucceed();
+    }
+
     private static void closedRoom(GameTestHelper helper, BlockPos min, int size) {
         ServerLevel level = helper.getLevel();
         for (BlockPos pos : BlockPos.betweenClosed(min.offset(-1, -1, -1), min.offset(size, 4, size))) {

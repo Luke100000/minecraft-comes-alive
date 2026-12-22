@@ -25,6 +25,7 @@ import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.FenceGateBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import net.minecraft.world.level.pathfinder.*;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
@@ -55,7 +56,7 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
 
     private static final ThreadLocal<BlockUpdate> CURRENT_BLOCK_UPDATE = new ThreadLocal<>();
     private static final AtomicLong BLOCK_UPDATE_SEQ = new AtomicLong();
-    private static final Map<ServerLevel, Set<MCAGroundPathNavigation>> WAITING_FAILED_SEARCHES =
+    private static final Map<ServerLevel, Set<MCAGroundPathNavigation>> WAITING_SEARCHES =
             Collections.synchronizedMap(new WeakHashMap<>());
     private static final float REQUIRED_PATH_LENGTH = 48.0F;
     private static final int VISITED_NODES_PER_BLOCK = 16;
@@ -71,6 +72,8 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
     private static final double FAILED_TARGET_INVALIDATION_RADIUS_SQR = 9.0D;
     private final ClimbTraversal climbTraversal;
     private FailedExtendedSearch failedExtendedSearch;
+    private ProbeWatch watchedProbes;
+    private BoundingBox probeBounds;
     // The Brain producer gets its own one-shot wake-up even when navigation
     // has already consumed the changed terrain by recomputing its path.
     private BlockPos pendingProducerRetryInvalidation;
@@ -138,7 +141,7 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
         try {
             update.run();
             if (level != null && current.collisionChanged) {
-                notifySkippedStoppedNavigations(level, pos, current.seq);
+                notifyWaitingNavigations(level, current);
             }
         } finally {
             if (previous == null) {
@@ -156,10 +159,10 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
         }
     }
 
-    private static void notifySkippedStoppedNavigations(ServerLevel level, BlockPos changed, long updateSeq) {
+    private static void notifyWaitingNavigations(ServerLevel level, BlockUpdate update) {
         MCAGroundPathNavigation[] waiting;
-        synchronized (WAITING_FAILED_SEARCHES) {
-            Set<MCAGroundPathNavigation> registered = WAITING_FAILED_SEARCHES.get(level);
+        synchronized (WAITING_SEARCHES) {
+            Set<MCAGroundPathNavigation> registered = WAITING_SEARCHES.get(level);
             if (registered == null || registered.isEmpty()) {
                 return;
             }
@@ -169,17 +172,25 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
             if (navigation == null) {
                 continue;
             }
+            if (navigation.mob.isRemoved() || !navigation.mob.isAlive() || navigation.mob.level() != level) {
+                navigation.watchedProbes = null;
+                navigation.unregisterWaitingSearch();
+                continue;
+            }
+            ProbeWatch watch = navigation.watchedProbes;
+            if (watch != null && (level.getGameTime() > watch.until
+                    || watch.bounds.isInside(update.pos) && !navigation.canIgnoreDoorSwing(update.before, update.after))) {
+                navigation.watchedProbes = null;
+            }
             FailedExtendedSearch failure = navigation.failedExtendedSearch;
-            if (failure == null || failure.invalidated
-                    || navigation.mob.isRemoved() || !navigation.mob.isAlive()
-                    || navigation.mob.level() != level) {
-                navigation.unregisterWaitingFailedSearch();
+            if (failure == null || failure.invalidated) {
+                navigation.unregisterWaitingSearch();
                 continue;
             }
             // Vanilla already checked stopped navigators during update.run(); only
             // environments that skip inactive navigators (such as Lithium) reach here.
-            if (failure.lastCheckedUpdateSeq != updateSeq) {
-                navigation.recordRetryInvalidation(changed);
+            if (failure.lastCheckedUpdateSeq != update.seq && !navigation.canIgnoreDoorSwing(update.before, update.after)) {
+                navigation.recordRetryInvalidation(update.pos);
             }
         }
     }
@@ -255,6 +266,60 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
     private BlockPos searchBlock(BlockPos target) {
         SablePathSpace space = pathSpace(this.mob);
         return space == null ? target : space.local(target);
+    }
+
+    /** A dry, full-walled shaft has no lateral, step, jump or climb exit. Recheck live blocks on reuse. */
+    public boolean isEnclosedAtFeet() {
+        BlockPos feet = this.mob.blockPosition();
+        if (!this.mob.onGround() || this.mob.getY() != feet.getY() || this.mob.getBbWidth() >= 1
+                || this.mob.maxUpStep() >= 2 || pathSpace(this.mob) != null
+                || !this.level.getBlockState(feet).isAir() || !this.level.getBlockState(feet.above()).isAir()) {
+            return false;
+        }
+        for (Direction side : Direction.Plane.HORIZONTAL) {
+            BlockPos wall = feet.relative(side);
+            if (!this.level.isLoaded(wall)) return false;
+            for (int y = 0; y < 2; y++) {
+                BlockPos pos = wall.above(y);
+                if (!this.level.getBlockState(pos).isCollisionShapeFullBlock(this.level, pos)) return false;
+            }
+        }
+        return true;
+    }
+
+    /** Detached searches have no active path for vanilla to invalidate, including on a miss. */
+    public final class ProbeWatch {
+        private final BoundingBox bounds = new BoundingBox(mob.blockPosition());
+        private long until;
+
+        // Only register if the caller actually keeps results beyond this tick.
+        public void retainUntil(long until) {
+            this.until = until;
+            if (watchedProbes != this) {
+                watchedProbes = this;
+                registerWaitingSearch();
+            }
+        }
+
+        public boolean changed() {
+            return watchedProbes != this || mob.getNavigation() != MCAGroundPathNavigation.this;
+        }
+
+        public @Nullable Path probe(Set<BlockPos> targets) {
+            probeBounds = bounds;
+            try {
+                return createPathForPersistentIntent(targets, 0);
+            } finally {
+                probeBounds = null;
+            }
+        }
+
+        public void close() {
+            if (watchedProbes == this) {
+                watchedProbes = null;
+                if (failedExtendedSearch == null || failedExtendedSearch.invalidated) unregisterWaitingSearch();
+            }
+        }
     }
 
     /** Probe with the persistent movement budget without changing the active journey. */
@@ -333,8 +398,23 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
             BlockPos min = origin.offset(-radius, -radius, -radius);
             BlockPos max = origin.offset(radius, radius, radius);
             // Use the same native search budget as the live probe so both queries have the same bounds.
-            PathNavigationRegion region = proposedStates.isEmpty() ? new PathNavigationRegion(this.level, min, max)
-                    : new ProjectedPathNavigationRegion(this.level, min, max, proposedStates);
+            PathNavigationRegion region;
+            if (!proposedStates.isEmpty()) {
+                region = new ProjectedPathNavigationRegion(this.level, min, max, proposedStates);
+            } else if (probeBounds != null) {
+                // Include the explored terrain on both successful and failed searches.
+                // The box is local to the probe batch and never stores individual block states.
+                var bounds = probeBounds;
+                region = new PathNavigationRegion(this.level, min, max) {
+                    @Override
+                    public BlockState getBlockState(BlockPos pos) {
+                        bounds.encapsulate(pos);
+                        return super.getBlockState(pos);
+                    }
+                };
+            } else {
+                region = new PathNavigationRegion(this.level, min, max);
+            }
             Path result = this.pathFinder.findPath(region, this.mob, targets, pathLength, reachRange,
                     this.maxVisitedNodesMultiplier);
             return result == null || result instanceof ProbePath ? result : new ProbePath(result, reachRange, space);
@@ -494,7 +574,7 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
                         this.failedExtendedSearch.retryTicks * 2L);
                 this.failedExtendedSearch.invalidated = false;
             }
-            registerWaitingFailedSearch();
+            registerWaitingSearch();
         } else {
             clearFailedExtendedSearch();
         }
@@ -532,31 +612,32 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
 
     private void clearFailedExtendedSearch() {
         this.failedExtendedSearch = null;
-        unregisterWaitingFailedSearch();
+        unregisterWaitingSearch();
     }
 
-    private void registerWaitingFailedSearch() {
+    private void registerWaitingSearch() {
         if (!(this.level instanceof ServerLevel serverLevel)) {
             return;
         }
-        synchronized (WAITING_FAILED_SEARCHES) {
-            WAITING_FAILED_SEARCHES.computeIfAbsent(
+        synchronized (WAITING_SEARCHES) {
+            WAITING_SEARCHES.computeIfAbsent(
                     serverLevel,
                     ignored -> Collections.newSetFromMap(new WeakHashMap<>())
             ).add(this);
         }
     }
 
-    private void unregisterWaitingFailedSearch() {
+    private void unregisterWaitingSearch() {
+        if (watchedProbes != null) return;
         if (!(this.level instanceof ServerLevel serverLevel)) {
             return;
         }
-        synchronized (WAITING_FAILED_SEARCHES) {
-            Set<MCAGroundPathNavigation> registered = WAITING_FAILED_SEARCHES.get(serverLevel);
+        synchronized (WAITING_SEARCHES) {
+            Set<MCAGroundPathNavigation> registered = WAITING_SEARCHES.get(serverLevel);
             if (registered != null) {
                 registered.remove(this);
                 if (registered.isEmpty()) {
-                    WAITING_FAILED_SEARCHES.remove(serverLevel);
+                    WAITING_SEARCHES.remove(serverLevel);
                 }
             }
         }
@@ -862,17 +943,19 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
                 : shouldRecomputePath(changed, null, null);
     }
 
-    public boolean shouldRecomputePath(BlockPos changed, @Nullable BlockState before, @Nullable BlockState after) {
-        recordRetryInvalidation(changed);
+    private boolean canIgnoreDoorSwing(@Nullable BlockState before, @Nullable BlockState after) {
         // A centered villager clears the 3/16 panel on either side. Door interaction
         // handles the swing even when the path starts or turns in the doorway.
-        if (after != null && after.getBlock().getClass() == DoorBlock.class && before != null
+        return after != null && after.getBlock().getClass() == DoorBlock.class && before != null
                 && isOnlyOpenToggle(before, after) && DoorBlock.isWoodenDoor(after)
                 && PathingBlockInteraction.canInteractWithDoor(after)
                 && this.nodeEvaluator.canOpenDoors() && this.nodeEvaluator.canPassDoors()
-                && this.mob.getBbWidth() <= 1.0F - 2 * (3.0F / 16.0F) && this.mob.getBbHeight() <= 2.0F) {
-            return false;
-        }
+                && this.mob.getBbWidth() <= 1.0F - 2 * (3.0F / 16.0F) && this.mob.getBbHeight() <= 2.0F;
+    }
+
+    public boolean shouldRecomputePath(BlockPos changed, @Nullable BlockState before, @Nullable BlockState after) {
+        if (canIgnoreDoorSwing(before, after)) return false;
+        recordRetryInvalidation(changed);
         if (this.detour != null && (changed.distSqr(this.detour.origin) <= FAILED_TARGET_INVALIDATION_RADIUS_SQR
                 || changed.distSqr(this.detour.destination) <= 100.0D)) {
             // A repaired approach near HOME can be far from both the active
@@ -1008,7 +1091,7 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
                 && Math.sqrt(originDistanceSqr) + Math.sqrt(targetDistanceSqr) <= failure.pathLength)) {
             failure.invalidated = true;
             pendingProducerRetryInvalidation = failure.target;
-            unregisterWaitingFailedSearch();
+            unregisterWaitingSearch();
         }
     }
 

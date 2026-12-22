@@ -53,6 +53,8 @@ public class Genetics implements Iterable<Genetics.Gene> {
 
     private final Map<GeneType, Gene> genes = new HashMap<>();
     private final VillagerLike<?> entity;
+    private NaturalEye rightEye;
+    private NaturalEye leftEye;
     private RandomSource random = RandomSource.create();
 
     public Genetics(VillagerLike<?> entity) {
@@ -115,19 +117,33 @@ public class Genetics implements Iterable<Genetics.Gene> {
         return getNaturalEyeColor(left, entity.getTraits().hasTrait(Traits.HETEROCHROMIA));
     }
 
+    // Tracked eye payloads are replaced on edits and sync. getEyePayload() only exposes a copy.
+    private record NaturalEye(CompoundTag payload, boolean heterochromia, int color) {}
+
     public int getNaturalEyeColor(boolean left, boolean heterochromia) {
-        boolean albinism = entity.getTraits().hasTrait(Traits.ALBINISM);
-        if (albinism) return 0xFFE8A0A0;
+        if (entity.getTraits().hasTrait(Traits.ALBINISM)) return 0xFFE8A0A0;
         CompoundTag payload = entity.getTrackedValue(EYES);
-        if (payload.contains("LegacyNatural")) return EyeGenetics.resolveLegacyNatural(payload.getCompound("LegacyNatural"), left, heterochromia, false);
-        if (EyeGenetics.hasGenotype(payload)) {
-            return EyeGenetics.resolveNatural(EyeGenetics.decodeGenotype(payload),
-                    left && heterochromia ? EyeGenetics.decodeLocalExpression(payload) : null, left);
+        boolean separateLeft = left && heterochromia;
+        NaturalEye cached = separateLeft ? leftEye : rightEye;
+        if (cached != null && cached.payload == payload && cached.heterochromia == heterochromia) {
+            return cached.color;
         }
-        // Before the initial server snapshot (or with a future format) this is only a read-only preview.
-        CompoundTag preview = new CompoundTag();
-        preview.putFloat("Scalar", entity.getTrackedValue(EYE_COLOR.parameter));
-        return EyeGenetics.resolveLegacyNatural(preview, left, heterochromia, false);
+        int color;
+        if (payload.contains("LegacyNatural")) {
+            color = EyeGenetics.resolveLegacyNatural(payload.getCompound("LegacyNatural"), left, heterochromia, false);
+        } else if (EyeGenetics.hasGenotype(payload)) {
+            color = EyeGenetics.resolveNatural(EyeGenetics.decodeGenotype(payload),
+                    separateLeft ? EyeGenetics.decodeLocalExpression(payload) : null, left);
+        } else {
+            // The preview scalar can change independently before the first full snapshot.
+            CompoundTag preview = new CompoundTag();
+            preview.putFloat("Scalar", entity.getTrackedValue(EYE_COLOR.parameter));
+            return EyeGenetics.resolveLegacyNatural(preview, left, heterochromia, false);
+        }
+        NaturalEye eye = new NaturalEye(payload, heterochromia, color);
+        if (separateLeft) leftEye = eye;
+        else rightEye = eye;
+        return color;
     }
 
     public void setNaturalEyeColorFromLegacyScalar(float scalar) {

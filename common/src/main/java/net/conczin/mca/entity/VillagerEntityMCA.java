@@ -1384,10 +1384,23 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
 
     @Override
     protected void doPush(Entity entity) {
-        if (isSleeping() || (!Config.getServerConfig().enableVillagerCollisions && entity instanceof VillagerEntityMCA)) {
-            return;
+        if (isSleeping()) return;
+        if (entity instanceof VillagerEntityMCA other) {
+            if (!Config.getServerConfig().enableVillagerCollisions) return;
+            // Both villagers have already separated as far as this shaft permits.
+            // Recheck the walls on contact so a new exit takes effect immediately.
+            if (blockPosition().equals(other.blockPosition()) && getY() == other.getY()
+                    && other.onGround() && pinnedInCorner() && other.pinnedInCorner()
+                    && getNavigation() instanceof MCAGroundPathNavigation navigation
+                    && navigation.isEnclosedAtFeet()) return;
         }
         super.doPush(entity);
+    }
+
+    private boolean pinnedInCorner() {
+        var box = getBoundingBox();
+        return (box.minX <= getBlockX() + 1.0E-7 || box.maxX >= getBlockX() + 1.0 - 1.0E-7)
+                && (box.minZ <= getBlockZ() + 1.0E-7 || box.maxZ >= getBlockZ() + 1.0 - 1.0E-7);
     }
 
     @Override
