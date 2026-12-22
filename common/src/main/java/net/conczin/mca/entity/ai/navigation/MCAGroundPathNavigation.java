@@ -379,7 +379,7 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
     private Path probe(Set<BlockPos> targets, int reachRange, float pathLength,
                        Map<BlockPos, BlockState> proposedStates) {
         PathRequestDiagnostics.recordNavigationRequest(this.mob);
-        if (targets.isEmpty() || this.mob.getY() < this.level.getMinBuildHeight() || !canUpdatePath()) {
+        if (targets.isEmpty() || !this.level.isInWorldBounds(this.mob.blockPosition()) || !canUpdatePath()) {
             return null;
         }
         // Detached probes bypass Sable's PathNavigation.createPath injection. Search the same

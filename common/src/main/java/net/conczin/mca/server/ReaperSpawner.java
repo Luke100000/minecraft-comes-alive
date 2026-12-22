@@ -35,7 +35,7 @@ public class ReaperSpawner {
             Direction.NORTH, Direction.SOUTH, Direction.EAST, Direction.WEST
     };
 
-    private final Map<Long, ActiveSummon> activeSummons = new ConcurrentHashMap<>();
+    private final Map<BlockPos, ActiveSummon> activeSummons = new ConcurrentHashMap<>();
     private final ListTag quarantinedSummons = new ListTag();
     @Nullable private final Tag unreadableSummonCollection;
     private final VillageManager manager;
@@ -70,7 +70,7 @@ public class ReaperSpawner {
                 CompoundTag entry = summons.getCompound(i);
                 try {
                     ActiveSummon summon = new ActiveSummon(entry);
-                    if (activeSummons.putIfAbsent(summon.position.spawnPosition.asLong(), summon) != null) {
+                    if (activeSummons.putIfAbsent(summon.position.spawnPosition, summon) != null) {
                         throw new IllegalArgumentException("Duplicate Reaper spawn position");
                     }
                 } catch (IllegalArgumentException e) {
@@ -139,7 +139,7 @@ public class ReaperSpawner {
     }
 
     private void start(SummonPosition pos) {
-        activeSummons.computeIfAbsent(pos.spawnPosition.asLong(), ignored -> new ActiveSummon(pos));
+        activeSummons.computeIfAbsent(pos.spawnPosition, ignored -> new ActiveSummon(pos));
         manager.setDirty();
     }
 
@@ -168,23 +168,19 @@ public class ReaperSpawner {
         return time >= 13000 && time <= 23000;
     }
 
-    private Set<BlockPos> getTotemsFires(Level world, BlockPos pos) {
+    private Set<BlockPos> getTotemsFires(ServerLevel world, BlockPos pos) {
         int groundY = pos.getY() - 1;
-        int leftSkyHeight = world.getMaxBuildHeight() - groundY;
-        int minPillarHeight = Math.min(Config.getInstance().minPillarHeight, leftSkyHeight);
+        int minPillarHeight = Config.getInstance().minPillarHeight;
         BlockPos.MutableBlockPos target = new BlockPos.MutableBlockPos();
         return Stream.of(HORIZONTALS).map(d -> target.set(pos).setY(groundY).move(d, 3)).filter(pillarPos -> {
-            for (int height = 1; height <= leftSkyHeight; height++) {
+            for (int height = 1; ; height++) {
                 pillarPos.setY(groundY + height);
-                if (world.getBlockState(pillarPos).is(Blocks.OBSIDIAN)) {
-                    continue;
-                } else if (world.getBlockState(pillarPos).is(BlockTags.FIRE)) {
-                    return height - 1 >= minPillarHeight; // except fire one height
-                } else {
-                    return false;
+                var state = WorldUtils.getLoadedBlockState(world, pillarPos);
+                if (state == null) return false;
+                if (!state.is(Blocks.OBSIDIAN)) {
+                    return height - 1 >= minPillarHeight && state.is(BlockTags.FIRE);
                 }
             }
-            return false;
         }).map(BlockPos::immutable).collect(Collectors.toSet());
     }
 

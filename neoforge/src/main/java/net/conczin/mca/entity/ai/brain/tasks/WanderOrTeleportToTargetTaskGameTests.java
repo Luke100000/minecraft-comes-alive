@@ -5,8 +5,10 @@ import com.google.common.collect.ImmutableSet;
 import net.conczin.mca.Config;
 import net.conczin.mca.entity.VillagerEntityMCA;
 import net.conczin.mca.entity.VillagerFactory;
+import net.conczin.mca.entity.ai.Genetics;
 import net.conczin.mca.entity.ai.MemoryModuleTypeMCA;
 import net.conczin.mca.entity.ai.SchedulesMCA;
+import net.conczin.mca.entity.ai.Traits;
 import net.conczin.mca.entity.ai.brain.WalkTargetFailureMemory;
 import net.conczin.mca.entity.ai.navigation.PersistentPathTarget;
 import net.conczin.mca.entity.ai.navigation.MCAGroundPathNavigation;
@@ -523,7 +525,12 @@ public final class WanderOrTeleportToTargetTaskGameTests {
         Path ordinary = villager.getNavigation().createPath(target, 0);
         helper.assertTrue(ordinary != null && !ordinary.canReach(),
                 "fixture ordinary path unexpectedly solved the long nearby detour");
-        villager.getAttribute(Attributes.MOVEMENT_SPEED).setBaseValue(0.5D);
+        // Random speed modifiers can finish this route before the timeout under test.
+        villager.getGenetics().setGene(Genetics.SIZE, 0.5F);
+        villager.getGenetics().setGene(Genetics.WIDTH, 0.5F);
+        villager.getTraits().removeTrait(Traits.ATHLETIC);
+        villager.updateAttributes();
+        villager.getAttribute(Attributes.MOVEMENT_SPEED).setBaseValue(0.45D);
         brain.setMemory(MemoryModuleType.WALK_TARGET,
                 new WalkTarget(new PersistentPathTarget(target), 0.5F, 0));
 

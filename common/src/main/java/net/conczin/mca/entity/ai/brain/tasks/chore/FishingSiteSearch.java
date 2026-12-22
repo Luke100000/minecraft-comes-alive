@@ -3,12 +3,12 @@ package net.conczin.mca.entity.ai.brain.tasks.chore;
 import net.conczin.mca.entity.MCAFishingBobberEntity;
 import net.conczin.mca.entity.VillagerEntityMCA;
 import net.conczin.mca.entity.ai.navigation.MCAGroundPathNavigation;
+import net.conczin.mca.util.WorldUtils;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.world.level.block.Blocks;
-import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.pathfinder.PathType;
 import net.minecraft.world.level.pathfinder.WalkNodeEvaluator;
@@ -90,9 +90,8 @@ final class FishingSiteSearch {
                 int z = origin.getZ() + column / width - radius;
                 if (radius > NEARBY_RADIUS && Math.abs(x - origin.getX()) <= NEARBY_RADIUS
                         && Math.abs(z - origin.getZ()) <= NEARBY_RADIUS) continue;
-                LevelChunk chunk = chunk(world, x, z);
-                if (chunk == null) continue;
-                int y = chunk.getHeight(Heightmap.Types.WORLD_SURFACE, x & 15, z & 15);
+                if (!WorldUtils.isBlockLoaded(world, new BlockPos(x, origin.getY(), z))) continue;
+                int y = world.getHeight(Heightmap.Types.WORLD_SURFACE, x, z) - 1;
                 if (!covered) {
                     if (Math.abs(y - origin.getY()) > DISCOVERY_VERTICAL_RADIUS) continue;
                     BlockPos water = new BlockPos(x, y, z);
@@ -268,9 +267,9 @@ final class FishingSiteSearch {
             for (int distance = MIN_CAST_DISTANCE; distance <= MAX_CAST_DISTANCE; distance++) {
                 int x = water.getX() + (int)Math.round(direction[0] * distance / length);
                 int z = water.getZ() + (int)Math.round(direction[1] * distance / length);
-                LevelChunk bank = chunk(world, x, z);
-                if (bank == null || Math.abs(x - origin.getX()) > radius || Math.abs(z - origin.getZ()) > radius) continue;
-                BlockPos standing = standingCentre(world, bank, x, z, water.getY());
+                if (Math.abs(x - origin.getX()) > radius || Math.abs(z - origin.getZ()) > radius
+                        || !WorldUtils.isBlockLoaded(world, new BlockPos(x, water.getY(), z))) continue;
+                BlockPos standing = standingCentre(world, x, z, water.getY());
                 if (standing == null) continue;
                 int setback = shorelineSetback(world, standing, water);
                 if (setback > MAX_SETBACK) continue;
@@ -315,13 +314,13 @@ final class FishingSiteSearch {
     }
 
     @Nullable
-    private static BlockPos standingCentre(ServerLevel world, LevelChunk bank, int x, int z, int waterY) {
+    private static BlockPos standingCentre(ServerLevel world, int x, int z, int waterY) {
         // WORLD_SURFACE includes plants and roofs. Resolve only the centre column here;
         // the bounded shortlist phase checks path type and entity clearance.
-        int top = Math.min(bank.getHeight(Heightmap.Types.WORLD_SURFACE, x & 15, z & 15) + 1, waterY + 3);
+        int top = Math.min(world.getHeight(Heightmap.Types.WORLD_SURFACE, x, z), waterY + 3);
         for (int y = top; y >= waterY - 3; y--) {
             BlockPos feet = new BlockPos(x, y, z);
-            if (y < world.getMinBuildHeight() + 2 || y + 3 >= world.getMaxBuildHeight()) continue;
+            if (!hasStandingSpaceLoaded(world, feet)) continue;
             if (world.getFluidState(feet).isEmpty() && world.getFluidState(feet.below()).isEmpty()
                     && supported(world, feet)
                     && world.getBlockState(feet).getCollisionShape(world, feet).isEmpty()
@@ -339,14 +338,13 @@ final class FishingSiteSearch {
         double distance = castDistance(site);
         if (!waterSurface(world, site.waterPos()) || distance < MIN_CAST_DISTANCE || distance > MAX_CAST_DISTANCE
                 || Math.abs(feet.getY() - site.waterPos().getY()) > 3
-                || feet.getY() < world.getMinBuildHeight() + 2 || feet.getY() + 3 >= world.getMaxBuildHeight()
-                || !loaded(world, feet) || !world.getFluidState(feet).isEmpty()
+                || !hasStandingSpaceLoaded(world, feet) || !world.getFluidState(feet).isEmpty()
                 || !world.getFluidState(feet.below()).isEmpty() || !supported(world, feet)
                 || shorelineSetback(world, feet, site.waterPos()) > MAX_SETBACK) return false;
         // Vanilla examines adjacent blocks for hazards. Check chunk availability
         // first, without requiring those neighbours to be dry or supported.
-        if (!loaded(world, feet.offset(-1, 0, -1)) || !loaded(world, feet.offset(1, 0, -1))
-                || !loaded(world, feet.offset(-1, 0, 1)) || !loaded(world, feet.offset(1, 0, 1))) return false;
+        if (!WorldUtils.isBlockLoaded(world, feet.offset(-1, 0, -1)) || !WorldUtils.isBlockLoaded(world, feet.offset(1, 0, -1))
+                || !WorldUtils.isBlockLoaded(world, feet.offset(-1, 0, 1)) || !WorldUtils.isBlockLoaded(world, feet.offset(1, 0, 1))) return false;
         PathType type = WalkNodeEvaluator.getPathTypeStatic(villager, feet);
         if (type != PathType.WALKABLE && type != PathType.WATER_BORDER) return false;
         Vec3 standing = Vec3.atBottomCenterOf(feet);
@@ -357,7 +355,7 @@ final class FishingSiteSearch {
     }
 
     private static boolean supported(ServerLevel world, BlockPos feet) {
-        if (!loaded(world, feet)) return false;
+        if (!WorldUtils.isBlockLoaded(world, feet.below())) return false;
         var state = world.getBlockState(feet.below());
         return state.isFaceSturdy(world, feet.below(), Direction.UP)
                 && !state.is(Blocks.MAGMA_BLOCK) && !state.is(Blocks.CACTUS)
@@ -365,13 +363,13 @@ final class FishingSiteSearch {
     }
 
     private static boolean waterSurface(ServerLevel world, BlockPos pos) {
-        return pos.getY() >= world.getMinBuildHeight() && pos.getY() + 2 < world.getMaxBuildHeight()
+        return WorldUtils.isBlockLoaded(world, pos.above(2))
                 && sourceWater(world, pos) && world.getFluidState(pos.above()).isEmpty()
                 && world.getBlockState(pos.above()).getCollisionShape(world, pos.above()).isEmpty();
     }
 
     private static boolean sourceWater(ServerLevel world, BlockPos pos) {
-        if (!loaded(world, pos)) return false;
+        if (!WorldUtils.isBlockLoaded(world, pos)) return false;
         var fluid = world.getFluidState(pos);
         return fluid.is(FluidTags.WATER) && fluid.isSource()
                 && world.getBlockState(pos).getCollisionShape(world, pos).isEmpty();
@@ -383,8 +381,8 @@ final class FishingSiteSearch {
                 BlockPos pos = water.offset(dx, 0, dz);
                 if (!sourceWater(world, pos) || !sourceWater(world, pos.below())) return false;
                 for (int y = 1; y <= 2; y++) {
-                    var state = world.getBlockState(pos.above(y));
-                    if (!state.isAir() && !state.is(Blocks.LILY_PAD)) return false;
+                    var state = WorldUtils.getLoadedBlockState(world, pos.above(y));
+                    if (state == null || (!state.isAir() && !state.is(Blocks.LILY_PAD))) return false;
                 }
             }
         }
@@ -421,8 +419,7 @@ final class FishingSiteSearch {
         return MAX_CAST_DISTANCE;
     }
 
-    private static boolean loaded(ServerLevel world, BlockPos pos) { return chunk(world, pos.getX(), pos.getZ()) != null; }
-
-    @Nullable
-    private static LevelChunk chunk(ServerLevel world, int x, int z) { return world.getChunkSource().getChunkNow(x >> 4, z >> 4); }
+    private static boolean hasStandingSpaceLoaded(ServerLevel world, BlockPos feet) {
+        return WorldUtils.isBlockLoaded(world, feet.below(2)) && WorldUtils.isBlockLoaded(world, feet.above(3));
+    }
 }

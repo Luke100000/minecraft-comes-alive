@@ -3,6 +3,7 @@ package net.conczin.mca.entity;
 import net.conczin.mca.MCA;
 import net.conczin.mca.entity.ai.Chore;
 import net.conczin.mca.registry.EntitiesMCA;
+import net.conczin.mca.util.WorldUtils;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.network.syncher.EntityDataAccessor;
@@ -171,13 +172,7 @@ public final class MCAFishingBobberEntity extends Projectile {
             // Flight physics apply gravity before moving, then drag afterward.
             Vec3 movement = velocity.add(0.0, -FLYING_GRAVITY, 0.0);
             Vec3 next = position.add(movement);
-            for (int x = Mth.floor(Math.min(position.x, next.x)) >> 4;
-                 x <= Mth.floor(Math.max(position.x, next.x)) >> 4; x++) {
-                for (int z = Mth.floor(Math.min(position.z, next.z)) >> 4;
-                     z <= Mth.floor(Math.max(position.z, next.z)) >> 4; z++) {
-                    if (world.getChunkSource().getChunkNow(x, z) == null) return false;
-                }
-            }
+            if (!WorldUtils.isSegmentLoaded(world, position, next)) return false;
             if (world.clip(new ClipContext(position, next, ClipContext.Block.COLLIDER,
                     ClipContext.Fluid.NONE, owner)).getType() != HitResult.Type.MISS) return false;
             position = next;

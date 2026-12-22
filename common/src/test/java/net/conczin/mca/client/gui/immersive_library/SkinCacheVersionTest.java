@@ -12,11 +12,15 @@ import net.conczin.mca.client.render.JourneyMapIconBridge;
 import net.conczin.mca.client.resources.EyeTextureLayers;
 import net.conczin.mca.client.resources.SkinExporter;
 import net.conczin.mca.entity.VillagerEntityMCA;
+import net.conczin.mca.entity.VillagerLike;
 import net.conczin.mca.entity.ai.Genetics;
 import net.conczin.mca.entity.ai.Traits;
 import net.conczin.mca.util.network.datasync.CParameter;
 import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.player.AbstractClientPlayer;
+import net.minecraft.client.player.RemotePlayer;
 import net.minecraft.client.renderer.texture.AbstractTexture;
 import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.client.renderer.texture.MissingTextureAtlasSprite;
@@ -228,6 +232,53 @@ class SkinCacheVersionTest {
             assertNull(worker.submit(() -> JourneyMapIconBridge.getOrCreateFaceTexture(villager)).get(5, TimeUnit.SECONDS));
         } finally {
             field(Minecraft.class, "instance").set(null, previous);
+        }
+    }
+
+    @Test
+    void rebakingTheSameOutfitReusesItsIdWithoutReplacingAnInFlightDraw() throws Exception {
+        FamilyTreeTestSupport.bootstrapMinecraft();
+        var previous = Minecraft.getInstance();
+        var tasks = new ConcurrentLinkedQueue<Runnable>();
+        int sourceId = uniqueTestId();
+        var source = ResourceLocation.fromNamespaceAndPath("immersive_library", Integer.toString(sourceId));
+        var bake = DynamicSkinCache.class.getDeclaredMethod("getBakedPlayerSkin",
+                Minecraft.class, AbstractClientPlayer.class, VillagerLike.class);
+        bake.setAccessible(true);
+        try (var textures = new TextureManager(null)) {
+            var client = allocate(Minecraft.class);
+            field(Minecraft.class, "gameThread").set(client, Thread.currentThread());
+            field(BlockableEventLoop.class, "pendingRunnables").set(client, tasks);
+            field(Minecraft.class, "textureManager").set(client, textures);
+            field(Minecraft.class, "instance").set(null, client);
+            client.level = allocate(ClientLevel.class);
+            var player = allocate(RemotePlayer.class);
+            field(ClientLevel.class, "players").set(client.level, List.of(player));
+            MissingTextureAtlasSprite.getTexture();
+            SkinCache.cachedVersions.put(sourceId, 1);
+            SkinCache.loadedVersions.put(sourceId, 1);
+            SkinCache.textureIdentifiers.put(sourceId, source);
+            textures.register(source, new DynamicTexture(NativeImage.read(createSolidPng(0xFFFFFFFF))));
+            var appearance = allocate(TestPlayerAppearance.class);
+            appearance.skin = source.toString();
+            appearance.skinDye = 0xFF112233;
+            var first = (DynamicSkinCache.PlayerBodySkin) bake.invoke(null, client, player, appearance);
+            var pixels = textures.getTexture(first.texture(), null);
+            DynamicSkinCache.invalidateSourceTexture(source);
+            var inFlight = (DynamicSkinCache.PlayerBodySkin) bake.invoke(null, client, player, appearance);
+            assertNotEquals(first.texture(), inFlight.texture());
+            assertSame(pixels, textures.getTexture(first.texture(), null));
+            drain(tasks);
+            assertNull(textures.getTexture(first.texture(), null));
+            assertNotNull(textures.getTexture(inFlight.texture(), null));
+            DynamicSkinCache.clear();
+            assertEquals(first, bake.invoke(null, client, player, appearance));
+            appearance.skinDye = 0xFF445566;
+            assertNotEquals(first, bake.invoke(null, client, player, appearance));
+        } finally {
+            DynamicSkinCache.clear();
+            field(Minecraft.class, "instance").set(null, previous);
+            cleanup(sourceId);
         }
     }
 

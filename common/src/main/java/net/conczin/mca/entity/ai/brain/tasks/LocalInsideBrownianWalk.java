@@ -2,6 +2,7 @@ package net.conczin.mca.entity.ai.brain.tasks;
 
 import net.conczin.mca.entity.VillagerEntityMCA;
 import net.conczin.mca.entity.ai.navigation.PathRequestDiagnostics;
+import net.conczin.mca.util.WorldUtils;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.entity.PathfinderMob;
 import net.minecraft.world.entity.ai.behavior.BehaviorControl;
@@ -31,11 +32,10 @@ public final class LocalInsideBrownianWalk {
                     WalkTargetRetryGate retryGate = villager.getVillagerBrain().getOrCreateRetryGate(
                             gateKey,
                             () -> new WalkTargetRetryGate(40L, 1.0D));
-                    var chunk = level.getChunkSource().getChunkNow(origin.getX() >> 4, origin.getZ() >> 4);
-                    if (chunk == null) return false;
+                    if (!WorldUtils.isBlockLoaded(level, origin)) return false;
                     // A changed column (for example a newly added roof) permits an immediate retry.
                     BlockPos retryKey = new BlockPos(origin.getX(),
-                            chunk.getHeight(Heightmap.Types.WORLD_SURFACE, origin.getX() & 15, origin.getZ() & 15),
+                            level.getHeight(Heightmap.Types.WORLD_SURFACE, origin.getX(), origin.getZ()) - 1,
                             origin.getZ());
                     if (!retryGate.tryReserve(retryKey, origin, gameTime)) {
                         PathRequestDiagnostics.recordDeferredProducerRetry(mob);

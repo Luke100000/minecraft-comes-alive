@@ -351,7 +351,7 @@ public class VillageManager extends SavedData implements Iterable<Village> {
             return;
         }
         BlockPos source = room.getSourceBlock();
-        if (world.getChunkSource().getChunkNow(source.getX() >> 4, source.getZ() >> 4) == null) {
+        if (!WorldUtils.isBlockLoaded(world, source)) {
             originGeometryRefreshRetries.put(
                     key, new OriginGeometryRefreshRetry(time + ORIGIN_GEOMETRY_REFRESH_INITIAL_DELAY,
                             due.getValue().failures()));

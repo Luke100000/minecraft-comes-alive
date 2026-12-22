@@ -5,6 +5,7 @@ import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import net.conczin.mca.entity.ai.BedPoiCompatibility;
 import net.conczin.mca.util.MaxSizeHashMap;
+import net.conczin.mca.util.WorldUtils;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.block.Blocks;
@@ -360,7 +361,7 @@ public final class IndoorRoomCache {
     }
 
     private boolean isLoaded(BlockPos pos) {
-        return level.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4) != null;
+        return WorldUtils.isBlockLoaded(level, pos);
     }
 
     NonLoadingBlocks nonLoadingBlocks() {
@@ -376,7 +377,7 @@ public final class IndoorRoomCache {
             boolean loaded = isLoaded(pos);
             if (observed != null) {
                 if (!loaded) observed = null;
-                else observed.chunks.add(BlockPos.asLong(pos.getX() & ~15, 0, pos.getZ() & ~15));
+                else observed.chunks.add(BlockPos.asLong(pos.getX() & ~15, pos.getY() & ~15, pos.getZ() & ~15));
             }
             return loaded;
         }
@@ -388,14 +389,13 @@ public final class IndoorRoomCache {
 
         @Override
         public int highestBlockY(BlockPos pos) {
-            var chunk = level.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4);
-            if (chunk == null) {
+            if (!isLoaded(pos)) {
                 missingColumn = true;
                 return level.getMinBuildHeight() - 1;
             }
-            int height = chunk.getHeight(Heightmap.Types.WORLD_SURFACE, pos.getX() & 15, pos.getZ() & 15);
+            int height = level.getHeight(Heightmap.Types.WORLD_SURFACE, pos.getX(), pos.getZ()) - 1;
             if (observed != null) {
-                observed.heights.put(BlockPos.asLong(pos.getX(), 0, pos.getZ()), height);
+                observed.heights.put(pos.asLong(), height);
                 if (observed.heights.size() > MAX_OBSERVATIONS) observed = null;
             }
             return height;
@@ -403,13 +403,12 @@ public final class IndoorRoomCache {
 
         @Override
         public BlockState getBlockState(BlockPos pos) {
-            if (level.isOutsideBuildHeight(pos)) return Blocks.VOID_AIR.defaultBlockState();
-            var chunk = level.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4);
-            if (chunk == null) {
+            if (!level.isInWorldBounds(pos)) return Blocks.VOID_AIR.defaultBlockState();
+            if (!isLoaded(pos)) {
                 missingColumn = true;
                 return Blocks.AIR.defaultBlockState();
             }
-            BlockState state = chunk.getBlockState(pos);
+            BlockState state = level.getBlockState(pos);
             if (observed != null) {
                 observed.states.put(pos.asLong(), state);
                 if (observed.states.size() > MAX_OBSERVATIONS) observed = null;
@@ -423,12 +422,11 @@ public final class IndoorRoomCache {
         @Override
         public BlockEntity getBlockEntity(BlockPos pos) {
             observed = null;
-            var chunk = level.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4);
-            if (chunk == null) {
+            if (!isLoaded(pos)) {
                 missingColumn = true;
                 return null;
             }
-            return chunk.getBlockEntity(pos);
+            return level.getBlockEntity(pos);
         }
 
         @Override

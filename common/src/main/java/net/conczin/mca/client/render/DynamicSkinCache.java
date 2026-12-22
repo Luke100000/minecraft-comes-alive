@@ -42,6 +42,7 @@ public final class DynamicSkinCache {
     private static final long BAKE_RETRY_NANOS = TimeUnit.SECONDS.toNanos(30);
     private static final Map<PlayerBodyKey, BodyBake> PLAYER_BODY_CACHE =
             new LinkedHashMap<>(RECENT_PLAYER_APPEARANCES, 0.75F, true);
+    private static final Map<ResourceLocation, AbstractTexture> RETIRED = new HashMap<>();
 
     private static final Map<SkinKey, CachedTexture> STITCHED_SKINS = textureCache();
     private static final Map<SkinKey, CachedTexture> CROPPED_FACES = Collections.synchronizedMap(textureCache());
@@ -71,6 +72,8 @@ public final class DynamicSkinCache {
     }
 
     public static void clear() {
+        // Minecraft.disconnect drops queued tasks before GameRenderer resets its data.
+        releaseRetired();
         LIBRARY_HAIR.values().forEach(HairTextures::release);
         LIBRARY_HAIR.clear();
         PLAYER_BODY_CACHE.values().forEach(bake -> {
@@ -213,7 +216,11 @@ public final class DynamicSkinCache {
         }
         NativeImage image = baked.pixels();
         String path = baked.hasFace() ? BAKED_PLAYER_FACE_PATH : BAKED_PLAYER_SKIN_PATH;
-        ResourceLocation id = MCA.locate(path + UUID.randomUUID());
+        // PlayerSkin is public. Reuse IDs for the same appearance, never for unrelated outfits.
+        // A source edit can require the next version before the preceding draw has flushed.
+        ResourceLocation base = MCA.locate(path + UUID.nameUUIDFromBytes(key.toString().getBytes(StandardCharsets.UTF_8)));
+        ResourceLocation id = base;
+        for (int version = 1; RETIRED.containsKey(id); version++) id = base.withSuffix("_" + version);
         try {
             registerTexture(id, image);
             return new PlayerBodySkin(id, body.slim() ? PlayerSkin.Model.SLIM : PlayerSkin.Model.WIDE);
@@ -391,17 +398,27 @@ public final class DynamicSkinCache {
             return;
         }
         Minecraft client = Minecraft.getInstance();
-        var textureManager = client.getTextureManager();
-        AbstractTexture evicted = textureManager.getTexture(id, null);
+        var textures = client.getTextureManager();
+        AbstractTexture evicted = textures.getTexture(id, null);
         if (evicted != null) {
             // Buffered render layers can still reference the evicted texture this frame.
             // tell queues even on the client thread; execute may run inline.
+            if (RETIRED.put(id, evicted) == evicted) return;
             client.tell(() -> {
-                if (textureManager.getTexture(id, null) == evicted) {
-                    textureManager.release(id);
+                if (RETIRED.remove(id, evicted) && textures.getTexture(id, null) == evicted) {
+                    textures.release(id);
                 }
             });
         }
+    }
+
+    private static void releaseRetired() {
+        if (RETIRED.isEmpty()) return;
+        var textures = Minecraft.getInstance().getTextureManager();
+        RETIRED.forEach((id, texture) -> {
+            if (textures.getTexture(id, null) == texture) textures.release(id);
+        });
+        RETIRED.clear();
     }
 
     private static boolean isMissingImmersiveLibraryAssets(VillagerLike<?> villager) {

@@ -1097,6 +1097,126 @@ public final class NavigationPhysicalSafetyGameTests {
                         && traveler.blockPosition().equals(safe), "Expected actual safe departure, not just a path flag"));
     }
 
+    @GameTest(batch = CLIMB_SAFETY_BATCH, templateNamespace = "mca", template = "gametest/isolated_ai_arena")
+    public static void crossesClosedBottomTrapdoorWithoutDetour(GameTestHelper helper) {
+        crossClosedTrapdoor(helper, Half.BOTTOM);
+    }
+
+    @GameTest(batch = CLIMB_SAFETY_BATCH, templateNamespace = "mca", template = "gametest/isolated_ai_arena")
+    public static void crossesClosedTopTrapdoorWithoutDetour(GameTestHelper helper) {
+        crossClosedTrapdoor(helper, Half.TOP);
+    }
+
+    private static void crossClosedTrapdoor(GameTestHelper helper, Half half) {
+        ServerLevel level = helper.getLevel();
+        BlockPos middle = helper.absolutePos(new BlockPos(16, 2, 16));
+        BlockPos start = middle.west(5);
+        BlockPos goal = middle.east(5);
+        var forced = new ArrayList<ChunkPos>();
+        GameTestTerrain.prepareFlatArea(helper, middle, 7, 4, forced);
+        CLIMB_SAFETY_CHUNKS.addAll(forced);
+        BlockPos panel = half == Half.TOP ? middle.below() : middle;
+        BlockState closed = Blocks.OAK_TRAPDOOR.defaultBlockState().setValue(TrapDoorBlock.HALF, half);
+        level.setBlock(panel, closed, 3);
+        var walker = spawnScaffoldingTraveler(level, start);
+        CLIMB_SAFETY_ACTORS.add(walker);
+        var navigation = (MCAGroundPathNavigation) walker.getNavigation();
+        Path path = navigation.createPathForPersistentIntent(Set.of(goal), 0);
+        helper.assertTrue(path != null && path.canReach(), "Expected a reachable goal across the closed panel");
+        for (int i = 0; i < path.getNodeCount(); i++) {
+            helper.assertTrue(path.getNode(i).z == middle.getZ(), "Detour around a safe panel: " + describePath(path));
+        }
+        helper.assertTrue(navigation.moveTo(path, 0.6), "Could not start crossing");
+        helper.onEachTick(() -> {
+            helper.assertTrue(level.getBlockState(panel) == closed, "A horizontal crossing toggled the hatch");
+            helper.assertTrue(walker.blockPosition().getZ() == middle.getZ(), "Walker left the direct lane");
+            if (walker.onGround() && walker.blockPosition().equals(goal)) helper.succeed();
+        });
+    }
+
+    @GameTest(batch = CLIMB_SAFETY_BATCH, templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 110)
+    public static void groundedVillagerDoesNotWalkAcrossOnlyMagmaRoute(GameTestHelper helper) {
+        navigateMagmaLane(helper, false);
+    }
+
+    @GameTest(batch = CLIMB_SAFETY_BATCH, templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 110)
+    public static void groundedVillagerTakesDryLaneBesideMagma(GameTestHelper helper) {
+        navigateMagmaLane(helper, true);
+    }
+
+    private static void navigateMagmaLane(GameTestHelper helper, boolean hasDryBypass) {
+        ServerLevel level = helper.getLevel();
+        BlockPos start = helper.absolutePos(new BlockPos(16, 2, 16));
+        BlockPos goal = start.east(6);
+        BlockPos hot = start.east(3);
+        BlockPos dryBesideMagma = hot.south();
+        var forced = new ArrayList<ChunkPos>();
+        GameTestTerrain.prepareFlatArea(helper, start, 7, 5, forced);
+        CLIMB_SAFETY_CHUNKS.addAll(forced);
+
+        int southWall = hasDryBypass ? 2 : 1;
+        for (int x = -1; x <= 7; x++) {
+            for (int z = -1; z <= southWall; z++) {
+                if (x == -1 || x == 7 || z == -1 || z == southWall) {
+                    for (int y = 0; y < 3; y++) {
+                        level.setBlock(start.offset(x, y, z), Blocks.STONE.defaultBlockState(), 3);
+                    }
+                }
+            }
+        }
+        level.setBlock(hot.below(), Blocks.MAGMA_BLOCK.defaultBlockState(), 3);
+
+        var traveler = spawnScaffoldingTraveler(level, start);
+        CLIMB_SAFETY_ACTORS.add(traveler);
+        Traits.all().forEach(traveler.getTraits()::removeTrait);
+        traveler.refreshDimensions();
+        traveler.updateAttributes();
+        var navigation = (MCAGroundPathNavigation) traveler.getNavigation();
+        helper.assertTrue(traveler.onGround() && traveler.blockPosition().equals(start)
+                        && MCAGroundPathNavigation.getLivePathType(traveler, hot) == PathType.DAMAGE_FIRE,
+                "Fixture requires a grounded villager facing a direct fire hazard");
+        if (hasDryBypass) {
+            helper.assertTrue(level.getBlockState(dryBesideMagma.below()).is(Blocks.STONE)
+                            && MCAGroundPathNavigation.getLivePathType(traveler, dryBesideMagma) == PathType.DANGER_FIRE,
+                    "The only bypass must use safe footing that is adjacent to magma");
+        }
+
+        var path = navigation.createPathForPersistentIntent(Set.of(goal), 0);
+        if (hasDryBypass) {
+            helper.assertTrue(path != null && path.canReach() && path.getEndNode().asBlockPos().equals(goal),
+                    "A dry bypass next to magma must give an exact route: " + describePath(path));
+        }
+        if (path != null && (path.canReach() || MCAGroundPathNavigation.isUsefulPartialPath(path, goal))) {
+            helper.assertTrue(navigation.moveTo(path, 0.6D), "Native route did not start: " + describePath(path));
+        }
+
+        float health = traveler.getHealth();
+        boolean[] usedDryBypass = {false};
+        helper.onEachTick(() -> {
+            BlockPos feet = traveler.blockPosition();
+            usedDryBypass[0] |= feet.equals(dryBesideMagma);
+            helper.assertTrue(traveler.isAlive() && traveler.getHealth() >= health
+                            && !level.getBlockState(feet.below()).is(Blocks.MAGMA_BLOCK),
+                    "An ordinary dry-ground goal routed the villager onto magma at " + feet
+                            + "; native route: " + describePath(path));
+            // succeed() discards the traveler. Run the final safety check before that cleanup.
+            if (!hasDryBypass && helper.getTick() == 65) {
+                helper.assertTrue(
+                        (path == null || !path.canReach()) && traveler.onGround() && !traveler.blockPosition().equals(goal),
+                        "Only the magma route reaches the dry goal, so native navigation must not report an exact route: "
+                                + describePath(path));
+                helper.succeed();
+            }
+        });
+        if (hasDryBypass) {
+            helper.succeedWhen(() -> helper.assertTrue(usedDryBypass[0] && traveler.onGround()
+                            && traveler.blockPosition().equals(goal),
+                    "The villager must physically use the adjacent dry lane and reach the goal: " + traveler.position()));
+        }
+    }
+
     private static void requireUndamagedDescent(GameTestHelper helper, VillagerEntityMCA traveler) {
         var last = new Vec3[]{traveler.position()};
         helper.onEachTick(() -> {

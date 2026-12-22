@@ -8,6 +8,15 @@ plugins {
 }
 
 def focusedGameTest = providers.gradleProperty('mcaGameTest')
+if (focusedGameTest.getOrElse('').toLowerCase(Locale.ROOT).contains('earthplatformgametests')) {
+    sourceSets.main.java.srcDir('src/earthTest/java')
+    dependencies {
+        // Use the upstream NeoForge release only for this integration run.
+        def earth = files(providers.gradleProperty('earthPlatformJar').get())
+        compileOnly earth
+        runtimeOnly earth
+    }
+}
 if (focusedGameTest.getOrElse('').toLowerCase(Locale.ROOT).contains('sablenavigationgametests')) {
     sourceSets.main.java.srcDir('src/sableTest/java')
     dependencies {

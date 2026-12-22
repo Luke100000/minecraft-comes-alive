@@ -21,8 +21,10 @@ import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.client.renderer.texture.TextureManager;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.LivingEntity;
+import org.jetbrains.annotations.Nullable;
 
 import java.io.InputStream;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -30,25 +32,18 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicLong;
 
 public class FaceLayer<T extends LivingEntity> extends VillagerLayer<T> {
     private static final int OPAQUE_WHITE = 0xFFFFFFFF;
     private static final int MAX_COMPOSED_EYES = 256;
-    private static final AtomicLong COMPOSED_EYE_COUNTER = new AtomicLong();
+    private static final ArrayDeque<ResourceLocation> RETIRED_EYES = new ArrayDeque<>();
+    private static int allocatedEyes;
     private static final Map<EyeLayerKey, EyeLayerTextures> EYE_TEXTURE_CACHE = new ConcurrentHashMap<>();
     private static final Map<Integer, ResourceLocation> BLINK_TEXTURE_CACHE = new ConcurrentHashMap<>();
-    private static final Map<ComposedEyeKey, ResourceLocation> COMPOSED_EYE_CACHE =
-            new LinkedHashMap<>(MAX_COMPOSED_EYES, 0.75F, true) {
-                @Override
-                protected boolean removeEldestEntry(Map.Entry<ComposedEyeKey, ResourceLocation> eldest) {
-                    if (size() <= MAX_COMPOSED_EYES) return false;
-                    if (Minecraft.getInstance() != null) {
-                        DynamicSkinCache.releaseAfterRender(eldest.getValue());
-                    }
-                    return true;
-                }
-            };
+    private static final LinkedHashMap<ComposedEyeKey, ComposedEye> COMPOSED_EYE_CACHE =
+            new LinkedHashMap<>(MAX_COMPOSED_EYES, 0.75F, true);
+
+    private record ComposedEye(@Nullable ResourceLocation texture, long retryAfter) {}
 
     public FaceLayer(RenderLayerParent<T, PlayerModel<T>> renderer, VillagerOverlayModel<T> model) {
         super(renderer, model);
@@ -127,15 +122,39 @@ public class FaceLayer<T extends LivingEntity> extends VillagerLayer<T> {
                                                            EyeDefinition.Tones rightTones,
                                                            EyeDefinition.Tones leftTones) {
         ComposedEyeKey key = new ComposedEyeKey(layers.masks[0].key, rightTones, leftTones);
-        ResourceLocation cached = COMPOSED_EYE_CACHE.get(key);
-        if (cached != null && textures.getTexture(cached, null) != null) {
-            return cached;
+        ComposedEye cached = COMPOSED_EYE_CACHE.get(key);
+        ResourceLocation id = cached == null ? null : cached.texture();
+        if (id != null) {
+            if (textures.getTexture(id, null) != null) return id;
+        } else {
+            if (cached != null && Util.getNanos() - cached.retryAfter() < 0) return null;
+            id = acquireEyeTexture(textures);
+            if (id == null) return null;
         }
-        ResourceLocation composed = layers.compose(textures, rightTones, leftTones);
-        if (composed != null) {
-            COMPOSED_EYE_CACHE.put(key, composed);
+        ResourceLocation composed = layers.compose(textures, id, rightTones, leftTones);
+        if (composed == null) RETIRED_EYES.addFirst(id);
+        long retryAfter = composed == null ? Util.getNanos() + TimeUnit.SECONDS.toNanos(30) : 0;
+        COMPOSED_EYE_CACHE.put(key, new ComposedEye(composed, retryAfter));
+        if (COMPOSED_EYE_CACHE.size() > MAX_COMPOSED_EYES) {
+            var evicted = COMPOSED_EYE_CACHE.pollFirstEntry().getValue().texture();
+            if (evicted != null) {
+                var client = Minecraft.getInstance();
+                if (client != null && textures == client.getTextureManager()) DynamicSkinCache.releaseAfterRender(evicted);
+                else textures.release(evicted);
+                RETIRED_EYES.addLast(evicted);
+            }
         }
         return composed;
+    }
+
+    private static @Nullable ResourceLocation acquireEyeTexture(TextureManager textures) {
+        // Vanilla memoizes RenderType by ID for the entire session. Wait for the old draw
+        // to finish before reusing a slot. Beyond one extra in-flight palette, use masks.
+        if (!RETIRED_EYES.isEmpty() && textures.getTexture(RETIRED_EYES.getFirst(), null) == null) {
+            return RETIRED_EYES.removeFirst();
+        }
+        if (allocatedEyes >= 2 * MAX_COMPOSED_EYES) return null;
+        return MCA.locate("dynamic/eye/composed/" + allocatedEyes++);
     }
 
     private ResourceLocation getBlinkSkin(int height) {
@@ -167,8 +186,12 @@ public class FaceLayer<T extends LivingEntity> extends VillagerLayer<T> {
 
     public static void clearGeneratedEyeTextureCache() {
         var textures = Minecraft.getInstance().getTextureManager();
-        COMPOSED_EYE_CACHE.values().forEach(textures::release);
+        for (var cached : COMPOSED_EYE_CACHE.values()) {
+            if (cached.texture() != null) textures.release(cached.texture());
+        }
         COMPOSED_EYE_CACHE.clear();
+        RETIRED_EYES.clear();
+        allocatedEyes = 0;
         EYE_TEXTURE_CACHE.values().forEach(layers -> layers.release(textures));
         EYE_TEXTURE_CACHE.clear();
         BLINK_TEXTURE_CACHE.values().stream().filter(id -> id.getPath().startsWith("dynamic/eye/")).distinct().forEach(textures::release);
@@ -302,7 +325,8 @@ public class FaceLayer<T extends LivingEntity> extends VillagerLayer<T> {
             }
         }
 
-        ResourceLocation compose(TextureManager textures, EyeDefinition.Tones rightTones, EyeDefinition.Tones leftTones) {
+        ResourceLocation compose(TextureManager textures, ResourceLocation id, EyeDefinition.Tones rightTones,
+                                 EyeDefinition.Tones leftTones) {
             NativeImage fixedPixels = fixed != null && textures.getTexture(fixed, null) instanceof DynamicTexture dt
                     ? dt.getPixels() : null;
             NativeImage reference = fixedPixels;
@@ -316,7 +340,7 @@ public class FaceLayer<T extends LivingEntity> extends VillagerLayer<T> {
             int width = reference.getWidth();
             int height = reference.getHeight();
             NativeImage composed = new NativeImage(width, height, true);
-            boolean registered = false;
+            boolean transferred = false;
             try {
                 if (fixedPixels != null) {
                     for (int y = 0; y < height; y++) {
@@ -347,18 +371,14 @@ public class FaceLayer<T extends LivingEntity> extends VillagerLayer<T> {
                         }
                     }
                 }
-                ResourceLocation id = ResourceLocation.fromNamespaceAndPath(
-                        MCA.MOD_ID,
-                        "dynamic/eye/composed/" + COMPOSED_EYE_COUNTER.incrementAndGet()
-                );
+                transferred = true; // registerTexture owns the pixels even on failure.
                 DynamicSkinCache.registerTexture(textures, id, composed);
-                registered = true;
                 return id;
             } catch (RuntimeException failure) {
                 MCA.LOGGER.warn("Failed to compose eye texture; falling back to multi-pass eye rendering", failure);
                 return null;
             } finally {
-                if (!registered) {
+                if (!transferred) {
                     composed.close();
                 }
             }
@@ -369,7 +389,11 @@ public class FaceLayer<T extends LivingEntity> extends VillagerLayer<T> {
                 EyeLayerKey key = masks[0].key;
                 COMPOSED_EYE_CACHE.entrySet().removeIf(entry -> {
                     if (!key.equals(entry.getKey().eye())) return false;
-                    textures.release(entry.getValue());
+                    var id = entry.getValue().texture();
+                    if (id != null) {
+                        textures.release(id);
+                        RETIRED_EYES.addFirst(id);
+                    }
                     return true;
                 });
             }

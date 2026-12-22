@@ -50,6 +50,50 @@ class BlueprintTerrainRendererTest {
     }
 
     @Test
+    void terrainUsesLoadedCubesBeyondCarrierHeight() throws ReflectiveOperationException {
+        SamplingFixture fixture = samplingFixture();
+        fixture.level.cubic = true;
+        sampleFrame(fixture, 0L);
+        Object tile = cachedTile(0, 0);
+        assertEquals(810, terrainHeight(tile, 49, 49));
+        assertEquals(-31, terrainHeight(tile, 50, 49));
+        assertEquals(0, fixture.chunk.sampledColumns);
+    }
+
+    @Test
+    void streamedSurfaceCubeAppearsAtIncompleteRetry() throws ReflectiveOperationException {
+        SamplingFixture fixture = samplingFixture();
+        fixture.level.cubic = true;
+        fixture.level.highSurfaceCubeMissing = true;
+        sampleFrame(fixture, 0L);
+        assertEquals(-31, terrainHeight(cachedTile(0, 0), 50, 49), "loaded terrain should still render");
+
+        fixture.level.highSurfaceCubeMissing = false;
+        sampleFrame(fixture, 20L);
+        assertEquals(810, terrainHeight(cachedTile(0, 0), 49, 49),
+                "streamed surface must appear on the short incomplete retry, not the stale refresh");
+    }
+
+    @Test
+    void missingSurfaceCubeDoesNotEraseOldTerrain() throws ReflectiveOperationException {
+        SamplingFixture fixture = samplingFixture();
+        fixture.level.cubic = true;
+        sampleFrame(fixture, 0L);
+        fixture.level.highSurfaceCubeMissing = true;
+        sampleFrame(fixture, 600L);
+
+        assertEquals(810, renderedTerrainHeight(cachedTile(0, 0), 49, 49),
+                "temporarily missing terrain must retain the last rendered height, not fall back");
+    }
+
+    private static int renderedTerrainHeight(Object tile, int cellX, int cellZ) throws ReflectiveOperationException {
+        Method heightAt = tile.getClass().getDeclaredMethod("heightAt", int.class, int.class, int.class);
+        heightAt.setAccessible(true);
+        return (int) heightAt.invoke(tile, cellX, cellZ, 64);
+    }
+
+
+    @Test
     void decorativeVegetationRevealsTheGroundColor() throws ReflectiveOperationException {
         SamplingFixture fixture = samplingFixture();
         fixture.level.biome = testBiome();
@@ -591,6 +635,8 @@ class BlueprintTerrainRendererTest {
         private long gameTime;
         private long nanos;
         private long nanosOnGameTimeRead;
+        private boolean cubic;
+        private boolean highSurfaceCubeMissing;
 
         private CountingClientLevel() {
             super(null, null, null, null, 0, 0, emptyProfiler(), null, false, 0L);
@@ -612,7 +658,39 @@ class BlueprintTerrainRendererTest {
 
         @Override
         public int getMinBuildHeight() {
-            return -64;
+            return cubic ? 0 : -64;
+        }
+
+        @Override
+        public int getHeight() {
+            return cubic ? 16 : 384;
+        }
+
+        @Override
+        public boolean isInWorldBounds(BlockPos pos) {
+            return cubic || super.isInWorldBounds(pos);
+        }
+
+        @Override
+        public boolean isLoaded(BlockPos pos) {
+            return cubic ? !(highSurfaceCubeMissing && surface(pos.getX()) == 809)
+                    && (pos.getY() >> 4) == (surface(pos.getX()) >> 4) : super.isLoaded(pos);
+        }
+
+        private int surface(int x) {
+            return x == 49 ? -32 : 809;
+        }
+
+        @Override
+        public int getHeight(Heightmap.Types type, int x, int z) {
+            return cubic ? surface(x) + 1 : super.getHeight(type, x, z);
+        }
+
+        @Override
+        public BlockState getBlockState(BlockPos pos) {
+            if (!cubic) return super.getBlockState(pos);
+            assertTrue(isLoaded(pos));
+            return Blocks.STONE.defaultBlockState();
         }
 
         @Override

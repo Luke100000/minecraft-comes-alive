@@ -131,7 +131,9 @@ final class FloorCeilingResolver {
     // Vanilla's non-loading volume check rejects those positions.
     @SuppressWarnings("deprecation")
     boolean canReadHeight(BlockPos pos) {
-        return !world.isOutsideBuildHeight(pos) || world instanceof LevelReader reader && reader.hasChunksAt(pos, pos);
+        return !world.isOutsideBuildHeight(pos)
+                || world instanceof SelectedFloorScanner.LoadedColumns loaded && loaded.hasColumn(pos)
+                || world instanceof LevelReader reader && reader.hasChunksAt(pos, pos);
     }
 
     /** Optional loaded-column proof that blocks above this height are air, never a roof result. */

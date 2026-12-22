@@ -2,8 +2,7 @@ package net.conczin.mca.server.world.data;
 
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
-import it.unimi.dsi.fastutil.longs.LongArraySet;
-import it.unimi.dsi.fastutil.longs.LongSet;
+import it.unimi.dsi.fastutil.objects.ObjectArraySet;
 import net.conczin.mca.util.WorldUtils;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.GlobalPos;
@@ -161,18 +160,16 @@ public class GraveyardManager extends SavedData {
             int minZ = Mth.floor((box.minZ - 2) / 16D);
             int maxZ = Mth.ceil((box.maxZ + 2) / 16D);
 
-            BlockPos.MutableBlockPos mutable = new BlockPos.MutableBlockPos();
-
             synchronized (tombstones) {
                 for (int x = minX; x < maxX; x++) {
                     for (int z = minZ; z < maxZ; z++) {
                         long l = ChunkPos.asLong(x, z);
 
                         if (includeEmpty) {
-                            getChunk(TombstoneState.EMPTY, l, ChunkBase::empty).appendAll(box, mutable, positions);
+                            getChunk(TombstoneState.EMPTY, l, ChunkBase::empty).appendAll(box, positions);
                         }
                         if (includeFilled) {
-                            getChunk(TombstoneState.FILLED, l, ChunkBase::empty).appendAll(box, mutable, positions);
+                            getChunk(TombstoneState.FILLED, l, ChunkBase::empty).appendAll(box, positions);
                         }
                     }
                 }
@@ -188,9 +185,8 @@ public class GraveyardManager extends SavedData {
 
     public Optional<BlockPos> findNearest(BlockPos pos, TombstoneState state, int maxChunkRange, Predicate<BlockPos> eligible) {
         synchronized (tombstones) {
-            BlockPos.MutableBlockPos mutable = new BlockPos.MutableBlockPos();
             LongFunction<Optional<BlockPos>> nearestInChunk = key ->
-                    getChunk(state, key, ChunkBase::empty).findNearest(pos, mutable, eligible);
+                    getChunk(state, key, ChunkBase::empty).findNearest(pos, eligible);
 
             // Only an eligible local hit can bound the search across the chunk edge.
             long origin = getChunkPos(pos);
@@ -262,23 +258,32 @@ public class GraveyardManager extends SavedData {
         public void addPos(BlockPos pos) {
         }
 
-        public Optional<BlockPos> findNearest(BlockPos pos, BlockPos.MutableBlockPos mutable, Predicate<BlockPos> eligible) {
+        public Optional<BlockPos> findNearest(BlockPos pos, Predicate<BlockPos> eligible) {
             return Optional.empty();
         }
 
-        public void appendAll(AABB box, BlockPos.MutableBlockPos mutable, List<BlockPos> positions) {
+        public void appendAll(AABB box, List<BlockPos> positions) {
 
         }
     }
 
     private static class Chunk extends ChunkBase {
-        private final LongSet tombstones = new LongArraySet();
+        private final Set<BlockPos> tombstones = new ObjectArraySet<>();
 
         Chunk(long l) {
         }
 
         Chunk(ListTag list) {
-            list.forEach(l -> tombstones.add(((NumericTag) l).getAsLong()));
+            for (Tag entry : list) {
+                if (entry instanceof IntArrayTag coordinates && coordinates.size() == 3) {
+                    int[] xyz = coordinates.getAsIntArray();
+                    tombstones.add(new BlockPos(xyz[0], xyz[1], xyz[2]));
+                } else if (entry instanceof NumericTag legacy) {
+                    tombstones.add(BlockPos.of(legacy.getAsLong()));
+                } else {
+                    throw new IllegalArgumentException("Invalid tombstone position in graveyard data");
+                }
+            }
         }
 
         @Override
@@ -289,46 +294,44 @@ public class GraveyardManager extends SavedData {
         @Override
         public ListTag toNbt() {
             ListTag list = new ListTag();
-            tombstones.forEach((long l) -> list.add(LongTag.valueOf(l)));
+            // Keep the compact legacy form for buckets where every position fits.
+            // A ListTag has a single entry type, so a tall bucket writes all three coordinates.
+            boolean compact = tombstones.stream().allMatch(pos -> BlockPos.getY(pos.asLong()) == pos.getY());
+            for (BlockPos pos : tombstones) {
+                list.add(compact ? LongTag.valueOf(pos.asLong()) : NbtUtils.writeBlockPos(pos));
+            }
             return list;
         }
 
         @Override
         public void removePos(BlockPos pos) {
-            tombstones.remove(pos.asLong());
+            tombstones.remove(pos);
         }
 
         @Override
         public void addPos(BlockPos pos) {
-            tombstones.add(pos.asLong());
+            tombstones.add(pos.immutable());
         }
 
         @Override
-        public Optional<BlockPos> findNearest(BlockPos pos, BlockPos.MutableBlockPos mutable, Predicate<BlockPos> eligible) {
+        public Optional<BlockPos> findNearest(BlockPos pos, Predicate<BlockPos> eligible) {
             double distance = Double.MAX_VALUE;
-            long nearest = -1;
-            boolean found = false;
-
-            // we do it old-school to preserve thread safety
-            for (long l : tombstones) {
-                mutable.set(l);
-                double d = pos.distSqr(mutable);
-                if (d < distance && eligible.test(mutable)) {
+            BlockPos nearest = null;
+            for (BlockPos candidate : tombstones) {
+                double d = pos.distSqr(candidate);
+                if (d < distance && eligible.test(candidate)) {
                     distance = d;
-                    nearest = l;
-                    found = true;
+                    nearest = candidate;
                 }
             }
-
-            return found ? Optional.of(BlockPos.of(nearest)) : Optional.empty();
+            return Optional.ofNullable(nearest);
         }
 
         @Override
-        public void appendAll(AABB box, BlockPos.MutableBlockPos mutable, List<BlockPos> positions) {
-            for (long l : tombstones) {
-                mutable.set(l);
-                if (box.contains(mutable.getX(), mutable.getY(), mutable.getZ())) {
-                    positions.add(mutable.immutable());
+        public void appendAll(AABB box, List<BlockPos> positions) {
+            for (BlockPos pos : tombstones) {
+                if (box.contains(pos.getX(), pos.getY(), pos.getZ())) {
+                    positions.add(pos);
                 }
             }
         }

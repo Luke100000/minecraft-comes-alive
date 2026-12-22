@@ -6,6 +6,7 @@ import net.conczin.mca.entity.ai.navigation.MCAGroundPathNavigation;
 import net.conczin.mca.entity.ai.navigation.PathNodeGeometry;
 import net.conczin.mca.server.world.data.IndoorRoomCache;
 import net.conczin.mca.server.world.data.VillageManager;
+import net.conczin.mca.util.WorldUtils;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.GlobalPos;
 import net.minecraft.server.level.ServerLevel;
@@ -135,7 +136,7 @@ public final class SeekIndoorShelterTask extends EnterBuildingTask {
 
     private static Stream<BlockPos> nearbyBeds(ServerLevel level, VillagerEntityMCA villager) {
         return level.getPoiManager().findAllClosestFirstWithType(
-                poi -> poi.is(PoiTypes.HOME), pos -> isLoaded(level, pos),
+                poi -> poi.is(PoiTypes.HOME), pos -> WorldUtils.isBlockLoaded(level, pos),
                 villager.blockPosition(), 48, PoiManager.Occupancy.ANY).map(bed -> bed.getSecond());
     }
 
@@ -160,7 +161,7 @@ public final class SeekIndoorShelterTask extends EnterBuildingTask {
             int usableFloorCells = 0;
             Set<BlockPos> candidates = new HashSet<>();
             for (BlockPos pos : floor) {
-                if (!isLoaded(level, pos)) continue;
+                if (!WorldUtils.isBlockLoaded(level, pos)) continue;
                 if (isUsableFloor(level, villager, pos)) {
                     candidates.add(pos);
                     lowestFloor = Math.min(lowestFloor, pos.getY());
@@ -390,7 +391,7 @@ public final class SeekIndoorShelterTask extends EnterBuildingTask {
             standingPosition = new Vec3(nodePosition.x, walkingY, nodePosition.z);
         }
         BlockPos standing = BlockPos.containing(standingPosition);
-        if (!isLoaded(level, standing) || !house.floorCells().contains(standing)
+        if (!WorldUtils.isBlockLoaded(level, standing) || !house.floorCells().contains(standing)
                 || !isUsableFloor(level, villager, standing)
                 || !level.noCollision(villager,
                 villager.getBoundingBox().move(standingPosition.subtract(villager.position())))) {
@@ -442,10 +443,6 @@ public final class SeekIndoorShelterTask extends EnterBuildingTask {
             previous = next;
         }
         return length;
-    }
-
-    private static boolean isLoaded(ServerLevel level, BlockPos position) {
-        return level.getChunkSource().getChunkNow(position.getX() >> 4, position.getZ() >> 4) != null;
     }
 
     private static boolean hasDetectedDanger(VillagerEntityMCA villager) {

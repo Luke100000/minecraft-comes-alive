@@ -15,6 +15,7 @@ import net.minecraft.world.DifficultyInstance;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.MobSpawnType;
+import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.ServerLevelAccessor;
@@ -52,16 +53,30 @@ public interface WorldUtils {
         return world.getEntitiesOfClass(c, new AABB(pos, pos).inflate(range));
     }
 
-    /** Read through the level so cubic worlds can supply blocks outside their carrier chunks. */
+    /** A full-status ticket alone does not mean that the chunk is ready to read. */
+    static boolean isBlockLoaded(Level level, BlockPos pos) {
+        if (!level.isLoaded(pos)) return false;
+        // Cubic levels can serve loaded positions outside the carrier chunk's sections.
+        return level.isOutsideBuildHeight(pos) || level.getChunkSource().getChunkNow(
+                SectionPos.blockToSectionCoord(pos.getX()), SectionPos.blockToSectionCoord(pos.getZ())) != null;
+    }
+
+    /** Check the same voxel walk as clip, including diagonal crossings and the final block. */
+    static boolean isSegmentLoaded(Level level, Vec3 start, Vec3 end) {
+        return BlockGetter.traverseBlocks(start, end, level,
+                (world, block) -> isBlockLoaded(world, block) ? null : Boolean.FALSE,
+                world -> isBlockLoaded(world, BlockPos.containing(end)));
+    }
+
     @Nullable
     static BlockState getLoadedBlockState(ServerLevel level, BlockPos pos) {
-        if (!level.isLoaded(pos)) return null;
-        // Vanilla isLoaded checks the ticket level, even while the full chunk is still pending.
-        if (!level.isOutsideBuildHeight(pos) && level.getChunkSource().getChunkNow(
-                SectionPos.blockToSectionCoord(pos.getX()), SectionPos.blockToSectionCoord(pos.getZ())) == null) {
-            return null;
-        }
-        return level.getBlockState(pos);
+        return isBlockLoaded(level, pos) ? level.getBlockState(pos) : null;
+    }
+
+    /** Whether the level serves terrain beyond the vertical range of its chunk sections. */
+    static boolean hasExtendedHeight(Level level, int x, int z) {
+        return level.isInWorldBounds(new BlockPos(x, level.getMaxBuildHeight(), z))
+                || level.isInWorldBounds(new BlockPos(x, level.getMinBuildHeight() - 1, z));
     }
 
     @SuppressWarnings("DataFlowIssue")

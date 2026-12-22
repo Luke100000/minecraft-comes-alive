@@ -6,6 +6,7 @@ import com.mojang.datafixers.util.Pair;
 import net.conczin.mca.entity.ai.MemoryModuleTypeMCA;
 import net.conczin.mca.entity.ai.PathingBlockInteraction;
 import net.conczin.mca.entity.ai.navigation.PathNodeGeometry;
+import net.conczin.mca.util.WorldUtils;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.GlobalPos;
 import net.minecraft.server.level.ServerLevel;
@@ -72,7 +73,7 @@ public class SmarterOpenDoorsTask extends Behavior<LivingEntity> {
             // has cleared it, which can be farther than vanilla's 3-block cutoff.
             // Never retain that behavior by synchronously loading an old chunk.
             if (!globalPos.dimension().equals(world.dimension())
-                    || world.getChunkSource().getChunkNow(blockPos.getX() >> 4, blockPos.getZ() >> 4) == null) {
+                    || !WorldUtils.isBlockLoaded(world, blockPos)) {
                 iterator.remove();
                 continue;
             }
@@ -184,7 +185,7 @@ public class SmarterOpenDoorsTask extends Behavior<LivingEntity> {
             BlockPos pos = globalPos.pos();
             if (isPathNode(lastNode, pos) || isPathNode(currentNode, pos)
                     || !globalPos.dimension().equals(world.dimension())
-                    || world.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4) == null) {
+                    || !WorldUtils.isBlockLoaded(world, pos)) {
                 remaining.add(entry);
                 continue;
             }
