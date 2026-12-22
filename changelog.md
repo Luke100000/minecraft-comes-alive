@@ -1,15 +1,31 @@
 # 7.8.5
 
-* Improved villager pathfinding on scaffolding and stairs.
-* Villagers avoid unsafe drops from walls and fences.
-* Set Home no longer lets you assign inn beds to new residents. Villagers keep their beds if you turn their house into an inn.
-* Using Set Home to move a villager outside the village now frees up their old bed and removes them from the resident list.
-* Villagers no longer forget their bed if they're in another dimension at bedtime.
+* Improved villager pathfinding and performance, especially in crowded villages.
+* Optimised villager skin and eye rendering.
+
+## Villagers
+* Villagers navigate stairs and scaffolding more reliably. They're also less likely to take fall damage when climbing down from walls and fences.
+* Villagers take fewer detours around closed trapdoors and avoid walking on magma blocks.
+* Villagers no longer recalculate their route every time a wooden door opens or closes.
+* Reduced unnecessary pathfinding when villagers gather at the village bell.
+* Improved performance when villagers look for shelter at night.
+* Fixed a bug that stopped villagers from walking over to pick up nearby items.
 * Sleeping guards and archers now wake up to fight nearby threats.
-* MCA zombie villagers and the Grim Reaper now count as undead.
-* Improved compatibility with mods that check player data when you join a world.
-* Fixed compatibility with Sable and Earth Platform.
-* Improved Pathfinding + Fixed pathfinding bugs with Sable installed.
+* Added MCA zombie villagers and the Grim Reaper to the `#minecraft:undead` tag.
+
+## Villages and homes
+* You can no longer use Set Home to assign an inn bed to a new resident. If you turn a house into an inn, the villagers who live there keep their beds.
+* If you use Set Home to move a villager out of the village, they give up their old bed and leave the resident list.
+* Villagers remember their beds even if they're in another dimension at bedtime.
+
+## Rendering
+* Reloading resource packs no longer leaves old crib textures in memory.
+* Text on tombstones now has an outline only when you're up close or looking through a spyglass.
+
+## Compatibility
+* MCA now waits until players enter the world before updating their hitboxes. This helps prevent other mods from reading player data too early.
+* Improved villager pathfinding on moving structures with Sable.
+
 # 7.8.4
 
 * Villagers avoid unsafe drops without overlooking nearby safe routes.
