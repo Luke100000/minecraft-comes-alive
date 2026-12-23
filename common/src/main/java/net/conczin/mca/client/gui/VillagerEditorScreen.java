@@ -2607,7 +2607,7 @@ public class VillagerEditorScreen extends Screen implements AppearanceCatalogUpd
         }
     }
 
-    private void requestVillagerData() {
+    protected void requestVillagerData() {
         Network.sendToServer(new GetVillagerRequest(villagerUUID));
     }
 

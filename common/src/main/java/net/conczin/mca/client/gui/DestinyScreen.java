@@ -57,7 +57,10 @@ public class DestinyScreen extends VillagerEditorScreen {
 
     @Override
     public void onClose() {
-        if (!page.equals("general") && !page.equals("story")) {
+        if (page.equals("loading")) {
+            //skipping would use up the destiny, so stay and ask again in case the answer got lost
+            requestVillagerData();
+        } else if (!page.equals("general") && !page.equals("story")) {
             setPage("destiny");
         }
     }
