@@ -16,10 +16,7 @@ public final class OptionalModMixinPlugin implements IMixinConfigPlugin {
     private static final Map<String, OptionalMixins> INTEGRATIONS = Map.of(
             "net.conczin.mca.mixin.compat",
             new OptionalMixins("fuzs.opentogether.common.world.level.block.DoubleFenceGateLogic",
-                    List.of("MixinOpenTogetherFenceGate")),
-            "net.conczin.mca.mixin.compat.smarterfarmers",
-            new OptionalMixins("net.mehvahdjukaar.smarterfarmers.SFHarvestFarmland",
-                    List.of("MixinSmarterFarmersHarvest"))
+                    List.of("MixinOpenTogetherFenceGate"))
     );
 
     private OptionalMixins integration;
