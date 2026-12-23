@@ -7,7 +7,6 @@ import net.conczin.mca.entity.ai.navigation.CombatEscapePositionTracker;
 import net.conczin.mca.entity.ai.navigation.MCAGroundPathNavigation;
 import net.conczin.mca.entity.ai.navigation.MultiTargetPositionTracker;
 import net.conczin.mca.entity.ai.navigation.PathNodeGeometry;
-import net.conczin.mca.util.WorldUtils;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.entity.LivingEntity;
@@ -319,7 +318,7 @@ final class RangedCombatPositioning {
                         continue;
                     }
                     if (inspectEscapeBoundary && (x >> 4 != current.getX() >> 4 || z >> 4 != current.getZ() >> 4)
-                            && !WorldUtils.isBlockLoaded(entity.level(), current.relative(direction))) {
+                            && entity.level().getChunkSource().getChunkNow(x >> 4, z >> 4) == null) {
                         boundary.putIfAbsent(current, ExitEvidence.UNKNOWN);
                         continue;
                     }

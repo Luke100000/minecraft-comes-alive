@@ -3,10 +3,8 @@ package net.conczin.mca.entity.ai.goal;
 import net.conczin.mca.entity.GrimReaperEntity;
 import net.conczin.mca.entity.ReaperAttackState;
 import net.conczin.mca.entity.ai.TaskUtils;
-import net.conczin.mca.util.WorldUtils;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.entity.*;
 import net.minecraft.world.entity.ai.goal.Goal;
 import net.minecraft.world.item.ItemStack;
@@ -70,22 +68,14 @@ public class GrimReaperRestGoal extends Goal {
             // Let's have a light show.
             int dX = reaper.getRandom().nextInt(16) - 8;
             int dZ = reaper.getRandom().nextInt(16) - 8;
-            BlockPos column = reaper.blockPosition().offset(dX, 0, dZ);
-            BlockPos spawn;
-            if (WorldUtils.hasExtendedHeight(reaper.level(), column.getX(), column.getZ())) {
-                spawn = reaper.level().getHeightmapPos(Heightmap.Types.WORLD_SURFACE, column);
-                if (!WorldUtils.isBlockLoaded(reaper.level(), spawn) || !WorldUtils.isBlockLoaded(reaper.level(), spawn.below())) return;
-            } else {
-                int y = TaskUtils.getSpawnSafeTopLevel(reaper.level(), (int) reaper.getX() + dX, 256, (int) reaper.getZ() + dZ);
-                spawn = column.atY(y);
-            }
+            int y = TaskUtils.getSpawnSafeTopLevel(reaper.level(), (int) reaper.getX() + dX, 256, (int) reaper.getZ() + dZ);
 
-            EntityType.LIGHTNING_BOLT.spawn((ServerLevel) reaper.level(), spawn, MobSpawnType.TRIGGERED);
+            EntityType.LIGHTNING_BOLT.spawn((ServerLevel) reaper.level(), BlockPos.containing(reaper.getX() + dX, y, reaper.getZ() + dZ), MobSpawnType.TRIGGERED);
 
             if (!reaper.level().isClientSide && healingTime % 100 == 0) {
                 // Also spawn a random enemy
                 EntityType<?> m = reaper.getRandom().nextFloat() < 0.5f ? EntityType.ZOMBIE : EntityType.SKELETON;
-                Entity e = m.spawn((ServerLevel) reaper.level(), spawn, MobSpawnType.TRIGGERED);
+                Entity e = m.spawn((ServerLevel) reaper.level(), BlockPos.containing(reaper.getX() + dX, y, reaper.getZ() + dZ), MobSpawnType.TRIGGERED);
 
                 // Equip them
                 if (e instanceof Mob mob) {

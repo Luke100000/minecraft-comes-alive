@@ -4,7 +4,6 @@ import net.conczin.mca.Config;
 import net.conczin.mca.entity.VillagerEntityMCA;
 import net.conczin.mca.entity.ai.brain.WalkTargetFailureMemory;
 import net.conczin.mca.entity.ai.navigation.*;
-import net.conczin.mca.util.WorldUtils;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.Mth;
@@ -183,11 +182,10 @@ public class WanderOrTeleportToTargetTask extends MoveToTargetSink {
         int maxChunkX = Math.max(pos.getX() + 1, Mth.floor(landingBox.maxX)) >> 4;
         int minChunkZ = Math.min(pos.getZ() - 1, Mth.floor(landingBox.minZ)) >> 4;
         int maxChunkZ = Math.max(pos.getZ() + 1, Mth.floor(landingBox.maxZ)) >> 4;
-        var probe = new BlockPos.MutableBlockPos();
         for (int chunkX = minChunkX; chunkX <= maxChunkX; chunkX++) {
             for (int chunkZ = minChunkZ; chunkZ <= maxChunkZ; chunkZ++) {
-                for (int section = (pos.getY() - 1) >> 4; section <= Mth.floor(landingBox.maxY) >> 4; section++) {
-                    if (!WorldUtils.isBlockLoaded(world, probe.set(chunkX << 4, section << 4, chunkZ << 4))) return false;
+                if (world.getChunkSource().getChunkNow(chunkX, chunkZ) == null) {
+                    return false;
                 }
             }
         }

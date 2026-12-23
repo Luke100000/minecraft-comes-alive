@@ -168,19 +168,23 @@ public class ReaperSpawner {
         return time >= 13000 && time <= 23000;
     }
 
-    private Set<BlockPos> getTotemsFires(ServerLevel world, BlockPos pos) {
+    private Set<BlockPos> getTotemsFires(Level world, BlockPos pos) {
         int groundY = pos.getY() - 1;
-        int minPillarHeight = Config.getInstance().minPillarHeight;
+        int leftSkyHeight = world.getMaxBuildHeight() - groundY;
+        int minPillarHeight = Math.min(Config.getInstance().minPillarHeight, leftSkyHeight);
         BlockPos.MutableBlockPos target = new BlockPos.MutableBlockPos();
         return Stream.of(HORIZONTALS).map(d -> target.set(pos).setY(groundY).move(d, 3)).filter(pillarPos -> {
-            for (int height = 1; ; height++) {
+            for (int height = 1; height <= leftSkyHeight; height++) {
                 pillarPos.setY(groundY + height);
-                var state = WorldUtils.getLoadedBlockState(world, pillarPos);
-                if (state == null) return false;
-                if (!state.is(Blocks.OBSIDIAN)) {
-                    return height - 1 >= minPillarHeight && state.is(BlockTags.FIRE);
+                if (world.getBlockState(pillarPos).is(Blocks.OBSIDIAN)) {
+                    continue;
+                } else if (world.getBlockState(pillarPos).is(BlockTags.FIRE)) {
+                    return height - 1 >= minPillarHeight; // except fire one height
+                } else {
+                    return false;
                 }
             }
+            return false;
         }).map(BlockPos::immutable).collect(Collectors.toSet());
     }
 

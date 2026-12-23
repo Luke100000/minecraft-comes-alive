@@ -4,8 +4,8 @@ import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import net.conczin.mca.entity.ai.BedPoiCompatibility;
-import net.conczin.mca.util.LoadedTerrain;
 import net.conczin.mca.util.MaxSizeHashMap;
+import net.conczin.mca.util.WorldUtils;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.block.Blocks;
@@ -361,7 +361,7 @@ public final class IndoorRoomCache {
     }
 
     private boolean isLoaded(BlockPos pos) {
-        return LoadedTerrain.at(level, pos) != null;
+        return WorldUtils.isBlockLoaded(level, pos);
     }
 
     NonLoadingBlocks nonLoadingBlocks() {
@@ -410,12 +410,11 @@ public final class IndoorRoomCache {
         @Override
         public BlockState getBlockState(BlockPos pos) {
             if (!level.isInWorldBounds(pos)) return Blocks.VOID_AIR.defaultBlockState();
-            var terrain = LoadedTerrain.at(level, pos);
-            if (terrain == null) {
+            BlockState state = WorldUtils.getLoadedBlockState(level, pos);
+            if (state == null) {
                 missingColumn = true;
                 return Blocks.AIR.defaultBlockState();
             }
-            BlockState state = terrain.getBlockState(pos);
             if (canRecord(pos)) {
                 observed.states.put(pos.asLong(), state);
                 if (observed.states.size() > MAX_OBSERVATIONS) observed = null;

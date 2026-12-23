@@ -1,7 +1,6 @@
 package net.conczin.mca.client.gui;
 
 import com.mojang.blaze3d.platform.NativeImage;
-import net.conczin.mca.util.WorldUtils;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -18,7 +17,6 @@ import net.minecraft.tags.BlockTags;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.util.FastColor;
 import net.minecraft.util.RandomSource;
-import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.ColorResolver;
 import net.minecraft.world.level.block.*;
 import net.minecraft.world.level.block.state.BlockState;
@@ -572,21 +570,16 @@ final class BlueprintTerrainRenderer {
 
         private void sampleRegion(ClientLevel level, LevelChunk chunk, int regionIndex, long gameTime) {
             SampleRegion region = sampleRegionBounds(regionIndex);
-            boolean extended = WorldUtils.hasExtendedHeight(level, minX + region.minX(), minZ + region.minZ());
+            int minBuildHeight = level.getMinBuildHeight();
             BlockPos.MutableBlockPos surfacePos = new BlockPos.MutableBlockPos();
-            boolean complete = true;
             for (int pixelX = region.minX(); pixelX < region.maxX(); pixelX++) {
                 for (int pixelZ = region.minZ(); pixelZ < region.maxZ(); pixelZ++) {
-                    if (!sampleCell(level, chunk, pixelX + 1, pixelZ + 1, extended, surfacePos)) complete = false;
+                    sampleCell(level, chunk, pixelX + 1, pixelZ + 1, minBuildHeight, surfacePos);
                 }
-            }
-            dirtyRegions.set(regionIndex);
-            if (!complete) {
-                regionRetryAfterGameTimes[regionIndex] = gameTime + INCOMPLETE_TILE_RETRY_TICKS;
-                return;
             }
             regionSampledAtGameTimes[regionIndex] = gameTime;
             regionRetryAfterGameTimes[regionIndex] = Long.MIN_VALUE;
+            dirtyRegions.set(regionIndex);
 
             if (regionIndex < CORE_SAMPLE_REGION_COUNT) {
                 int regionX = regionIndex % SAMPLE_REGIONS_PER_AXIS;
@@ -634,36 +627,23 @@ final class BlueprintTerrainRenderer {
         }
 
         @SuppressWarnings("deprecation")
-        private boolean sampleCell(ClientLevel level,
+        private void sampleCell(ClientLevel level,
                                 LevelChunk chunk,
                                 int cellX,
                                 int cellZ,
-                                boolean extended,
+                                int minBuildHeight,
                                 BlockPos.MutableBlockPos surfacePos) {
             int sampleX = minX + cellX - 1;
             int sampleZ = minZ + cellZ - 1;
 
-            int worldSurfaceHeight = extended ? level.getHeight(Heightmap.Types.WORLD_SURFACE, sampleX, sampleZ)
-                    : chunk.getHeight(Heightmap.Types.WORLD_SURFACE, sampleX, sampleZ) + 1;
-            int minBuildHeight = level.getMinBuildHeight();
-            if (extended) {
-                // Only descend through the contiguous loaded sections below this surface.
-                minBuildHeight = worldSurfaceHeight;
-                while (level.isInWorldBounds(surfacePos.set(sampleX, minBuildHeight - 1, sampleZ))
-                        && level.isLoaded(surfacePos)) {
-                    minBuildHeight = SectionPos.blockToSectionCoord(minBuildHeight - 1) << 4;
-                }
-                // No surface cube yet. Keep any visible sample until the short retry.
-                if (worldSurfaceHeight == minBuildHeight) return false;
-            }
+            int worldSurfaceHeight = chunk.getHeight(Heightmap.Types.WORLD_SURFACE, sampleX, sampleZ) + 1;
             if (worldSurfaceHeight <= minBuildHeight) {
                 clearCell(cellX, cellZ);
-                return true;
+                return;
             }
 
             surfacePos.set(sampleX, worldSurfaceHeight - 1, sampleZ);
-            BlockGetter blocks = extended ? level : chunk;
-            BlockState surfaceState = blocks.getBlockState(surfacePos);
+            BlockState surfaceState = chunk.getBlockState(surfacePos);
             boolean waterColumn = isWater(surfaceState);
             MapColor mapColor = surfaceState.getMapColor(level, surfacePos);
             boolean skippedVegetation = false;
@@ -676,7 +656,7 @@ final class BlueprintTerrainRenderer {
                 skippedVegetation |= vegetation;
                 hasGroundCover |= vegetation && mapColor == MapColor.PLANT && surfaceState.canBeReplaced();
                 surfacePos.move(0, -1, 0);
-                surfaceState = blocks.getBlockState(surfacePos);
+                surfaceState = chunk.getBlockState(surfacePos);
                 mapColor = surfaceState.getMapColor(level, surfacePos);
                 waterColumn = isWater(surfaceState);
             }
@@ -684,8 +664,7 @@ final class BlueprintTerrainRenderer {
             int surfaceHeight = surfacePos.getY() + 1;
             int terrainHeight = surfaceHeight;
             if (!waterColumn) {
-                int noLeavesHeight = extended ? level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, sampleX, sampleZ)
-                        : chunk.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, sampleX, sampleZ) + 1;
+                int noLeavesHeight = chunk.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, sampleX, sampleZ) + 1;
                 if (skippedVegetation) {
                     noLeavesHeight = Math.min(noLeavesHeight, surfaceHeight);
                 }
@@ -720,7 +699,7 @@ final class BlueprintTerrainRenderer {
             if (!waterColumn && (terrainHeight != surfaceHeight || isTopographyVegetation(surfaceState))) {
                 while (terrainHeight > minBuildHeight) {
                     surfacePos.setY(terrainHeight - 1);
-                    BlockState candidate = blocks.getBlockState(surfacePos);
+                    BlockState candidate = chunk.getBlockState(surfacePos);
                     if (Heightmap.Types.MOTION_BLOCKING_NO_LEAVES.isOpaque().test(candidate)
                             && !isTopographyVegetation(candidate)) {
                         break;
@@ -741,8 +720,9 @@ final class BlueprintTerrainRenderer {
                 while (y >= minBuildHeight && groundState == null) {
                     int sectionMinY = SectionPos.sectionToBlockCoord(SectionPos.blockToSectionCoord(y));
                     int sectionIndex = chunk.getSectionIndex(y);
-                    if (!extended && (sectionIndex < 0 || sectionIndex >= chunk.getSectionsCount()
-                            || !chunk.getSection(sectionIndex).maybeHas(BlockState::blocksMotion))) {
+                    if (sectionIndex < 0
+                            || sectionIndex >= chunk.getSectionsCount()
+                            || !chunk.getSection(sectionIndex).maybeHas(BlockState::blocksMotion)) {
                         y = sectionMinY - 1;
                         continue;
                     }
@@ -750,7 +730,7 @@ final class BlueprintTerrainRenderer {
                     int scanMinY = Math.max(minBuildHeight, sectionMinY);
                     while (y >= scanMinY) {
                         surfacePos.set(sampleX, y, sampleZ);
-                        BlockState candidate = blocks.getBlockState(surfacePos);
+                        BlockState candidate = chunk.getBlockState(surfacePos);
                         if (candidate.blocksMotion()) {
                             groundState = candidate;
                             break;
@@ -763,7 +743,7 @@ final class BlueprintTerrainRenderer {
                     MapColor groundMapColor = groundState.getMapColor(level, surfacePos);
                     while (groundMapColor == MapColor.NONE && surfacePos.getY() > minBuildHeight) {
                         surfacePos.move(0, -1, 0);
-                        groundState = blocks.getBlockState(surfacePos);
+                        groundState = chunk.getBlockState(surfacePos);
                         groundMapColor = groundState.getMapColor(level, surfacePos);
                     }
                     if (groundMapColor != MapColor.NONE) {
@@ -778,7 +758,6 @@ final class BlueprintTerrainRenderer {
             // Canopy and trunk relief affects surface lighting; ground height still owns contours.
             int shadingHeight = !waterColumn && (leaves || isNaturalTrunk(surfaceState)) ? surfaceHeight : terrainHeight;
             setCell(cellX, cellZ, terrainHeight, shadingHeight, terrainColor, waterTint, leaves && !waterColumn);
-            return true;
         }
 
         private static int biomeTintedColor(ClientLevel level, BlockPos pos, MapColor mapColor, int baseColor) {

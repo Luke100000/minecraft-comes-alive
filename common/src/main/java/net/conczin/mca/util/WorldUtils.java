@@ -15,7 +15,6 @@ import net.minecraft.world.DifficultyInstance;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.MobSpawnType;
-import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.ServerLevelAccessor;
@@ -59,13 +58,6 @@ public interface WorldUtils {
         // Cubic levels can serve loaded positions outside the carrier chunk's sections.
         return level.isOutsideBuildHeight(pos) || level.getChunkSource().getChunkNow(
                 SectionPos.blockToSectionCoord(pos.getX()), SectionPos.blockToSectionCoord(pos.getZ())) != null;
-    }
-
-    /** Check the same voxel walk as clip, including diagonal crossings and the final block. */
-    static boolean isSegmentLoaded(Level level, Vec3 start, Vec3 end) {
-        return BlockGetter.traverseBlocks(start, end, level,
-                (world, block) -> LoadedTerrain.at(world, block) != null ? null : Boolean.FALSE,
-                world -> LoadedTerrain.at(world, BlockPos.containing(end)) != null);
     }
 
     @Nullable
