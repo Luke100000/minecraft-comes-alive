@@ -293,6 +293,7 @@
   "childp.interaction.sethome.success/8": "이게 전부 제 꺼에요?!",
   "childp.interaction.sethome.success/9": "제가 나중에 더 꾸밀 수 있게 도와 주세요!",
   "child.interaction.sethome.success/1": "생각했던 것보다 좋은 곳이네요.",
+  "interaction.sethome.already_assigned/1": "This is already my home; I'll keep it as my assigned home.",
   "interaction.sethome.temporary/1": "고맙지만, 저는 여기 오래 있지는 않을 거예요.",
   "interaction.sethome.temporary/2": "이곳은 %1$s 좋아 보이지만, 저는 그냥 지나가는 중입니다.",
   "interaction.sethome.temporary/3": "나는 너무 오래 있을 수는 없어요, 아마 다음에 또 올지도요.",
