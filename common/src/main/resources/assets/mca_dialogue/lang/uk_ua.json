@@ -293,6 +293,7 @@
   "childp.interaction.sethome.success/8": "Це все моє?!",
   "childp.interaction.sethome.success/9": "Чи можеш ти допомогти мені прикрасити це пізніше!",
   "child.interaction.sethome.success/1": "Думаю, це чудово.",
+  "interaction.sethome.already_assigned/1": "This is already my home; I'll keep it as my assigned home.",
   "interaction.sethome.temporary/1": "Дякую, але я тут не надовго.",
   "interaction.sethome.temporary/2": "Це місце має гарний вигляд %1$s, але я проїду повз.",
   "interaction.sethome.temporary/3": "Я дійсно не можу залишитися надовго, можливо, іншим разом.",
