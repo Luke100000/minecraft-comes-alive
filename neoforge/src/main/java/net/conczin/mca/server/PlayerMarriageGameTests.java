@@ -2,12 +2,20 @@ package net.conczin.mca.server;
 
 import com.mojang.authlib.GameProfile;
 import net.conczin.mca.Config;
+import net.conczin.mca.entity.VillagerEntityMCA;
+import net.conczin.mca.entity.VillagerFactory;
+import net.conczin.mca.entity.ai.relationship.AgeState;
 import net.conczin.mca.item.BabyItem;
+import net.conczin.mca.resources.Dialogues;
+import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.contents.TranslatableContents;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.MobSpawnType;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.phys.Vec3;
+import net.conczin.mca.server.world.data.FamilyTree;
 import net.conczin.mca.server.world.data.PlayerSaveData;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
@@ -57,6 +65,41 @@ public final class PlayerMarriageGameTests {
             manager.rejectProposal(otherRecipient, otherProposer);
         }
         helper.succeed();
+    }
+
+    @GameTest(templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void spousesAndChildrenDoNotTreatThePlayerAsAStranger(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var player = player(helper, "parent");
+        var tree = FamilyTree.get(level);
+        var stranger = villager(helper, 0);
+        var spouse = villager(helper, 0);
+        spouse.getRelationships().marry(player);
+        var child = villager(helper, -AgeState.getStageDuration() * 3 / 2);
+        tree.getOrCreate(child).setFather(tree.getOrCreate(player));
+        try {
+            helper.assertTrue(introducesItself(stranger, player), "an unknown villager must still introduce itself");
+            helper.assertTrue(!introducesItself(spouse, player), "a spouse greeted the player like a stranger");
+            helper.assertTrue(!introducesItself(child, player), "a child greeted its parent like a stranger");
+        } finally {
+            stranger.discard();
+            spouse.discard();
+            child.discard();
+        }
+        helper.succeed();
+    }
+
+    private static VillagerEntityMCA villager(GameTestHelper helper, int age) {
+        return VillagerFactory.newVillager(helper.getLevel()).withAge(age)
+                .withPosition(Vec3.atBottomCenterOf(helper.absolutePos(new BlockPos(1, 2, 1)))).spawn(MobSpawnType.STRUCTURE);
+    }
+
+    /** Only the first meeting leaves the "seen" memory behind. */
+    private static boolean introducesItself(VillagerEntityMCA villager, ServerPlayer player) {
+        for (int i = 0; i < 100; i++) {
+            Dialogues.getInstance().selectAnswer(villager, player, "root", Dialogues.getInstance().getQuestion("root").getRandomAnswer().getName());
+        }
+        return villager.getLongTermMemory().hasMemory("seen." + player.getUUID());
     }
 
     @GameTest(templateNamespace = "minecraft", template = "bastion/blocks/air")

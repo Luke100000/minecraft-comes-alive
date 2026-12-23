@@ -106,7 +106,8 @@ public enum DialogueType {
             String personality = Personality.getDialoguePrefix(flags.get("E"));
             if (!(type.isPlayerChild() && personality.equals(Personality.FLIRTY.getDialoguePrefix()))) {
                 Optional<String> p = getPrefixedPhrase(type, personality, key);
-                if (p.isPresent()) {
+                //generic personality lines must not hide lines written for this age or relationship
+                if (p.isPresent() && !(p.get().equals(personality + "." + key) && hasTypedPhrase(type, flags.get("G"), key))) {
                     return p.get();
                 }
             }
@@ -131,6 +132,17 @@ public enum DialogueType {
         }
 
         return key;
+    }
+
+    private static boolean hasTypedPhrase(DialogueType type, String gender, String key) {
+        //every type falls back to ADULT, which the generic lines are written for
+        for (DialogueType t = type; t != ADULT; t = t.fallback) {
+            String s = t.name().toLowerCase(Locale.ENGLISH) + "." + key;
+            if (Language.getInstance().has(s) || Language.getInstance().has(gender + "." + s)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

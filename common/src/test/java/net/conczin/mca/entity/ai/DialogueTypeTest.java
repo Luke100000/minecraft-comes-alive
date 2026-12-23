@@ -59,6 +59,36 @@ class DialogueTypeTest {
         assertEquals("male.adult.dialogue.greet/1", DialogueType.applyFallback(key, () -> false));
     }
 
+    @Test
+    void ageAndRelationshipDialogueTakesPrecedenceOverGenericPersonalityDialogue() {
+        Language.inject(new TestLanguage(previousLanguage, Map.of(
+                "odd.dialogue.greet/1", "Generic odd greeting",
+                "male.childp.dialogue.greet/1", "Hey dad!",
+                "child.dialogue.greet/1", "Hi mister!",
+                "spouse.dialogue.greet/1", "Hi honey!"
+        )));
+
+        assertEquals("male.childp.dialogue.greet/1", DialogueType.applyFallback("#Gmale.#Emca:odd.#TCHILDP.dialogue.greet/1", () -> true));
+        assertEquals("male.childp.dialogue.greet/1", DialogueType.applyFallback("#Gmale.#Emca:odd.#TTODDLERP.dialogue.greet/1", () -> true));
+        assertEquals("child.dialogue.greet/1", DialogueType.applyFallback("#Gmale.#Emca:odd.#TCHILD.dialogue.greet/1", () -> true));
+        assertEquals("spouse.dialogue.greet/1", DialogueType.applyFallback("#Gmale.#Emca:odd.#TSPOUSE.dialogue.greet/1", () -> true));
+    }
+
+    @Test
+    void personalityDialogueStillAppliesWithoutMoreSpecificDialogue() {
+        Language.inject(new TestLanguage(previousLanguage, Map.of(
+                "odd.dialogue.greet/1", "Generic odd greeting",
+                "odd.spouse.dialogue.greet/1", "Odd spouse greeting",
+                "spouse.dialogue.greet/1", "Hi honey!",
+                "odd.dialogue.joke/1", "Generic odd joke",
+                "male.adult.dialogue.joke/1", "Ordinary adult joke"
+        )));
+
+        assertEquals("odd.dialogue.greet/1", DialogueType.applyFallback("#Gmale.#Emca:odd.#TADULT.dialogue.greet/1", () -> true));
+        assertEquals("odd.spouse.dialogue.greet/1", DialogueType.applyFallback("#Gmale.#Emca:odd.#TSPOUSE.dialogue.greet/1", () -> true));
+        assertEquals("odd.dialogue.joke/1", DialogueType.applyFallback("#Gmale.#Emca:odd.#TCHILDP.dialogue.joke/1", () -> true));
+    }
+
     private static final class TestLanguage extends Language {
         private final Language delegate;
         private final Map<String, String> overrides;
