@@ -3,6 +3,10 @@
 * Backup your world before using.
 * Some addons may not work/crash, if so either use 7.6.28-beta or 7.7.0-beta.2
 
+# 7.7.6
+
+* Fixed excessive network traffic on deleted skins.
+
 # 7.7.5
 
 * Fixed buildings disappearing on pressing Refresh.
