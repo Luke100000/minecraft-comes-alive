@@ -1,76 +1,72 @@
 plugins {
-    id "com.gradleup.shadow" version "9.3.0"
-}
-
-architectury {
-    platformSetupLoomIde()
-    forge()
-}
-
-loom {
-    forge {
-        mixinConfig "mca.mixin.json"
-    }
-}
-
-configurations {
-    common
-    shadowCommon
-    compileClasspath.extendsFrom common
-    runtimeClasspath.extendsFrom common
-    developmentForge.extendsFrom common
+    id 'multiloader-loader'
+    id 'net.neoforged.moddev.legacyforge'
 }
 
 dependencies {
-    forge "net.minecraftforge:forge:$rootProject.forge_version"
-    modApi "dev.architectury:architectury-forge:$rootProject.architectury_version"
-
-    common(project(path: ':common', configuration: 'namedElements')) { transitive = false }
-    shadowCommon project(path: ':common', configuration: 'transformProductionForge')
-}
-
-processResources {
-    def projectVersion = project.version.toString()
-    inputs.property 'version', projectVersion
-    inputs.property 'update_json_url', rootProject.update_json_url
-
-    filesMatching('META-INF/mods.toml') {
-        expand version: projectVersion, update_json_url: rootProject.update_json_url
-    }
-}
-
-shadowJar {
-    exclude "fabric.mod.json"
-    exclude "architectury.common.json"
-
-    configurations = [project.configurations.shadowCommon]
-    archiveClassifier = "dev-shadow"
-}
-
-remapJar {
-    input.set shadowJar.archiveFile
-    dependsOn shadowJar
-}
-
-sourcesJar {
-    def commonSources = project(":common").sourcesJar
-    dependsOn commonSources
-    from commonSources.archiveFile.map { zipTree(it) }
-}
-
-components.java {
-    addVariantsFromConfiguration(project.configurations.shadowRuntimeElements) {
-        skip()
-    }
-}
-
-publishing {
-    publications {
-        mavenCommon(MavenPublication) {
-            artifactId = rootProject.artifactId
-            groupId = rootProject.groupId
-            version = version + "+forge"
-            from components.java
+    compileOnly "io.github.llamalad7:mixinextras-common:${mixin_extras_version}"
+    annotationProcessor "io.github.llamalad7:mixinextras-common:${mixin_extras_version}"
+    implementation(jarJar("io.github.llamalad7:mixinextras-forge:${mixin_extras_version}")) {
+        version {
+            strictly '[0.5.5,0.6)'
+            prefer mixin_extras_version
         }
     }
+    annotationProcessor 'org.spongepowered:mixin:0.8.5:processor'
+}
+
+mixin {
+    add sourceSets.main, 'mca.refmap.json'
+    config 'mca.mixin.json'
+    config 'mca.journeymap.mixin.json'
+}
+
+legacyForge {
+    version = forge_version
+    validateAccessTransformers = true
+    accessTransformers.from(project(':common').file('src/main/legacyForge/accesstransformer.cfg'))
+
+    parchment {
+        minecraftVersion = parchment_minecraft
+        mappingsVersion = parchment_version
+    }
+
+    runs {
+        client { client() }
+        data { data() }
+        server { server() }
+    }
+
+    mods {
+        mca {
+            sourceSet sourceSets.main
+        }
+    }
+}
+
+tasks.named('processResources', ProcessResources) {
+    from(project(':common').file('src/main/legacyForge/accesstransformer.cfg')) {
+        into 'META-INF'
+    }
+    filesMatching('mca.mixin.json') {
+        filter { line ->
+            line.contains('"minVersion"')
+                    ? line + System.lineSeparator() + '  "refmap": "mca.refmap.json",'
+                    : line
+        }
+    }
+}
+
+jar {
+    manifest {
+        attributes 'MixinConfigs': 'mca.mixin.json'
+    }
+}
+
+tasks.named('javadoc') {
+    enabled = false
+}
+
+tasks.named('javadocJar') {
+    enabled = false
 }

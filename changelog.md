@@ -1,3 +1,276 @@
+# 7.7.0+ Note:
+
+* Backup your world before using.
+* Some addons may not work/crash, if so either use 7.6.28-beta or 7.7.0-beta.2
+
+# 7.7.5
+
+* Fixed buildings disappearing on pressing Refresh.
+
+# 7.7.4
+
+* Fixed a crash when updating player dimensions [#1461](https://github.com/Luke100000/minecraft-comes-alive/issues/1461), thanks Octidote!
+
+# 7.7.3
+
+* Fixed a client crash when rendering MCA villagers with Goety: Mastery of Magic installed.
+
+# 7.7.2
+
+* Improved network security by restricting packet contents and sizes. Update MCA on both the client and server.
+* Addons with custom village tasks need to register their packet payload types for Blueprint responses.
+
+# 7.7.1-beta.6
+
+* Fixed Chat AI not being recognised by some chat mods such as Proximity Text Chat.
+
+# 7.7.1-beta.5
+
+* Fixed cured vanilla villagers losing their curing-related trade discounts when converted into MCA villagers.
+* Fixed issues with village progression and the Blueprint GUI when advancements are missing or modified by datapacks.
+
+# 7.7.1-beta.4
+
+* Fixed custom outfits and hairstyles missing from the World's skin library after updating, including newly added skins.
+* Fixed adding and removing skins from the server-wide library in singleplayer without cheats enabled.
+* Server owners can now set `addContentGloballyPermissionLevel` to choose who can manage the library. The existing `allowEveryoneToAddContentGlobally` setting still works.
+
+# 7.7.1-beta.3
+
+* Fixed custom player size and hitbox resetting after changing dimensions.
+
+# 7.7.1-beta.2
+
+* Fixed Sinytra Connector crashes.
+
+# 7.7.1-beta.1
+
+* Performance improvements.
+
+# 7.7.1-alpha.3
+
+* Fixed bug with not being able to add a Room building type category if you have overlapping structures.
+
+# 7.7.1-alpha.2
+ 
+* Improved loading of translations
+* Fixed custom player hitbox scaling being reset/lost on death
+
+## ChatAI
+* Fixed ChatAI sometimes picking the wrong nearby villager, especially with longer messages.
+* Villagers now keep track of who they are talking to much more reliably.
+* Villagers can remember recent conversations with multiple players without mixing up who said what.
+* Fixed normal ChatAI replies sometimes being reported as errors in the log even though they worked correctly.
+* Improved reliability when sending several messages quickly.
+* AI replies and actions are handled more safely if a player disconnects, changes dimension, or the villager is no longer available.
+* Improved ChatAI and InworldAI connection handling so failed or stuck requests recover more cleanly.
+
+# 7.7.1-alpha.1
+* Fixed an integrated-server race that could crash while MCA building type data was being refreshed and read at the same time.
+* Improved data saving
+* Internal improvements
+
+## Developer / Addon Changes
+
+* MCA's 1.20.1 Java namespace is now `net.conczin.mca`, matching 1.21.1.
+* MCA's Maven group is now `net.conczin.mca`, matching 1.21.1.
+* The 1.20.1 universal jar is now published to Maven as `net.conczin.mca:mca:7.7.1-alpha.1+1.20.1`
+* Loader-specific development artifacts are published as `net.conczin.mca:mca-forge:7.7.1-alpha.1+1.20.1` and `net.conczin.mca:mca-fabric:7.7.1-alpha.1+1.20.1`.
+* The common-only Maven artifact is no longer published.
+
+# 7.7.0-beta.2
+
+* Fix baby age bug
+* Fix Forge Startup crash
+
+# 7.7.0-beta.1
+## **Architectury API is no longer required.**
+
+
+**IMPORTANT**
+
+* BACKUP YOUR WORLD.
+* Only use your old world with a backup!!!
+* This isn't backwards compatible with older 1.20.1 MCA builds, traits/personalities and a lot of MCA saved data got moved to the newer 1.21.1 format.
+  * In theory this should make it more stable to upgrade worlds to 1.21.1 
+
+## ChatAI
+
+* Added `/mca chatAI context`
+  * Lets you add context for the Villager, Player, Village and World.
+  * Villagers can also have nicknames now, mainly useful for roleplay names.
+  * Villagers get randomly generated backgrounds if they don't already have one.
+  * Context saves when changing tabs/closing the screen.
+  * Max context is 4096 characters.
+  * Permission level is 3 by default, configurable with `villagerChatAIContextPermissionLevel`.
+* Improved what ChatAI knows about villagers, players, villages, relationships, traits and personalities.
+
+## Traits / Personalities
+
+* Major trait/personality changes from 1.21.1.
+* Some old personalities got moved/changed to match 1.21.1:
+  * Athletic -> Trait
+  * Witty -> Upbeat
+  * Shy -> Introverted
+  * Lazy -> Relaxed
+  * Grumpy -> Crabby
+* They're automatically migrated
+
+[DEV NOTES]
+
+* Personalities aren't hardcoded enums anymore, traits/personalities now use namespaced ids.
+  * Example: `mca:friendly`, `mca:heterochromia` etc.
+  * This should make addon support way easier.
+
+
+## Villagers
+
+* Improved Villager <-> Zombie Villager conversion.
+  * MCA data should transfer way more reliably when infecting/curing villagers.
+  * ChatAI context + nicknames are kept too.
+* Fixed children you're carrying disappearing after disconnecting.
+* Improved saving/syncing for family, pregnancy, relationships, residency and genetics.
+* General entity data/networking improvements.
+
+## Pathfinding / Movement
+
+* Villagers can now climb ladders.
+* Backported a lot of the newer villager movement code.
+* Improved pathfinding around doors, beds, ladders, water and weird collision blocks like lanterns.
+* Fixed villagers getting stuck in doors.
+* Fixed villagers getting stuck trying to get to beds.
+* Reduced some unnecessary pathfinding work.
+* Sleeping should be more reliable.
+* Improved villager/mount movement handling.
+* Villagers should get to their bed more reliably.
+
+## Guards / Archers
+
+* Improved Archer AI quite a bit.
+* Modded bows/crossbows are now supported.
+  * Some may still not work if the modded weapon is coded specifically for players.
+* Improved ranged weapon handling.
+* Archers shouldn't glitch out anymore if their target disappears, dies or goes out of range.
+* Improved guard enemy scanning and combat logic.
+* Improved arrow/projectile handling.
+
+## Destiny
+
+* Improved modded Destiny locations.
+* Added pages if you have too many locations instead of the buttons going everywhere.
+* Modded locations have fallback names if they're missing translations.
+* Hovering modded locations can show what mod they're from.
+* Improved story location fallbacks too.
+
+## Config / Other
+
+* Fixed eye height issues.
+* Improved Library screen should be a lot more faster at loading content.
+* Renamed `villagerPathfindingBlacklist` -> `unSafeBlocksToTeleportOn` to match 1.21.1.
+  * Old config key gets migrated automatically.
+* Synced newer ChatAI/player/villager config.
+* Reworked a bunch of old mixins/registrations to match the newer code, should improve mod compatibility too.
+* Added MixinExtras used by some of the newer backported code.
+* Updated translations/dialogues.
+* Updated supporters/translators.
+* Cleaned up code.
+* Fixed -9999999999 hearts/other integer related issues from occuring.
+# 7.6.28-beta.10
+
+* Fix villagers being positioned wrong on horses/boats.
+
+# 7.6.28-beta.9
+
+* Fixed bugs with some compatibility mods (like Epic Fight)
+* Improvements
+
+# 7.6.28-beta.8
+
+* Fixed villager pathfinding through modded water and around lantern-sized collision blocks.
+  * To use this feature turn on `villagerPathfindingCheckAllNodeCollisions` 
+* Fixed skin-library purple model/texture corruption.
+* Bouquets can now be given as gifts to an existing romantic partner.
+
+# 7.6.28-beta.7
+
+* Fixed bug where VANILLA model set eye height to the villager model size.
+* Improved age-based voice pitch.
+* Backend improvements.
+
+# 7.6.28-beta.6
+
+* Brightened some eye colours, let us know if the irises look better in the Discord server!
+* Added an iris brightness control.
+* Stopped the defineId warning spam.
+* Fixed villagers going to empty graves due to beta.5
+* Fix packet crashes on selecting certain things in the UI Library.
+* Backend improvements
+* Improved mourning again - should work better.
+* Fixed breast model clipping out of the armour.
+* Reduced mod file size by a tiny bit.
+
+# 7.6.28-beta.5
+
+* General improvements.
+* Improved MCA mourning mechanisms.
+  * They should now find candidate gravestones and pathfind way better and not get stuck.
+  * Graveyards now properly work.
+* Fix guard enemy reaction delay (1s faster)
+* Fix armour layers on guards clipping with the guards legs.
+* Increased Armour Chestplate size of MCA Villagers.
+
+
+# 7.6.28-beta.4
+> Always backup your world before updating!
+
+* Fix villagers not going through doors properly.
+* Fixed building structure selection polymorph, sorry! (This was a regression because of how 1.20.1 serialises packets.
+
+# 7.6.28-beta.3
+> Always backup your world before updating!
+
+* Potentially fix crash with some mods which affect the first person hand rendering
+* Fix Damage Calculations for villagers.
+* Internal improvements.
+
+# 7.6.28-beta.2
+
+> Always backup your world before updating!
+
+* Fixed guards not being able to attack while following you.
+* Fixed backporting regressions.
+* Fixed guards not being able to have equipment while outside their home village
+* Fixed guard priorities (minecraft:undead tag was not available in this version)
+* Fixed more bugs, if any bugs are still present, please report them in the Discord server or the GitHub Issues page.  
+* Fixed Rumours not working and throwing an error.
+* Fixed villager name changes not applying
+# 7.6.28-beta.1
+
+* Backported every feature from 1.21.1.
+* Fixed scaled player eye height so camera and interaction height update correctly without corrupting saved player dimensions.
+* Made Destiny teleports safer by validating the target world, border, and height before moving the player.
+* Added stronger family and age safeguards: relatives no longer receive romance actions, children avoid romantic personalities and AI replies, and age-locked villagers can stay fixed at their current age.
+* Added an admin override for player village requirements and monarch-rank checks.
+* Improved village scans and guard behavior, including better building block checks, passable interior fluids, retained guard memories after brain resets, and guards defending the player they follow.
+* Overhauled guard archer combat AI and targeting behavior.
+* Added configurable guard and archer equipment by village equipment level.
+* Made headstones much more resistant to explosions.
+* Fixed bamboo crib recipes to use bamboo ingredients.
+* Restored editor/library preview isolation so clothing previews no longer mutate hair state, and skin/hair lists sort numerically.
+* Added a preset manager to save, load, rename, and delete character appearances.
+* Added a side-by-side preview window to compare the current appearance against a selected preset.
+* Reorganized the character editor into tabs for body, clothes, hair, and eyes.
+* Added RGB color sliders for advanced skin, hair, and eye customization.
+* Enabled independent eye color customization for characters with heterochromia.
+* Overhauled the hair system to support separate base, bangs, back, front, and extra layers.
+* Added an outfit lock feature to protect custom clothing from automatic age or profession changes.
+* Added a voice preview button to the character editor.
+* Added a selection screen when a scanned structure matches multiple building recipes.
+* Improved pathfinding node evaluation around awkward decorative block collisions like lanterns.
+* Programmed unhappy villagers to visit music stores to improve their mood.
+* Low-health villagers will now seek safety and visibly eat food from their inventory to heal.
+* Added the infertile and rainbow eyes genetic traits.
+* Integrated dynamic map icons for villagers and players on Xaero/JourneyMap.
 # 7.6.27
 
 * Fixed destiny status not being saved reliably
@@ -93,7 +366,7 @@
 
 # 7.6.6
 
-* Allow tripplets, quadruplets, quintuplets and beyond
+* Allow tripplets, quadruplets, quintuplets, and beyond
 * Fixed a crash in the skin editor
 * Disabled guard teleportation by default again
 * Added experimental support for commands via ChatAI (`villagerChatAIUseTools` in the config, will react to trading, go
@@ -497,7 +770,7 @@
 # 7.3.20
 
 * Added backwards compatibility for 1.16.5 and 1.17.1, to align with the EOL of 1.19.0 and 1.19.1
-    * 1.19.0, 1.19.1, 1.17.1 and 1.16.5 are now officially considered EOL, and users should upgrade to retain support
+    * 1.19.0, 1.19.1, 1.17.1, and 1.16.5 are now officially considered EOL, and users should upgrade to retain support
 * You can no longer set the home of a villager who is either there temporarily or does not require a home
 * Fixed trades
 * Fixed equipment dropping
@@ -582,7 +855,7 @@
     * This trait can be inherited from past/to future generations
     * Having this trait will change their dominant hand in most tasks to be their left hand (Known to the player as the
       off-hand slot)
-    * Some examples of this include Work Tasks, EquipmentSet's and Melee Attacks (For Equipment, if a preset already
+    * Some examples of this include Work Tasks, EquipmentSet's, and Melee Attacks (For Equipment, if a preset already
       uses both hands, it'll remain unchanged.)
     * Given Minecraft was never intended to support this type of gameplay, further tuning may be required in a future
       update.
@@ -826,7 +1099,7 @@
 * Villagers will now use your editor name
 * Fixed letter author and creative mode usage
 * Strengthened Grim Reaper
-* Added mod support for atmospheric, autumity, berry good, buzzier bees, environmental, neopolitan and upgrade aquatic
+* Added mod support for atmospheric, autumity, berry good, buzzier bees, environmental, neopolitan, and upgrade aquatic
 * Villager now recognize and estimate the value of every (modded) armor, tool, sword, bow and food as a gift (accuracy
   not guaranteed)
 
