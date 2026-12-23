@@ -293,6 +293,7 @@
   "childp.interaction.sethome.success/8": "¡¿Esto es todo mío?!",
   "childp.interaction.sethome.success/9": "¿¡Puedes ayudarme a decorarlo más tarde!?",
   "child.interaction.sethome.success/1": "Este lugar está bien, supongo.",
+  "interaction.sethome.already_assigned/1": "This is already my home; I'll keep it as my assigned home.",
   "interaction.sethome.temporary/1": "Gracias, pero no estaré aquí tanto tiempo.",
   "interaction.sethome.temporary/2": "Este lugar parece bonito %1$s, pero sólo estoy de paso.",
   "interaction.sethome.temporary/3": "No puedo quedarme mucho tiempo, quizás en otra ocasión.",
