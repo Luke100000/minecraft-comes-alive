@@ -1,8 +1,8 @@
 package net.conczin.mca.client.render;
 
+import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
-import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.blaze3d.vertex.VertexFormatElement;
 import net.conczin.mca.FamilyTreeTestSupport;
 import net.minecraft.client.renderer.SubmitNodeCollector;
@@ -15,10 +15,7 @@ import java.lang.reflect.Proxy;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertSame;
-import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.*;
 
 class SkinTintBuffersTest {
     private static final Identifier SKIN = Identifier.parse("mca:test_skin");
@@ -109,6 +106,19 @@ class SkinTintBuffersTest {
             throw new IllegalStateException("render failure");
         }));
 
+        assertNull(SkinTintBuffers.currentRenderTint());
+    }
+
+    @Test
+    void activeTintStaysOnItsRenderThread() {
+        SkinTintBuffers.TintSubmission submission = () -> new SkinTintBuffers.TintContext(SKIN, SLIM, TINT);
+        SkinTintBuffers.TintContext[] seen = {submission.mca$getSkinTint()};
+        SkinTintBuffers.withRenderedTint(submission, RenderTypes.entitySolid(SKIN), () -> {
+            Thread worker = new Thread(() -> seen[0] = SkinTintBuffers.currentRenderTint());
+            worker.start();
+            assertDoesNotThrow(() -> worker.join());
+        });
+        assertNull(seen[0], "Chunk builders reserving vertices must not pick up the render thread's tint");
         assertNull(SkinTintBuffers.currentRenderTint());
     }
 
