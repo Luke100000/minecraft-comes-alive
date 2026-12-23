@@ -12,4 +12,5 @@ public class TombstoneBlockEntityRenderState extends BlockEntityRenderState {
     float yaw;
     float rotation;
     float textTop;
+    boolean outline;
 }

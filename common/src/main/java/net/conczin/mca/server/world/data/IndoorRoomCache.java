@@ -1,7 +1,11 @@
 package net.conczin.mca.server.world.data;
 
+import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import net.conczin.mca.entity.ai.BedPoiCompatibility;
 import net.conczin.mca.util.MaxSizeHashMap;
+import net.conczin.mca.util.WorldUtils;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.block.Blocks;
@@ -15,6 +19,7 @@ import java.util.*;
 /** Village-first O(1) room lookup with a small bounded TTL cache for unregistered shelter beds. */
 public final class IndoorRoomCache {
     static final long TTL_TICKS = 100L;
+    private static final int MAX_OBSERVATIONS = 4096;
     private static final long VALIDATION_TICKS = 40L;
     private static final int MAX_UNREGISTERED_ENTRIES = 64;
     private static final int MAX_SCAN_CELLS = 512;
@@ -255,7 +260,7 @@ public final class IndoorRoomCache {
 
     void tick(long now) {
         if (now % TTL_TICKS == 0) {
-            unregistered.entrySet().removeIf(entry -> now >= entry.getValue().expiresAt || !isLoaded(entry.getKey()));
+            unregistered.entrySet().removeIf(entry -> now >= entry.getValue().expiresAt + TTL_TICKS || !isLoaded(entry.getKey()));
             registeredValidations.entrySet().removeIf(entry -> now >= entry.getValue().expiresAt);
             if (registeredRooms.size() > MAX_UNREGISTERED_ENTRIES) {
                 registeredRooms.clear();
@@ -278,17 +283,32 @@ public final class IndoorRoomCache {
         long now = level.getGameTime();
         CachedUnregistered direct = unregistered.get(source);
         if (direct != null) {
-            if (now < direct.expiresAt && isLoaded(source)) return direct;
+            if (isLoaded(source)) {
+                if (now < direct.expiresAt) return direct;
+                if (direct.reusable(now)) {
+                    CachedUnregistered renewed = direct.renew(now);
+                    unregistered.put(source, renewed);
+                    return renewed;
+                }
+            }
             unregistered.remove(source);
         }
         for (var iterator = unregistered.entrySet().iterator(); iterator.hasNext(); ) {
             var candidateEntry = iterator.next();
             CachedUnregistered candidate = candidateEntry.getValue();
-            if (now >= candidate.expiresAt || !isLoaded(candidateEntry.getKey())) {
+            if (!isLoaded(candidateEntry.getKey())) {
                 iterator.remove();
                 continue;
             }
             if (candidate.floor != null && candidate.floor.cellAt(source).isPresent()) {
+                if (now >= candidate.expiresAt) {
+                    if (!candidate.reusable(now)) {
+                        iterator.remove();
+                        continue;
+                    }
+                    candidate = candidate.renew(now);
+                    candidateEntry.setValue(candidate);
+                }
                 return candidate;
             }
         }
@@ -303,6 +323,7 @@ public final class IndoorRoomCache {
 
     private CachedUnregistered discoverUnregistered(BlockPos source, long now, int[] budget) {
         NonLoadingBlocks blocks = nonLoadingBlocks();
+        blocks.observed = new ObservedGeometry(now);
         SelectedFloorScanner.Result scan = SelectedFloorScanner.scan(blocks, source, MAX_SCAN_CELLS, MAX_SCAN_RADIUS);
         if (scan.result() == Building.validationResult.SIZE_LIMIT && !blocks.missingColumn && budget[0] > 0) {
             budget[0]--;
@@ -311,7 +332,7 @@ public final class IndoorRoomCache {
         if (blocks.missingColumn || scan.result() != Building.validationResult.SUCCESS || scan.floor() == null) {
             Building.validationResult failure = blocks.missingColumn
                     ? Building.validationResult.BLOCK_LIMIT : scan.result();
-            return new CachedUnregistered(null, Set.of(), List.of(), failure, now + TTL_TICKS);
+            return new CachedUnregistered(null, Set.of(), List.of(), failure, now + TTL_TICKS, null);
         }
         List<Room> rooms = StructureScanner.components(blocks, scan).stream()
                 .filter(component -> component.area() >= RoomPartitioner.MIN_ROOM_AREA)
@@ -319,10 +340,10 @@ public final class IndoorRoomCache {
                 .toList();
         if (blocks.missingColumn) {
             return new CachedUnregistered(null, Set.of(), List.of(),
-                    Building.validationResult.BLOCK_LIMIT, now + TTL_TICKS);
+                    Building.validationResult.BLOCK_LIMIT, now + TTL_TICKS, null);
         }
         return new CachedUnregistered(scan.floor(), scan.adjacentFloorSeeds(), rooms,
-                Building.validationResult.SUCCESS, now + TTL_TICKS);
+                Building.validationResult.SUCCESS, now + TTL_TICKS, rooms.isEmpty() ? null : blocks.observed);
     }
 
     private boolean collectLoadedBeds(Set<BlockPos> floorCells, Set<BlockPos> bedHeads) {
@@ -340,7 +361,7 @@ public final class IndoorRoomCache {
     }
 
     private boolean isLoaded(BlockPos pos) {
-        return level.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4) != null;
+        return WorldUtils.isBlockLoaded(level, pos);
     }
 
     NonLoadingBlocks nonLoadingBlocks() {
@@ -349,10 +370,22 @@ public final class IndoorRoomCache {
 
     final class NonLoadingBlocks implements SelectedFloorScanner.LoadedColumns, FloorCeilingResolver.ColumnHeight {
         private boolean missingColumn;
+        private ObservedGeometry observed;
+
+        private boolean canRecord(BlockPos pos) {
+            // Packed observations wrap beyond 12-bit Y. Use normal expiry there.
+            if (observed != null && BlockPos.getY(pos.asLong()) != pos.getY()) observed = null;
+            return observed != null;
+        }
 
         @Override
         public boolean hasColumn(BlockPos pos) {
-            return isLoaded(pos);
+            boolean loaded = isLoaded(pos);
+            if (canRecord(pos)) {
+                if (!loaded) observed = null;
+                else observed.chunks.add(BlockPos.asLong(pos.getX() & ~15, pos.getY() & ~15, pos.getZ() & ~15));
+            }
+            return loaded;
         }
 
         @Override
@@ -362,23 +395,31 @@ public final class IndoorRoomCache {
 
         @Override
         public int highestBlockY(BlockPos pos) {
-            var chunk = level.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4);
-            if (chunk == null) {
+            if (!isLoaded(pos)) {
                 missingColumn = true;
                 return level.getMinY() - 1;
             }
-            return chunk.getHeight(Heightmap.Types.WORLD_SURFACE, pos.getX() & 15, pos.getZ() & 15);
+            int height = level.getHeight(Heightmap.Types.WORLD_SURFACE, pos.getX(), pos.getZ()) - 1;
+            if (canRecord(pos)) {
+                observed.heights.put(pos.asLong(), height);
+                if (observed.heights.size() > MAX_OBSERVATIONS) observed = null;
+            }
+            return height;
         }
 
         @Override
         public BlockState getBlockState(BlockPos pos) {
-            if (level.isOutsideBuildHeight(pos)) return Blocks.VOID_AIR.defaultBlockState();
-            var chunk = level.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4);
-            if (chunk == null) {
+            if (!level.isInWorldBounds(pos)) return Blocks.VOID_AIR.defaultBlockState();
+            BlockState state = WorldUtils.getLoadedBlockState(level, pos);
+            if (state == null) {
                 missingColumn = true;
                 return Blocks.AIR.defaultBlockState();
             }
-            return chunk.getBlockState(pos);
+            if (canRecord(pos)) {
+                observed.states.put(pos.asLong(), state);
+                if (observed.states.size() > MAX_OBSERVATIONS) observed = null;
+            }
+            return state;
         }
 
         @Override
@@ -386,12 +427,12 @@ public final class IndoorRoomCache {
 
         @Override
         public BlockEntity getBlockEntity(BlockPos pos) {
-            var chunk = level.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4);
-            if (chunk == null) {
+            observed = null;
+            if (!isLoaded(pos)) {
                 missingColumn = true;
                 return null;
             }
-            return chunk.getBlockEntity(pos);
+            return level.getBlockEntity(pos);
         }
 
         @Override
@@ -399,6 +440,37 @@ public final class IndoorRoomCache {
 
         @Override
         public int getMinY() { return level.getMinY(); }
+    }
+
+    // Replay exactly the scanner's reads, including sky limits and exterior cells outside
+    // the room. Missing chunks, dynamic block entities and oversized scans use ordinary expiry.
+    private final class ObservedGeometry {
+        private final Long2ObjectOpenHashMap<BlockState> states = new Long2ObjectOpenHashMap<>();
+        private final Long2IntOpenHashMap heights = new Long2IntOpenHashMap();
+        private final LongOpenHashSet chunks = new LongOpenHashSet();
+        private final long scannedAt;
+
+        private ObservedGeometry(long now) {
+            scannedAt = now;
+        }
+
+        private boolean unchanged(long now) {
+            if (now - scannedAt >= 6 * TTL_TICKS) return false;
+            var pos = new BlockPos.MutableBlockPos();
+            var blocks = nonLoadingBlocks();
+            for (var it = chunks.iterator(); it.hasNext();) {
+                if (!isLoaded(pos.set(it.nextLong()))) return false;
+            }
+            for (var it = heights.long2IntEntrySet().fastIterator(); it.hasNext();) {
+                var entry = it.next();
+                if (blocks.highestBlockY(pos.set(entry.getLongKey())) != entry.getIntValue()) return false;
+            }
+            for (var it = states.long2ObjectEntrySet().fastIterator(); it.hasNext();) {
+                var entry = it.next();
+                if (blocks.getBlockState(pos.set(entry.getLongKey())) != entry.getValue()) return false;
+            }
+            return !blocks.missingColumn;
+        }
     }
 
     public record Room(Set<BlockPos> floorCells) {
@@ -449,5 +521,14 @@ public final class IndoorRoomCache {
     private record RegisteredValidation(Set<BlockPos> floorCells, boolean valid, long expiresAt) { }
     private record CachedRegisteredRoom(Set<BlockPos> sourceCells, Room room) { }
     private record CachedUnregistered(FloorGeometry floor, Set<BlockPos> adjacentFloorSeeds,
-                                      List<Room> rooms, Building.validationResult failure, long expiresAt) { }
+                                      List<Room> rooms, Building.validationResult failure, long expiresAt,
+                                      ObservedGeometry observed) {
+        boolean reusable(long now) {
+            return observed != null && observed.unchanged(now);
+        }
+
+        CachedUnregistered renew(long now) {
+            return new CachedUnregistered(floor, adjacentFloorSeeds, rooms, failure, now + TTL_TICKS, observed);
+        }
+    }
 }

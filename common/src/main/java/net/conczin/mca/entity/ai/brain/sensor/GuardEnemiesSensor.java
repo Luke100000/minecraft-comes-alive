@@ -14,6 +14,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.TagKey;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.ai.memory.MemoryModuleType;
@@ -125,7 +126,7 @@ public class GuardEnemiesSensor extends Sensor<LivingEntity> {
         villager.getBrain().setMemory(MemoryModuleType.NEAREST_LIVING_ENTITIES, nearbyEntities);
         villager.getBrain().setMemory(
                 MemoryModuleType.NEAREST_VISIBLE_LIVING_ENTITIES,
-                new NearestVisibleLivingEntities(world, villager, nearbyEntities)
+                new NearbyEntities(world, villager, nearbyEntities)
         );
 
         if (!shouldScan) {
@@ -264,6 +265,32 @@ public class GuardEnemiesSensor extends Sensor<LivingEntity> {
                 : TARGET_CONDITIONS;
         return conditions.test((ServerLevel) guard.level(), rangeAnchor, target)
                 && guard.getSensing().hasLineOfSight(target);
+    }
+
+    // Index the exact snapshot vanilla uses. A separately timed player sensor can be
+    // stale, and a player can move into interaction range between sensor updates.
+    private static final class NearbyEntities extends NearestVisibleLivingEntities {
+        private final List<LivingEntity> players;
+
+        NearbyEntities(ServerLevel level, LivingEntity observer, List<LivingEntity> nearby) {
+            super(level, observer, nearby);
+            List<LivingEntity> found = List.of();
+            for (var candidate : nearby) {
+                if (candidate.getType() != EntityTypes.PLAYER) continue;
+                if (found.isEmpty()) found = new ArrayList<>(1);
+                found.add(candidate);
+            }
+            players = found;
+        }
+    }
+
+    public static boolean hasPlayerInRange(VillagerEntityMCA villager, int range) {
+        var visible = villager.getBrain().getMemoryInternal(MemoryModuleType.NEAREST_VISIBLE_LIVING_ENTITIES).orElse(null);
+        if (!(visible instanceof NearbyEntities nearby)) return visible != null;
+        for (var player : nearby.players) {
+            if (player.distanceToSqr(villager) <= range * range) return true;
+        }
+        return false;
     }
 
     public static boolean isGuardEnemy(LivingEntity entity, LivingEntity guard) {

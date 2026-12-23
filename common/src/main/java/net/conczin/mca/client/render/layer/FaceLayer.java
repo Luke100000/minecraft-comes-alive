@@ -17,11 +17,14 @@ import net.minecraft.client.renderer.entity.state.AvatarRenderState;
 import net.minecraft.client.renderer.entity.LivingEntityRenderer;
 import net.minecraft.client.renderer.entity.RenderLayerParent;
 import net.minecraft.resources.Identifier;
+import net.minecraft.util.ARGB;
 import net.minecraft.util.Util;
 import org.jspecify.annotations.Nullable;
 
 import java.io.InputStream;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -30,6 +33,10 @@ import java.util.concurrent.TimeUnit;
 
 public class FaceLayer extends VillagerLayer {
     private static final int OPAQUE_WHITE = 0xFFFFFFFF;
+    private static final int MAX_COMPOSED_EYES = 256;
+    private static final ArrayDeque<RetiredEye> RETIRED_EYES = new ArrayDeque<>();
+    private static final LinkedHashMap<ComposedEyeKey, ComposedEye> COMPOSED_EYES =
+            new LinkedHashMap<>(MAX_COMPOSED_EYES, 0.75F, true);
     private static final Map<EyeLayerKey, EyeLayerTextures> EYE_TEXTURE_CACHE = new ConcurrentHashMap<>();
     private static final Map<Integer, Identifier> BLINK_TEXTURE_CACHE = new ConcurrentHashMap<>();
 
@@ -39,7 +46,7 @@ public class FaceLayer extends VillagerLayer {
 
 
     @Override
-    protected boolean isTranslucent() {
+    protected boolean cullBackFaces() {
         return true;
     }
 
@@ -54,37 +61,89 @@ public class FaceLayer extends VillagerLayer {
         EyeTextureLayers.Appearance eyes = visuals.eyes();
         Identifier skin = eyes.texture();
         if (visuals.isBlinking()) {
-            Identifier blink = getBlinkSkin(eyes.height());
-            if (canUse(blink)) {
+            if (canUse(EyeTextureLayers.BLINK_TEXTURE)) {
+                Identifier blink = getBlinkSkin(eyes.height());
                 var modelState = model.capture(getParentModel(), state, visuals, false, false, true);
                 renderModel(poseStack, collector, light, state, modelState, OPAQUE_WHITE, blink, overlay, visibility);
             }
             return;
         }
 
-        if (!canUse(skin)) return;
-        var modelState = model.capture(getParentModel(), state, visuals, false, false, true);
         if (eyes.definition() == null) {
-            renderModel(poseStack, collector, light, state, modelState, OPAQUE_WHITE, skin, overlay, visibility);
+            if (canUse(skin)) {
+                var modelState = model.capture(getParentModel(), state, visuals, false, false, true);
+                renderModel(poseStack, collector, light, state, modelState, OPAQUE_WHITE, skin, overlay, visibility);
+            }
             return;
         }
 
         EyeLayerTextures layers = getOrGenerateEyeLayers(skin, eyes.height());
+        if (layers.fixed() == null && layers.masks().length == 0) return;
+        var modelState = model.capture(getParentModel(), state, visuals, false, false, true);
+        float time = visuals.tickCount() + tickDelta;
+        int right = eyes.color(time, false);
+        int left = eyes.heterochromia() ? eyes.color(time, true) : right;
+        drawEyes(eyes.definition(), layers, left, right, eyes.brightness(), eyes.rainbow(),
+                (texture, tint) -> renderModel(poseStack, collector, light, state, modelState, tint, texture, overlay, visibility));
+    }
+
+    static void drawEyes(EyeDefinition definition, EyeLayerTextures layers,
+                         int left, int right, float brightness, boolean rainbow, DrawTone draw) {
         if (layers.masks().length != 0) {
-            float time = visuals.tickCount() + tickDelta;
-            int right = eyes.color(time, false);
-            int left = eyes.heterochromia() ? eyes.color(time, true) : right;
-            layers.renderTones(eyes.definition(), left, right, eyes.brightness(), (texture, tint) ->
-                    renderModel(poseStack, collector, light, state, modelState, tint, texture, overlay, visibility));
+            if (!rainbow) {
+                var rightTones = EyeTextureLayers.resolveTones(definition, right, brightness);
+                var leftTones = left == right ? rightTones : EyeTextureLayers.resolveTones(definition, left, brightness);
+                Identifier composed = getOrCompose(layers, rightTones, leftTones);
+                if (composed != null) {
+                    draw.draw(composed, OPAQUE_WHITE);
+                    return;
+                }
+            }
+            layers.renderTones(definition, left, right, brightness, draw);
         }
-        if (layers.fixed() != null) {
-            renderModel(poseStack, collector, light, state, modelState, OPAQUE_WHITE, layers.fixed(), overlay, visibility);
+        if (layers.fixed() != null) draw.draw(layers.fixed(), OPAQUE_WHITE);
+    }
+
+    private static @Nullable Identifier getOrCompose(EyeLayerTextures layers, EyeDefinition.Tones rightTones,
+                                                       EyeDefinition.Tones leftTones) {
+        var key = new ComposedEyeKey(layers.textures(), layers.masks()[0].key, rightTones, leftTones);
+        var cached = COMPOSED_EYES.get(key);
+        if (cached != null) {
+            if (cached.texture() != null && key.textures().pixels(cached.texture()) != null) return cached.texture();
+            if (cached.texture() == null && Util.getNanos() - cached.retryAfter() < 0) return null;
+        }
+        // 26.1.2 keeps submitted draws alive until the owning render frame ends.
+        // Do not flood that retirement queue during a frame with many palettes.
+        while (!RETIRED_EYES.isEmpty() && !RETIRED_EYES.getFirst().isStillLive()) RETIRED_EYES.removeFirst();
+        if (RETIRED_EYES.size() >= MAX_COMPOSED_EYES) return null;
+
+        Identifier composed = layers.compose(rightTones, leftTones);
+        long retryAfter = composed == null ? Util.getNanos() + TimeUnit.SECONDS.toNanos(30) : 0L;
+        COMPOSED_EYES.put(key, new ComposedEye(composed, retryAfter));
+        if (COMPOSED_EYES.size() > MAX_COMPOSED_EYES) {
+            var evicted = COMPOSED_EYES.pollFirstEntry();
+            retireComposed(evicted.getKey().textures(), evicted.getValue().texture());
+        }
+        return composed;
+    }
+
+    private static void retireComposed(TextureStore textures, @Nullable Identifier id) {
+        if (id == null) return;
+        textures.retire(id);
+        if (textures.pixels(id) != null) RETIRED_EYES.addLast(new RetiredEye(textures, id));
+    }
+
+    private record ComposedEyeKey(TextureStore textures, EyeLayerKey eye, EyeDefinition.Tones right, EyeDefinition.Tones left) {}
+    private record ComposedEye(@Nullable Identifier texture, long retryAfter) {}
+    private record RetiredEye(TextureStore textures, Identifier id) {
+        boolean isStillLive() {
+            return textures.pixels(id) != null;
         }
     }
 
     private Identifier getBlinkSkin(int height) {
         Identifier blink = EyeTextureLayers.BLINK_TEXTURE;
-        if (height == 0 || !canUse(blink)) {
+        if (height == 0) {
             return blink;
         }
         return BLINK_TEXTURE_CACHE.computeIfAbsent(height, offset -> generateBlink(blink, offset));
@@ -111,6 +170,8 @@ public class FaceLayer extends VillagerLayer {
 
     public static void clearGeneratedEyeTextureCache() {
         EYE_TEXTURE_CACHE.values().forEach(EyeLayerTextures::release);
+        COMPOSED_EYES.forEach((key, value) -> retireComposed(key.textures(), value.texture()));
+        COMPOSED_EYES.clear();
         EYE_TEXTURE_CACHE.clear();
         BLINK_TEXTURE_CACHE.values().forEach(GeneratedTextures::retire);
         BLINK_TEXTURE_CACHE.clear();
@@ -122,6 +183,7 @@ public class FaceLayer extends VillagerLayer {
     }
 
     private EyeLayerTextures generateEyeLayers(EyeLayerKey key) {
+        if (!canUse(key.id())) return new EyeLayerTextures(GENERATED, null, new ToneMask[0]);
         try {
             return generateSingle(key);
         } catch (Exception exception) {
@@ -260,7 +322,51 @@ public class FaceLayer extends VillagerLayer {
             }
         }
 
+        @Nullable Identifier compose(EyeDefinition.Tones rightTones, EyeDefinition.Tones leftTones) {
+            NativeImage fixedPixels = fixed == null ? null : textures.pixels(fixed);
+            NativeImage reference = fixedPixels != null ? fixedPixels : textures.pixels(masks[0].full);
+            if (reference == null) return null;
+            int width = reference.getWidth(), height = reference.getHeight();
+            NativeImage pixels = new NativeImage(width, height, true);
+            boolean transferred = false;
+            try {
+                if (fixedPixels != null) {
+                    fixedPixels.copyRect(pixels, 0, 0, 0, 0, width, height, false, false);
+                }
+                for (ToneMask mask : masks) {
+                    NativeImage layer = textures.pixels(mask.full);
+                    if (layer == null) return null;
+                    int right = mask.toneColor(rightTones), left = mask.toneColor(leftTones);
+                    for (int y = 0; y < height; y++) {
+                        for (int x = 0; x < width; x++) {
+                            int pixel = layer.getPixel(x, y);
+                            if ((pixel >>> 24) != 0) {
+                                pixels.setPixel(x, y, ARGB.multiply(pixel, x >= mask.splitX ? left : right));
+                            }
+                        }
+                    }
+                }
+                var eyeKey = masks[0].key;
+                Identifier base = eyeTextureId(eyeKey.id(), "composed", EyeTextureLayers.Side.FULL, eyeKey.height());
+                transferred = true; // TextureStore owns the pixels even when registration fails.
+                return textures.register(base, pixels);
+            } catch (RuntimeException failure) {
+                MCA.LOGGER.warn("Failed to compose eye texture; falling back to eye masks", failure);
+                return null;
+            } finally {
+                if (!transferred) pixels.close();
+            }
+        }
+
         void release() {
+            if (masks.length != 0) {
+                COMPOSED_EYES.entrySet().removeIf(entry -> {
+                    var key = entry.getKey();
+                    if (key.textures() != textures || !key.eye().equals(masks[0].key)) return false;
+                    retireComposed(textures, entry.getValue().texture());
+                    return true;
+                });
+            }
             if (fixed != null) textures.retire(fixed);
             for (ToneMask mask : masks) {
                 textures.retire(mask.full);
@@ -293,13 +399,16 @@ public class FaceLayer extends VillagerLayer {
             this.right = right;
         }
 
-        int color(EyeDefinition.Tones tones, float brightness) {
-            int base = switch (tone) {
+        int toneColor(EyeDefinition.Tones tones) {
+            return switch (tone) {
                 case SHADOW -> tones.shadow();
                 case PRIMARY -> tones.primary();
                 case HIGHLIGHT -> tones.highlight();
             };
-            return EyeTextureLayers.applyBrightness(base, brightness);
+        }
+
+        int color(EyeDefinition.Tones tones, float brightness) {
+            return EyeTextureLayers.applyBrightness(toneColor(tones), brightness);
         }
 
         boolean ensureSplit() {

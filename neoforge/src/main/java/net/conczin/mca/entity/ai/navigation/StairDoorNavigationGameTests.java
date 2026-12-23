@@ -376,6 +376,29 @@ public final class StairDoorNavigationGameTests {
     }
 
     @GameTest(batch = BATCH, templateNamespace = "mca", template = "gametest/isolated_ai_arena", timeoutTicks = 180)
+    public static void villagerLeavesDoorwayWithoutReplanning(GameTestHelper helper) {
+        BlockPos door = prepareSnowDoorCorridor(helper).east();
+        ServerLevel level = helper.getLevel();
+        level.setBlock(door, level.getBlockState(door).setValue(DoorBlock.FACING, Direction.WEST), 3);
+        VillagerEntityMCA actor = spawnProbe(helper, Vec3.atBottomCenterOf(door).add(0, 0, -0.15D));
+        helper.assertTrue(level.noCollision(actor), "villager must fit inside the closed doorway");
+        BlockPos target = door.east(4);
+        var before = PathRequestDiagnostics.recomputeSnapshot(actor);
+        startWalking(helper, actor, target, true);
+        boolean[] opened = {false};
+        helper.onEachTick(() -> {
+            opened[0] |= level.getBlockState(door).getValue(DoorBlock.OPEN);
+            if (actor.distanceToSqr(Vec3.atBottomCenterOf(target)) < 0.64D && actor.onGround()) {
+                helper.assertTrue(opened[0], "villager bypassed the closed panel");
+                helper.assertTrue(PathRequestDiagnostics.recomputeSnapshot(actor).equals(before),
+                        "opening the first path node invalidated the route");
+                actor.discard();
+                helper.succeed();
+            }
+        });
+    }
+
+    @GameTest(batch = BATCH, templateNamespace = "mca", template = "gametest/isolated_ai_arena", timeoutTicks = 180)
     public static void raisedSnowStartWalksThroughClosedDoor(GameTestHelper helper) {
         BlockPos snow = prepareSnowDoorCorridor(helper);
         VillagerEntityMCA actor = spawnProbe(helper, Vec3.atBottomCenterOf(snow).add(0, 0.25D, 0));
@@ -476,6 +499,60 @@ public final class StairDoorNavigationGameTests {
         helper.succeedWhen(() -> helper.assertTrue(actor.onGround() && actor.getBlockX() == slab.getX()
                         && actor.getBlockZ() == slab.getZ() && Math.abs(actor.getY() - (slab.getY() + 0.5D)) < 0.02D,
                 "villager must physically reach the slab surface: " + actor.position()));
+    }
+
+    @GameTest(batch = BATCH, templateNamespace = "mca", template = "gametest/isolated_ai_arena", timeoutTicks = 180)
+    public static void groundedOverhangRejectsJumpAcrossUnsupportedGap(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        BlockPos arena = helper.absolutePos(new BlockPos(40, 3, 40));
+        prepareArea(helper, arena, 5, 7);
+        BlockPos feet = arena.above(3);
+        level.setBlock(feet.below(), Blocks.SPRUCE_SLAB.defaultBlockState().setValue(SlabBlock.TYPE, SlabType.BOTTOM), 3);
+        level.setBlock(feet.east().below(), Blocks.SPRUCE_SLAB.defaultBlockState().setValue(SlabBlock.TYPE, SlabType.TOP), 3);
+        level.setBlock(feet.west().below(), Blocks.DYED_TERRACOTTA.pick(net.minecraft.world.item.DyeColor.WHITE).defaultBlockState(), 3);
+        level.setBlock(feet.west(), Blocks.DYED_TERRACOTTA.pick(net.minecraft.world.item.DyeColor.WHITE).defaultBlockState(), 3);
+        VillagerEntityMCA actor = spawnProbe(helper, Vec3.atBottomCenterOf(feet).add(0.45D, 0.0D, 0.0D));
+        BlockPos target = feet.west().above();
+        helper.assertTrue(actor.onGround() && actor.blockPosition().equals(feet)
+                        && Math.abs(actor.getY() - feet.getY()) < 0.02D,
+                "actor must start grounded on the east top-slab overhang above the lower slab: " + actor.position());
+        double dx = (target.getX() + 0.5D) - actor.getX();
+        double dz = (target.getZ() + 0.5D) - actor.getZ();
+        helper.assertTrue(dx * dx + dz * dz > Math.max(1.0F, actor.getBbWidth()),
+                "actor must start outside MoveControl jump range");
+
+        Path path = actor.getNavigation().createPath(target, 0);
+        helper.assertTrue(path == null || !path.canReach(),
+                "the villager drops onto the lower slab before MoveControl enters jump range: " + describe(path));
+        helper.succeed();
+    }
+
+    @GameTest(batch = BATCH, templateNamespace = "mca", template = "gametest/isolated_ai_arena", timeoutTicks = 180)
+    public static void groundedOverhangInJumpRangeCanJumpToFullBlock(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        BlockPos arena = helper.absolutePos(new BlockPos(40, 3, 40));
+        prepareArea(helper, arena, 5, 7);
+        BlockPos feet = arena.above(3);
+        level.setBlock(feet.below(), Blocks.SPRUCE_SLAB.defaultBlockState().setValue(SlabBlock.TYPE, SlabType.BOTTOM), 3);
+        level.setBlock(feet.south().below(), Blocks.SPRUCE_SLAB.defaultBlockState().setValue(SlabBlock.TYPE, SlabType.TOP), 3);
+        level.setBlock(feet.west().below(), Blocks.DYED_TERRACOTTA.pick(net.minecraft.world.item.DyeColor.WHITE).defaultBlockState(), 3);
+        level.setBlock(feet.west(), Blocks.DYED_TERRACOTTA.pick(net.minecraft.world.item.DyeColor.WHITE).defaultBlockState(), 3);
+        VillagerEntityMCA actor = spawnProbe(helper, Vec3.atBottomCenterOf(feet).add(-0.15D, 0.0D, 0.45D));
+        BlockPos target = feet.west().above();
+        helper.assertTrue(actor.onGround() && actor.blockPosition().equals(feet)
+                        && Math.abs(actor.getY() - feet.getY()) < 0.02D,
+                "actor must start grounded on the south top-slab overhang above the lower slab: " + actor.position());
+        double dx = (target.getX() + 0.5D) - actor.getX();
+        double dz = (target.getZ() + 0.5D) - actor.getZ();
+        helper.assertTrue(dx * dx + dz * dz <= Math.max(1.0F, actor.getBbWidth()),
+                "actor must start inside MoveControl jump range");
+
+        Path path = actor.getNavigation().createPath(target, 0);
+        helper.assertTrue(path != null && path.canReach() && path.getEndNode().asBlockPos().equals(target),
+                "the overhang inside jump range must still admit the jump: " + describe(path));
+        startWalking(helper, actor, target, true);
+        helper.succeedWhen(() -> helper.assertTrue(actor.onGround() && actor.blockPosition().equals(target),
+                "villager must physically jump onto the adjacent full block: " + actor.position()));
     }
 
     @GameTest(batch = BATCH, templateNamespace = "mca", template = "gametest/isolated_ai_arena", timeoutTicks = 180)
@@ -947,6 +1024,7 @@ public final class StairDoorNavigationGameTests {
         helper.assertTrue(!level.noBlockCollision(actor, actor.getBoundingBox().move(0, -0.02D, 0)),
                 "stair start has no physical support");
         BlockPos target = door.east(3);
+        var before = PathRequestDiagnostics.recomputeSnapshot(actor);
         startWalking(helper, actor, target, mca);
         int[] openings = {0};
         int[] jumps = {0};
@@ -965,6 +1043,8 @@ public final class StairDoorNavigationGameTests {
             wasOpen[0] = open;
             Path path = actor.getNavigation().getPath();
             if (actor.distanceToSqr(Vec3.atBottomCenterOf(target)) < 0.64D && actor.onGround()) {
+                helper.assertTrue(!mca || PathRequestDiagnostics.recomputeSnapshot(actor).equals(before),
+                        "stair door invalidated the entry route");
                 helper.assertTrue(openings[0] == 1, "door cycled before entry: " + openings[0]);
                 helper.assertTrue(jumps[0] <= 1, "repeated jumping before entry: " + jumps[0]);
                 helper.assertTrue(crossedDoor[0], "actor reached the target without crossing the doorway");

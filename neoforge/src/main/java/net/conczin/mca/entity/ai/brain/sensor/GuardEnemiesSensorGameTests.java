@@ -23,6 +23,7 @@ import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.ai.attributes.Attributes;
+import net.minecraft.world.entity.projectile.arrow.AbstractArrow;
 import net.minecraft.world.entity.ai.memory.MemoryModuleType;
 import net.minecraft.world.entity.monster.zombie.Zombie;
 import net.minecraft.world.entity.ai.village.poi.PoiTypes;
@@ -54,9 +55,9 @@ public final class GuardEnemiesSensorGameTests {
     private GuardEnemiesSensorGameTests() {
     }
 
-    @GameTest(batch = "mca_guard_bedtime_far_enemy", templateNamespace = "minecraft",
-            template = "bastion/blocks/air", timeoutTicks = 240)
-    public static void distantEnemyDoesNotKeepGuardAwakeAtBedtime(GameTestHelper helper) {
+    private record Bedtime(VillagerEntityMCA guard, Zombie target, BlockPos head, BlockPos encounter) {}
+
+    private static Bedtime prepareBedtime(GameTestHelper helper, VillagerProfession profession) {
         cleanupTestEntities();
         var level = helper.getLevel();
         originalBedtimeDayTime = getDayTime(level);
@@ -86,7 +87,8 @@ public final class GuardEnemiesSensorGameTests {
 
         // The one-block air template only forces its own chunk. Actor offsets
         // can cross that boundary; getChunk alone does not enable entity ticks.
-        for (BlockPos actorPos : List.of(guardPos, enemyPos, foot, head)) {
+        BlockPos encounter = head.east(profession == ProfessionsMCA.ARCHER ? 6 : 2);
+        for (BlockPos actorPos : List.of(guardPos, enemyPos, foot, head, encounter)) {
             ChunkPos chunk = ChunkPos.containing(actorPos);
             if (!level.getForceLoadedChunks().contains(chunk.pack())) {
                 BEDTIME_FORCED_CHUNKS.add(chunk);
@@ -96,7 +98,7 @@ public final class GuardEnemiesSensorGameTests {
         }
         VillagerEntityMCA guard = VillagerFactory.newVillager(level)
                 .withAge(0)
-                .withProfession(ProfessionsMCA.GUARD)
+                .withProfession(profession)
                 .withPosition(Vec3.atBottomCenterOf(guardPos))
                 .withName("Guard Bedtime Combat Probe")
                 .spawn(EntitySpawnReason.STRUCTURE);
@@ -135,6 +137,17 @@ public final class GuardEnemiesSensorGameTests {
         guard.getBrain().updateActivityFromSchedule(level.environmentAttributes(), level.getGameTime() + 21L, guard.position());
         helper.assertTrue(guard.getBrain().isActive(Activity.REST),
                 "guard did not enter its scheduled REST activity with no attack target");
+        return new Bedtime(guard, target, head, encounter);
+    }
+
+    @GameTest(batch = "mca_guard_bedtime_far_enemy", templateNamespace = "minecraft",
+            template = "bastion/blocks/air", timeoutTicks = 240)
+    public static void distantEnemyDoesNotKeepGuardAwakeAtBedtime(GameTestHelper helper) {
+        var fixture = prepareBedtime(helper, ProfessionsMCA.GUARD);
+        var level = helper.getLevel();
+        var guard = fixture.guard();
+        var target = fixture.target();
+        var head = fixture.head();
         long started = level.getGameTime();
         helper.onEachTick(() -> {
             if (guard.isSleeping()) {
@@ -161,6 +174,83 @@ public final class GuardEnemiesSensorGameTests {
                         + ", pos=" + guard.position());
             }
         });
+    }
+
+    @GameTest(batch = "mca_guard_wake", templateNamespace = "minecraft",
+            template = "bastion/blocks/air", timeoutTicks = 520)
+    public static void sleepingGuardGetsUpToFight(GameTestHelper helper) {
+        checkSleepingDefender(helper, ProfessionsMCA.GUARD);
+    }
+
+    @GameTest(batch = "mca_archer_wake", templateNamespace = "minecraft",
+            template = "bastion/blocks/air", timeoutTicks = 520)
+    public static void sleepingArcherGetsUpToShoot(GameTestHelper helper) {
+        checkSleepingDefender(helper, ProfessionsMCA.ARCHER);
+    }
+
+    private static void checkSleepingDefender(GameTestHelper helper, VillagerProfession profession) {
+        var fixture = prepareBedtime(helper, profession);
+        var level = helper.getLevel();
+        var guard = fixture.guard();
+        var target = fixture.target();
+        var head = fixture.head();
+        boolean archer = profession == ProfessionsMCA.ARCHER;
+        // Keep fighting beyond vanilla's 100-tick wake cooldown.
+        target.getAttribute(Attributes.MAX_HEALTH).setBaseValue(500);
+        target.setHealth(500);
+        target.getAttribute(Attributes.KNOCKBACK_RESISTANCE).setBaseValue(1);
+        helper.onEachTick(new Runnable() {
+            int engaged;
+            boolean approached;
+            boolean attacked;
+
+            @Override
+            public void run() {
+                if (!approached) {
+                    if (guard.isSleeping()) {
+                        helper.assertTrue(guard.getSleepingPos().filter(head::equals).isPresent(), "wrong bed");
+                        helper.assertTrue(level.isPositionEntityTicking(fixture.encounter()),
+                                "fixture must keep the approaching zombie's chunk entity ticking");
+                        target.snapTo(Vec3.atBottomCenterOf(fixture.encounter()));
+                        approached = true;
+                    }
+                    return;
+                }
+                if (engaged >= 120) {
+                    if (guard.getSleepingPos().filter(head::equals).isPresent()) {
+                        helper.succeed();
+                    }
+                    return;
+                }
+                helper.assertTrue(target.isAlive(), "zombie disappeared before sustained combat");
+                if (guard.getBrain().isMemoryValue(MemoryModuleType.ATTACK_TARGET, target)) {
+                    engaged++;
+                }
+                if (engaged > 0) {
+                    helper.assertTrue(!guard.isSleeping() && !level.getBlockState(head).getValue(BedBlock.OCCUPIED),
+                            "defender still in bed during combat, held=" + guard.getItemInHand(guard.getDominantHand())
+                                    + ", drawing=" + guard.isUsingItem() + ", enemy health=" + target.getHealth());
+                    attacked |= archer
+                            ? !level.getEntitiesOfClass(AbstractArrow.class, guard.getBoundingBox().inflate(10),
+                                    arrow -> arrow.getOwner() == guard).isEmpty()
+                            : target.getLastHurtByMob() == guard;
+                    if (engaged >= 120) {
+                        helper.assertTrue(attacked, "defender never attacked the approaching zombie");
+                        target.discard();
+                    }
+                }
+            }
+        });
+    }
+
+    @AfterBatch(batch = "mca_guard_wake")
+    public static void restoreGuardWake(net.minecraft.server.level.ServerLevel level) {
+        restoreBedtimeGameTest(level);
+    }
+
+    @AfterBatch(batch = "mca_archer_wake")
+    public static void restoreArcherWake(net.minecraft.server.level.ServerLevel level) {
+        restoreBedtimeGameTest(level);
     }
 
     @GameTest(batch = "mca_guard_bedtime_near_enemy", templateNamespace = "minecraft",
@@ -669,5 +759,6 @@ public final class GuardEnemiesSensorGameTests {
 
     private static void setDayTime(ServerLevel level, long ticks) {
         level.clockManager().setTotalTicks(level.dimensionType().defaultClock().orElseThrow(), ticks);
+        level.environmentAttributes().invalidateTickCache();
     }
 }

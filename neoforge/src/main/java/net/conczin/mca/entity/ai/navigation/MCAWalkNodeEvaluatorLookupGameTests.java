@@ -106,6 +106,43 @@ public final class MCAWalkNodeEvaluatorLookupGameTests {
     }
 
     @GameTest(templateNamespace = "minecraft", template = "bastion/blocks/air", timeoutTicks = 100)
+    public static void candidateFootHazardsAreScannedOnceAndRefreshOnNextEvaluation(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        BlockPos feet = helper.absolutePos(new BlockPos(8, 2, 8));
+        prepareTransitionFloor(level, feet);
+        VillagerEntityMCA villager = VillagerFactory.newVillager(level).withAge(0)
+                .withPosition(Vec3.atBottomCenterOf(feet.west(2))).spawn(EntitySpawnReason.STRUCTURE);
+        villager.setNoAi(true);
+        BlockPos neighbor = feet.north();
+        var context = new PathfindingContext(level, villager) {
+            int neighborReads;
+
+            @Override
+            public PathType getPathTypeFromState(int x, int y, int z) {
+                if (neighbor.getX() == x && neighbor.getY() == y && neighbor.getZ() == z) neighborReads++;
+                return super.getPathTypeFromState(x, y, z);
+            }
+        };
+        DescendingCountingEvaluator evaluator = new DescendingCountingEvaluator();
+        try {
+            evaluator.prepare(new PathNavigationRegion(level, feet.offset(-4, -3, -4), feet.offset(4, 3, 4)), villager);
+            evaluator.installContext(context);
+            int x = feet.getX(), y = feet.getY(), z = feet.getZ();
+            helper.assertTrue(evaluator.getPathTypeOfMob(context, x, y, z, villager) == PathType.WALKABLE,
+                    "clear floor must be walkable");
+            helper.assertTrue(context.neighborReads == 1, "one candidate scanned the same neighbor " + context.neighborReads + " times");
+            level.setBlock(neighbor, Blocks.FIRE.defaultBlockState(), 3);
+            helper.assertTrue(evaluator.getPathTypeOfMob(context, x, y, z, villager) == PathType.FIRE_IN_NEIGHBOR,
+                    "new fire must be visible at the same coordinates on the next evaluation");
+            helper.succeed();
+        } finally {
+            evaluator.done();
+            level.setBlock(neighbor, Blocks.AIR.defaultBlockState(), 3);
+            villager.discard();
+        }
+    }
+
+    @GameTest(templateNamespace = "minecraft", template = "bastion/blocks/air", timeoutTicks = 100)
     public static void readsEachCandidateStateOnceAndKeepsSpecialTraversal(GameTestHelper helper) {
         ServerLevel level = helper.getLevel();
         BlockPos air = helper.absolutePos(new BlockPos(4, 2, 4));
@@ -613,6 +650,55 @@ public final class MCAWalkNodeEvaluatorLookupGameTests {
         });
     }
 
+    @GameTest(templateNamespace = "minecraft", template = "bastion/blocks/air", timeoutTicks = 100)
+    public static void transformedStartDoesNotSweepFromWorldPosition(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        BlockPos center = helper.absolutePos(new BlockPos(8, 2, 8));
+        BlockPos worldFeet = center.west(3);
+        BlockPos localFeet = center.east(3);
+        prepareTransitionFloor(level, center);
+        // This wall lies between coordinate frames, outside the actual local step.
+        level.setBlock(center, Blocks.STONE.defaultBlockState(), 3);
+        VillagerEntityMCA villager = VillagerFactory.newVillager(level).withAge(0)
+                .withPosition(Vec3.atBottomCenterOf(worldFeet).add(0, 0.25, 0)).spawn(EntitySpawnReason.STRUCTURE);
+        villager.setNoAi(true);
+        villager.setOnGround(true);
+        PathNavigationRegion region = new PathNavigationRegion(level, center.offset(-5, -3, -5), center.offset(5, 4, 5));
+        // Model Sable's redirects of the context position and vanilla start selection.
+        MCAWalkNodeEvaluator evaluator = new MCAWalkNodeEvaluator() {
+            private boolean selectingStart = true;
+
+            @Override
+            public void prepare(PathNavigationRegion region, Mob mob) {
+                super.prepare(region, mob);
+                this.currentContext = new PathfindingContext(region, mob) {
+                    @Override
+                    public BlockPos mobPosition() {
+                        return localFeet;
+                    }
+                };
+            }
+
+            @Override
+            protected Node getStartNode(BlockPos pos) {
+                if (!selectingStart) return super.getStartNode(pos);
+                selectingStart = false;
+                return super.getStartNode(localFeet);
+            }
+        };
+        try {
+            evaluator.prepare(region, villager);
+            Node start = evaluator.getStart();
+            helper.assertTrue(start.asBlockPos().equals(localFeet), "lost the transformed path start");
+            helper.assertTrue(transitionNeighbors(evaluator, start).contains(localFeet.north()),
+                    "world-space obstruction blocked a clear local step");
+            helper.succeed();
+        } finally {
+            evaluator.done();
+            villager.discard();
+        }
+    }
+
     private static void prepareTransitionFloor(ServerLevel level, BlockPos origin) {
         for (int x = -4; x <= 4; x++) {
             for (int z = -4; z <= 4; z++) {
@@ -633,6 +719,36 @@ public final class MCAWalkNodeEvaluatorLookupGameTests {
             positions.add(nodes[index].asBlockPos());
         }
         return positions;
+    }
+
+    @GameTest(templateNamespace = "minecraft", template = "bastion/blocks/air", timeoutTicks = 100)
+    public static void descentAndTrapdoorChecksShareClassifiedBlocks(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var origin = helper.absolutePos(new BlockPos(8, 2, 8));
+        prepareFlatArea(helper, origin, 4, 3);
+        var villager = VillagerFactory.newVillager(level).withAge(0).withPosition(Vec3.atBottomCenterOf(origin))
+                .spawn(EntitySpawnReason.STRUCTURE);
+        villager.setNoAi(true);
+        villager.setOnGround(true);
+        var evaluator = new DescendingCountingEvaluator();
+        try {
+            evaluator.prepare(new PathNavigationRegion(level, origin.offset(-4, -3, -4), origin.offset(4, 3, 4)), villager);
+            var context = new CountingContext(level, villager);
+            evaluator.installContext(context);
+            for (Direction side : Direction.Plane.HORIZONTAL) {
+                var ground = origin.relative(side).below();
+                evaluator.classify(ground);
+                helper.assertTrue(!evaluator.isOpenTrapdoor(ground.getX(), ground.getY(), ground.getZ()),
+                        "solid ground treated as an open hatch");
+            }
+            int extra = evaluator.addDescendingClimbableEntries(new Node[32], 0, origin);
+            helper.assertTrue(extra == 0, "solid floor admitted a climb");
+            helper.assertTrue(context.lookups == 5, "expected four adjacent blocks and one support read, got " + context.lookups);
+            helper.succeed();
+        } finally {
+            evaluator.done();
+            villager.discard();
+        }
     }
 
     private static final class DescendingCountingEvaluator extends MCAWalkNodeEvaluator {

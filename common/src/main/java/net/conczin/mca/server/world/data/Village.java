@@ -1299,45 +1299,60 @@ public class Village implements Iterable<Building> {
         });
     }
 
-    Building.validationResult updateRoomInheritance(Building room, boolean enabled, String forcedType) {
+    InheritanceChange updateRoomInheritance(Building room, boolean enabled, String forcedType) {
         if (room == null || !room.isFunctionalRoom() || buildings.get(room.getId()) != room) {
-            return Building.validationResult.NOT_IN_BUILDING;
+            return InheritanceChange.completed(Building.validationResult.NOT_IN_BUILDING);
         }
         boolean mainRoom = isMainRoom(room);
         boolean currentEnabled = mainRoom
                 ? isBuildingInheritanceEnabled(room)
                 : room.contributesToMain();
+        if (currentEnabled == enabled && forcedType == null) {
+            return InheritanceChange.completed(Building.validationResult.SUCCESS);
+        }
         List<String> matchingTypes = enabled ? List.of() : getMatchingRoomTypes(room).stream()
                 .map(BuildingType::name)
                 .toList();
         if (forcedType != null && !RoomTypeResolver.matchesTypeChoice(matchingTypes, forcedType)) {
-            return Building.validationResult.INVALID_TYPE;
+            return InheritanceChange.completed(Building.validationResult.INVALID_TYPE);
         }
-        if (currentEnabled && !enabled && forcedType == null
-                && RoomTypeResolver.requiresTypeChoice(matchingTypes)) {
-            return Building.validationResult.INVALID_TYPE;
+        if (currentEnabled == enabled) return InheritanceChange.completed(Building.validationResult.SUCCESS);
+        if (!enabled && forcedType == null && RoomTypeResolver.requiresTypeChoice(matchingTypes)) {
+            return new InheritanceChange(Building.validationResult.INVALID_TYPE, matchingTypes);
         }
-        if (currentEnabled == enabled) return Building.validationResult.SUCCESS;
+
 
         LogicalBuilding logical = mainRoom
                 ? getStructureFor(room).map(Structure::getLogicalBuildingId).map(logicalBuildings::get).orElse(null)
                 : null;
-        if (mainRoom && logical == null) return Building.validationResult.OVERLAP;
-        String automaticType = !enabled && forcedType == null
-                ? RoomTypeResolver.create(this).resolve(room).updatedType(null) : null;
-        if (!enabled && forcedType == null && automaticType == null) {
-            return Building.validationResult.INVALID_TYPE;
+        if (mainRoom && logical == null) return InheritanceChange.completed(Building.validationResult.OVERLAP);
+        String automaticType = null;
+        if (!enabled && forcedType == null) {
+            automaticType = matchingTypes.isEmpty()
+                    ? RoomTypeResolver.create(this).defaultDirectType(room)
+                    : matchingTypes.getFirst();
         }
+        String nextType = forcedType != null ? forcedType : automaticType;
 
         publishBuildingMutation(() -> {
             if (logical != null) logical.setInheritanceEnabled(enabled);
             else room.setContributesToMain(enabled);
             if (!enabled) {
-                room.setType(forcedType != null ? forcedType : automaticType);
+                room.setType(nextType);
                 room.setTypeForced(forcedType != null);
             }
         });
-        return Building.validationResult.SUCCESS;
+        return InheritanceChange.completed(Building.validationResult.SUCCESS);
+    }
+
+    record InheritanceChange(Building.validationResult result, List<String> choices) {
+        InheritanceChange {
+            choices = List.copyOf(choices);
+        }
+
+        static InheritanceChange completed(Building.validationResult result) {
+            return new InheritanceChange(result, List.of());
+        }
     }
 
     public boolean isBuildingInheritanceEnabled(Building room) {

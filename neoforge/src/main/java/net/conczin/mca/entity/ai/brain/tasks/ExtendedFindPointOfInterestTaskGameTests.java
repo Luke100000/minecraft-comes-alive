@@ -4,13 +4,24 @@ import com.mojang.datafixers.util.Pair;
 import net.conczin.mca.entity.VillagerEntityMCA;
 import net.conczin.mca.entity.VillagerFactory;
 import net.conczin.mca.entity.ai.BedPoiCompatibilityGameTests;
+import net.conczin.mca.entity.ai.brain.VillagerTasksMCA;
+import net.conczin.mca.server.world.data.Building;
+import net.conczin.mca.server.world.data.FloorGeometry;
+import net.conczin.mca.server.world.data.Structure;
+import net.conczin.mca.server.world.data.StructureFloor;
+import net.conczin.mca.server.world.data.Village;
+import net.conczin.mca.server.world.data.VillageIndexGameTestFixture;
+import net.conczin.mca.server.world.data.VillageManager;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.core.Direction;
 import net.conczin.mca.neoforge.gametest.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
 import net.minecraft.tags.BlockTags;
+import net.conczin.mca.gametest.GameTestPoi;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.core.GlobalPos;
 import net.minecraft.world.entity.PathfinderMob;
@@ -29,6 +40,7 @@ import net.conczin.mca.neoforge.gametest.GameTestHolder;
 import net.conczin.mca.neoforge.gametest.PrefixGameTestTemplate;
 
 import java.util.HashSet;
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 
@@ -152,6 +164,76 @@ public final class ExtendedFindPointOfInterestTaskGameTests {
                         poi -> poi.is(PoiTypes.HOME), bedHead, 0, PoiManager.Occupancy.HAS_SPACE) == 1,
                 "automatic HOME acquisition claimed a physically occupied bed POI ticket");
         helper.succeed();
+    }
+
+    @GameTest(batch = "mca_neighboring_inn", templateNamespace = "mca", template = "gametest/isolated_ai_arena")
+    public static void automaticHomeChecksTheVillageAtTheBed(GameTestHelper helper) {
+        var level = helper.getLevel();
+        BlockPos feet = helper.absolutePos(new BlockPos(2, 1, 5));
+        BlockPos head = feet.east(5);
+        prepareFloor(helper, feet, head);
+        BlockState bed = Blocks.BED.pick(net.minecraft.world.item.DyeColor.RED).defaultBlockState().setValue(BedBlock.FACING, Direction.EAST);
+        level.setBlock(head.west(), bed.setValue(BedBlock.PART, BedPart.FOOT), 3);
+        level.setBlock(head, bed.setValue(BedBlock.PART, BedPart.HEAD), 3);
+        var villages = new ListTag();
+        villages.add(singleRoomVillage(helper, 1, feet, "house"));
+        villages.add(singleRoomVillage(helper, 2, head, "inn"));
+        BlockPos unloaded = feet.east(4096);
+        villages.add(singleRoomVillage(helper, 3, unloaded, "inn"));
+        var snapshot = new CompoundTag();
+        snapshot.put("villages", villages);
+        var villager = VillagerFactory.newVillager(level).withAge(0)
+                .withPosition(Vec3.atBottomCenterOf(feet)).spawn(EntitySpawnReason.STRUCTURE);
+        villager.setOnGround(true);
+        villager.setNoAi(true);
+        villager.refreshBrain(level);
+        try {
+            VillageIndexGameTestFixture.withIndex(level, snapshot, index -> {
+                helper.assertTrue(index.findNearestVillage(villager).orElseThrow().getId() == 1
+                                && !index.getOrEmpty(2).orElseThrow().isPositionValidBed(head),
+                        "the inn must belong to the neighboring village");
+                var chunks = level.getChunkSource();
+                helper.assertTrue(chunks.getChunkNow(unloaded.getX() >> 4, unloaded.getZ() >> 4) == null,
+                        "distant inn must start unloaded");
+                helper.assertTrue(!villager.getResidency().canClaimNewHome(index, unloaded)
+                                && chunks.getChunkNow(unloaded.getX() >> 4, unloaded.getZ() >> 4) == null,
+                        "checking a registered inn should reject the bed without loading its chunk");
+                var pois = level.getPoiManager();
+                var route = findPathToPois(villager, Set.of(Pair.of(pois.getType(head).orElseThrow(), head)));
+                helper.assertTrue(route != null && route.canReach(), "the inn bed must be reachable");
+                var task = VillagerTasksMCA.getImportantCorePackage(0.5F).stream().map(Pair::getSecond)
+                        .filter(ExtendedFindPointOfInterestTask.class::isInstance)
+                        .map(ExtendedFindPointOfInterestTask.class::cast).findFirst().orElseThrow();
+                task.start(level, villager, level.getGameTime());
+                helper.assertTrue(GameTestPoi.getFreeTickets(pois, head) == 1 && villager.getResidency().getHome().isEmpty(),
+                        "a resident claimed the other village's inn bed");
+                helper.assertTrue(index.forceRoomType(head, "house", 2) == VillageManager.BuildingEditResult.SUCCESS,
+                        "could not convert the inn to a normal house");
+                task.start(level, villager, level.getGameTime());
+                helper.assertTrue(GameTestPoi.getFreeTickets(pois, head) == 0 && villager.getResidency().getHome()
+                        .filter(home -> home.pos().equals(head)).isPresent(), "house bed remained unavailable");
+            });
+        } finally {
+            villager.discard();
+            level.getPoiManager().remove(head);
+        }
+        helper.succeed();
+    }
+
+    private static CompoundTag singleRoomVillage(GameTestHelper helper, int id, BlockPos cell, String type) {
+        var floor = new StructureFloor(0, 0, cell.getY(),
+                new FloorGeometry(List.of(new FloorGeometry.Cell(cell, cell.getY() + 3)), List.of()));
+        var room = new Building(cell);
+        room.setId(id);
+        room.setStructureId(id);
+        room.setFloorId(0);
+        room.setType(type);
+        room.setTypeForced(true);
+        room.setGeometry(cell, cell.above(3), Set.of(cell));
+        var village = new Village(id, helper.getLevel());
+        village.registerStructure(new Structure(id, cell, List.of(floor)), room);
+        village.calculateDimensions();
+        return village.save();
     }
 
     @GameTest(templateNamespace = "minecraft", template = "bastion/blocks/air")

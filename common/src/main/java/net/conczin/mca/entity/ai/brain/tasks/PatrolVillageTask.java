@@ -3,6 +3,7 @@ package net.conczin.mca.entity.ai.brain.tasks;
 import com.google.common.collect.ImmutableMap;
 import net.conczin.mca.entity.VillagerEntityMCA;
 import net.conczin.mca.entity.ai.MemoryModuleTypeMCA;
+import net.conczin.mca.entity.ai.navigation.MCAGroundPathNavigation;
 import net.conczin.mca.util.BlockBoxExtended;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
@@ -32,7 +33,8 @@ public class PatrolVillageTask extends Behavior<VillagerEntityMCA> {
     @Override
     protected boolean checkExtraStartConditions(ServerLevel world, VillagerEntityMCA entity) {
         return entity.getResidency().getHomeVillage().isPresent()
-               && !InteractTask.shouldRun(entity);
+                && !InteractTask.shouldRun(entity)
+                && !(entity.getNavigation() instanceof MCAGroundPathNavigation navigation && navigation.isEnclosedAtFeet());
     }
 
     @Override
