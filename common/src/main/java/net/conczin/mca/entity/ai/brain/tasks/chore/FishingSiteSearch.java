@@ -3,11 +3,13 @@ package net.conczin.mca.entity.ai.brain.tasks.chore;
 import net.conczin.mca.entity.MCAFishingBobberEntity;
 import net.conczin.mca.entity.VillagerEntityMCA;
 import net.conczin.mca.entity.ai.navigation.MCAGroundPathNavigation;
+import net.conczin.mca.util.LoadedTerrain;
 import net.conczin.mca.util.WorldUtils;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.FluidTags;
+import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.pathfinder.PathType;
@@ -369,20 +371,27 @@ final class FishingSiteSearch {
     }
 
     private static boolean sourceWater(ServerLevel world, BlockPos pos) {
-        if (!WorldUtils.isBlockLoaded(world, pos)) return false;
-        var fluid = world.getFluidState(pos);
-        return fluid.is(FluidTags.WATER) && fluid.isSource()
-                && world.getBlockState(pos).getCollisionShape(world, pos).isEmpty();
+        var terrain = LoadedTerrain.at(world, pos);
+        return terrain != null && sourceWater(world, terrain, pos);
+    }
+
+    private static boolean sourceWater(ServerLevel world, BlockGetter terrain, BlockPos pos) {
+        var state = terrain.getBlockState(pos);
+        var fluid = state.getFluidState();
+        return fluid.is(FluidTags.WATER) && fluid.isSource() && state.getCollisionShape(world, pos).isEmpty();
     }
 
     private static boolean likelyOpenWater(ServerLevel world, BlockPos water) {
         for (int dx = -2; dx <= 2; dx++) {
             for (int dz = -2; dz <= 2; dz++) {
                 BlockPos pos = water.offset(dx, 0, dz);
-                if (!sourceWater(world, pos) || !sourceWater(world, pos.below())) return false;
+                // Four consecutive blocks span at most two sections. Check both ends before reading.
+                var terrain = LoadedTerrain.at(world, pos.below());
+                if (terrain == null || LoadedTerrain.at(world, pos.above(2)) == null) return false;
+                if (!sourceWater(world, terrain, pos) || !sourceWater(world, terrain, pos.below())) return false;
                 for (int y = 1; y <= 2; y++) {
-                    var state = WorldUtils.getLoadedBlockState(world, pos.above(y));
-                    if (state == null || (!state.isAir() && !state.is(Blocks.LILY_PAD))) return false;
+                    var state = terrain.getBlockState(pos.above(y));
+                    if (!state.isAir() && !state.is(Blocks.LILY_PAD)) return false;
                 }
             }
         }

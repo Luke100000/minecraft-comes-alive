@@ -4,8 +4,8 @@ import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import net.conczin.mca.entity.ai.BedPoiCompatibility;
+import net.conczin.mca.util.LoadedTerrain;
 import net.conczin.mca.util.MaxSizeHashMap;
-import net.conczin.mca.util.WorldUtils;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.block.Blocks;
@@ -361,7 +361,7 @@ public final class IndoorRoomCache {
     }
 
     private boolean isLoaded(BlockPos pos) {
-        return WorldUtils.isBlockLoaded(level, pos);
+        return LoadedTerrain.at(level, pos) != null;
     }
 
     NonLoadingBlocks nonLoadingBlocks() {
@@ -372,10 +372,16 @@ public final class IndoorRoomCache {
         private boolean missingColumn;
         private ObservedGeometry observed;
 
+        private boolean canRecord(BlockPos pos) {
+            // Packed observations wrap beyond 12-bit Y. Use normal expiry there.
+            if (observed != null && BlockPos.getY(pos.asLong()) != pos.getY()) observed = null;
+            return observed != null;
+        }
+
         @Override
         public boolean hasColumn(BlockPos pos) {
             boolean loaded = isLoaded(pos);
-            if (observed != null) {
+            if (canRecord(pos)) {
                 if (!loaded) observed = null;
                 else observed.chunks.add(BlockPos.asLong(pos.getX() & ~15, pos.getY() & ~15, pos.getZ() & ~15));
             }
@@ -394,7 +400,7 @@ public final class IndoorRoomCache {
                 return level.getMinBuildHeight() - 1;
             }
             int height = level.getHeight(Heightmap.Types.WORLD_SURFACE, pos.getX(), pos.getZ()) - 1;
-            if (observed != null) {
+            if (canRecord(pos)) {
                 observed.heights.put(pos.asLong(), height);
                 if (observed.heights.size() > MAX_OBSERVATIONS) observed = null;
             }
@@ -404,12 +410,13 @@ public final class IndoorRoomCache {
         @Override
         public BlockState getBlockState(BlockPos pos) {
             if (!level.isInWorldBounds(pos)) return Blocks.VOID_AIR.defaultBlockState();
-            if (!isLoaded(pos)) {
+            var terrain = LoadedTerrain.at(level, pos);
+            if (terrain == null) {
                 missingColumn = true;
                 return Blocks.AIR.defaultBlockState();
             }
-            BlockState state = level.getBlockState(pos);
-            if (observed != null) {
+            BlockState state = terrain.getBlockState(pos);
+            if (canRecord(pos)) {
                 observed.states.put(pos.asLong(), state);
                 if (observed.states.size() > MAX_OBSERVATIONS) observed = null;
             }

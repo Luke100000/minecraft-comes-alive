@@ -8,6 +8,7 @@ import net.conczin.mca.entity.VillagerFactory;
 import net.conczin.mca.server.world.data.FamilyTree;
 import net.conczin.mca.server.world.data.GraveyardManager;
 import net.conczin.mca.server.world.data.VillageManager;
+import net.conczin.mca.util.WorldUtils;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.GlobalPos;
@@ -67,6 +68,14 @@ public final class EarthPlatformGameTests {
     }
 
     private static void checkShelter(GameTestHelper helper, BlockPos foot, ServerLevel level) {
+        var start = Vec3.atCenterOf(foot);
+        helper.assertTrue(WorldUtils.isSegmentLoaded(level, start, start.add(1, 0, 0)),
+                "trajectory in a loaded high cube was rejected");
+        var missing = new BlockPos(foot.getX(), 8, foot.getZ());
+        helper.assertTrue(!level.isLoaded(missing), "fixture needs an unloaded cube inside the carrier height");
+        var end = Vec3.atCenterOf(missing);
+        helper.assertTrue(!WorldUtils.isSegmentLoaded(level, end, end.add(1, 0, 0)),
+                "loaded carrier chunk hid a missing cube");
         var head = foot.east();
         var bed = Blocks.RED_BED.defaultBlockState().setValue(BedBlock.FACING, Direction.EAST);
         level.setBlock(foot, bed.setValue(BedBlock.PART, BedPart.FOOT), Block.UPDATE_ALL);

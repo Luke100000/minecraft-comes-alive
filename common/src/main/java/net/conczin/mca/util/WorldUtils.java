@@ -64,8 +64,8 @@ public interface WorldUtils {
     /** Check the same voxel walk as clip, including diagonal crossings and the final block. */
     static boolean isSegmentLoaded(Level level, Vec3 start, Vec3 end) {
         return BlockGetter.traverseBlocks(start, end, level,
-                (world, block) -> isBlockLoaded(world, block) ? null : Boolean.FALSE,
-                world -> isBlockLoaded(world, BlockPos.containing(end)));
+                (world, block) -> LoadedTerrain.at(world, block) != null ? null : Boolean.FALSE,
+                world -> LoadedTerrain.at(world, BlockPos.containing(end)) != null);
     }
 
     @Nullable
