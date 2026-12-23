@@ -33,14 +33,31 @@ public final class GeneratedTextures {
 
     /** Takes ownership of the image, including when construction fails. */
     public static Identifier register(Identifier baseId, NativeImage image) {
+        return register(baseId, image, false);
+    }
+
+    /** Public skin identities may be reused only after the previous draw has retired. */
+    static Identifier registerPlayerAppearance(Identifier baseId, NativeImage image) {
+        return register(baseId, image, true);
+    }
+
+    private static Identifier register(Identifier baseId, NativeImage image, boolean stableAppearance) {
         DynamicTexture texture = null;
         boolean registered = false;
         try {
             String path = baseId.getPath();
-            String generationSuffix = "/" + Long.toUnsignedString(generation++);
-            Identifier id = LIBRARY_NAMESPACE.equals(baseId.getNamespace())
-                    ? baseId.withPath(GENERATED_LIBRARY_PREFIX + path + generationSuffix)
-                    : baseId.withPath(GENERATED_MCA_PREFIX + path.substring("dynamic/".length()) + generationSuffix);
+            String generatedPath = LIBRARY_NAMESPACE.equals(baseId.getNamespace())
+                    ? GENERATED_LIBRARY_PREFIX + path
+                    : GENERATED_MCA_PREFIX + path.substring("dynamic/".length());
+            Identifier id;
+            if (stableAppearance) {
+                id = baseId.withPath(generatedPath);
+                for (int variant = 1; OWNED.containsKey(id); variant++) {
+                    id = baseId.withPath(generatedPath + "_" + variant);
+                }
+            } else {
+                id = baseId.withPath(generatedPath + "/" + Long.toUnsignedString(generation++));
+            }
             texture = new DynamicTexture(id::toString, image);
             Minecraft.getInstance().getTextureManager().register(id, texture);
             registered = true;

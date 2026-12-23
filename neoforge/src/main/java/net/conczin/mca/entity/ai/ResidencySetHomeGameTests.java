@@ -15,6 +15,9 @@ import net.conczin.mca.entity.ai.brain.tasks.WanderOrTeleportToTargetTask;
 import net.conczin.mca.entity.ai.navigation.BedApproachTarget;
 import net.conczin.mca.gametest.GameTestTerrain;
 import net.conczin.mca.server.world.data.Building;
+import net.conczin.mca.server.world.data.FloorGeometry;
+import net.conczin.mca.server.world.data.Structure;
+import net.conczin.mca.server.world.data.StructureFloor;
 import net.conczin.mca.server.world.data.Village;
 import net.conczin.mca.server.world.data.VillageIndexGameTestFixture;
 import net.conczin.mca.server.world.data.VillageManager;
@@ -56,6 +59,8 @@ import net.neoforged.neoforge.common.util.FakePlayer;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
+
 import java.util.UUID;
 
 @GameTestHolder("minecraft")
@@ -114,6 +119,104 @@ public final class ResidencySetHomeGameTests {
         helper.assertTrue(villager.getResidency().trySetHome(helper.getLevel(), foot),
                 "Set Home rejected an untagged BedBlock HOME POI");
         assertHome(helper, villager, head);
+        helper.succeed();
+    }
+
+    @GameTest(templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void manualHomeRespectsInheritedInnRestriction(GameTestHelper helper) {
+        checkInheritedInnBed(helper, InitialHome.NONE);
+    }
+
+    @GameTest(templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void pinnedOwnerCanReselectNewlyRestrictedBed(GameTestHelper helper) {
+        checkInheritedInnBed(helper, InitialHome.PINNED);
+    }
+
+    @GameTest(templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void automaticOwnerCanReselectNewlyRestrictedBed(GameTestHelper helper) {
+        checkInheritedInnBed(helper, InitialHome.AUTOMATIC);
+    }
+
+    private enum InitialHome { NONE, AUTOMATIC, PINNED }
+
+    private static void checkInheritedInnBed(GameTestHelper helper, InitialHome initial) {
+        boolean previousOwner = initial != InitialHome.NONE;
+        placeFloor(helper, 1, 8, 3, 7);
+        var world = helper.getLevel();
+        var foot = helper.absolutePos(new BlockPos(5, 1, 5));
+        var head = placeBed(helper, foot, Direction.EAST);
+        var taproomCell = head.below(5);
+        var mainFloor = new StructureFloor(0, 0, taproomCell.getY(),
+                new FloorGeometry(List.of(new FloorGeometry.Cell(taproomCell, taproomCell.getY() + 3)), List.of()));
+        var bedFloor = new StructureFloor(1, 1, head.getY(),
+                new FloorGeometry(List.of(new FloorGeometry.Cell(head, head.getY() + 3)), List.of()));
+        var structure = new Structure(10, taproomCell, List.of(mainFloor, bedFloor));
+        var main = new Building(taproomCell);
+        main.setId(11);
+        main.setStructureId(10);
+        main.setFloorId(0);
+        main.setType(previousOwner ? "house" : "inn");
+        main.setTypeForced(true);
+        main.setGeometry(taproomCell, taproomCell.above(3), Set.of(taproomCell));
+        var bedroom = new Building(head);
+        bedroom.setId(12);
+        bedroom.setStructureId(10);
+        bedroom.setFloorId(1);
+        bedroom.setType("house");
+        bedroom.setGeometry(head, head.above(3), Set.of(head));
+        var village = new Village(1, world);
+        village.registerStructure(structure, main);
+        village.registerRoom(bedroom);
+        village.calculateDimensions();
+        var villages = new ListTag();
+        villages.add(village.save());
+        var snapshot = new CompoundTag();
+        snapshot.put("villages", villages);
+
+        VillageIndexGameTestFixture.withIndex(world, snapshot, index -> {
+            var registered = index.getOrEmpty(1).orElseThrow();
+            var villager = spawnVillager(helper, helper.absolutePos(new BlockPos(2, 1, 5)));
+            var player = new FakePlayer(world, new GameProfile(UUID.randomUUID(), "McaInnBed"));
+            player.setPos(Vec3.atBottomCenterOf(foot));
+            try {
+                assertBedReachable(helper, villager, head);
+                var residency = villager.getResidency();
+                var poi = world.getPoiManager();
+                if (previousOwner) {
+                    if (initial == InitialHome.AUTOMATIC) {
+                        helper.assertTrue(poi.take(type -> type.is(PoiTypes.HOME), (type, pos) -> pos.equals(head),
+                                head, 1).isPresent(), "could not reserve the automatic home");
+                        villager.getBrain().setMemory(MemoryModuleType.HOME, GlobalPos.of(world.dimension(), head));
+                        residency.onHomeClaimed();
+                        helper.assertTrue(!villager.getBrain().hasMemoryValue(MemoryModuleTypeMCA.FORCED_HOME),
+                                "automatic home was already pinned");
+                    } else {
+                        residency.setHome(player);
+                        assertHome(helper, villager, head);
+                    }
+                    helper.assertTrue(index.forceRoomType(taproomCell, "inn", 11) == VillageManager.BuildingEditResult.SUCCESS,
+                            "fixture: could not change the existing main room into an inn");
+                }
+                helper.assertTrue(!registered.isPositionValidBed(head),
+                        "fixture: the upstairs bedroom must inherit the inn's noBeds rule");
+
+                if (previousOwner) {
+                    helper.assertTrue(residency.trySetHome(world, player.blockPosition()),
+                            "the existing owner could not reselect the same bed");
+                    assertHome(helper, villager, head);
+                    helper.assertTrue(GameTestPoi.getFreeTickets(poi, head) == 0 && registered.ownsResidentHome(villager.getUUID(), head)
+                                    && villager.getBrain().isMemoryValue(MemoryModuleTypeMCA.FORCED_HOME, true),
+                            "same-bed reselection changed an existing owner's pinned reservation");
+                } else {
+                    residency.setHome(player);
+                    helper.assertTrue(residency.getHome().isEmpty() && GameTestPoi.getFreeTickets(poi, head) == 1,
+                            "a new permanent home claimed a bed in a contributing inn bedroom");
+                }
+            } finally {
+                villager.discard();
+                world.getPoiManager().remove(head);
+            }
+        });
         helper.succeed();
     }
 

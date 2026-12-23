@@ -29,6 +29,7 @@ import net.conczin.mca.util.network.datasync.CDataParameter;
 import net.conczin.mca.util.network.datasync.CParameter;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.Holder;
 import net.minecraft.core.GlobalPos;
 import net.minecraft.core.component.DataComponents;
@@ -199,7 +200,6 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
         this.setPathfindingMalus(PathType.TRAPDOOR, 8.0F);
         this.setPathfindingMalus(PathType.ON_TOP_OF_TRAPDOOR, 8.0F);
         this.setPathfindingMalus(PathType.WATER, 16.0F);
-        this.setPathfindingMalus(PathType.FIRE, 24.0F);
         refreshDimensions();
     }
 
@@ -1493,6 +1493,28 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
         }
     }
 
+    /** Maximum horizontal displacement from the centre of a supported block for a sneaking interaction. */
+    public double getSneakEdgeOffset() {
+        return moveControl instanceof MCAMoveControl control ? control.sneakEdgeOffset() : 0.0D;
+    }
+
+    /** A local interaction, renewed by the caller only while it still needs the exposed face. */
+    public boolean sneakToEdge(BlockPos support, Direction face) {
+        return moveControl instanceof MCAMoveControl control && control.sneakToEdge(support, face);
+    }
+
+    public boolean isSneakingOn(BlockPos support) {
+        return moveControl instanceof MCAMoveControl control && control.isSneakingOn(support);
+    }
+
+    @Override
+    protected Vec3 maybeBackOffFromEdge(Vec3 movement, MoverType type) {
+        if (type == MoverType.SELF && moveControl instanceof MCAMoveControl control) {
+            return control.limitLedgeStep(movement);
+        }
+        return super.maybeBackOffFromEdge(movement, type);
+    }
+
     @Override
     public void travel(Vec3 input) {
         if (isSleeping()) {
@@ -1512,10 +1534,23 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
 
     @Override
     protected void doPush(Entity entity) {
-        if (isSleeping() || (!Config.getServerConfig().enableVillagerCollisions && entity instanceof VillagerEntityMCA)) {
-            return;
+        if (isSleeping()) return;
+        if (entity instanceof VillagerEntityMCA other) {
+            if (!Config.getServerConfig().enableVillagerCollisions) return;
+            // Both villagers have already separated as far as this shaft permits.
+            // Recheck the walls on contact so a new exit takes effect immediately.
+            if (blockPosition().equals(other.blockPosition()) && getY() == other.getY()
+                    && other.onGround() && pinnedInCorner() && other.pinnedInCorner()
+                    && getNavigation() instanceof MCAGroundPathNavigation navigation
+                    && navigation.isEnclosedAtFeet()) return;
         }
         super.doPush(entity);
+    }
+
+    private boolean pinnedInCorner() {
+        var box = getBoundingBox();
+        return (box.minX <= getBlockX() + 1.0E-7 || box.maxX >= getBlockX() + 1.0 - 1.0E-7)
+                && (box.minZ <= getBlockZ() + 1.0E-7 || box.maxZ >= getBlockZ() + 1.0 - 1.0E-7);
     }
 
     @Override

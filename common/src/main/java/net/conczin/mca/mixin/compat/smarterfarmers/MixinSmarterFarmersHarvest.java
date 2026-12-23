@@ -14,6 +14,8 @@ import org.spongepowered.asm.mixin.injection.At;
 @Pseudo
 @Mixin(targets = "net.mehvahdjukaar.smarterfarmers.SFHarvestFarmland")
 abstract class MixinSmarterFarmersHarvest {
+    // Match the optional mod without giving Loom its class hierarchy.
+    // Both 26.1.2 loaders use the named Villager descriptor.
     @WrapOperation(
             method = "start(Lnet/minecraft/server/level/ServerLevel;Lnet/minecraft/world/entity/npc/villager/Villager;J)V",
             at = @At(value = "INVOKE", target = "Lnet/minecraft/world/entity/npc/villager/Villager;setItemSlot(Lnet/minecraft/world/entity/EquipmentSlot;Lnet/minecraft/world/item/ItemStack;)V"),

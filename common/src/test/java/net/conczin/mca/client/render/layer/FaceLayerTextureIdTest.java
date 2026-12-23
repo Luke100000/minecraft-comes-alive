@@ -2,6 +2,7 @@ package net.conczin.mca.client.render.layer;
 
 import com.mojang.blaze3d.platform.NativeImage;
 import net.conczin.mca.FamilyTreeTestSupport;
+
 import net.conczin.mca.client.resources.EyeTextureLayers;
 import net.minecraft.resources.Identifier;
 import net.minecraft.util.ARGB;
@@ -11,9 +12,12 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+
 import java.io.IOException;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.ArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.stream.IntStream;
@@ -22,6 +26,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class FaceLayerTextureIdTest {
     @ParameterizedTest
@@ -203,11 +208,146 @@ class FaceLayerTextureIdTest {
                 .distinct().count());
     }
 
+    @Test
+    void staticEyesDrawOnceWithUnchangedPixelsAndReuseThePalette() {
+        var id = Identifier.parse("test:composed_eyes.png");
+        var definition = new EyeDefinition(id, null, 1, Map.of(
+                1, new EyeDefinition.Tones(0xFF102030, 0xFF405060, 0xFF708090),
+                2, new EyeDefinition.Tones(0xFF203040, 0xFF506070, 0xFF8090A0)));
+        try (var textures = new TestTextures(); var image = faceImage()) {
+            var layers = FaceLayer.generateLayers(new FaceLayer.EyeLayerKey(id, 0), image, EyeTextureLayers.findBounds(image), textures);
+            try {
+                for (int left : new int[]{1, 2}) {
+                    int[] expected = new int[16];
+                    layers.renderTones(definition, left, 1, 0.5F,
+                            (texture, tint) -> drawPixels(expected, textures.pixels(texture), tint));
+                    if (layers.fixed() != null) drawPixels(expected, textures.pixels(layers.fixed()), 0xFFFFFFFF);
+                    var first = new LinkedHashMap<Identifier, Integer>();
+                    FaceLayer.drawEyes(definition, layers, left, 1, 0.5F, false, first::put);
+                    assertEquals(1, first.size());
+                    var entry = first.firstEntry();
+                    int[] actual = new int[16];
+                    drawPixels(actual, textures.pixels(entry.getKey()), entry.getValue());
+                    org.junit.jupiter.api.Assertions.assertArrayEquals(expected, actual);
+                    var second = new LinkedHashMap<Identifier, Integer>();
+                    FaceLayer.drawEyes(definition, layers, left, 1, 0.5F, false, second::put);
+                    assertEquals(first, second);
+                }
+            } finally {
+                layers.release();
+            }
+        }
+    }
+
+    @Test
+    void eyeCacheBoundsQueuedPalettesAndKeepsEvictedSubmissionsThroughTheFrame() {
+        var id = Identifier.parse("test:palette_bound.png");
+        var definition = new EyeDefinition(id, null, 1, Map.of());
+        try (var textures = new DeferredTestTextures(); var image = faceImage()) {
+            var layers = FaceLayer.generateLayers(new FaceLayer.EyeLayerKey(id, 0), image, EyeTextureLayers.findBounds(image), textures);
+            var submitted = new HashSet<Identifier>();
+            try {
+                for (int color = 0; color < 700; color++) {
+                    FaceLayer.drawEyes(definition, layers, 0xFF000000 | color, 0xFF000000 | color, 0.5F, false,
+                            (texture, tint) -> {
+                                if (texture.getPath().contains("/composed/")) submitted.add(texture);
+                            });
+                }
+                assertTrue(submitted.size() > 256 && submitted.size() <= 512);
+                assertTrue(submitted.stream().allMatch(key -> textures.pixels(key) != null));
+                textures.finishFrame();
+                assertTrue(submitted.stream().filter(key -> textures.pixels(key) != null).count() <= 256);
+            } finally {
+                layers.release();
+                textures.finishFrame();
+            }
+        }
+    }
+
+    @Test
+    void failedCompositionFallsBackUntilRetryAndRainbowKeepsSeparatePasses() {
+        var id = Identifier.parse("test:composition_retry.png");
+        var definition = new EyeDefinition(id, null, 1, Map.of());
+        var clock = Util.timeSource;
+        var now = new AtomicLong(Util.getNanos());
+        try (var textures = new TestTextures() {
+            int attempts;
+
+            @Override
+            public Identifier register(Identifier base, NativeImage pixels) {
+                if (base.getPath().contains("/composed/") && ++attempts == 1) {
+                    pixels.close();
+                    throw new IllegalStateException("Reject first composition");
+                }
+                return super.register(base, pixels);
+            }
+        }; var image = faceImage()) {
+            Util.timeSource = now::get;
+            var layers = FaceLayer.generateLayers(new FaceLayer.EyeLayerKey(id, 0), image, EyeTextureLayers.findBounds(image), textures);
+            try {
+                var draws = new LinkedHashMap<Identifier, Integer>();
+                FaceLayer.drawEyes(definition, layers, 1, 1, 0.5F, true, draws::put);
+                assertTrue(draws.size() > 1);
+                assertEquals(0, textures.attempts);
+                draws.clear();
+                FaceLayer.drawEyes(definition, layers, 1, 1, 0.5F, false, draws::put);
+                assertTrue(draws.size() > 1);
+                now.addAndGet(TimeUnit.SECONDS.toNanos(29));
+                FaceLayer.drawEyes(definition, layers, 1, 1, 0.5F, false, draws::put);
+                assertEquals(1, textures.attempts);
+                draws.clear();
+                now.addAndGet(TimeUnit.SECONDS.toNanos(1));
+                FaceLayer.drawEyes(definition, layers, 1, 1, 0.5F, false, draws::put);
+                assertEquals(2, textures.attempts);
+                assertEquals(1, draws.size());
+            } finally {
+                layers.release();
+            }
+        } finally {
+            Util.timeSource = clock;
+        }
+    }
+
+    private static NativeImage faceImage() {
+        var image = new NativeImage(8, 2, true);
+        image.setPixel(0, 0, 0xFFFFFFFF);
+        image.setPixel(1, 0, 0xFE00FF00);
+        image.setPixel(6, 0, 0xFE00FF00);
+        image.setPixel(1, 1, 0xFE0000FF);
+        image.setPixel(6, 1, 0xFE0000FF);
+        return image;
+    }
+
+    private static void drawPixels(int[] result, NativeImage image, int tint) {
+        for (int y = 0; y < image.getHeight(); y++) {
+            for (int x = 0; x < image.getWidth(); x++) {
+                int pixel = image.getPixel(x, y);
+                if ((pixel >>> 24) != 0) result[y * image.getWidth() + x] = ARGB.multiply(pixel, tint);
+            }
+        }
+    }
+
+    private static final class DeferredTestTextures extends TestTextures {
+        private final ArrayList<Identifier> pending = new ArrayList<>();
+
+        @Override
+        public void retire(Identifier id) {
+            pending.add(id);
+        }
+
+        void finishFrame() {
+            pending.forEach(super::retire);
+            pending.clear();
+        }
+    }
+
     private static class TestTextures implements FaceLayer.TextureStore, AutoCloseable {
+        private long generation;
         private final Map<Identifier, NativeImage> images = new LinkedHashMap<>();
 
         @Override
         public Identifier register(Identifier base, NativeImage pixels) {
+            if (base.getPath().contains("/composed/")) base = base.withSuffix("/" + generation++);
             assertNull(images.putIfAbsent(base, pixels), "Texture registered twice: " + base);
             return base;
         }
@@ -225,6 +365,7 @@ class FaceLayerTextureIdTest {
         @Override
         public void close() {
             images.values().forEach(NativeImage::close);
+            images.clear();
         }
     }
 }

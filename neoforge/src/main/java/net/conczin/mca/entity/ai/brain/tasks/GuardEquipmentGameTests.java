@@ -6,17 +6,23 @@ import net.conczin.mca.entity.VillagerFactory;
 import net.conczin.mca.entity.EquipmentSet;
 import net.conczin.mca.entity.ai.MemoryModuleTypeMCA;
 import net.conczin.mca.entity.ai.MoveState;
+import net.conczin.mca.entity.ai.SchedulesMCA;
 import net.conczin.mca.entity.ai.Traits;
 import net.conczin.mca.gametest.GameTestBrain;
 import net.conczin.mca.entity.ai.brain.VillagerTasksMCA;
+import net.conczin.mca.entity.ai.brain.sensor.GuardEnemiesSensor;
+import net.conczin.mca.entity.ai.relationship.Gender;
 import net.conczin.mca.registry.ProfessionsMCA;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.GlobalPos;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.EntitySpawnReason;
-import net.minecraft.world.entity.ai.memory.MemoryModuleType;
 import net.minecraft.world.entity.npc.villager.VillagerProfession;
+import net.minecraft.world.entity.ai.memory.MemoryModuleType;
+import net.minecraft.world.entity.ai.memory.NearestVisibleLivingEntities;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.monster.zombie.Zombie;
 import net.minecraft.world.entity.player.Player;
@@ -28,11 +34,117 @@ import net.minecraft.world.phys.Vec3;
 import net.conczin.mca.neoforge.gametest.GameTest;
 import net.conczin.mca.neoforge.gametest.PrefixGameTestTemplate;
 
+import java.util.List;
+
 import static net.conczin.mca.gametest.GameTestTerrain.prepareFlatArea;
 
 @PrefixGameTestTemplate(false)
 public final class GuardEquipmentGameTests {
     private GuardEquipmentGameTests() {
+    }
+
+    @GameTest(templateNamespace = "mca", template = "gametest/isolated_ai_arena")
+    public static void immediateArcherCheckSkipsBystandersAndNoticesNewAttacks(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var archer = new VillagerEntityMCA(Gender.MALE.getVillagerType(), level, Gender.MALE) {
+            int attackChecks;
+
+            @Override
+            public boolean canAttack(LivingEntity target) {
+                attackChecks++;
+                return super.canAttack(target);
+            }
+        };
+        var zombie = new Zombie(level);
+        var start = helper.absolutePos(new BlockPos(40, 3, 40));
+        archer.setPos(Vec3.atBottomCenterOf(start));
+        zombie.setPos(Vec3.atBottomCenterOf(start.east(2)));
+        archer.getBrain().setMemory(MemoryModuleType.NEAREST_LIVING_ENTITIES, List.of(zombie));
+        archer.attackChecks = 0;
+        helper.assertTrue(ArcherMovementTask.findImmediateArcherAttacker(archer).isEmpty(), "idle zombie treated as attacking");
+        helper.assertTrue(archer.attackChecks == 0, "combat eligibility was evaluated for a bystander");
+        zombie.setTarget(archer);
+        helper.assertTrue(ArcherMovementTask.findImmediateArcherAttacker(archer).orElse(null) == zombie,
+                "new attacker ignored in the same sensor snapshot");
+        helper.succeed();
+    }
+
+    @GameTest(templateNamespace = "mca", template = "gametest/isolated_ai_arena")
+    public static void socialLookSkipsCrowdsWithoutPlayersAndPreservesVisibility(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var start = helper.absolutePos(new BlockPos(40, 3, 40));
+        prepareFlatArea(helper, start, 6);
+        var villager = VillagerFactory.newVillager(level).withAge(0).withPosition(Vec3.atBottomCenterOf(start))
+                .spawn(EntitySpawnReason.STRUCTURE);
+        var bystander = new Zombie(level) {
+            int distanceChecks;
+
+            @Override
+            public double distanceToSqr(Entity other) {
+                if (other == villager) distanceChecks++;
+                return super.distanceToSqr(other);
+            }
+        };
+        var player = helper.makeMockPlayer(GameType.SURVIVAL);
+        try {
+            villager.setNoAi(true);
+            bystander.setPos(Vec3.atBottomCenterOf(start.east()));
+            bystander.setNoAi(true);
+            level.addFreshEntity(bystander);
+            GuardEnemiesSensor.refreshNearbyEntities(level, villager);
+            var brain = villager.getBrain();
+            var look = VillagerTasksMCA.getIdlePackage(0.5F).get(3).getSecond();
+            bystander.distanceChecks = 0;
+            helper.assertTrue(!look.tryStart(level, villager, level.getGameTime()), "unexpected player interaction");
+            helper.assertTrue(bystander.distanceChecks == 0, "player interaction scanned a non-player crowd");
+            player.setPos(Vec3.atBottomCenterOf(start.west(6)));
+            helper.assertTrue(level.addFreshEntity(player), "could not add the interaction player");
+            GuardEnemiesSensor.refreshNearbyEntities(level, villager);
+            helper.assertTrue(brain.getMemory(MemoryModuleType.NEAREST_LIVING_ENTITIES).orElseThrow().contains(player),
+                    "player missing from sensor snapshot");
+            helper.assertTrue(!look.tryStart(level, villager, level.getGameTime()), "player outside four blocks was targeted");
+            player.setPos(Vec3.atBottomCenterOf(start.west(4)));
+            helper.assertTrue(look.tryStart(level, villager, level.getGameTime())
+                            && brain.getMemory(MemoryModuleType.INTERACTION_TARGET).orElse(null) == player,
+                    "player moving into range was ignored until the next scan");
+            look.doStop(level, villager, level.getGameTime());
+            brain.eraseMemory(MemoryModuleType.INTERACTION_TARGET);
+            brain.eraseMemory(MemoryModuleType.LOOK_TARGET);
+            brain.setMemory(MemoryModuleType.NEAREST_VISIBLE_LIVING_ENTITIES,
+                    new NearestVisibleLivingEntities(helper.getLevel(), villager, List.of(player)));
+            var meet = VillagerTasksMCA.getMeetPackage(0.5F).get(2).getSecond();
+            helper.assertTrue(meet.tryStart(level, villager, level.getGameTime())
+                            && brain.getMemory(MemoryModuleType.INTERACTION_TARGET).orElse(null) == player
+                            && brain.hasMemoryValue(MemoryModuleType.LOOK_TARGET),
+                    "replacement sensor snapshot at exactly four blocks did not set both memories");
+        } finally {
+            villager.discard();
+            bystander.discard();
+            player.discard();
+        }
+        helper.succeed();
+    }
+
+    @GameTest(templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void guardDutyRemainsLiveAcrossClockJumpsAndCombat(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var guard = new VillagerEntityMCA(Gender.MALE.getVillagerType(), level, Gender.MALE);
+        guard.getBrain().setSchedule(GameTestBrain.fixedSchedule(Activity.REST));
+        guard.getBrain().setMemory(MemoryModuleType.ATTACK_TARGET, new Zombie(level));
+        helper.assertTrue(VillagerTasksMCA.isOnDuty(guard), "active combat should establish duty during REST");
+        guard.getBrain().eraseMemory(MemoryModuleType.ATTACK_TARGET);
+        helper.assertTrue(!VillagerTasksMCA.isOnDuty(guard), "combat end did not restore duty checks");
+        for (int i = 0; i < 2; i++) {
+            guard.getBrain().setSchedule(SchedulesMCA.GUARD);
+            helper.assertTrue(GameTestBrain.scheduledActivityAt(level, guard, 14999) == Activity.IDLE
+                            && GameTestBrain.scheduledActivityAt(level, guard, 15000) == Activity.REST
+                            && GameTestBrain.scheduledActivityAt(level, guard, 10) == Activity.WORK,
+                    "day guard schedule diverged after a clock jump");
+            guard.getBrain().setSchedule(SchedulesMCA.GUARD_NIGHT);
+            helper.assertTrue(GameTestBrain.scheduledActivityAt(level, guard, 15000) == Activity.WORK,
+                    "night guard should work at the day guard's bedtime");
+        }
+        helper.succeed();
     }
 
     @GameTest(batch = "mca_archer_draw_equipment", templateNamespace = "mca",

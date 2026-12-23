@@ -53,31 +53,40 @@ class ThirdPersonPoseSubmissionTest {
 
     @Test
     void outlineOnlyClothingFollowsSkinEvenWhenTextureBucketsWouldDrawClothingFirst() throws ReflectiveOperationException {
+        assertClothingFollowsSkinWithReversedBuckets(true);
+    }
+
+    @Test
+    void opaqueClothingFollowsSkinEvenWhenTextureBucketsWouldDrawClothingFirst() throws ReflectiveOperationException {
+        assertClothingFollowsSkinWithReversedBuckets(false);
+    }
+
+    private static void assertClothingFollowsSkinWithReversedBuckets(boolean outlined) throws ReflectiveOperationException {
         SharedConstants.tryDetectVersion();
         Bootstrap.bootStrap();
-        Identifier first = Identifier.parse("test:outline_0");
+        Identifier first = Identifier.parse("test:solid_0");
         // Vanilla batches solid submissions by RenderType in a HashMap. Select
-        // two actual outline types whose buckets would draw the clothing first.
+        // two actual materials whose buckets would draw the clothing first.
         for (int i = 1; i < 64; i++) {
-            Identifier second = Identifier.parse("test:outline_" + i);
-            RenderType a = RenderTypes.outline(first);
-            RenderType b = RenderTypes.outline(second);
+            Identifier second = Identifier.parse("test:solid_" + i);
+            RenderType a = outlined ? RenderTypes.outline(first) : RenderTypes.entityCutout(first);
+            RenderType b = outlined ? RenderTypes.outline(second) : RenderTypes.entityCutout(second);
             Map<RenderType, Boolean> buckets = new HashMap<>();
             buckets.put(a, true);
             buckets.put(b, false);
             if (buckets.keySet().iterator().next() == b) {
-                assertClothingFollowsSkin(true, first, second, false);
+                assertClothingFollowsSkin(outlined, first, second, false);
                 return;
             }
             buckets.clear();
             buckets.put(b, true);
             buckets.put(a, false);
             if (buckets.keySet().iterator().next() == a) {
-                assertClothingFollowsSkin(true, second, first, false);
+                assertClothingFollowsSkin(outlined, second, first, false);
                 return;
             }
         }
-        throw new AssertionError("Could not find distinct outline texture buckets");
+        throw new AssertionError("Could not find distinct solid texture buckets");
     }
 
     @SuppressWarnings("unchecked")
@@ -102,7 +111,7 @@ class ThirdPersonPoseSubmissionTest {
     }
 
     private static VillagerEntityMCARenderer headlessRenderer(PlayerModel skin) throws ReflectiveOperationException {
-        // Only getModel() and clothingTexture(state) are used; a full renderer needs a live graphics context.
+        // The headless fixture uses the production texture and render-type selection without a live graphics context.
         var unsafeField = Unsafe.class.getDeclaredField("theUnsafe");
         unsafeField.setAccessible(true);
         var renderer = (VillagerEntityMCARenderer) ((Unsafe) unsafeField.get(null))
@@ -134,7 +143,8 @@ class ThirdPersonPoseSubmissionTest {
         PlayerModel skin = new PlayerModel(new ModelPart(List.of(drawAnimation), children), false);
         VillagerOverlayModel clothing = new VillagerOverlayModel(LayerDefinition.create(
                 MCAModelGeometry.overlayData(new CubeDeformation(0.0625F), false), 64, 64).bakeRoot(), false);
-        ClothingLayer layer = new ClothingLayer(headlessRenderer(skin), clothing, false);
+        var villagerRenderer = headlessRenderer(skin);
+        ClothingLayer layer = new ClothingLayer(villagerRenderer, clothing, false);
         var state = new VillagerRenderState();
         state.body = new DynamicSkinCache.BodyTextures(skinTexture, clothingTexture, 0xFFFFFFFF, false);
         VillagerStateHolder.require(state).mca$setVillagerRenderData(new VillagerRenderData(
@@ -147,7 +157,7 @@ class ThirdPersonPoseSubmissionTest {
         }
         var submissions = new SubmitNodeStorage();
         PoseStack pose = new PoseStack();
-        RenderType skinType = outlineOnly ? RenderTypes.outline(skinTexture) : skin.renderType(skinTexture);
+        RenderType skinType = villagerRenderer.getRenderType(state, !outlineOnly, false, outlineOnly);
         DeferredPlayerPose.submitPrimary(skin, state, () -> submissions.submitModel(skin, state, pose, skinType,
                 0, 0, -1, null, state.outlineColor, null));
         skin.setupAnim(state);

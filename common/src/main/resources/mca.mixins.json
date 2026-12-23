@@ -22,6 +22,7 @@
     "MixinLivingEntity",
     "MixinMilkBucketItem",
     "MixinMoveToTargetSink",
+    "MixinPathNavigation",
     "MixinSetWalkTargetFromBlockMemory",
     "MixinPersistentEntitySectionManager",
     "MixinProtoChunk",
@@ -43,6 +44,7 @@
   "client": [
     "client.MixinAbstractClientPlayer",
     "client.MixinClientLanguage",
+    "client.MixinClientLevel",
     "client.MixinDeltaTrackerTimer",
     "client.MixinEntity",
     "client.MixinEntityRenderDispatcher",

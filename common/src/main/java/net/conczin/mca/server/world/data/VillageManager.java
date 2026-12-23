@@ -36,6 +36,8 @@ import net.minecraft.world.level.saveddata.SavedData;
 import net.minecraft.world.level.storage.SavedDataStorage;
 import net.minecraft.world.level.storage.LevelResource;
 
+import org.jetbrains.annotations.Nullable;
+
 import java.nio.file.Path;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
@@ -212,6 +214,20 @@ public class VillageManager extends SavedData implements Iterable<Village> {
         return ambiguousLegacyOwner ? Optional.empty() : Optional.ofNullable(legacyOwner);
     }
 
+    /** Only the old HOME dimension owns the numeric ID. Any surviving roster makes deletion uncertain. */
+    public boolean confirmsLegacyVillageGone(int id, UUID resident) {
+        if (unreadableSavedData || villages.containsKey(id)) return false;
+        for (ServerLevel level : world.getServer().getAllLevels()) {
+            VillageManager index = level == world ? this : get(level);
+            if (index.hasUnreadableSavedData()) return false;
+            for (Village village : index) {
+                if (village.getResidentNames().containsKey(resident)
+                        || (level == world && village.absorbedVillageIds().contains(id))) return false;
+            }
+        }
+        return true;
+    }
+
     public boolean removeVillage(int id) {
         if (villages.remove(id) != null) {
             cache.clear();
@@ -334,7 +350,7 @@ public class VillageManager extends SavedData implements Iterable<Village> {
             return;
         }
         BlockPos source = room.getSourceBlock();
-        if (world.getChunkSource().getChunkNow(source.getX() >> 4, source.getZ() >> 4) == null) {
+        if (!WorldUtils.isBlockLoaded(world, source)) {
             originGeometryRefreshRetries.put(
                     key, new OriginGeometryRefreshRetry(time + ORIGIN_GEOMETRY_REFRESH_INITIAL_DELAY,
                             due.getValue().failures()));
@@ -398,11 +414,21 @@ public class VillageManager extends SavedData implements Iterable<Village> {
     }
 
     public void reportBuilding(BlockPos pos) {
-        if (unreadableSavedData || pos == null) return;
+        BlockPos admitted = admitBuildingReport(pos);
+        if (admitted != null) buildingQueue.add(admitted);
+    }
+
+    /** Processes a new meeting-point report before the caller reconciles membership. */
+    public void reportBuildingImmediately(BlockPos pos) {
+        BlockPos admitted = admitBuildingReport(pos);
+        if (admitted != null) processBuilding(admitted);
+    }
+
+    @Nullable
+    private BlockPos admitBuildingReport(BlockPos pos) {
+        if (unreadableSavedData || pos == null) return null;
         BlockPos immutable = pos.immutable();
-        if (cache.add(immutable)) {
-            buildingQueue.add(immutable);
-        }
+        return cache.add(immutable) ? immutable : null;
     }
 
     public Building.validationResult processBuilding(BlockPos pos) {

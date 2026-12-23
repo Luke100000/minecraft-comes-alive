@@ -14,6 +14,7 @@ import net.conczin.mca.neoforge.gametest.AfterBatch;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.ai.memory.MemoryModuleType;
 import net.minecraft.world.level.ChunkPos;
@@ -303,18 +304,7 @@ public final class FloorScannerGameTests {
             Village village = manager.findNearestVillage(source, Village.MERGE_MARGIN).orElseThrow();
             Building room = village.findInteractionRoomAt(source).orElseThrow();
             helper.assertTrue(!room.isTypeForced(), "fixture unexpectedly forced its initial type");
-            for (int x = -1; x <= 6; x++) {
-                for (int z = -1; z <= 6; z++) {
-                    if (x != -1 && x != 6 && z != -1 && z != 6) continue;
-                    level.setBlock(min.offset(x, 0, z), Blocks.BOOKSHELF.defaultBlockState(), 2);
-                    level.setBlock(min.offset(x, 1, z), Blocks.BOOKSHELF.defaultBlockState(), 2);
-                }
-            }
-            level.setBlock(min.offset(-1, 0, 0), Blocks.LECTERN.defaultBlockState(), 2);
-            level.setBlock(min.offset(-1, 0, 1), Blocks.JUKEBOX.defaultBlockState(), 2);
-            level.setBlock(min.offset(-1, 0, 2), Blocks.NOTE_BLOCK.defaultBlockState(), 2);
-            level.setBlock(min.offset(-1, 0, 3), Blocks.NOTE_BLOCK.defaultBlockState(), 2);
-            level.setBlock(min.offset(-1, 0, 4), Blocks.CHEST.defaultBlockState(), 2);
+            installAmbiguousRoomPois(level, min);
             var prompt = workflow.scanRoom(source, room.getId(), null);
             helper.assertTrue(prompt.status() == RoomWorkflow.Status.REQUIRES_TYPE_SELECTION,
                     "fixture did not request a real type choice: " + prompt.status() + "/" + prompt.matchingTypes());
@@ -333,6 +323,77 @@ public final class FloorScannerGameTests {
             original.forEach((pos, state) -> level.setBlock(pos, state, 2));
         }
         helper.succeed();
+    }
+
+    @GameTest(batch = "mca_stale_type_confirmation", templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 120)
+    public static void inheritanceConfirmationRechecksRoomAndChoices(GameTestHelper helper) {
+        var level = helper.getLevel();
+        BlockPos min = helper.absolutePos(new BlockPos(40, 8, 40));
+        Map<BlockPos, BlockState> original = new java.util.LinkedHashMap<>();
+        for (BlockPos pos : BlockPos.betweenClosed(min.offset(-1, -1, -1), min.offset(6, 2, 6))) {
+            original.put(pos.immutable(), level.getBlockState(pos));
+        }
+        try {
+            buildClosedRoom(helper, min, 6, 6);
+            BlockPos source = min.offset(2, 0, 2);
+            var snapshot = new CompoundTag();
+            snapshot.put("villages", new net.minecraft.nbt.ListTag());
+            VillageIndexGameTestFixture.withIndex(level, snapshot, manager -> {
+                RoomWorkflow workflow = new RoomWorkflow(manager, level);
+                helper.assertTrue(workflow.addBuilding(source, null).status() == RoomWorkflow.Status.COMMITTED,
+                        "fixture: could not register an empty room");
+                Village village = manager.findNearestVillage(source, Village.MERGE_MARGIN).orElseThrow();
+                int roomId = village.findInteractionRoomAt(source).orElseThrow().getId();
+                installAmbiguousRoomPois(level, min);
+                helper.assertTrue(manager.fullScan(village) == Building.validationResult.SUCCESS,
+                        "fixture: registering the room's first POI evidence failed");
+                var beforePrompt = village.getBuilding(roomId).orElseThrow();
+                var beforePromptSave = beforePrompt.save();
+                manager.setDirty(false);
+                var prompt = workflow.updateInheritance(source, roomId, false, null);
+                helper.assertTrue(prompt.status() == RoomWorkflow.Status.REQUIRES_TYPE_SELECTION
+                                && prompt.matchingTypes().equals(List.of("music_store", "library"))
+                                && beforePrompt.save().equals(beforePromptSave) && !manager.isDirty(),
+                        "inheritance should offer the ordered direct matches without publishing: " + prompt);
+
+                level.setBlock(min.offset(-1, 0, 1), Blocks.STONE.defaultBlockState(), 2);
+                helper.assertTrue(manager.fullScan(village) == Building.validationResult.SUCCESS,
+                        "fixture: could not refresh registered room after removing the jukebox");
+                var currentRoom = village.getBuilding(roomId).orElseThrow();
+                var beforeReject = currentRoom.save();
+                manager.setDirty(false);
+                var rejected = workflow.updateInheritance(source, prompt.expectedTargetId(), false, "music_store");
+                helper.assertTrue(rejected.result() == Building.validationResult.INVALID_TYPE
+                                && village.isBuildingInheritanceEnabled(currentRoom)
+                                && currentRoom.save().equals(beforeReject) && !manager.isDirty(),
+                        "stale type choice mutated the room after POI evidence changed");
+
+                var accepted = workflow.updateInheritance(source, roomId, false, "library");
+                helper.assertTrue(accepted.status() == RoomWorkflow.Status.COMMITTED && manager.isDirty()
+                                && !village.isBuildingInheritanceEnabled(currentRoom)
+                                && currentRoom.isTypeForced() && "library".equals(currentRoom.getType()),
+                        "the remaining valid type and inheritance were not committed together");
+            });
+        } finally {
+            original.forEach((pos, state) -> level.setBlock(pos, state, 2));
+        }
+        helper.succeed();
+    }
+
+    private static void installAmbiguousRoomPois(ServerLevel level, BlockPos min) {
+        for (int x = -1; x <= 6; x++) {
+            for (int z = -1; z <= 6; z++) {
+                if (x != -1 && x != 6 && z != -1 && z != 6) continue;
+                level.setBlock(min.offset(x, 0, z), Blocks.BOOKSHELF.defaultBlockState(), 2);
+                level.setBlock(min.offset(x, 1, z), Blocks.BOOKSHELF.defaultBlockState(), 2);
+            }
+        }
+        level.setBlock(min.offset(-1, 0, 0), Blocks.LECTERN.defaultBlockState(), 2);
+        level.setBlock(min.offset(-1, 0, 1), Blocks.JUKEBOX.defaultBlockState(), 2);
+        level.setBlock(min.offset(-1, 0, 2), Blocks.NOTE_BLOCK.defaultBlockState(), 2);
+        level.setBlock(min.offset(-1, 0, 3), Blocks.NOTE_BLOCK.defaultBlockState(), 2);
+        level.setBlock(min.offset(-1, 0, 4), Blocks.CHEST.defaultBlockState(), 2);
     }
 
     @GameTest(batch = "mca_framed_npc", templateNamespace = "mca",
@@ -1187,6 +1248,69 @@ public final class FloorScannerGameTests {
                     "the removed storey could not be scanned again at " + seed);
         }
         helper.succeed();
+    }
+
+    @GameTest(batch = "mca_floor_meeting_point_discovery", templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 260)
+    public static void pendingBellClaimWaitsForQueuedScan(GameTestHelper helper) {
+        checkMeetingPointDiscovery(helper, false);
+    }
+
+    @GameTest(batch = "mca_floor_meeting_point_discovery", templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 260)
+    public static void protectedMeetingPointDoesNotAdmitReport(GameTestHelper helper) {
+        checkMeetingPointDiscovery(helper, true);
+    }
+
+    private static void checkMeetingPointDiscovery(GameTestHelper helper, boolean protectedData) {
+        BlockPos bell = helper.absolutePos(new BlockPos(40, 8, 40));
+        var level = helper.getLevel();
+        for (BlockPos pos : BlockPos.betweenClosed(bell.offset(-4, -1, -4), bell.offset(4, -1, 4))) {
+            level.setBlock(pos, Blocks.STONE.defaultBlockState(), 3);
+        }
+        level.setBlock(bell, Blocks.BELL.defaultBlockState(), 3);
+        var villager = VillagerFactory.newVillager(level)
+                .withAge(0)
+                .withPosition(Vec3.atBottomCenterOf(bell.south(2)))
+                .spawn(EntitySpawnReason.STRUCTURE);
+        villager.setOnGround(true);
+        villager.setNoAi(true);
+        villager.refreshBrain(level);
+        var task = VillagerTasksMCA.getCorePackage(0.5F).stream()
+                .map(pair -> pair.getSecond())
+                .filter(ExtendedFindPointOfInterestTask.class::isInstance)
+                .findFirst().orElseThrow();
+        var snapshot = new CompoundTag();
+        if (!protectedData) snapshot.put("villages", new net.minecraft.nbt.ListTag());
+
+        helper.assertTrue(!task.tryStart(level, villager, level.getGameTime()), "fixture: POI scan did not enter initial cooldown");
+        helper.runAtTickTime(210L, () -> {
+            VillageIndexGameTestFixture.withIndex(level, snapshot, manager -> {
+                if (!protectedData) {
+                    manager.reportBuilding(bell);
+                    manager.reportBuilding(bell);
+                }
+                try {
+                    helper.assertTrue(task.tryStart(level, villager, level.getGameTime()), "fixture: meeting POI scan did not start after cooldown");
+                    helper.assertTrue(villager.getBrain().getMemoryInternal(MemoryModuleType.MEETING_POINT)
+                            .filter(point -> point.pos().equals(bell)).isPresent(), "fixture: bell was not acquired");
+                    helper.assertTrue(!manager.iterator().hasNext(), "meeting claim published before queued or protected admission allowed it");
+                    if (protectedData) {
+                        helper.assertTrue(!manager.cache.contains(bell), "protected index admitted a bell that could not be saved");
+                    } else {
+                        manager.setBuildingCooldown(1);
+                        manager.tick();
+                        var village = manager.findNearestVillage(bell, Village.MERGE_MARGIN).orElseThrow();
+                        helper.assertTrue(village.getExternalBuildings()
+                                .filter(building -> building.getBlockPosStream().anyMatch(bell::equals)).count() == 1,
+                                "queuing the bell did not publish one site on the next due scan");
+                    }
+                } finally {
+                    villager.discard();
+                }
+            });
+            helper.succeed();
+        });
     }
 
     @GameTest(batch = "mca_floor_meeting_point_discovery", templateNamespace = "mca",

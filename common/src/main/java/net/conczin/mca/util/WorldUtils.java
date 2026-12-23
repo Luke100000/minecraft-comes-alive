@@ -64,12 +64,23 @@ public interface WorldUtils {
         return world.getEntitiesOfClass(c, new AABB(pos, pos).inflate(range));
     }
 
-    /** Returns null when the full chunk is unavailable without acquiring a ticket. */
+    /** A full-status ticket alone does not mean that the chunk is ready to read. */
+    static boolean isBlockLoaded(Level level, BlockPos pos) {
+        if (!level.isLoaded(pos)) return false;
+        // Cubic levels can serve loaded positions outside the carrier chunk's sections.
+        return level.isOutsideBuildHeight(pos) || level.getChunkSource().getChunkNow(
+                SectionPos.blockToSectionCoord(pos.getX()), SectionPos.blockToSectionCoord(pos.getZ())) != null;
+    }
+
     @Nullable
     static BlockState getLoadedBlockState(ServerLevel level, BlockPos pos) {
-        LevelChunk chunk = level.getChunkSource().getChunkNow(SectionPos.blockToSectionCoord(pos.getX()),
-                SectionPos.blockToSectionCoord(pos.getZ()));
-        return chunk == null ? null : chunk.getBlockState(pos);
+        return isBlockLoaded(level, pos) ? level.getBlockState(pos) : null;
+    }
+
+    /** Whether the level serves terrain beyond the vertical range of its chunk sections. */
+    static boolean hasExtendedHeight(Level level, int x, int z) {
+        return level.isInWorldBounds(new BlockPos(x, level.getMaxY() + 1, z))
+                || level.isInWorldBounds(new BlockPos(x, level.getMinY() - 1, z));
     }
 
     @SuppressWarnings("DataFlowIssue")

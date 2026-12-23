@@ -20,6 +20,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.GlobalPos;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.gametest.framework.GameTestSequence;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.Entity;
@@ -193,10 +194,119 @@ public final class ShelterDistributionGameTests {
             helper.assertTrue(SeekIndoorShelterTask.routeLength(incoming, far)
                     - SeekIndoorShelterTask.routeLength(incoming, near) <= 30.0D,
                     "sixth-house fixture exceeded the old travel allowance");
-            choose(helper, incoming);
-            helper.assertTrue(selected(incoming).equals(alternative), "five full houses hid a reachable house with space");
-            helper.succeed();
+            var task = new SeekIndoorShelterTask(0.5F);
+            int before = PathRequestDiagnostics.snapshot(incoming).extendedSearches();
+            helper.assertTrue(task.tryStart(helper.getLevel(), incoming, helper.getLevel().getGameTime()),
+                    "shelter behavior did not start");
+            checkShelterSlice(helper, incoming, task, alternative, before, 0);
         });
+    }
+
+    @GameTest(batch = BATCH, templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void pendingShelterYieldsToNewIntentAndRespondsToDanger(GameTestHelper helper) {
+        var level = helper.getLevel();
+        BlockPos center = arena(helper, 106);
+        BlockPos nearest = house(level, center);
+        for (int i = 1; i <= 4; i++) house(level, center.east(9 * i));
+        var interrupted = spawn(helper, center.east(2).south(9));
+        var threatened = spawn(helper, center.east(2).south(10));
+        helper.runAfterDelay(10, () -> {
+            var first = new SeekIndoorShelterTask(0.5F);
+            var second = new SeekIndoorShelterTask(0.5F);
+            helper.assertTrue(first.tryStart(level, interrupted, level.getGameTime())
+                    && second.tryStart(level, threatened, level.getGameTime()), "expected both searches to start");
+            helper.assertTrue(!interrupted.getBrain().hasMemoryValue(MemoryModuleType.WALK_TARGET)
+                    && !threatened.getBrain().hasMemoryValue(MemoryModuleType.WALK_TARGET), "partial selection was published");
+            var replacement = new WalkTarget(center.south(15), 0.5F, 0);
+            interrupted.getBrain().setMemory(MemoryModuleType.WALK_TARGET, replacement);
+            var threat = new Zombie(EntityType.ZOMBIE, level);
+            threat.setPos(threatened.position().add(2, 0, 0));
+            THREATS.add(threat);
+            threatened.getBrain().setMemory(MemoryModuleType.NEAREST_HOSTILE, threat);
+            helper.runAfterDelay(1, () -> {
+                first.tickOrStop(level, interrupted, level.getGameTime());
+                second.tickOrStop(level, threatened, level.getGameTime());
+                helper.assertTrue(interrupted.getBrain().getMemory(MemoryModuleType.WALK_TARGET).orElseThrow() == replacement
+                        && !interrupted.getBrain().hasMemoryValue(MemoryModuleTypeMCA.SHELTER_BED),
+                        "a canceled search overwrote its replacement");
+                helper.assertTrue(threatened.getBrain().hasMemoryValue(MemoryModuleType.WALK_TARGET)
+                        && selected(threatened).equals(nearest), "danger did not immediately select the nearest shelter");
+                helper.succeed();
+            });
+        });
+    }
+
+    @GameTest(batch = BATCH, templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void blockedApproachDiscardsPendingHit(GameTestHelper helper) {
+        changedApproach(helper, 108, false);
+    }
+
+    @GameTest(batch = BATCH, templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void openedApproachDiscardsPendingMiss(GameTestHelper helper) {
+        changedApproach(helper, 109, true);
+    }
+
+    private static void changedApproach(GameTestHelper helper, int id, boolean opening) {
+        var level = helper.getLevel();
+        BlockPos center = arena(helper, id);
+        BlockPos nearest = house(level, center);
+        BlockPos alternative = house(level, center.east(10));
+        house(level, center.east(20));
+        var incoming = spawn(helper, center.east(2).south(9));
+        BlockPos outside = center.east(2).south(6);
+        if (opening) put(level, outside.above(), Blocks.STONE.defaultBlockState());
+        helper.runAfterDelay(10, () -> {
+            var task = new SeekIndoorShelterTask(0.5F);
+            helper.assertTrue(task.tryStart(level, incoming, level.getGameTime()), "search did not start");
+            helper.assertFalse(incoming.getBrain().hasMemoryValue(MemoryModuleType.WALK_TARGET), "expected pending search");
+            put(level, outside.above(), (opening ? Blocks.AIR : Blocks.STONE).defaultBlockState());
+            int before = PathRequestDiagnostics.snapshot(incoming).extendedSearches();
+            helper.runAfterDelay(1, () -> checkShelterSlice(helper, incoming, task,
+                    opening ? nearest : alternative, before, 1));
+        });
+    }
+
+    @GameTest(batch = BATCH, templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void openedApproachClearsFailedShelterDelay(GameTestHelper helper) {
+        var level = helper.getLevel();
+        BlockPos center = arena(helper, 110);
+        BlockPos nearest = house(level, center);
+        var incoming = spawn(helper, center.east(2).south(9));
+        BlockPos obstruction = center.east(2).south(6).above();
+        put(level, obstruction, Blocks.STONE.defaultBlockState());
+        helper.runAfterDelay(10, () -> {
+            var task = new SeekIndoorShelterTask(0.5F);
+            helper.assertTrue(task.tryStart(level, incoming, level.getGameTime()), "search did not start");
+            helper.assertFalse(incoming.getBrain().hasMemoryValue(MemoryModuleType.WALK_TARGET), "blocked route accepted");
+            task.tickOrStop(level, incoming, level.getGameTime());
+            put(level, center.east(40).above(7), Blocks.STONE.defaultBlockState());
+            helper.assertFalse(task.checkExtraStartConditions(level, incoming), "remote construction reset the retry delay");
+            BlockPos door = center.east(2).south(5);
+            put(level, door, level.getBlockState(door).setValue(DoorBlock.OPEN, true));
+            helper.assertFalse(task.checkExtraStartConditions(level, incoming), "ordinary door swing reset the retry delay");
+            put(level, obstruction, Blocks.AIR.defaultBlockState());
+            helper.runAfterDelay(1, () -> {
+                helper.assertTrue(task.tryStart(level, incoming, level.getGameTime()), "stale failure delayed retry");
+                helper.assertTrue(selected(incoming).equals(nearest), "reopened approach was ignored");
+                helper.succeed();
+            });
+        });
+    }
+
+    private static void checkShelterSlice(GameTestHelper helper, VillagerEntityMCA incoming,
+                                          SeekIndoorShelterTask task, BlockPos alternative, int before, int tick) {
+        // Brain ticks newly started behaviors in the same server tick.
+        task.tickOrStop(helper.getLevel(), incoming, helper.getLevel().getGameTime());
+        int after = PathRequestDiagnostics.snapshot(incoming).extendedSearches();
+        helper.assertTrue(after - before <= 2, "one tick probed " + (after - before) + " houses");
+        helper.assertTrue(!incoming.getBrain().hasMemoryValue(MemoryModuleType.HOME), "shelter claimed HOME");
+        if (incoming.getBrain().hasMemoryValue(MemoryModuleType.WALK_TARGET)) {
+            helper.assertTrue(selected(incoming).equals(alternative), "wrong shelter selected after budgeted search");
+            helper.succeed();
+        } else {
+            helper.assertTrue(tick < 5, "shelter search never finished");
+            helper.runAfterDelay(1, () -> checkShelterSlice(helper, incoming, task, alternative, after, tick + 1));
+        }
     }
 
     @GameTest(batch = BATCH, templateNamespace = "minecraft", template = "bastion/blocks/air")
@@ -292,6 +402,22 @@ public final class ShelterDistributionGameTests {
         helper.assertTrue(path != null && path.canReach(), "fixture room is unreachable: bed=" + bed + " candidates=" + floor.size()
                 + " path=" + path + " end=" + (path == null ? null : path.getEndNode()) + " distance=" + (path == null ? -1 : path.getDistToTarget()));
         return path;
+    }
+
+    @GameTest(batch = BATCH, templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void projectedShelterRouteCountsOnlyPhysicalApproach(GameTestHelper helper) {
+        var villager = spawn(helper, helper.absolutePos(new BlockPos(4, 1, 4)));
+        Node first = new Node(10, 2, 10);
+        Node last = new Node(13, 2, 14);
+        Path path = new Path(List.of(first, last), last.asBlockPos(), true) {
+            @Override
+            public Vec3 getNextEntityPos(Entity entity) {
+                return villager.position().add(2, 0, 0);
+            }
+        };
+        helper.assertTrue(Math.abs(SeekIndoorShelterTask.routeLength(villager, path) - 7.0D) < 1.0E-6D,
+                "expected a two-block approach and five blocks along the local route");
+        helper.succeed();
     }
 
     @GameTest(batch = BATCH, templateNamespace = "minecraft", template = "bastion/blocks/air")
@@ -785,6 +911,210 @@ public final class ShelterDistributionGameTests {
             helper.assertTrue(fixtureUsed[0], "shelter search bypassed the fabricated wide endpoint");
             helper.assertTrue(!villager.getBrain().hasMemoryValue(MemoryModuleType.WALK_TARGET), "native doorway endpoint was admitted");
             helper.succeed();
+        });
+    }
+
+    @GameTest(batch = BATCH, templateNamespace = "minecraft", template = "bastion/blocks/air", timeoutTicks = 200)
+    public static void stationaryFailedShelterSearchBacksOffUntilMovement(GameTestHelper helper) {
+        verifyShelterRetry(helper, 97, true);
+    }
+
+    @GameTest(batch = BATCH, templateNamespace = "minecraft", template = "bastion/blocks/air", timeoutTicks = 460)
+    public static void changedShelterFloorAndReopenedExitAllowRetry(GameTestHelper helper) {
+        verifyShelterRetry(helper, 98, false);
+    }
+
+    @GameTest(batch = BATCH, templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void enclosedGuardOnlyResumesPatrolWhenAnExitOpens(GameTestHelper helper) {
+        var level = helper.getLevel();
+        BlockPos center = arena(helper, 107);
+        BlockPos bed = house(level, center);
+        BlockPos shaft = center.east(2).south(11);
+        var guard = spawn(helper, shaft);
+        helper.runAfterDelay(10, () -> {
+            var manager = VillageManager.get(level);
+            helper.assertTrue(manager.processBuilding(center) == Building.validationResult.SUCCESS, "fixture registration failed");
+            VILLAGES.add(manager.findNearestVillage(center, 0).orElseThrow().getId());
+            claim(helper, bed);
+            guard.getBrain().setMemory(MemoryModuleType.HOME, GlobalPos.of(level.dimension(), bed));
+            guard.getResidency().onHomeClaimed();
+            var patrol = new PatrolVillageTask(4, 0.4F);
+            helper.assertTrue(patrol.checkExtraStartConditions(level, guard), "fixture must be eligible for patrol");
+            for (Direction side : Direction.Plane.HORIZONTAL) {
+                for (int y = 0; y < 2; y++) put(level, shaft.relative(side).above(y), Blocks.STONE.defaultBlockState());
+            }
+            helper.assertTrue(!patrol.tryStart(level, guard, level.getGameTime()), "sealed guard kept requesting patrol paths");
+            put(level, shaft.north(), Blocks.AIR.defaultBlockState());
+            put(level, shaft.north().above(), Blocks.AIR.defaultBlockState());
+            helper.assertTrue(patrol.tryStart(level, guard, level.getGameTime()), "guard failed to resume patrol at the opening");
+            helper.succeed();
+        });
+    }
+
+    @GameTest(batch = BATCH, templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void enclosedOriginSearchesOnceAndRechecksOpenedExit(GameTestHelper helper) {
+        var level = helper.getLevel();
+        BlockPos center = arena(helper, 101);
+        house(level, center);
+        house(level, center.east(16));
+        BlockPos trapped = center.east(2).south(11);
+        for (Direction side : Direction.Plane.HORIZONTAL) {
+            for (int y = 0; y < 3; y++) put(level, trapped.relative(side).above(y), Blocks.STONE.defaultBlockState());
+        }
+        var villager = spawn(helper, trapped);
+        var task = new SeekIndoorShelterTask(0.5F);
+        int before = PathRequestDiagnostics.snapshot(villager).extendedSearches();
+        helper.assertTrue(task.getNextPosition(villager).isEmpty(), "sealed villager found a route");
+        int searches = PathRequestDiagnostics.snapshot(villager).extendedSearches() - before;
+        helper.assertTrue(searches == 1, "sealed start expanded a separate search per house: " + searches);
+        for (int y = 0; y < 3; y++) put(level, trapped.north().above(y), Blocks.AIR.defaultBlockState());
+        helper.assertTrue(task.checkExtraStartConditions(level, villager) && task.getNextPosition(villager).isPresent(),
+                "removing a trapping wall must allow immediate recovery");
+        helper.succeed();
+    }
+
+    @GameTest(batch = BATCH, templateNamespace = "minecraft", template = "bastion/blocks/air", timeoutTicks = 850)
+    public static void repeatedUnreachableHousesShareOneRetryAndEventuallyRecover(GameTestHelper helper) {
+        var level = helper.getLevel();
+        BlockPos center = arena(helper, 102);
+        house(level, center);
+        house(level, center.east(16));
+        BlockPos start = center.east(2).south(11);
+        for (int x = -3; x <= 3; x++) for (int z = -3; z <= 3; z++) {
+            if (Math.abs(x) == 3 || Math.abs(z) == 3) {
+                for (int y = 0; y < 3; y++) put(level, start.offset(x, y, z), Blocks.STONE.defaultBlockState());
+            }
+        }
+        var villager = spawn(helper, start);
+        var task = new SeekIndoorShelterTask(0.5F);
+        helper.assertTrue(task.getNextPosition(villager).isEmpty(), "no house should be reachable");
+        int initial = PathRequestDiagnostics.snapshot(villager).extendedSearches();
+        helper.assertTrue(initial >= 2, "fixture requires multiple houses and room to move");
+        helper.runAfterDelay(405, () -> {
+            helper.assertTrue(task.getNextPosition(villager).isEmpty(), "enclosure is still closed");
+            int retries = PathRequestDiagnostics.snapshot(villager).extendedSearches() - initial;
+            helper.assertTrue(retries == 1, "repeated all-house failure used " + retries + " searches");
+            for (int y = 0; y < 3; y++) put(level, start.north(3).above(y), Blocks.AIR.defaultBlockState());
+        });
+        helper.runAfterDelay(815, () -> {
+            helper.assertTrue(task.getNextPosition(villager).isPresent(), "a failed combined search masked a repair");
+            helper.succeed();
+        });
+    }
+
+    @GameTest(batch = BATCH, templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void admittedRoomierHouseAvoidsDominatedRoute(GameTestHelper helper) {
+        BlockPos center = arena(helper, 103);
+        BlockPos nearest = furnishedHouse(helper.getLevel(), center, 20);
+        BlockPos smaller = furnishedHouse(helper.getLevel(), center.east(16), 8);
+        claim(helper, nearest);
+        claim(helper, smaller);
+        var incoming = spawn(helper, center.east(2).south(9));
+        helper.runAfterDelay(10, () -> {
+            int before = PathRequestDiagnostics.snapshot(incoming).extendedSearches();
+            choose(helper, incoming);
+            helper.assertTrue(selected(incoming).equals(nearest), "roomier house should win");
+            helper.assertTrue(PathRequestDiagnostics.snapshot(incoming).extendedSearches() == before + 1,
+                    "searched a less spacious house that cannot win");
+            helper.succeed();
+        });
+    }
+
+    @GameTest(batch = BATCH, templateNamespace = "minecraft", template = "bastion/blocks/air", timeoutTicks = 340)
+    public static void unchangedShelterFailureProgressivelyDelaysRechecks(GameTestHelper helper) {
+        var level = helper.getLevel();
+        BlockPos center = arena(helper, 104);
+        house(level, center);
+        BlockPos start = center.east(2).south(11);
+        for (Direction side : Direction.Plane.HORIZONTAL) {
+            for (int y = 0; y < 3; y++) put(level, start.relative(side).above(y), Blocks.STONE.defaultBlockState());
+        }
+        var villager = spawn(helper, start);
+        var task = new SeekIndoorShelterTask(0.5F);
+        helper.assertTrue(task.getNextPosition(villager).isEmpty(), "unexpected reachable house");
+        helper.runAfterDelay(105, () -> {
+            helper.assertTrue(task.checkExtraStartConditions(level, villager), "missing first recheck");
+            helper.assertTrue(task.getNextPosition(villager).isEmpty(), "shaft still sealed");
+        });
+        helper.runAfterDelay(210, () -> helper.assertTrue(!task.checkExtraStartConditions(level, villager),
+                "second unchanged failure did not back off"));
+        helper.runAfterDelay(315, () -> {
+            helper.assertTrue(task.checkExtraStartConditions(level, villager), "second recheck was never allowed");
+            helper.succeed();
+        });
+    }
+
+    @GameTest(batch = BATCH, templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void lowerCavernProbesOnceAndUphillExitStillAllowsShelter(GameTestHelper helper) {
+        var level = helper.getLevel();
+        BlockPos center = arena(helper, 105);
+        for (BlockPos pos : BlockPos.betweenClosed(center.offset(-5, 0, -5), center.offset(24, 3, 7))) {
+            put(level, pos, Blocks.STONE.defaultBlockState());
+        }
+        BlockPos nearest = house(level, center.above(4));
+        house(level, center.above(4).east(16));
+        BlockPos start = center.east(2).south(12);
+        for (int x = -3; x <= 3; x++) for (int z = -4; z <= 3; z++) {
+            if (Math.abs(x) == 3 || z == 3) {
+                for (int y = 0; y < 4; y++) put(level, start.offset(x, y, z), Blocks.STONE.defaultBlockState());
+            }
+        }
+        var villager = spawn(helper, start);
+        var task = new SeekIndoorShelterTask(0.5F);
+        int before = PathRequestDiagnostics.snapshot(villager).extendedSearches();
+        helper.assertTrue(task.getNextPosition(villager).isEmpty(), "four-block cliff was passable");
+        helper.assertTrue(PathRequestDiagnostics.snapshot(villager).extendedSearches() == before + 1,
+                "searched the same cave independently for each surface house");
+        for (int step = 1; step <= 3; step++) {
+            for (int y = 0; y < step; y++) put(level, start.north(step + 1).above(y), Blocks.STONE.defaultBlockState());
+        }
+        var sequence = helper.startSequence();
+        scheduleChoice(helper, sequence, villager);
+        sequence.thenExecute(() -> helper.assertTrue(selected(villager).equals(nearest),
+                "uphill path did not reach the nearer house")).thenSucceed();
+    }
+
+    private static void verifyShelterRetry(GameTestHelper helper, int id, boolean move) {
+        var level = helper.getLevel();
+        BlockPos center = arena(helper, id);
+        house(level, center);
+        BlockPos trapped = center.east(2).south(11);
+        for (Direction side : Direction.Plane.HORIZONTAL) {
+            for (int y = 0; y < 3; y++) put(level, trapped.relative(side).above(y), Blocks.STONE.defaultBlockState());
+        }
+        var villager = spawn(helper, trapped);
+        var task = new SeekIndoorShelterTask(0.5F);
+        helper.assertTrue(task.tryStart(level, villager, level.getGameTime()), "missing shelter attempt");
+        task.doStop(level, villager, level.getGameTime());
+        int first = PathRequestDiagnostics.snapshot(villager).extendedSearches();
+        helper.assertTrue(first > 0 && !villager.getBrain().hasMemoryValue(MemoryModuleType.WALK_TARGET),
+                "sealed origin must fail a real shelter search");
+        helper.runAfterDelay(105, () -> {
+            if (!move) put(level, center.east(2).south(2), Blocks.STONE.defaultBlockState());
+            task.tryStart(level, villager, level.getGameTime());
+            task.doStop(level, villager, level.getGameTime());
+            if (!move) {
+                helper.assertTrue(PathRequestDiagnostics.snapshot(villager).extendedSearches() > first,
+                        "changed floor candidates must be evaluated");
+                for (int y = 0; y < 3; y++) put(level, trapped.north().above(y), Blocks.AIR.defaultBlockState());
+                helper.runAfterDelay(305, () -> {
+                    task.tryStart(level, villager, level.getGameTime());
+                    helper.assertTrue(villager.getBrain().hasMemoryValue(MemoryModuleType.WALK_TARGET),
+                            "a stationary villager must retry after the exit reopens");
+                    helper.succeed();
+                });
+                return;
+            }
+            helper.assertTrue(PathRequestDiagnostics.snapshot(villager).extendedSearches() == first,
+                    "same sealed origin probed the same house again");
+            villager.setPos(Vec3.atBottomCenterOf(center.east(2).south(8)));
+            villager.setOnGround(true);
+            helper.runAfterDelay(41, () -> {
+                task.tryStart(level, villager, level.getGameTime());
+                helper.assertTrue(villager.getBrain().hasMemoryValue(MemoryModuleType.WALK_TARGET),
+                        "moving out of the enclosure must permit a new shelter search");
+                helper.succeed();
+            });
         });
     }
 
@@ -1525,21 +1855,39 @@ public final class ShelterDistributionGameTests {
         var first = spawn(helper, center.east(2).south(9));
         var second = spawn(helper, center.east(3).south(9));
         var third = spawn(helper, center.east(4).south(9));
-        helper.runAfterDelay(10, () -> {
+        var sequence = helper.startSequence();
+        sequence.thenExecuteAfter(10, () -> {
             guest.getBrain().setMemory(MemoryModuleType.WALK_TARGET,
                     new WalkTarget(center.east(2).south(2), 0.5F, 0));
-            choose(helper, first);
-            helper.assertTrue(selected(first).equals(current), "physical guest and same-house intent were counted twice; selected=" + selected(first) + ", current=" + current + ", destination=" + destination + ", guest=" + guest.blockPosition() + ", first=" + first.blockPosition() + ", actors=" + VILLAGERS.stream().map(v -> v.blockPosition().toShortString()).toList());
+        });
+        scheduleChoice(helper, sequence, first);
+        sequence.thenExecute(() -> {
+            helper.assertTrue(selected(first).equals(current), "physical guest and same-house intent were counted twice");
             guest.getBrain().setMemory(MemoryModuleType.WALK_TARGET,
                     new WalkTarget(center.east(18).south(2), 0.5F, 0));
-            choose(helper, second);
+        });
+        scheduleChoice(helper, sequence, second);
+        sequence.thenExecute(() -> {
             helper.assertTrue(selected(second).equals(overflow), "guest was not counted in both current and destination houses");
             guest.getBrain().eraseMemory(MemoryModuleType.WALK_TARGET);
-            choose(helper, third);
+        });
+        scheduleChoice(helper, sequence, third);
+        sequence.thenExecute(() -> {
             helper.assertTrue(selected(third).equals(destination), "cleared arrival did not release its place");
             helper.assertTrue(GameTestPoi.getFreeTickets(helper.getLevel().getPoiManager(), current) == 0
                     && GameTestPoi.getFreeTickets(helper.getLevel().getPoiManager(), destination) == 0, "guest accounting changed ownership tickets");
-            helper.succeed();
+        }).thenSucceed();
+    }
+
+    private static void scheduleChoice(GameTestHelper helper, GameTestSequence sequence, VillagerEntityMCA villager) {
+        var task = new SeekIndoorShelterTask(0.5F);
+        var level = helper.getLevel();
+        sequence.thenExecute(() -> helper.assertTrue(task.tryStart(level, villager, level.getGameTime()),
+                "shelter behavior did not start"));
+        sequence.thenExecuteAfter(1, () -> {
+            task.tickOrStop(level, villager, level.getGameTime());
+            helper.assertTrue(villager.getBrain().hasMemoryValue(MemoryModuleType.WALK_TARGET), "no arrival intent after three probes");
+            helper.assertTrue(!villager.getBrain().hasMemoryValue(MemoryModuleType.HOME), "shelter claimed HOME");
         });
     }
 

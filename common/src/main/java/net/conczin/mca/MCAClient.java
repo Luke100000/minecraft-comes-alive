@@ -3,6 +3,7 @@ package net.conczin.mca;
 import net.conczin.mca.client.gui.BlueprintScreen;
 import net.conczin.mca.client.gui.SkinLibraryScreen;
 import net.conczin.mca.client.render.DynamicSkinCache;
+import net.conczin.mca.client.render.layer.FaceLayer;
 import net.conczin.mca.client.resources.ClientAppearanceCatalog;
 import net.conczin.mca.client.tts.SpeechManager;
 import net.conczin.mca.entity.VillagerEntityMCA;
@@ -48,6 +49,7 @@ public class MCAClient {
         playerDataRequests.clear();
         fallbackVillager = null;
         ClientAppearanceCatalog.clear();
+        FaceLayer.clearGeneratedEyeTextureCache();
         DynamicSkinCache.clear();
     }
 

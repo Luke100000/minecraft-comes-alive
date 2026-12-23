@@ -59,6 +59,7 @@ import net.minecraft.world.phys.AABB;
 import java.util.Optional;
 
 public class VillagerTasksMCA {
+    public static final int WANTED_ITEM_RANGE = 4;
     private static final float GRIEVING_WALK_SPEED = 0.5F;
     private static final int GRIEVING_PATH_TIMEOUT = 1200;
 
@@ -74,6 +75,7 @@ public class VillagerTasksMCA {
             MemoryModuleType.NEAREST_VISIBLE_PLAYER,
             MemoryModuleType.NEAREST_VISIBLE_ATTACKABLE_PLAYER,
             MemoryModuleType.NEAREST_VISIBLE_WANTED_ITEM,
+            MemoryModuleType.ITEM_PICKUP_COOLDOWN_TICKS,
             MemoryModuleType.WALK_TARGET,
             MemoryModuleType.LOOK_TARGET,
             MemoryModuleType.INTERACTION_TARGET,
@@ -132,6 +134,14 @@ public class VillagerTasksMCA {
     @SuppressWarnings("deprecation")
     public static Brain.Provider<VillagerEntityMCA> createProfile() {
         return Brain.provider(MEMORY_TYPES, SENSOR_TYPES, body -> java.util.List.of());
+    }
+
+    /** Only the default activity packages include item pursuit and bed play. */
+    public static boolean usesDefaultActivities(VillagerEntityMCA villager) {
+        return AgeState.byCurrentAge(villager.getAge()) != AgeState.BABY
+                && villager.requiresHome()
+                && !villager.getBrain().hasMemoryValue(MemoryModuleTypeMCA.STAYING)
+                && !villager.getBrain().hasMemoryValue(MemoryModuleTypeMCA.PLAYER_FOLLOWING);
     }
 
     public static Brain<VillagerEntityMCA> initializeTasks(VillagerEntityMCA villager, Brain<VillagerEntityMCA> brain) {
@@ -268,16 +278,8 @@ public class VillagerTasksMCA {
                 Pair.of(1, new WanderOrTeleportToTargetTask()),
                 Pair.of(3, new InteractTask(speedModifier)),
                 Pair.of(10, new ExtendedFindPointOfInterestTask(registryEntry -> registryEntry.is(PoiTypes.HOME), MemoryModuleType.HOME, false, Optional.of((byte) 14),
-                        villager -> villager.getResidency().onHomeClaimed(), (entity, pos) -> {
-                    // verify that this bed is not blocked
-                    VillageManager manager = VillageManager.get((ServerLevel) entity.level());
-                    if (entity.requiresHome()) {
-                        return manager.findNearestVillage(entity).filter(v -> !v.isPositionValidBed(pos)).isEmpty();
-                    } else {
-                        //villagers without the need of a home may only settle in inns
-                        return manager.findNearestVillage(entity).filter(v -> v.getBuildingAt(pos).filter(b -> v.getEffectiveBuildingType(b).name().equals("inn")).isPresent()).isPresent();
-                    }
-                }))
+                        villager -> villager.getResidency().onHomeClaimed(),
+                        (entity, pos) -> entity.getResidency().canClaimNewHome(VillageManager.get((ServerLevel) entity.level()), pos)))
         );
     }
 
@@ -286,16 +288,13 @@ public class VillagerTasksMCA {
                 Pair.of(0, new GreetPlayerTask()),
                 Pair.of(0, ReactToBell.create()),
                 Pair.of(0, SetRaidStatus.create()),
-                Pair.of(5, GoToWantedItem.create(speedModifier, false, 4)),
+                Pair.of(5, GoToWantedItem.create(speedModifier, false, WANTED_ITEM_RANGE)),
                 Pair.of(10, new ExtendedFindPointOfInterestTask(registryEntry -> registryEntry.is(PoiTypes.MEETING), MemoryModuleType.MEETING_POINT, true, Optional.of((byte) 14), (villager) -> {
                     //report a town bell, the only building always added
                     villager.getBrain().getMemoryInternal(MemoryModuleType.MEETING_POINT).ifPresent(p -> {
                         if (villager.level().dimension() == p.dimension()) {
                             VillageManager manager = VillageManager.get((ServerLevel) villager.level());
-                            if (!manager.cache.contains(p.pos())) {
-                                manager.cache.add(p.pos());
-                                manager.processBuilding(p.pos());
-                            }
+                            manager.reportBuildingImmediately(p.pos());
 
                             villager.getResidency().reconcileVillageMembership();
                         }
@@ -348,8 +347,16 @@ public class VillagerTasksMCA {
                         new SayTask("villager.retreat", 100, e -> VillagerTasksMCA.guardTooHurt(e) && e.getVillagerBrain().isPanicking())
                 ),
                 Pair.of(0,
-                        new SayTask("villager.attack", 160, e -> !VillagerTasksMCA.guardTooHurt(e) && VillagerTasksMCA.getPreferredTarget(e).isPresent())
+                        new SayTask("villager.attack", 160, e -> getPreferredTarget(e).isPresent())
                 ),
+                // REST can stay active after target selection. Get up before self-defence
+                // or equipment runs, using the same off-duty rules as StartAttacking.
+                Pair.of(0, BehaviorBuilder.<VillagerEntityMCA>create(context -> context.point((world, guard, time) -> {
+                    if (!guard.isSleeping()) return false;
+                    if (!guard.getBrain().isActive(Activity.PANIC) && getPreferredTarget(guard).isEmpty()) return false;
+                    guard.stopSleeping();
+                    return true;
+                }))),
                 // self-defence while fleeing
                 Pair.of(0, new ConditionalTask<>(
                         new ExtendedMeleeAttackTask(15, 2.5F, MemoryModuleType.NEAREST_HOSTILE),
@@ -565,8 +572,8 @@ public class VillagerTasksMCA {
 
     public static boolean isOnDuty(VillagerEntityMCA villager) {
         return isFollowingPlayer(villager)
+               || villager.getBrain().getMemoryInternal(MemoryModuleType.ATTACK_TARGET).isPresent()
                || getActivity(villager) == Activity.WORK
-               || villager.getBrain().hasMemoryValue(MemoryModuleType.ATTACK_TARGET)
                || getPreferredTarget(villager).isPresent()
                || villager.isGuard() && guardTooHurt(villager) && hasActiveRangedPressure(villager);
     }
@@ -640,13 +647,9 @@ public class VillagerTasksMCA {
 
     public static ImmutableList<Pair<Integer, ? extends BehaviorControl<? super VillagerEntityMCA>>> getRestPackage(float speed) {
         return ImmutableList.of(
-                Pair.of(1, BehaviorBuilder.create(context -> context.group(
-                        context.present(MemoryModuleType.HOME)
-                ).apply(context, homeMemory -> (world, villager, time) -> {
-                    if (!isForcedHomeOccupiedByOtherSleeper(world, villager, context.get(homeMemory))) {
-                        return false;
-                    }
-
+                Pair.of(1, BehaviorBuilder.<VillagerEntityMCA>create(context -> context.point((world, villager, time) -> {
+                    var home = villager.getBrain().getMemory(MemoryModuleType.HOME).orElse(null);
+                    if (home == null || !isForcedHomeOccupiedByOtherSleeper(world, villager, home)) return false;
                     ExtendedWalkTowardsTask.clearOwnedWalkTarget(villager, MemoryModuleType.HOME);
                     return true;
                 }))),
@@ -665,7 +668,8 @@ public class VillagerTasksMCA {
                         v -> !InteractTask.shouldRun(v)
                                 && (!(v.level() instanceof ServerLevel world)
                                 || v.getBrain().getMemory(MemoryModuleType.HOME)
-                                .map(home -> !isForcedHomeOccupiedByOtherSleeper(world, v, home))
+                                .map(home -> home.dimension() == world.dimension()
+                                            && !isForcedHomeOccupiedByOtherSleeper(world, v, home))
                                 .orElse(true)))),
                 //verify the bed, occupancies state and similar
                 Pair.of(3, new ConditionalTask<>(ValidateNearbyPoi.create(
@@ -680,6 +684,7 @@ public class VillagerTasksMCA {
                 Pair.of(3, new SleepInBed() {
                     @Override
                     protected boolean checkExtraStartConditions(ServerLevel world, LivingEntity villager) {
+                        if (villager.getBrain().hasMemoryValue(MemoryModuleType.ATTACK_TARGET)) return false;
                         GlobalPos home = villager.getBrain().getMemory(MemoryModuleType.HOME).orElse(null);
                         if (home == null || home.dimension() != world.dimension()) return false;
                         // All six BedApproachTarget columns are within two horizontal steps of
@@ -688,6 +693,11 @@ public class VillagerTasksMCA {
                         int steps = Math.abs(bed.getX() - villager.getBlockX()) + Math.abs(bed.getZ() - villager.getBlockZ());
                         return steps <= 2 && WorldUtils.getLoadedBlockState(world, bed) != null
                                 && super.checkExtraStartConditions(world, villager);
+                    }
+
+                    @Override
+                    protected boolean canStillUse(ServerLevel world, LivingEntity villager, long time) {
+                        return villager.isSleeping() && super.canStillUse(world, villager, time);
                     }
                 }),
                 // An already-active REST activity may linger for a tick after an
@@ -724,6 +734,14 @@ public class VillagerTasksMCA {
                         && sleeper.getSleepingPos().filter(home.pos()::equals).isPresent()).isEmpty();
     }
 
+    private static BehaviorControl<? super VillagerEntityMCA> lookAtNearbyPlayer() {
+        int range = 4;
+        var look = SetLookAndInteract.create(EntityType.PLAYER, range);
+        if (!(look instanceof OneShot<LivingEntity> shot)) return look;
+        return new ConditionalSingleTickTask<VillagerEntityMCA>(shot,
+                villager -> GuardEnemiesSensor.hasPlayerInRange(villager, range));
+    }
+
     public static ImmutableList<Pair<Integer, ? extends BehaviorControl<? super VillagerEntityMCA>>> getMeetPackage(float speedModifier) {
         var socializingTasks = ImmutableList.<Pair<? extends BehaviorControl<? super VillagerEntityMCA>, Integer>>builder()
                 .add(Pair.of(StrollAroundPoi.create(MemoryModuleType.MEETING_POINT, 0.4F, 40), 2))
@@ -740,7 +758,7 @@ public class VillagerTasksMCA {
                 // that hand for a bow. Guards retain their combat equipment.
                 Pair.of(10, new ConditionalTask<>(new ShowTradesToPlayer(400, 1600),
                         (VillagerEntityMCA v) -> !v.isGuard())),
-                Pair.of(10, SetLookAndInteract.create(EntityType.PLAYER, 4)),
+                Pair.of(10, lookAtNearbyPlayer()),
                 Pair.of(2, SetWalkTargetFromBlockMemory.create(MemoryModuleType.MEETING_POINT, speedModifier, 6, 100, 200)),
                 Pair.of(3, new GiveGiftToHero(100)),
                 Pair.of(3, ValidateNearbyPoi.create(registryEntry -> registryEntry.is(PoiTypes.MEETING), MemoryModuleType.MEETING_POINT)),
@@ -772,7 +790,7 @@ public class VillagerTasksMCA {
                         )
                 )),
                 Pair.of(3, new GiveGiftToHero(100)),
-                Pair.of(3, SetLookAndInteract.create(EntityType.PLAYER, 4)),
+                Pair.of(3, lookAtNearbyPlayer()),
                 Pair.of(3, new ConditionalTask<>(new ShowTradesToPlayer(400, 1600),
                         (VillagerEntityMCA v) -> !v.isGuard())),
                 Pair.of(3, new GrieveTask()),

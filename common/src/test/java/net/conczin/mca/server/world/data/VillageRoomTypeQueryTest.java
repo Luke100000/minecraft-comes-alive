@@ -167,6 +167,21 @@ class VillageRoomTypeQueryTest {
     }
 
     @Test
+    void unambiguousInheritanceDisableDoesNotSnapshotRoomPois() {
+        PoiCountingRoom main = room(1, "house");
+        PoiCountingRoom child = room(2, "building");
+        Village village = village(main, child);
+        main.poiReads = child.poiReads = 0;
+
+        assertEquals(Building.validationResult.SUCCESS, village.updateRoomInheritance(child, false, null).result());
+        assertFalse(child.contributesToMain());
+        assertEquals("house", child.getType());
+        assertFalse(child.isTypeForced());
+        assertEquals(0, child.poiReads, "updating a direct type should not build a second POI view");
+        assertEquals(0, main.poiReads, "a side-room edit should not inspect the main room's POIs");
+    }
+
+    @Test
     void nonContributingRoomDoesNotCausePoiAggregation() {
         PoiCountingRoom main = room(1, "house");
         PoiCountingRoom child = room(2, "building");

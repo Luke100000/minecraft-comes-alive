@@ -8,8 +8,6 @@ import org.jspecify.annotations.Nullable;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
-import org.spongepowered.asm.mixin.injection.Inject;
-import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Mixin(AbstractClientPlayer.class)
 public abstract class MixinAbstractClientPlayer implements PlayerRenderState.Holder {
@@ -31,10 +29,5 @@ public abstract class MixinAbstractClientPlayer implements PlayerRenderState.Hol
         var baked = PlayerRenderState.skin((AbstractClientPlayer) (Object) this);
         return baked == null ? original
                 : baked.apply(original);
-    }
-
-    @Inject(method = "<init>", at = @At("RETURN"))
-    private void mca$refreshDimensionsAfterConstruction(CallbackInfo ci) {
-        ((AbstractClientPlayer) (Object) this).refreshDimensions();
     }
 }

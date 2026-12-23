@@ -1,3 +1,20 @@
+# 8.2.3
+
+## Villagers
+* Villagers handle stairs and scaffolding more reliably and avoid drops from walls and fences that could hurt them.
+* Villagers avoid walking on magma blocks even when there is no safe way around.
+* Villagers take fewer detours around closed trapdoors and don't replan their route every time a wooden door opens or closes.
+* Fixed villagers not walking over to pick up nearby items. Sleeping guards and archers now wake to fight nearby threats.
+* MCA zombie villagers and the Grim Reaper now count as undead for effects that use Minecraft's undead tag.
+
+## Villages and homes
+* Set Home won't assign an inn bed to a new resident. Villagers who already live there keep their beds if the building becomes an inn.
+* Villagers remember their bed at bedtime while visiting another dimension.
+
+## Appearance and compatibility
+* Reloading resource packs replaces old crib textures. Tombstone text only has an outline up close or when viewed through a spyglass.
+* MCA waits until players enter the world before updating their hitboxes, so mods can read player data after the connection is ready.
+
 # 8.2.2
 
 * We recommend backing up your world before updating.
