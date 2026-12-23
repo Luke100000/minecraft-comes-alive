@@ -192,10 +192,6 @@ public class Residency {
             return;
         }
 
-        // also trigger a building refresh, because why not
-        VillageManager manager = VillageManager.get((ServerLevel) player.level());
-        manager.processBuilding(player.blockPosition(), true, false);
-
         seekHome();
 
         ServerLevel world = (ServerLevel) player.level();
