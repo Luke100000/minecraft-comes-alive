@@ -849,6 +849,12 @@ public final class Config extends CommonConfig {
             .build();
 
     /**
+     * Map of additional entity names villagers flee from, and the distance in blocks (up to 16) at which they do.
+     * Zero or negative values indicate the entity should be ignored.
+     */
+    public Map<String, Integer> villagersFleeFromEntities = Map.of();
+
+    /**
      * List of blocks or tags that villagers will not teleport onto.
      */
     public List<String> unSafeBlocksToTeleportOn = List.of(
@@ -1014,6 +1020,7 @@ public final class Config extends CommonConfig {
                 && moddedVillagerWhitelist != null && moddedZombieVillagerWhitelist != null
                 && villagerInteractionItemBlacklist != null && unSafeBlocksToTeleportOn != null
                 && validTreeSources != null && maxTreeTicks != null && guardsTargetEntities != null
+                && villagersFleeFromEntities != null
                 && structuresInRumors != null && professionConversionsMap != null
                 && playerRendererBlacklist != null && shaderLocationsMap != null
                 && inworldAIResourceNames != null && elevenlabsMaleVoices != null && elevenlabsFemaleVoices != null

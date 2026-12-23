@@ -112,7 +112,7 @@ public class VillagerTasksMCA {
             SensorsMCA.SLEEP_AWARE_ITEMS,
             SensorsMCA.SLEEP_AWARE_BED,
             SensorType.HURT_BY,
-            SensorType.VILLAGER_HOSTILES,
+            SensorsMCA.CONFIGURED_HOSTILES,
             SensorsMCA.SLEEP_AWARE_SECONDARY_POIS,
             SensorsMCA.SLEEP_AWARE_GOLEM,
             SensorsMCA.VILLAGER_BABIES,

@@ -2,6 +2,7 @@ package net.conczin.mca.entity.ai.brain.tasks;
 
 import net.conczin.mca.entity.VillagerEntityMCA;
 import net.conczin.mca.entity.ai.MemoryModuleTypeMCA;
+import net.conczin.mca.entity.ai.brain.sensor.ConfiguredHostilesSensor;
 import net.conczin.mca.entity.ai.navigation.MCAGroundPathNavigation;
 import net.conczin.mca.entity.ai.navigation.PathNodeGeometry;
 import net.conczin.mca.server.world.data.IndoorRoomCache;
@@ -13,7 +14,6 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.ai.memory.MemoryModuleType;
-import net.minecraft.world.entity.ai.sensing.VillagerHostilesSensor;
 import net.minecraft.world.entity.ai.village.poi.PoiManager;
 import net.minecraft.world.entity.ai.village.poi.PoiTypes;
 import net.minecraft.world.entity.monster.Creeper;
@@ -34,7 +34,7 @@ public final class SeekIndoorShelterTask extends EnterBuildingTask {
     private static final int FLOOR_CELLS_PER_OCCUPANT = 2;
     private static final long FAILED_SEARCH_RETRY_TICKS = 100L;
     private static final long UNREACHABLE_RETRY_TICKS = 400L;
-    private static final VillagerHostilesSensor HOSTILES = new VillagerHostilesSensor();
+    private static final ConfiguredHostilesSensor HOSTILES = new ConfiguredHostilesSensor();
     private long nextAttemptTime;
     private BlockPos failedOrigin;
     private List<Set<BlockPos>> failedFloors = List.of();

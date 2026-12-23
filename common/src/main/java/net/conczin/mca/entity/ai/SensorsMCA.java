@@ -1,6 +1,7 @@
 package net.conczin.mca.entity.ai;
 
 import net.conczin.mca.MCA;
+import net.conczin.mca.entity.ai.brain.sensor.ConfiguredHostilesSensor;
 import net.conczin.mca.entity.ai.brain.sensor.ExplodingCreeperSensor;
 import net.conczin.mca.entity.ai.brain.sensor.GuardEnemiesSensor;
 import net.conczin.mca.entity.ai.brain.sensor.SleepingAwareVanillaSensors;
@@ -18,6 +19,7 @@ public interface SensorsMCA {
 
     SensorType<ExplodingCreeperSensor> EXPLODING_CREEPER = sensor("exploding_creeper", ExplodingCreeperSensor::new);
     SensorType<GuardEnemiesSensor> GUARD_ENEMIES = sensor("guard_enemies", GuardEnemiesSensor::new);
+    SensorType<ConfiguredHostilesSensor> CONFIGURED_HOSTILES = sensor("configured_hostiles", ConfiguredHostilesSensor::new);
     SensorType<VillagerMCABabiesSensor> VILLAGER_BABIES = sensor("villager_babies_mca", VillagerMCABabiesSensor::new);
     SensorType<SleepingAwareVanillaSensors.NearestItems> SLEEP_AWARE_ITEMS = sensor("sleep_aware_items", SleepingAwareVanillaSensors.NearestItems::new);
     SensorType<SleepingAwareVanillaSensors.NearestBed> SLEEP_AWARE_BED = sensor("sleep_aware_bed", SleepingAwareVanillaSensors.NearestBed::new);

@@ -55,6 +55,7 @@ class ConfigPersistenceTest {
     @ValueSource(strings = {"enabledTraits", "allowedSpawnReasons", "villagerDimensionBlacklist", "villagerTagBlacklist",
             "moddedVillagerWhitelist", "moddedZombieVillagerWhitelist", "playerRendererBlacklist", "professionConversionsMap",
             "villagerInteractionItemBlacklist", "validTreeSources", "maxTreeTicks", "guardsTargetEntities",
+            "villagersFleeFromEntities",
             "inworldAIResourceNames", "elevenlabsMaleVoices", "elevenlabsFemaleVoices", "unSafeBlocksToTeleportOn",
             "structuresInRumors", "shaderLocationsMap", "destinySpawnLocations", "destinySpawnLocationBlacklist",
             "destinyDimensionBlacklist", "destinyLocationsToTranslationMap"})
