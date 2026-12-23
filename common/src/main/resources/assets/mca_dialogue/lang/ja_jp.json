@@ -293,6 +293,7 @@
   "childp.interaction.sethome.success/8": "これ全部私のものなの！？",
   "childp.interaction.sethome.success/9": "後でもっと飾りつけるのを手伝って！",
   "child.interaction.sethome.success/1": "いい感じだと思う。",
+  "interaction.sethome.already_assigned/1": "This is already my home; I'll keep it as my assigned home.",
   "interaction.sethome.temporary/1": "ありがとう、でもそんなに長くはここにいないよ。",
   "interaction.sethome.temporary/2": "よさげな場所だよ、%1$s、でも私は通りすがりだからね。",
   "interaction.sethome.temporary/3": "そんなに長く滞在できないから、またの機会にするよ。",
