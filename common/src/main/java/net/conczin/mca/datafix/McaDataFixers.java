@@ -5,7 +5,8 @@ import com.mojang.datafixers.DataFixer;
 import com.mojang.datafixers.DataFixerBuilder;
 import com.mojang.datafixers.schemas.Schema;
 import com.mojang.serialization.Dynamic;
-import net.conczin.mca.datafix.fixes.PersonalityAndTraitsFix;
+import net.conczin.mca.datafix.fixes.*;
+import net.conczin.mca.entity.ai.EyeGenetics;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NbtOps;
 import net.minecraft.nbt.Tag;
@@ -21,7 +22,7 @@ import java.util.Objects;
  */
 public final class McaDataFixers {
     public static final String DATA_VERSION_KEY = "MCADataVersion";
-    public static final int CURRENT_VERSION = 1;
+    public static final int CURRENT_VERSION = 5;
     public static final DSL.TypeReference MCA_DATA = () -> "mca:data";
 
     private static final String LEGACY_MCA_DATA_KEY = "MCAData";
@@ -81,6 +82,15 @@ public final class McaDataFixers {
         }
 
         CompoundTag copy = input.copy();
+        if (sourceVersion < 4 && (!copy.contains(EyeGenetics.KEY, Tag.TAG_COMPOUND)
+                || copy.getCompound(EyeGenetics.KEY).isEmpty())) {
+            copy.remove(EyeGenetics.KEY);
+            CompoundTag captured = new CompoundTag();
+            captured.putInt("Format", EyeGenetics.FORMAT);
+            CompoundTag legacy = EyeGenetics.captureLegacyNatural(input);
+            if (!legacy.isEmpty()) captured.put("LegacyNatural", legacy);
+            copy.put(FamilyEyeGeneticsFix.CAPTURE_KEY, captured);
+        }
         Dynamic<Tag> result = FIXER.update(
                 MCA_DATA,
                 new Dynamic<>(NbtOps.INSTANCE, copy),
@@ -109,6 +119,16 @@ public final class McaDataFixers {
         builder.addSchema(0, McaDataSchema::new);
         Schema versionOne = builder.addSchema(1, Schema::new);
         builder.addFixer(new PersonalityAndTraitsFix(versionOne));
+        // Both branches released distinct migrations as version 2. Reapply the
+        // idempotent fixes at version 3 so either version-2 save gets both.
+        builder.addSchema(2, Schema::new);
+        Schema versionThree = builder.addSchema(3, Schema::new);
+        builder.addFixer(new MourningSiteMemoryFix(versionThree));
+        builder.addFixer(new EyeGeneticsFix(versionThree));
+        Schema versionFour = builder.addSchema(4, Schema::new);
+        builder.addFixer(new FamilyEyeGeneticsFix(versionFour));
+        Schema versionFive = builder.addSchema(5, Schema::new);
+        builder.addFixer(new SharedHairFix(versionFive));
         return builder.build().fixer();
     }
 }

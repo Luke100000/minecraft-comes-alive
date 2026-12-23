@@ -23,10 +23,9 @@ abstract class MixinProtoChunk extends ChunkAccess {
         super(chunkPos, upgradeData, levelHeightAccessor, registry, l, levelChunkSections, blendingData);
     }
 
-    @Inject(method = "addEntity(Lnet/minecraft/world/entity/Entity;)V", at = @At("HEAD"), cancellable = true)
+    @Inject(method = "addEntity(Lnet/minecraft/world/entity/Entity;)V", at = @At("HEAD"))
     private void onAddEntity(Entity entity, CallbackInfo info) {
-        if (SpawnQueue.getInstance().addVillager(entity)) {
-            info.cancel();
-        }
+        // Let vanilla serialize the original (including its pending conversion) into the chunk.
+        SpawnQueue.getInstance().prepare(entity);
     }
 }

@@ -10,6 +10,7 @@ import net.minecraft.core.particles.BlockParticleOption;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.Tag;
+import net.minecraft.network.chat.Component;
 import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.sounds.SoundEvents;
@@ -33,13 +34,13 @@ import net.minecraft.world.phys.Vec3;
 import java.util.Arrays;
 
 public class CribEntity extends Entity implements CTrackedEntity<CribEntity> {
+    private static final double MATTRESS_ATTACHMENT_Y = 5.0 / 16.0;
     private static final CDataParameter<ItemStack> BABY = CParameter.create("BabyItem", ItemStack.EMPTY);
     private static final CEnumParameter<CribWoodType> WOOD = CParameter.create("Wood", CribWoodType.OAK);
     private static final CEnumParameter<DyeColor> COLOR = CParameter.create("Color", DyeColor.RED);
 
     private static final CDataManager<CribEntity> DATA = createTrackedData().build();
 
-    VillagerEntityMCA infant;
 
     public CribEntity(EntityType<? extends CribEntity> type, Level world) {
         super(type, world);
@@ -70,7 +71,7 @@ public class CribEntity extends Entity implements CTrackedEntity<CribEntity> {
     }
 
     private boolean isOccupied() {
-        return !getTrackedValue(BABY).equals(ItemStack.EMPTY) || infant != null;
+        return !getBabyItem().isEmpty() || isVehicle();
     }
 
     @Override
@@ -123,42 +124,36 @@ public class CribEntity extends Entity implements CTrackedEntity<CribEntity> {
 
     @Override
     protected Vec3 getPassengerAttachmentPoint(Entity entity, EntityDimensions dimensions, float partialTick) {
-        return new Vec3(0.0, 0.1, 0.0);
-    }
-
-    private void setEntityOccupant(VillagerEntityMCA occupant) {
-        infant = occupant;
-        infant.setInvulnerable(true);
-    }
-
-    private void unsetEntityOccupant() {
-        if (infant != null) {
-            infant.setInvulnerable(false);
-            infant = null;
-        }
+        return new Vec3(0.0, MATTRESS_ATTACHMENT_Y, 0.0);
     }
 
     @Override
     public InteractionResult interact(Player player, InteractionHand hand) {
-        // Refresh riding data
-        if (isVehicle() && getFirstPassenger() instanceof VillagerEntityMCA && infant == null)
-            setEntityOccupant((VillagerEntityMCA) getFirstPassenger());
+        if (getFirstPassenger() instanceof VillagerEntityMCA infant) {
+            return infant.startRiding(player, true) ? InteractionResult.SUCCESS : InteractionResult.PASS;
+        }
+        if (isVehicle()) return InteractionResult.PASS;
 
-        // Removing occupant is first priority over adding occupant, so that multiple occupants dont exist.
-        if (infant != null && infant.getVehicle() == this) {
-            infant.startRiding(player, true);
-            unsetEntityOccupant();
-        } else if (!getTrackedValue(BABY).equals(ItemStack.EMPTY)) {
-            player.getInventory().add(getTrackedValue(BABY));
+        if (!getBabyItem().isEmpty()) {
+            if (level().isClientSide) return InteractionResult.SUCCESS;
+
+            var inventory = player.getInventory();
+            int slot = inventory.getFreeSlot();
+            if (slot < 0) {
+                player.displayClientMessage(Component.translatable("interaction.crib.inventory_full"), true);
+                return InteractionResult.CONSUME;
+            }
+
+            // Baby items do not stack. Transfer into a real slot before releasing the crib's item.
+            inventory.setItem(slot, getBabyItem().copy());
+            inventory.setChanged();
             setTrackedValue(BABY, ItemStack.EMPTY);
         } else if (player.getInventory().getSelected() != ItemStack.EMPTY && player.getInventory().getSelected().getItem() instanceof BabyItem) {
             setTrackedValue(BABY, player.getInventory().getSelected());
             player.getInventory().removeItem(getTrackedValue(BABY));
-        } else if (player.getFirstPassenger() != null && player.getFirstPassenger() instanceof VillagerEntityMCA rider) {
-            if (rider.getAgeState() == AgeState.BABY) {
-                setEntityOccupant(rider);
-                infant.startRiding(this, true);
-            }
+        } else if (player.getFirstPassenger() instanceof VillagerEntityMCA rider
+                && rider.getAgeState() == AgeState.BABY) {
+            return rider.startRiding(this, true) ? InteractionResult.SUCCESS : InteractionResult.PASS;
         } else return InteractionResult.PASS;
 
         return InteractionResult.SUCCESS;
@@ -172,6 +167,11 @@ public class CribEntity extends Entity implements CTrackedEntity<CribEntity> {
     @Override
     public boolean isPickable() {
         return true;
+    }
+
+    @Override
+    public float getPickRadius() {
+        return 0.35F;
     }
 
     @Override

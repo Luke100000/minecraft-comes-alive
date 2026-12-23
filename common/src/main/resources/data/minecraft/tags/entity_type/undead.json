@@ -1,0 +1,8 @@
+{
+  "replace": false,
+  "values": [
+    "mca:male_zombie_villager",
+    "mca:female_zombie_villager",
+    "mca:grim_reaper"
+  ]
+}

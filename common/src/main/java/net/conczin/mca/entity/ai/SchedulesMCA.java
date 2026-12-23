@@ -26,7 +26,7 @@ public interface SchedulesMCA {
             .build();
 
     //DAY GUARD
-    Schedule GUARD = new ScheduleBuilder(new Schedule())
+    Schedule GUARD = guardSchedule()
             .changeActivityAt(10, Activity.WORK)
             .changeActivityAt(9000, Activity.MEET)
             .changeActivityAt(11000, Activity.WORK)
@@ -35,7 +35,7 @@ public interface SchedulesMCA {
             .build();
 
     //NIGHT GUARD
-    Schedule GUARD_NIGHT = new ScheduleBuilder(new Schedule())
+    Schedule GUARD_NIGHT = guardSchedule()
             .changeActivityAt(10, Activity.REST)
             .changeActivityAt(8000, Activity.IDLE)
             .changeActivityAt(9000, Activity.MEET)
@@ -47,6 +47,30 @@ public interface SchedulesMCA {
             .changeActivityAt(10, Activity.IDLE)
             .changeActivityAt(12500, Activity.REST)
             .build();
+
+    // Guards share two schedules. Resolve each time through vanilla once, even when
+    // many guards need duty checks. A clock jump or builder edit invalidates the result.
+    private static ScheduleBuilder guardSchedule() {
+        return new ScheduleBuilder(new Schedule() {
+            private int lastTime;
+            private Activity lastActivity;
+
+            @Override
+            public Activity getActivityAt(int time) {
+                if (lastActivity == null || lastTime != time) {
+                    lastActivity = super.getActivityAt(time);
+                    lastTime = time;
+                }
+                return lastActivity;
+            }
+
+            @Override
+            protected void ensureTimelineExistsFor(Activity activity) {
+                lastActivity = null;
+                super.ensureTimelineExistsFor(activity);
+            }
+        });
+    }
 
     static void bootstrap() {
     }

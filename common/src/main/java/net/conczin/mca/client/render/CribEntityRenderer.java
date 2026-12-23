@@ -15,8 +15,8 @@ import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.entity.EntityRenderer;
 import net.minecraft.client.renderer.entity.EntityRendererProvider;
 import net.minecraft.client.renderer.entity.ItemRenderer;
-import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.client.renderer.texture.OverlayTexture;
+import net.minecraft.client.renderer.texture.TextureManager;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.DyeColor;
 import net.minecraft.world.item.ItemDisplayContext;
@@ -33,8 +33,8 @@ import java.util.Locale;
 import java.util.Map;
 
 public class CribEntityRenderer extends EntityRenderer<CribEntity> {
-    private final int TEXTURE_WIDTH = 88;
-    private final int TEXTURE_HEIGHT = 60;
+    private static final int TEXTURE_WIDTH = 88;
+    private static final int TEXTURE_HEIGHT = 60;
 
     private final Map<String, ResourceLocation> REGISTERED_TEXTURES = new HashMap<>();
     private final ItemRenderer itemRenderer;
@@ -48,12 +48,13 @@ public class CribEntityRenderer extends EntityRenderer<CribEntity> {
         this.model = new CribEntityModel<>(LayerDefinition.create(CribEntityModel.getModelData(CubeDeformation.NONE), TEXTURE_WIDTH, TEXTURE_HEIGHT).bakeRoot());
         this.shadowRadius = 0.75F;
 
+        TextureManager textures = Minecraft.getInstance().getTextureManager();
         for (CribWoodType woodType : CribWoodType.values()) {
             for (DyeColor color : DyeColor.values()) {
                 try {
-                    REGISTERED_TEXTURES.put(getTextureID(woodType, color), generateMultiTexture(woodType, color));
+                    REGISTERED_TEXTURES.put(getTextureID(woodType, color), generateMultiTexture(textures, woodType, color));
                 } catch (IOException e) {
-                    MCA.LOGGER.warn("And error occurred while loading dynamic crib texture! Skipping...\n{}", e.getMessage());
+                    MCA.LOGGER.warn("Failed to load crib texture for {} and {}", woodType, color, e);
                 }
             }
         }
@@ -91,40 +92,44 @@ public class CribEntityRenderer extends EntityRenderer<CribEntity> {
         return getTextureID(cribEntity.getWoodType(), cribEntity.getColor());
     }
 
-    private String getTextureID(CribWoodType wood, DyeColor color) {
+    private static String getTextureID(CribWoodType wood, DyeColor color) {
         return wood.toString().toLowerCase(Locale.ROOT) + "-" + color.getName();
     }
 
     // Create the crib texture from multiple layers depending on crib wood material and wool color
-    private ResourceLocation generateMultiTexture(CribWoodType wood, DyeColor color) throws IOException {
-        ClassLoader loader = MCA.class.getClassLoader();
-        InputStream frameStream = loader.getResourceAsStream("assets/mca/textures/entity/crib/frames/" + wood.toString().toLowerCase(Locale.ROOT) + ".png");
-        if (frameStream == null) {
-            frameStream = loader.getResourceAsStream("assets/mca/textures/entity/crib/frames/oak.png");
-        }
-        assert frameStream != null;
-
-        BufferedImage frame = ImageIO.read(frameStream);
-        InputStream bedStream = loader.getResourceAsStream("assets/mca/textures/entity/crib/beds/" + color.getName() + ".png");
-        if (bedStream == null) {
-            bedStream = loader.getResourceAsStream("assets/mca/textures/entity/crib/beds/white.png");
-        }
-        assert bedStream != null;
-        BufferedImage bed = ImageIO.read(bedStream);
+    static ResourceLocation generateMultiTexture(TextureManager textures, CribWoodType wood, DyeColor color) throws IOException {
+        BufferedImage frame = readLayer("frames", wood.toString().toLowerCase(Locale.ROOT), "oak");
+        BufferedImage bed = readLayer("beds", color.getName(), "white");
 
         BufferedImage combined = new BufferedImage(TEXTURE_WIDTH, TEXTURE_HEIGHT, BufferedImage.TYPE_INT_ARGB);
         Graphics g = combined.getGraphics();
-        g.drawImage(frame, 0, 0, null);
-        g.drawImage(bed, 0, 0, null);
-        g.dispose();
+        try {
+            g.drawImage(frame, 0, 0, null);
+            g.drawImage(bed, 0, 0, null);
+        } finally {
+            g.dispose();
+        }
 
         ByteArrayOutputStream baos = new ByteArrayOutputStream();
         ImageIO.write(combined, "png", baos);
         byte[] bytes = baos.toByteArray();
 
-        DynamicTexture dynTex = new DynamicTexture(NativeImage.read(bytes));
+        // Renderer reconstruction must replace the previous image for this variant on reload.
+        ResourceLocation id = MCA.locate("dynamic/crib/" + getTextureID(wood, color));
+        DynamicSkinCache.registerTexture(textures, id, NativeImage.read(bytes));
+        return id;
+    }
 
-        return Minecraft.getInstance().getTextureManager().register(MCA.MOD_ID, dynTex);
+    private static BufferedImage readLayer(String folder, String name, String fallback) throws IOException {
+        ClassLoader loader = MCA.class.getClassLoader();
+        String path = "assets/mca/textures/entity/crib/" + folder + "/";
+        InputStream source = loader.getResourceAsStream(path + name + ".png");
+        try (InputStream stream = source != null ? source : loader.getResourceAsStream(path + fallback + ".png")) {
+            if (stream == null) throw new IOException("Missing crib layer and fallback in " + path);
+            BufferedImage image = ImageIO.read(stream);
+            if (image == null) throw new IOException("Invalid crib layer in " + path);
+            return image;
+        }
     }
 
     @Override

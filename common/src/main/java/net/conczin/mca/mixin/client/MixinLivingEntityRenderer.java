@@ -1,31 +1,59 @@
 package net.conczin.mca.mixin.client;
 
-import com.llamalad7.mixinextras.injector.ModifyReturnValue;
-import net.conczin.mca.MCAClient;
-import net.minecraft.client.renderer.RenderType;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import net.conczin.mca.client.model.MCAModelMorphology;
+import net.conczin.mca.client.render.PlayerRenderState;
+import net.conczin.mca.entity.VillagerLike;
+import net.minecraft.client.model.EntityModel;
+import net.minecraft.client.model.PlayerModel;
+import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.client.renderer.entity.LivingEntityRenderer;
-import net.minecraft.world.entity.LivingEntity;
-import net.minecraft.world.entity.player.Player;
-import org.jetbrains.annotations.Nullable;
+import net.minecraft.world.entity.Entity;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 
 @Mixin(LivingEntityRenderer.class)
-public class MixinLivingEntityRenderer<T extends LivingEntity> {
-    @ModifyReturnValue(
-            method = "getRenderType(Lnet/minecraft/world/entity/LivingEntity;ZZZ)Lnet/minecraft/client/renderer/RenderType;",
-            at = @At("RETURN")
+public abstract class MixinLivingEntityRenderer {
+    @WrapOperation(
+            method = "render(Lnet/minecraft/world/entity/LivingEntity;FFLcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;I)V",
+            at = @At(
+                    value = "INVOKE",
+                    target = "Lnet/minecraft/client/model/EntityModel;setupAnim(Lnet/minecraft/world/entity/Entity;FFFFF)V"
+            )
     )
-    private @Nullable RenderType mca$hideVanillaPlayerModel(
-            @Nullable RenderType original,
-            T entity,
-            boolean showBody,
-            boolean translucent,
-            boolean showOutline
+    private void mca$applyPlayerRenderStateAfterAnimation(
+            EntityModel<?> model,
+            Entity entity,
+            float limbAngle,
+            float limbDistance,
+            float animationProgress,
+            float headYaw,
+            float headPitch,
+            Operation<Void> original
     ) {
-        // Disable the original model while MCA's villager renderer is active.
-        return entity instanceof Player && MCAClient.useVillagerRenderer(entity.getUUID())
-                ? null
-                : original;
+        if (!(entity instanceof AbstractClientPlayer player)
+                || !(model instanceof PlayerModel<?> playerModel)) {
+            original.call(model, entity, limbAngle, limbDistance, animationProgress, headYaw, headPitch);
+            return;
+        }
+
+        VillagerLike<?> villager = PlayerRenderState.appearance(player);
+        if (villager == null) {
+            original.call(model, entity, limbAngle, limbDistance, animationProgress, headYaw, headPitch);
+            return;
+        }
+
+        if (MCAModelMorphology.isUncarriedBaby(villager, player.isPassenger())) {
+            var pose = MCAModelMorphology.BabyPose.at(animationProgress, headYaw);
+            limbAngle = pose.limbAngle();
+            limbDistance = pose.limbDistance();
+            headYaw = pose.headYaw();
+        }
+
+        original.call(model, entity, limbAngle, limbDistance, animationProgress, headYaw, headPitch);
+
+        MCAModelMorphology.applyHeadScale(playerModel.head, playerModel.hat, villager.getVillagerDimensions().getHead());
     }
+
 }

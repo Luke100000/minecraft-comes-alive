@@ -1,8 +1,0 @@
-{
-  "replace": false,
-  "values": [
-    "minecraft:villager",
-    "mca:male_villager",
-    "mca:female_villager"
-  ]
-}

@@ -1,130 +1,146 @@
 package net.conczin.mca.client.render.layer;
 
-import com.google.common.collect.Maps;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import net.conczin.mca.MCA;
-import net.conczin.mca.MCAClient;
-import net.conczin.mca.client.model.PlayerEntityExtendedModel;
-import net.conczin.mca.client.model.VillagerEntityModelMCA;
+import net.conczin.mca.client.model.MCAModelLayers;
+import net.conczin.mca.client.model.VillagerOverlayModel;
+import net.conczin.mca.client.model.VillagerPlayerModel;
+import net.conczin.mca.client.render.DynamicSkinCache;
+import net.conczin.mca.client.render.PlayerRenderState;
+import net.conczin.mca.entity.VillagerLike;
+import net.conczin.mca.util.MaxSizeHashMap;
 import net.minecraft.ResourceLocationException;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.model.HumanoidModel;
+import net.minecraft.client.model.PlayerModel;
+import net.minecraft.client.model.geom.ModelLayerLocation;
+import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
-import net.minecraft.client.renderer.entity.LivingEntityRenderer;
+import net.minecraft.client.renderer.entity.EntityRendererProvider;
 import net.minecraft.client.renderer.entity.RenderLayerParent;
 import net.minecraft.client.renderer.entity.layers.RenderLayer;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.util.FastColor;
 import net.minecraft.world.entity.LivingEntity;
-import net.minecraft.world.entity.player.Player;
 import org.jetbrains.annotations.Nullable;
 
+import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.function.Function;
 
-public abstract class VillagerLayer<T extends LivingEntity, M extends HumanoidModel<T>> extends RenderLayer<T, M> {
-    private static final Map<String, ResourceLocation> TEXTURE_CACHE = Maps.newHashMap();
-    private static final Map<ResourceLocation, Boolean> TEXTURE_EXIST_CACHE = Maps.newHashMap();
+public abstract class VillagerLayer<T extends LivingEntity> extends RenderLayer<T, PlayerModel<T>> {
+    private static final int MAX_RESOURCE_LOOKUPS = 4096;
+    private static final Map<String, ResourceLocation> TEXTURE_CACHE = new MaxSizeHashMap<>(MAX_RESOURCE_LOOKUPS);
+    private static final Map<ResourceLocation, Boolean> TEXTURE_EXIST_CACHE = new MaxSizeHashMap<>(MAX_RESOURCE_LOOKUPS);
 
     static {
-        // the temp image is used for temporary canvases and definitely exists
-        TEXTURE_EXIST_CACHE.put(MCA.locate("temp"), true);
+        resetTextureExistenceCache();
     }
 
-    public final M model;
+    public final VillagerOverlayModel<T> model;
 
-    public VillagerLayer(RenderLayerParent<T, M> renderer, M model) {
+    public VillagerLayer(RenderLayerParent<T, PlayerModel<T>> renderer, VillagerOverlayModel<T> model) {
         super(renderer);
         this.model = model;
     }
 
-    @Nullable
-    public ResourceLocation getSkin(T villager) {
-        return null;
+    /** Attachments precede armor. Only NPCs need separate clothing between the face and hair. */
+    @SafeVarargs
+    public static <T extends LivingEntity> void install(EntityRendererProvider.Context context,
+            RenderLayerParent<T, PlayerModel<T>> parent, List<RenderLayer<T, PlayerModel<T>>> layers,
+            ModelLayerLocation face, ModelLayerLocation hair, boolean slim,
+            VillagerLayer<T>... clothing) {
+        layers.add(0, new MorphologyLayer<>(parent, context.bakeLayer(MCAModelLayers.PLAYER_ATTACHMENTS)));
+        layers.add(new FaceLayer<>(parent, new VillagerOverlayModel<T>(context.bakeLayer(face), slim).hideWears()));
+        for (var layer : clothing) layers.add(layer);
+        layers.add(new HairLayer<>(parent, new VillagerOverlayModel<>(context.bakeLayer(hair), false)));
     }
 
-    @Nullable
-    protected ResourceLocation getOverlay(T villager) {
-        return null;
-    }
-
-    public int getColor(T villager, float tickDelta) {
-        return 0xFFFFFFFF;
-    }
-
-    protected boolean isTranslucent() {
+    protected boolean cullBackFaces() {
         return false;
-    }
-
-    protected void prepareParentModel(PoseStack transform, int light) {
     }
 
     @Override
     public void render(PoseStack transform, MultiBufferSource provider, int light, T villager, float limbAngle, float limbDistance, float tickDelta, float animationProgress, float headYaw, float headPitch) {
-        if (villager instanceof Player && !MCAClient.useVillagerRenderer(villager.getUUID())) {
+        if (villager instanceof AbstractClientPlayer player && PlayerRenderState.skin(player) == null) {
             return;
         }
 
-        prepareParentModel(transform, light);
+        VillagerLike<?> appearance = PlayerRenderState.appearance(villager);
+        if (appearance == null) return;
 
-        // Primarily restores compatibility with Armourers Workshop.
-        if (model instanceof VillagerEntityModelMCA<?> layer) {
-            layer.copyVisibility(getParentModel());
-        } else if (model instanceof PlayerEntityExtendedModel<?> layer) {
-            layer.copyVisibility(getParentModel());
-        }
-
-        getParentModel().copyPropertiesTo(model);
-
-        Minecraft client = Minecraft.getInstance();
-        boolean visible = !villager.isInvisible();
-        boolean glowing = client.shouldEntityAppearGlowing(villager);
-        renderFinal(transform, provider, light, villager, tickDelta, visible, glowing);
+        Visibility visibility = Visibility.of(villager);
+        if (visibility == Visibility.HIDDEN) return;
+        model.copyFrom(getParentModel());
+        renderLayer(transform, provider, light, villager, appearance, tickDelta, visibility);
     }
 
-    public void renderFinal(PoseStack transform, MultiBufferSource provider, int light, T villager, float tickDelta, boolean visible, boolean glowing) {
-        int tint = LivingEntityRenderer.getOverlayCoords(villager, 0);
+    protected enum Visibility {
+        VISIBLE, TRANSLUCENT, OUTLINE, HIDDEN;
 
-        ResourceLocation skin = getSkin(villager);
-        if (canUse(skin)) {
-            int color = getColor(villager, tickDelta);
-            renderModel(transform, provider, light, model, color, skin, tint, visible, glowing);
+        static Visibility of(LivingEntity entity) {
+            if (!entity.isInvisible()) return VISIBLE;
+            Minecraft client = Minecraft.getInstance();
+            if (client.player != null && !entity.isInvisibleTo(client.player)) return TRANSLUCENT;
+            return client.shouldEntityAppearGlowing(entity) ? OUTLINE : HIDDEN;
         }
 
-        ResourceLocation overlay = getOverlay(villager);
-        if (!Objects.equals(skin, overlay) && canUse(overlay)) {
-            renderModel(transform, provider, light, model, 0xFFFFFF, overlay, tint, visible, glowing);
+        @Nullable RenderType renderType(PlayerModel<?> model, ResourceLocation texture, boolean cullBackFaces) {
+            return switch (this) {
+                case VISIBLE -> cullBackFaces
+                        ? RenderType.entityCutout(texture)
+                        : model instanceof VillagerPlayerModel<?>
+                        ? RenderType.entityCutoutNoCull(texture)
+                        : model.renderType(texture);
+                case TRANSLUCENT -> RenderType.itemEntityTranslucentCull(texture);
+                case OUTLINE -> RenderType.outline(texture);
+                case HIDDEN -> null;
+            };
+        }
+
+        int tint(int color) {
+            return this == TRANSLUCENT ? FastColor.ARGB32.multiply(color, 0x26FFFFFF) : color;
         }
     }
 
-    @Nullable
-    protected RenderType getRenderLayer(ResourceLocation texture, boolean showBody, boolean translucent, boolean showOutline) {
-        if (showBody) {
-            return translucent ? RenderType.itemEntityTranslucentCull(texture) : this.model.renderType(texture);
-        }
-        return showOutline ? RenderType.outline(texture) : null;
-    }
+    protected abstract void renderLayer(PoseStack transform, MultiBufferSource provider, int light, T villager,
+                                        VillagerLike<?> appearance, float tickDelta, Visibility visibility);
 
-    protected void renderModel(PoseStack transform, MultiBufferSource provider, int light, M model, int color, ResourceLocation texture, int overlay, boolean visible, boolean glowing) {
-        RenderType layer = getRenderLayer(texture, visible, isTranslucent(), glowing);
+    protected void renderModel(PoseStack transform, MultiBufferSource provider, int light, int color, ResourceLocation texture, int overlay, Visibility visibility) {
+        RenderType layer = visibility.renderType(model, texture, cullBackFaces());
         if (layer == null) return;
         VertexConsumer buffer = provider.getBuffer(layer);
-        model.renderToBuffer(transform, buffer, light, overlay, color);
+        model.renderToBuffer(transform, buffer, light, overlay, visibility.tint(color));
     }
 
-    public final boolean canUse(ResourceLocation texture) {
-        return TEXTURE_EXIST_CACHE.computeIfAbsent(texture, s -> {
-            if (texture != null && texture.getNamespace().equals("immersive_library")) {
-                return true;
-            }
-            return texture != null && Minecraft.getInstance().getResourceManager().getResource(texture).isPresent();
-        });
+    /** Resource packs can add textures or replace variant textures after a reload. */
+    public static void clearTextureCaches() {
+        TEXTURE_CACHE.clear();
+        resetTextureExistenceCache();
+    }
+
+    public static boolean canUse(ResourceLocation texture) {
+        if (texture == null) {
+            return false;
+        }
+        if (texture.getNamespace().equals("immersive_library")
+                || (texture.getNamespace().equals(MCA.MOD_ID) && texture.getPath().startsWith("dynamic/"))
+                || DynamicSkinCache.LIBRARY_CANVAS.equals(texture)) {
+            return true;
+        }
+        return TEXTURE_EXIST_CACHE.computeIfAbsent(texture,
+                id -> Minecraft.getInstance().getResourceManager().getResource(id).isPresent());
+    }
+
+    private static void resetTextureExistenceCache() {
+        TEXTURE_EXIST_CACHE.clear();
+        // The temp image is used for temporary canvases and definitely exists.
+        TEXTURE_EXIST_CACHE.put(MCA.locate("temp"), true);
     }
 
     @Nullable
-    protected final ResourceLocation cached(String name, Function<String, ResourceLocation> supplier) {
+    public static ResourceLocation cached(String name, Function<String, ResourceLocation> supplier) {
         return TEXTURE_CACHE.computeIfAbsent(name, s -> {
             try {
                 return supplier.apply(s);
