@@ -5,6 +5,7 @@ import com.mojang.math.Axis;
 import net.conczin.mca.block.TombstoneBlock;
 import net.conczin.mca.block.TombstoneBlock.Data;
 import net.conczin.mca.util.localization.FlowingText;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.renderer.SubmitNodeCollector;
 import net.minecraft.client.renderer.blockentity.BlockEntityRenderer;
@@ -53,6 +54,9 @@ public class TombstoneBlockEntityRenderer implements BlockEntityRenderer<Data, T
                 raw -> FlowingText.Factory.wrapParagraphs(font, raw, block.getLineWidth(), maxHeight));
         state.text = text;
         state.textTop = (maxHeight - text.height() * text.scale()) / 2;
+        var client = Minecraft.getInstance();
+        boolean scoping = client.player != null && client.options.getCameraType().isFirstPerson() && client.player.isScoping();
+        state.outline = shouldOutline(entity.getBlockPos().distToCenterSqr(cameraPosition), scoping);
     }
 
     @Override
@@ -72,10 +76,18 @@ public class TombstoneBlockEntityRenderer implements BlockEntityRenderer<Data, T
         matrices.translate(offset.x(), offset.y() + state.textTop, offset.z());
         matrices.scale(text.scale(), text.scale(), text.scale());
 
-        for (FlowingText.Line line : text.lines()) {
-            collector.submitText(matrices, line.x(), line.y(), line.text(), false, Font.DisplayMode.POLYGON_OFFSET,
-                    state.lightCoords, 0xFFFFFFFF, 0, 0xFF000000);
-        }
+        submitText(state, matrices, collector);
         matrices.popPose();
+    }
+
+    static void submitText(TombstoneBlockEntityRenderState state, PoseStack matrices, SubmitNodeCollector collector) {
+        for (FlowingText.Line line : state.text.lines()) {
+            collector.submitText(matrices, line.x(), line.y(), line.text(), false, Font.DisplayMode.POLYGON_OFFSET,
+                    state.lightCoords, 0xFFFFFFFF, 0, state.outline ? 0xFF000000 : 0);
+        }
+    }
+
+    static boolean shouldOutline(double distanceSqr, boolean scoping) {
+        return scoping || distanceSqr < 16 * 16;
     }
 }

@@ -6,6 +6,7 @@ import net.conczin.mca.entity.ai.navigation.MCAGroundPathNavigation;
 import net.conczin.mca.entity.ai.navigation.PathNodeGeometry;
 import net.conczin.mca.server.world.data.IndoorRoomCache;
 import net.conczin.mca.server.world.data.VillageManager;
+import net.conczin.mca.util.WorldUtils;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.GlobalPos;
 import net.minecraft.server.level.ServerLevel;
@@ -27,19 +28,77 @@ import java.util.stream.Stream;
 /** Bed POIs select shelter; floor topology supplies house admission without claiming HOME. */
 public final class SeekIndoorShelterTask extends EnterBuildingTask {
     private static final int MAX_HOUSES = 10;
+    private static final int PROBES_PER_TICK = 2;
     private static final double MAX_ADDITIONAL_TRAVEL = 64.0D;
     private static final int MAX_EXTRA_OCCUPANTS = 5;
     private static final int FLOOR_CELLS_PER_OCCUPANT = 2;
     private static final long FAILED_SEARCH_RETRY_TICKS = 100L;
+    private static final long UNREACHABLE_RETRY_TICKS = 400L;
     private static final VillagerHostilesSensor HOSTILES = new VillagerHostilesSensor();
     private long nextAttemptTime;
+    private BlockPos failedOrigin;
+    private List<Set<BlockPos>> failedFloors = List.of();
+    private long retryRoutesAt;
+    private long retryDelay = FAILED_SEARCH_RETRY_TICKS;
+    private enum Failure { SHAFT, SHARED, INDIVIDUAL }
+    private Failure lastFailure;
+    private PendingSearch pending;
+    private MCAGroundPathNavigation.ProbeWatch routes;
+
+    // Reuse only the probes. Each slice reads live houses, occupancy and standing space again.
+    private record PendingSearch(GlobalPos origin, Optional<Activity> activity, long started,
+                                 Map<Set<BlockPos>, Path> paths) {
+        PendingSearch(VillagerEntityMCA villager) {
+            this(GlobalPos.of(villager.level().dimension(), villager.blockPosition()),
+                    villager.getBrain().getActiveNonCoreActivity(), villager.level().getGameTime(), new HashMap<>());
+        }
+    }
 
     public SeekIndoorShelterTask(float speed) {
         super("house", speed);
     }
 
     @Override
+    protected boolean canStillUse(ServerLevel level, VillagerEntityMCA villager, long time) {
+        if (pending == null || !hasRequiredMemories(villager) || villager.isSleeping()) return false;
+        var brain = villager.getBrain();
+        return !brain.hasMemoryValue(MemoryModuleType.HOME)
+                && pending.origin.dimension().equals(level.dimension())
+                && pending.origin.pos().equals(villager.blockPosition())
+                && pending.activity.equals(brain.getActiveNonCoreActivity())
+                && time - pending.started <= MAX_HOUSES;
+    }
+
+    @Override
+    protected void tick(ServerLevel level, VillagerEntityMCA villager, long time) {
+        // Brain also ticks a behavior on the tick it starts.
+        if (time > pending.started) super.start(level, villager, time);
+    }
+
+    @Override
+    protected void stop(ServerLevel level, VillagerEntityMCA villager, long time) {
+        if (pending != null) {
+            pending = null;
+            clearFailedRoutes();
+            nextAttemptTime = 0;
+        }
+    }
+
+    @Override
     protected boolean checkExtraStartConditions(ServerLevel level, VillagerEntityMCA villager) {
+        discardChangedRoutes();
+        if (failedOrigin != null && (!failedOrigin.equals(villager.blockPosition())
+                || lastFailure == Failure.SHAFT && !enclosed(villager)
+                || hasDetectedDanger(villager)
+                || villager.getBrain().hasMemoryValue(MemoryModuleType.HOME))) {
+            // A step in the cave permits an immediate search, but must not keep
+            // postponing the per-house fallback after a bounded shared miss.
+            boolean movedAfterSharedMiss = lastFailure == Failure.SHARED
+                    && !villager.getBrain().hasMemoryValue(MemoryModuleType.HOME);
+            clearFailedRoutes();
+            if (movedAfterSharedMiss) lastFailure = Failure.SHARED;
+            nextAttemptTime = 0;
+        }
         if (villager.isSleeping() || villager.getBrain().hasMemoryValue(MemoryModuleType.HOME)
                 || villager.getBrain().isActive(Activity.PANIC) || villager.getBrain().isActive(Activity.HIDE)
                 || level.getGameTime() < nextAttemptTime) return false;
@@ -77,22 +136,77 @@ public final class SeekIndoorShelterTask extends EnterBuildingTask {
 
     private static Stream<BlockPos> nearbyBeds(ServerLevel level, VillagerEntityMCA villager) {
         return level.getPoiManager().findAllClosestFirstWithType(
-                poi -> poi.is(PoiTypes.HOME), pos -> isLoaded(level, pos),
+                poi -> poi.is(PoiTypes.HOME), pos -> WorldUtils.isBlockLoaded(level, pos),
                 villager.blockPosition(), 48, PoiManager.Occupancy.ANY).map(bed -> bed.getSecond());
     }
 
     @Override
     protected Optional<BlockPos> getNextPosition(VillagerEntityMCA villager) {
+        discardChangedRoutes();
         ServerLevel level = (ServerLevel) villager.level();
+        PendingSearch search = pending;
+        pending = null;
         var manager = VillageManager.get(level);
         var beds = nearbyBeds(level, villager).toList();
         var houses = manager.getIndoorRooms().resolveHouses(beds, MAX_HOUSES);
-        if (houses.isEmpty()) {
+        boolean danger = hasDetectedDanger(villager);
+        if (failedOrigin != null && (danger || !villager.blockPosition().equals(failedOrigin)
+                || lastFailure == Failure.SHAFT && !enclosed(villager))) clearFailedRoutes();
+        boolean retryDue = failedOrigin != null && level.getGameTime() >= retryRoutesAt;
+        List<ShelterFloor> floors = new ArrayList<>(houses.size());
+        int lowestFloor = Integer.MAX_VALUE;
+        for (var house : houses) {
+            Set<BlockPos> floor = new HashSet<>();
+            for (var room : house.rooms()) floor.addAll(room.floorCells());
+            int usableFloorCells = 0;
+            Set<BlockPos> candidates = new HashSet<>();
+            for (BlockPos pos : floor) {
+                if (!WorldUtils.isBlockLoaded(level, pos)) continue;
+                if (isUsableFloor(level, villager, pos)) {
+                    candidates.add(pos);
+                    lowestFloor = Math.min(lowestFloor, pos.getY());
+                } else if (!isUsableFloorGeometry(level, villager, pos)) {
+                    continue;
+                }
+                // Occupied cells still count toward capacity. Free cells already passed the block check.
+                usableFloorCells++;
+            }
+            if (!candidates.isEmpty()) floors.add(new ShelterFloor(house, candidates, usableFloorCells));
+        }
+        if (floors.isEmpty()) {
+            clearFailedRoutes();
             villager.getBrain().eraseMemory(MemoryModuleTypeMCA.SHELTER_BED);
             backOffFailedSearch(level);
             return Optional.empty();
         }
-        boolean danger = hasDetectedDanger(villager);
+        boolean sealed = !danger && enclosed(villager);
+        boolean unchanged = failedOrigin != null && floors.stream().allMatch(f -> failedFloors.contains(f.candidates));
+        if (unchanged && !retryDue) {
+            retryDelay = Math.min(UNREACHABLE_RETRY_TICKS, retryDelay * 2);
+            backOffFailedSearch(level);
+            return Optional.empty();
+        }
+        // When every floor is overhead, first look for any way up. Elevation alone
+        // never rejects a house. A bounded miss gets an independent retry next time.
+        boolean belowHouses = villager.getBoundingBox().maxY < lowestFloor;
+        int budget = PROBES_PER_TICK;
+        if (search == null && !danger && floors.size() > 1
+                && (sealed || lastFailure != Failure.SHARED && (unchanged || belowHouses))) {
+            Set<BlockPos> targets = new HashSet<>();
+            for (var floor : floors) targets.addAll(floor.candidates);
+            Path probe = probeFloors(villager, targets);
+            budget--;
+            if (probe == null || !probe.canReach()) {
+                rememberFailure(level, villager, floors, sealed ? Failure.SHAFT : Failure.SHARED);
+                return Optional.empty();
+            }
+        }
+        if (danger) {
+            search = null;
+        } else if (search == null && floors.size() > budget) {
+            search = new PendingSearch(villager);
+        }
+        int probeLimit = search == null ? 0 : search.paths.size() + budget;
         List<Villager> loaded = !danger ? manager.getLoadedVillagers() : List.of();
         Map<UUID, BlockPos> homes = !danger ? new HashMap<>() : Map.of();
         if (!danger) {
@@ -106,31 +220,48 @@ public final class SeekIndoorShelterTask extends EnterBuildingTask {
         }
 
         List<ReachableHouse> reachable = new ArrayList<>();
+        List<ShelterFloor> deferred = new ArrayList<>();
         ReachableHouse nearest = null;
-        for (var house : houses) {
-            Set<BlockPos> floor = new HashSet<>();
-            for (var room : house.rooms()) floor.addAll(room.floorCells());
-            int usableFloorCells = 0;
-            Set<BlockPos> candidates = new HashSet<>();
-            for (BlockPos pos : floor) {
-                if (!isLoaded(level, pos) || !isUsableFloorGeometry(level, villager, pos)) continue;
-                usableFloorCells++;
-                if (isUsableFloor(level, villager, pos)) candidates.add(pos);
-            }
+        Occupancy guaranteed = null;
+        for (var floor : floors) {
+            var house = floor.house;
+            var candidates = floor.candidates;
+            if (!retryDue && failedFloors.contains(candidates)) continue;
             Occupancy occupancy = !danger && house.membershipKnown()
-                    ? occupancy(level, villager, house, loaded, homes, usableFloorCells)
+                    ? occupancy(level, villager, house, loaded, homes, floor.usableFloorCells)
                     : null;
-            ReachableHouse route = findReachable(level, villager, house, candidates, occupancy);
+            // A known free place within the allowance qualifies even if the nearest route
+            // later turns out to have length zero. Equal scores still need the distance tie-break.
+            if (guaranteed != null && (occupancy == null || !occupancy.hasSpace()
+                    || guaranteed.compareSpace(occupancy) > 0)) {
+                deferred.add(floor);
+                continue;
+            }
+            if (deferProbe(search, candidates, probeLimit)) return Optional.empty();
+            ReachableHouse route = findReachable(level, villager, floor, occupancy, search);
             if (route == null) continue;
+            if (occupancy != null && occupancy.hasSpace() && route.distance <= MAX_ADDITIONAL_TRAVEL
+                    && (guaranteed == null || occupancy.compareSpace(guaranteed) > 0)) {
+                guaranteed = occupancy;
+            }
             reachable.add(route);
             // Strict comparison preserves discovery order for equal-length routes.
             if (nearest == null || route.distance < nearest.distance) nearest = route;
         }
         if (nearest == null) {
-            villager.getBrain().eraseMemory(MemoryModuleTypeMCA.SHELTER_BED);
-            backOffFailedSearch(level);
+            rememberFailure(level, villager, floors, danger ? null : sealed ? Failure.SHAFT : Failure.INDIVIDUAL);
             return Optional.empty();
         }
+        // A losing house can still tighten the travel limit for a distant contender.
+        // Only its distance matters because a guaranteed admitted house beats it.
+        if (!deferred.isEmpty() && reachable.stream().anyMatch(route -> route.distance > MAX_ADDITIONAL_TRAVEL)) {
+            for (var floor : deferred) {
+                if (deferProbe(search, floor.candidates, probeLimit)) return Optional.empty();
+                ReachableHouse route = findReachable(level, villager, floor, null, search);
+                if (route != null && route.distance < nearest.distance) nearest = route;
+            }
+        }
+        clearFailedRoutes();
         ReachableHouse chosen = nearest;
         if (!danger) {
             ReachableHouse admitted = null;
@@ -158,26 +289,87 @@ public final class SeekIndoorShelterTask extends EnterBuildingTask {
         return Optional.of(chosen.endpoint);
     }
 
+    private boolean deferProbe(PendingSearch search, Set<BlockPos> candidates, int limit) {
+        if (search == null || search.paths.size() < limit || search.paths.containsKey(candidates)) return false;
+        pending = search;
+        if (routes != null) routes.retainUntil(search.started + MAX_HOUSES);
+        return true;
+    }
+
     private static boolean isBetterShelter(ReachableHouse candidate, ReachableHouse current) {
-        long candidateSpace = candidate.occupancy.usableFloorCells * (current.occupancy.occupants + 1L);
-        long currentSpace = current.occupancy.usableFloorCells * (candidate.occupancy.occupants + 1L);
-        return candidateSpace > currentSpace
-                || candidateSpace == currentSpace && candidate.distance < current.distance;
+        int space = candidate.occupancy.compareSpace(current.occupancy);
+        return space > 0 || space == 0 && candidate.distance < current.distance;
+    }
+
+    private record ShelterFloor(IndoorRoomCache.House house, Set<BlockPos> candidates, int usableFloorCells) {}
+
+    private static boolean enclosed(VillagerEntityMCA villager) {
+        return villager.getNavigation() instanceof MCAGroundPathNavigation navigation && navigation.isEnclosedAtFeet();
+    }
+
+    private void rememberFailure(ServerLevel level, VillagerEntityMCA villager, List<ShelterFloor> floors,
+                                 Failure failure) {
+        if (failure == null) {
+            clearFailedRoutes();
+        } else {
+            if (failedOrigin == null || level.getGameTime() >= retryRoutesAt) {
+                retryRoutesAt = level.getGameTime() + (failure == Failure.SHARED
+                        ? FAILED_SEARCH_RETRY_TICKS : UNREACHABLE_RETRY_TICKS);
+            }
+            failedOrigin = villager.blockPosition().immutable();
+            if (routes != null) routes.retainUntil(retryRoutesAt);
+            failedFloors = floors.stream().map(ShelterFloor::candidates).toList();
+            lastFailure = failure;
+        }
+        villager.getBrain().eraseMemory(MemoryModuleTypeMCA.SHELTER_BED);
+        backOffFailedSearch(level);
+    }
+
+    private void clearFailedRoutes() {
+        if (routes != null) {
+            routes.close();
+            routes = null;
+        }
+        failedOrigin = null;
+        lastFailure = null;
+        retryDelay = FAILED_SEARCH_RETRY_TICKS;
+        failedFloors = List.of();
+        retryRoutesAt = 0;
     }
 
     private void backOffFailedSearch(ServerLevel level) {
-        nextAttemptTime = Math.max(nextAttemptTime, level.getGameTime() + FAILED_SEARCH_RETRY_TICKS);
+        long next = level.getGameTime() + retryDelay;
+        if (failedOrigin != null) next = Math.min(next, retryRoutesAt);
+        nextAttemptTime = Math.max(nextAttemptTime, next);
     }
 
-    private static ReachableHouse findReachable(ServerLevel level, VillagerEntityMCA villager,
-                                                IndoorRoomCache.House house, Set<BlockPos> candidates,
-                                                Occupancy occupancy) {
-        if (candidates.isEmpty()) {
-            return null;
+    private void discardChangedRoutes() {
+        if (routes != null && routes.changed()) {
+            pending = null;
+            clearFailedRoutes();
+            nextAttemptTime = 0;
         }
-        Path path = villager.getNavigation() instanceof MCAGroundPathNavigation navigation
-                ? navigation.createPathForPersistentIntent(candidates, 0)
-                : villager.getNavigation().createPath(candidates, 0);
+    }
+
+    private Path probeFloors(VillagerEntityMCA villager, Set<BlockPos> candidates) {
+        if (!(villager.getNavigation() instanceof MCAGroundPathNavigation navigation)) {
+            return villager.getNavigation().createPath(candidates, 0);
+        }
+        if (routes == null) routes = navigation.new ProbeWatch();
+        return routes.probe(candidates);
+    }
+
+    private ReachableHouse findReachable(ServerLevel level, VillagerEntityMCA villager,
+                                         ShelterFloor floor, Occupancy occupancy, PendingSearch search) {
+        var house = floor.house;
+        var candidates = floor.candidates;
+        Path path;
+        if (search != null && search.paths.containsKey(candidates)) {
+            path = search.paths.get(candidates);
+        } else {
+            path = probeFloors(villager, candidates);
+            if (search != null) search.paths.put(candidates, path);
+        }
         if (path == null || !path.canReach()) {
             return null;
         }
@@ -199,7 +391,7 @@ public final class SeekIndoorShelterTask extends EnterBuildingTask {
             standingPosition = new Vec3(nodePosition.x, walkingY, nodePosition.z);
         }
         BlockPos standing = BlockPos.containing(standingPosition);
-        if (!isLoaded(level, standing) || !house.floorCells().contains(standing)
+        if (!WorldUtils.isBlockLoaded(level, standing) || !house.floorCells().contains(standing)
                 || !isUsableFloor(level, villager, standing)
                 || !level.noCollision(villager,
                 villager.getBoundingBox().move(standingPosition.subtract(villager.position())))) {
@@ -242,18 +434,16 @@ public final class SeekIndoorShelterTask extends EnterBuildingTask {
     }
 
     static double routeLength(VillagerEntityMCA villager, Path path) {
-        double length = 0.0D;
-        Vec3 previous = villager.position();
-        for (int i = 0; i < path.getNodeCount(); i++) {
+        if (path.isDone()) return 0.0D;
+        // Use the live waypoint for the approach, then measure the remaining indexed segments.
+        double length = villager.position().distanceTo(path.getNextEntityPos(villager));
+        Vec3 previous = path.getEntityPosAtNode(villager, path.getNextNodeIndex());
+        for (int i = path.getNextNodeIndex() + 1; i < path.getNodeCount(); i++) {
             Vec3 next = path.getEntityPosAtNode(villager, i);
             length += previous.distanceTo(next);
             previous = next;
         }
         return length;
-    }
-
-    private static boolean isLoaded(ServerLevel level, BlockPos position) {
-        return level.getChunkSource().getChunkNow(position.getX() >> 4, position.getZ() >> 4) != null;
     }
 
     private static boolean hasDetectedDanger(VillagerEntityMCA villager) {
@@ -282,6 +472,10 @@ public final class SeekIndoorShelterTask extends EnterBuildingTask {
 
     private record Occupancy(int occupants, int capacity, int usableFloorCells) {
         private boolean hasSpace() { return occupants < capacity; }
+
+        private int compareSpace(Occupancy other) {
+            return Long.compare(usableFloorCells * (other.occupants + 1L), other.usableFloorCells * (occupants + 1L));
+        }
     }
 
     private record ReachableHouse(IndoorRoomCache.House house, BlockPos endpoint, BlockPos standing,

@@ -2,6 +2,8 @@ package net.conczin.mca.entity.ai.brain.sensor;
 
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableSet;
+import net.conczin.mca.entity.VillagerEntityMCA;
+import net.conczin.mca.entity.ai.brain.VillagerTasksMCA;
 import net.conczin.mca.registry.EntitiesMCA;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.LivingEntity;
@@ -21,6 +23,10 @@ public class VillagerMCABabiesSensor extends Sensor<LivingEntity> {
     @Override
     protected void doTick(ServerLevel world, LivingEntity entity) {
         if (entity.isSleeping()) {
+            return;
+        }
+        if (!entity.isBaby() || entity instanceof VillagerEntityMCA villager && !VillagerTasksMCA.usesDefaultActivities(villager)) {
+            entity.getBrain().eraseMemory(MemoryModuleType.VISIBLE_VILLAGER_BABIES);
             return;
         }
         entity.getBrain().setMemory(MemoryModuleType.VISIBLE_VILLAGER_BABIES, getVisibleVillagerBabies(entity));

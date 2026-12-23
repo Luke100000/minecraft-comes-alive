@@ -20,6 +20,7 @@ import net.minecraft.client.model.geom.ModelPart;
 import net.minecraft.client.model.geom.builders.CubeDeformation;
 import net.minecraft.client.model.geom.builders.LayerDefinition;
 import net.minecraft.client.model.player.PlayerModel;
+import net.minecraft.client.renderer.SubmitNodeCollection;
 import net.minecraft.client.renderer.SubmitNodeStorage;
 import net.minecraft.client.renderer.entity.LivingEntityRenderer;
 import net.minecraft.client.renderer.feature.ModelFeatureRenderer;
@@ -61,31 +62,40 @@ class ThirdPersonPoseSubmissionTest {
 
     @Test
     void outlineOnlyClothingFollowsSkinEvenWhenTextureBucketsWouldDrawClothingFirst() throws ReflectiveOperationException {
+        assertClothingFollowsSkinWithReversedBuckets(true);
+    }
+
+    @Test
+    void opaqueClothingFollowsSkinEvenWhenTextureBucketsWouldDrawClothingFirst() throws ReflectiveOperationException {
+        assertClothingFollowsSkinWithReversedBuckets(false);
+    }
+
+    private static void assertClothingFollowsSkinWithReversedBuckets(boolean outlined) throws ReflectiveOperationException {
         SharedConstants.tryDetectVersion();
         Bootstrap.bootStrap();
-        Identifier first = Identifier.parse("test:outline_0");
+        Identifier first = Identifier.parse("test:solid_0");
         // Vanilla batches solid submissions by RenderType in a HashMap. Select
-        // two actual outline types whose buckets would draw the clothing first.
+        // two actual materials whose buckets would draw the clothing first.
         for (int i = 1; i < 64; i++) {
-            Identifier second = Identifier.parse("test:outline_" + i);
-            RenderType a = RenderTypes.outline(first);
-            RenderType b = RenderTypes.outline(second);
+            Identifier second = Identifier.parse("test:solid_" + i);
+            RenderType a = outlined ? RenderTypes.outline(first) : RenderTypes.entityCutout(first);
+            RenderType b = outlined ? RenderTypes.outline(second) : RenderTypes.entityCutout(second);
             Map<RenderType, Boolean> buckets = new HashMap<>();
             buckets.put(a, true);
             buckets.put(b, false);
             if (buckets.keySet().iterator().next() == b) {
-                assertClothingFollowsSkin(true, first, second, false, false);
+                assertClothingFollowsSkin(outlined, first, second, false, false);
                 return;
             }
             buckets.clear();
             buckets.put(b, true);
             buckets.put(a, false);
             if (buckets.keySet().iterator().next() == a) {
-                assertClothingFollowsSkin(true, second, first, false, false);
+                assertClothingFollowsSkin(outlined, second, first, false, false);
                 return;
             }
         }
-        throw new AssertionError("Could not find distinct outline texture buckets");
+        throw new AssertionError("Could not find distinct solid texture buckets");
     }
 
     @SuppressWarnings("unchecked")
@@ -110,7 +120,7 @@ class ThirdPersonPoseSubmissionTest {
     }
 
     private static VillagerEntityMCARenderer headlessRenderer(PlayerModel skin) throws ReflectiveOperationException {
-        // Only getModel() and clothingTexture(state) are used; a full renderer needs a live graphics context.
+        // The headless fixture uses the production texture and render-type selection without a live graphics context.
         var unsafeField = Unsafe.class.getDeclaredField("theUnsafe");
         unsafeField.setAccessible(true);
         var renderer = (VillagerEntityMCARenderer) ((Unsafe) unsafeField.get(null))
@@ -142,7 +152,8 @@ class ThirdPersonPoseSubmissionTest {
         PlayerModel skin = new PlayerModel(new ModelPart(List.of(drawAnimation), children), false);
         VillagerOverlayModel clothing = new VillagerOverlayModel(LayerDefinition.create(
                 MCAModelGeometry.overlayData(new CubeDeformation(0.0625F), false), 64, 64).bakeRoot(), false);
-        ClothingLayer layer = new ClothingLayer(headlessRenderer(skin), clothing, false);
+        var villagerRenderer = headlessRenderer(skin);
+        ClothingLayer layer = new ClothingLayer(villagerRenderer, clothing, false);
         var state = new VillagerRenderState();
         state.body = new DynamicSkinCache.BodyTextures(skinTexture, clothingTexture, 0xFFFFFFFF, false);
         VillagerStateHolder.require(state).mca$setVillagerRenderData(new VillagerRenderData(
@@ -155,7 +166,7 @@ class ThirdPersonPoseSubmissionTest {
         }
         var submissions = new HeadlessSubmitNodeStorage();
         PoseStack pose = new PoseStack();
-        RenderType skinType = outlineOnly ? RenderTypes.outline(skinTexture) : skin.renderType(skinTexture);
+        RenderType skinType = villagerRenderer.getRenderType(state, !outlineOnly, false, outlineOnly);
         DeferredPlayerPose.submitPrimary(skin, state, () -> submissions.submitModel(skin, state, pose, skinType,
                 0, 0, -1, null, state.outlineColor));
         skin.setupAnim(state);
@@ -196,23 +207,27 @@ class ThirdPersonPoseSubmissionTest {
 
     private static final class HeadlessSubmitNodeStorage extends SubmitNodeStorage {
         @Override
-        public <S> void submitModel(Model<? super S> model, S state, PoseStack poseStack, RenderType renderType,
-                                    int light, int overlay, int color, @Nullable UvMapping uvMapping, int outlineColor) {
-            if (renderType.isOutline()) {
-                super.submitModel(model, state, poseStack, renderType, light, overlay, color, uvMapping, outlineColor);
-                return;
-            }
-            assertEquals(0, outlineColor);
-            // Ordinary model submissions in 26.3 query the live GPU-backed water-mask render type.
-            // Queue these non-water-mask fixtures in the same native phases without initializing the client.
-            var submit = new ModelFeatureRenderer.Submit<S>(renderType, poseStack.last().copy(), model, state,
-                    light, overlay, color, uvMapping, null);
-            var collection = order(0);
-            if (!renderType.forceSolidModelPhase() && renderType.hasBlending()) {
-                collection.translucentModels.submit(submit);
-            } else {
-                collection.solid.submit(submit);
-            }
+        public SubmitNodeCollection order(int order) {
+            return getSubmitsPerOrder().computeIfAbsent(order, ignored -> new SubmitNodeCollection(false, seeThrough()) {
+                @Override
+                public <S> void submitModel(Model<? super S> model, S state, PoseStack poseStack, RenderType renderType,
+                                            int light, int overlay, int color, @Nullable UvMapping uvMapping, int outlineColor) {
+                    if (renderType.isOutline()) {
+                        super.submitModel(model, state, poseStack, renderType, light, overlay, color, uvMapping, outlineColor);
+                        return;
+                    }
+                    assertEquals(0, outlineColor);
+                    // Route each non-water-mask fixture through its actual native ordered phases
+                    // without querying the GPU-backed water-mask render type.
+                    var submit = new ModelFeatureRenderer.Submit<S>(renderType, poseStack.last().copy(), model, state,
+                            light, overlay, color, uvMapping, null);
+                    if (!renderType.forceSolidModelPhase() && renderType.hasBlending()) {
+                        translucentModels.submit(submit);
+                    } else {
+                        solid.submit(submit);
+                    }
+                }
+            });
         }
     }
 

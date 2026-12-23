@@ -208,15 +208,24 @@ public class ArcherMovementTask<E extends VillagerEntityMCA> extends Behavior<E>
         if (isImmediateAttacker(archer, current)) {
             return Optional.of(current);
         }
-        return archer.getBrain().getMemory(MemoryModuleType.NEAREST_LIVING_ENTITIES).orElse(List.of()).stream()
-                .filter(candidate -> isImmediateAttacker(archer, candidate))
-                .min(java.util.Comparator.comparingDouble(archer::distanceToSqr));
+        LivingEntity closest = null;
+        double best = KITE_EXIT_DISTANCE_SQUARED;
+        for (LivingEntity candidate : archer.getBrain().getMemory(MemoryModuleType.NEAREST_LIVING_ENTITIES).orElse(List.of())) {
+            if (!isImmediateAttacker(archer, candidate)) continue;
+            double distance = archer.distanceToSqr(candidate);
+            if (distance < best) {
+                closest = candidate;
+                best = distance;
+            }
+        }
+        return Optional.ofNullable(closest);
     }
 
     private static boolean isImmediateAttacker(VillagerEntityMCA archer, LivingEntity candidate) {
-        return RangedWeaponHelper.isValidAttackTarget(archer, candidate)
-                && archer.distanceToSqr(candidate) < KITE_EXIT_DISTANCE_SQUARED
+        return candidate != null
                 && (archer.getLastHurtByMob() == candidate || candidate instanceof Mob mob && mob.getTarget() == archer)
+                && archer.distanceToSqr(candidate) < KITE_EXIT_DISTANCE_SQUARED
+                && RangedWeaponHelper.isValidAttackTarget(archer, candidate)
                 && GuardEnemiesSensor.isGuardEnemy(candidate, archer)
                 && RangedCombatPositioning.isCloseRangeMovementThreat(archer, candidate);
     }

@@ -6,6 +6,7 @@ import net.minecraft.core.Direction;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.Pose;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.ai.control.MoveControl;
 import net.minecraft.world.level.block.state.BlockState;
@@ -20,6 +21,8 @@ public class MCAMoveControl<T extends Mob> extends MoveControl<T> {
     private static final double MOVEMENT_EPSILON = 1.0E-6D;
     // Stay within one half-block tread when checking the immediate obstacle.
     private static final double STEP_PROBE_DISTANCE = 0.25D;
+    private BlockPos ledge;
+    private Direction requestedEdge;
 
     public MCAMoveControl(T mob) {
         super(mob);
@@ -53,15 +56,14 @@ public class MCAMoveControl<T extends Mob> extends MoveControl<T> {
 
     @Override
     public void tick() {
+        if (ledge != null && tickLedge()) return;
         if (!isClimbNavigationActive()) {
             if (this.operation == Operation.MOVE_TO) {
                 tickMoveTo();
+            } else if (this.operation == Operation.STRAFE) {
+                tickStrafe();
             } else {
-                if (this.operation == Operation.STRAFE) {
-                    tickStrafe();
-                } else {
-                    super.tick();
-                }
+                super.tick();
             }
             return;
         }
@@ -79,6 +81,87 @@ public class MCAMoveControl<T extends Mob> extends MoveControl<T> {
         this.mob.setSpeed(0.0F);
         this.mob.setXxa(0.0F);
         this.mob.setZza(0.0F);
+    }
+
+    /** One quarter of the body width remains over solid ground at the limit. */
+    public double sneakEdgeOffset() {
+        return 0.5D + mob.getBbWidth() * 0.25D;
+    }
+
+    /** Normal navigation owns the approach. A supported mob can then back up over one dry face. */
+    public boolean sneakToEdge(BlockPos support, Direction face) {
+        if (!face.getAxis().isHorizontal() || !mob.onGround() || !mob.isSupportedBy(support)
+                || mob.isPassenger() || mob.isInLiquid() || mob.isSleeping() || isClimbNavigationActive()
+                || !mob.getNavigation().isDone() || mob.isNoAi()) return false;
+        if (ledge == null && (!mob.hasPose(Pose.STANDING) || mob.isShiftKeyDown())) return false;
+        if (!isDryFullSupport(support)) return false;
+        ledge = support.immutable();
+        requestedEdge = face;
+        return true;
+    }
+
+    public boolean isSneakingOn(BlockPos support) {
+        return support.equals(ledge) && mob.isShiftKeyDown() && mob.onGround() && mob.isSupportedBy(support);
+    }
+
+    private boolean isDryFullSupport(BlockPos support) {
+        var state = mob.level().getBlockState(support);
+        return state.getFluidState().isEmpty() && state.isCollisionShapeFullBlock(mob.level(), support);
+    }
+
+    private boolean tickLedge() {
+        // isSupportedBy remembers a position. The block can change after the request.
+        Direction face = requestedEdge != null && isDryFullSupport(ledge) ? requestedEdge : null;
+        requestedEdge = null;
+        double dx = ledge.getX() + 0.5D - mob.getX();
+        double dz = ledge.getZ() + 0.5D - mob.getZ();
+        if (!mob.onGround() || !mob.isSupportedBy(ledge) || mob.isPassenger() || mob.isSleeping()
+                || mob.isInLiquid() || (face == null && (dx * dx + dz * dz < 0.0225D || canYieldLedgeToNavigation()))) {
+            ledge = null;
+            mob.setShiftKeyDown(false);
+            if (mob.hasPose(Pose.CROUCHING)) mob.setPose(Pose.STANDING);
+            return false;
+        }
+        // If the interaction is interrupted while over the edge, walk back before releasing sneak.
+        mob.setShiftKeyDown(true);
+        mob.setPose(Pose.CROUCHING);
+        if (face != null) {
+            double offset = sneakEdgeOffset();
+            dx += face.getStepX() * offset;
+            dz += face.getStepZ() * offset;
+        }
+        operation = Operation.WAIT;
+        mob.setXxa(0);
+        float speed = (float) Math.min(mob.getAttributeValue(Attributes.MOVEMENT_SPEED) * 0.65D,
+                Math.sqrt(Math.hypot(dx, dz) * 0.3D));
+        mob.setSpeed(speed);
+        if (speed > 0.01F) {
+            mob.setYRot((float) Math.toDegrees(Mth.atan2(dz, dx)) + 90.0F);
+            mob.setZza(-speed);
+        }
+        return true;
+    }
+
+    private boolean canYieldLedgeToNavigation() {
+        // With no replacement route, finish the ordinary retreat to the center.
+        if (operation != Operation.MOVE_TO || mob.getNavigation().isDone()) return false;
+        var standing = mob.getDimensions(Pose.STANDING).makeBoundingBox(mob.position());
+        var motion = mob.getDeltaMovement();
+        var sweep = standing.expandTowards(motion.x, 0.0D, motion.z);
+        if (sweep.minX <= ledge.getX() || sweep.maxX >= ledge.getX() + 1
+                || sweep.minZ <= ledge.getZ() || sweep.maxZ >= ledge.getZ() + 1) return false;
+
+        return isDryFullSupport(ledge) && mob.level().noCollision(mob, standing.deflate(MOVEMENT_EPSILON));
+    }
+
+    /** Limit actual self-motion before vanilla collision resolution, including residual momentum. */
+    public Vec3 limitLedgeStep(Vec3 movement) {
+        if (ledge == null || !isSneakingOn(ledge)) return movement;
+        double overhang = sneakEdgeOffset() - 0.5D;
+        double x = ledge.getX() - mob.getX();
+        double z = ledge.getZ() - mob.getZ();
+        return new Vec3(Mth.clamp(movement.x, x - overhang, x + 1 + overhang), movement.y,
+                Mth.clamp(movement.z, z - overhang, z + 1 + overhang));
     }
 
     @Override

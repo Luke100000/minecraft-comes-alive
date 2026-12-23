@@ -128,21 +128,11 @@ public final class RoomWorkflow {
                     : Building.validationResult.NOT_IN_BUILDING, source, expectedRoomId);
         }
 
-        boolean mainRoom = village.isMainRoom(room);
-        boolean previousEnabled = mainRoom
-                ? village.isBuildingInheritanceEnabled(room)
-                : room.contributesToMain();
-        if (previousEnabled == enabled && selectedType == null) {
-            return Outcome.committed(source, room.getId());
+        var decision = village.updateRoomInheritance(room, enabled, selectedType);
+        if (!decision.choices().isEmpty()) {
+            return Outcome.requiresTypeSelection(source, decision.choices(), room.getId());
         }
-        List<String> matchingTypes = enabled ? List.of() : village.getMatchingRoomTypes(room).stream()
-                .map(BuildingType::name)
-                .toList();
-        if (previousEnabled && !enabled && selectedType == null
-                && RoomTypeResolver.requiresTypeChoice(matchingTypes)) {
-            return Outcome.requiresTypeSelection(source, matchingTypes, room.getId());
-        }
-        return committed(village.updateRoomInheritance(room, enabled, selectedType), source, room.getId());
+        return committed(decision.result(), source, room.getId());
     }
 
     Addition analyzeBuildingAddition(BlockPos source) {

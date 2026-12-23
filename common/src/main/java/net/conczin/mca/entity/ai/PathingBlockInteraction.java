@@ -76,7 +76,7 @@ public final class PathingBlockInteraction {
     }
 
     public static boolean canInteractWithFenceGate(BlockState state) {
-        return Config.getServerConfig().villagersInteractWithFenceGates && isFenceGate(state);
+        return isFenceGate(state) && Config.getServerConfig().villagersInteractWithFenceGates;
     }
 
     /**

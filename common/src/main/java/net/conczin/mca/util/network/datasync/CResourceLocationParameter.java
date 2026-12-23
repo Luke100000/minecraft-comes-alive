@@ -9,6 +9,7 @@ import net.minecraft.resources.Identifier;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.Objects;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Synchronizes an {@link Identifier} through vanilla's string entity-data
@@ -19,17 +20,21 @@ import java.util.Objects;
  * loader-specific custom serializer registration.</p>
  */
 public final class CResourceLocationParameter implements CParameter<Identifier, String> {
+    private static final int MAX_CACHED_VALUES = 512;
     private final String id;
     private final Identifier defaultValue;
+    private final String defaultValueString;
+    private final ConcurrentHashMap<String, Identifier> parsedCache = new ConcurrentHashMap<>();
 
     CResourceLocationParameter(String id, Identifier defaultValue) {
         this.id = Objects.requireNonNull(id, "id");
         this.defaultValue = Objects.requireNonNull(defaultValue, "defaultValue");
+        this.defaultValueString = defaultValue.toString();
     }
 
     @Override
     public String getDefault() {
-        return defaultValue.toString();
+        return defaultValueString;
     }
 
     @Override
@@ -72,10 +77,18 @@ public final class CResourceLocationParameter implements CParameter<Identifier, 
     }
 
     private Identifier parseOrDefault(@Nullable String value) {
-        if (value == null) {
+        if (value == null || value.equals(defaultValueString)) {
             return defaultValue;
         }
+        Identifier cached = parsedCache.get(value);
+        if (cached != null) {
+            return cached;
+        }
         Identifier parsed = Identifier.tryParse(value);
-        return parsed == null ? defaultValue : parsed;
+        Identifier result = parsed == null ? defaultValue : parsed;
+        if (parsedCache.size() < MAX_CACHED_VALUES) {
+            parsedCache.putIfAbsent(value, result);
+        }
+        return result;
     }
 }

@@ -371,19 +371,25 @@ final class FishingSiteSearch {
     }
 
     private static boolean sourceWater(ServerLevel world, BlockPos pos) {
-        if (!loaded(world, pos)) return false;
-        var fluid = world.getFluidState(pos);
-        return fluid.is(FluidTags.WATER) && fluid.isSource()
-                && world.getBlockState(pos).getCollisionShape(world, pos).isEmpty();
+        var chunk = chunk(world, pos.getX(), pos.getZ());
+        return chunk != null && sourceWater(world, chunk, pos);
+    }
+
+    private static boolean sourceWater(ServerLevel world, LevelChunk chunk, BlockPos pos) {
+        var state = chunk.getBlockState(pos);
+        var fluid = state.getFluidState();
+        return fluid.is(FluidTags.WATER) && fluid.isSource() && state.getCollisionShape(world, pos).isEmpty();
     }
 
     private static boolean likelyOpenWater(ServerLevel world, BlockPos water) {
+        if (water.getY() <= world.getMinY() || water.getY() + 2 > world.getMaxY()) return false;
         for (int dx = -2; dx <= 2; dx++) {
             for (int dz = -2; dz <= 2; dz++) {
                 BlockPos pos = water.offset(dx, 0, dz);
-                if (!sourceWater(world, pos) || !sourceWater(world, pos.below())) return false;
+                var chunk = chunk(world, pos.getX(), pos.getZ());
+                if (chunk == null || !sourceWater(world, chunk, pos) || !sourceWater(world, chunk, pos.below())) return false;
                 for (int y = 1; y <= 2; y++) {
-                    var state = world.getBlockState(pos.above(y));
+                    var state = chunk.getBlockState(pos.above(y));
                     if (!state.isAir() && !state.is(Blocks.LILY_PAD)) return false;
                 }
             }

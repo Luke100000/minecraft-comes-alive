@@ -115,7 +115,7 @@ public abstract class VillagerLikeEntityMCARenderer<T extends Mob & VillagerLike
             return net.minecraft.client.renderer.rendertype.RenderTypes.entityTranslucentCull(skin);
         }
         if (showBody) {
-            return model.renderType(skin);
+            return net.minecraft.client.renderer.rendertype.RenderTypes.entityCutout(skin);
         }
         return glowing ? net.minecraft.client.renderer.rendertype.RenderTypes.outline(skin) : null;
     }

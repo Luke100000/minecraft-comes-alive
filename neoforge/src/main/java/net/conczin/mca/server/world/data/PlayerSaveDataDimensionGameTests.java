@@ -2,12 +2,16 @@ package net.conczin.mca.server.world.data;
 
 import com.mojang.authlib.GameProfile;
 import net.conczin.mca.gametest.GameTestEntity;
+import net.conczin.mca.gametest.GameTestPoi;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntitySpawnRequest;
 import net.conczin.mca.MCA;
 import net.conczin.mca.network.c2s.CivilRegistryPageRequest;
 import net.conczin.mca.network.s2c.CivilRegistryResponse;
 import net.conczin.mca.entity.VillagerEntityMCA;
+import net.conczin.mca.entity.ai.MemoryModuleTypeMCA;
+import net.conczin.mca.entity.ai.brain.VillagerTasksMCA;
+import net.conczin.mca.entity.ai.navigation.BedApproachTarget;
 import net.conczin.mca.gametest.GameTestTerrain;
 import net.conczin.mca.registry.EntitiesMCA;
 import net.conczin.mca.util.WorldUtils;
@@ -279,6 +283,230 @@ public final class PlayerSaveDataDimensionGameTests {
                         if (moving != null) moving.discard();
                         home.getPoiManager().remove(originalBed);
                         away.getPoiManager().remove(newBed);
+                    }
+                }));
+        h.succeed();
+    }
+
+    @GameTest(batch = "mca_remote_home_rest", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void remoteRestKeepsAutomaticHomeTicket(GameTestHelper h) {
+        var home = h.getLevel();
+        var away = java.util.Objects.requireNonNull(home.getServer().getLevel(Level.NETHER));
+        var foot = h.absolutePos(new BlockPos(5, 1, 5));
+        home.setBlock(foot.below(), Blocks.STONE.defaultBlockState(), 3);
+        home.setBlock(foot.east().below(), Blocks.STONE.defaultBlockState(), 3);
+        var bed = GameTestTerrain.placeBed(home, foot, Direction.EAST, Blocks.BED.pick(net.minecraft.world.item.DyeColor.RED).defaultBlockState());
+        var remotePosition = new BlockPos(7, 80, 7);
+        VillageIndexGameTestFixture.withIndex(home, residentVillageSnapshot(home, bed), index -> {
+            var villager = java.util.Objects.requireNonNull(EntitiesMCA.MALE_VILLAGER.create(home, EntitySpawnReason.STRUCTURE));
+            villager.setAge(0);
+            villager.setPos(Vec3.atBottomCenterOf(foot.west()));
+            h.assertTrue(home.addFreshEntity(villager), "fixture: could not add resident");
+            VillagerEntityMCA visitor = null;
+            try {
+                completeHomeClaim(h, villager, home, bed);
+                var id = villager.getUUID();
+                var village = index.getOrEmpty(0).orElseThrow();
+                h.assertTrue(village.ownsResidentHome(id, bed), "fixture: missing indexed reservation");
+                h.assertTrue(GameTestPoi.getFreeTickets(home.getPoiManager(), bed) == 0, "fixture: missing HOME ticket");
+                visitor = transferResident(h, villager, away, remotePosition);
+                var remembered = GlobalPos.of(home.dimension(), bed);
+                h.assertTrue(visitor.getResidency().getHome().filter(remembered::equals).isPresent(),
+                        "fixture: transfer itself erased HOME");
+                h.assertTrue(visitor.getBrain().getMemoryInternal(MemoryModuleType.WALK_TARGET).isEmpty(),
+                        "fixture: another walk would mask the REST producer");
+                // Run the real scheduled REST entries owning bed contention, travel and validation.
+                // Keep this synchronous: the isolated index is restored when this callback returns.
+                for (var entry : VillagerTasksMCA.getRestPackage(0.5F)) {
+                    if (entry.getFirst() <= 3) {
+                        entry.getSecond().tryStart(away, visitor, away.getGameTime());
+                    }
+                }
+                h.assertTrue(visitor.getResidency().getHome().filter(remembered::equals).isPresent(),
+                        "REST abandoned the automatic HOME during a dimension visit");
+                h.assertTrue(GameTestPoi.getFreeTickets(home.getPoiManager(), bed) == 0,
+                        "REST released a bed ticket in the resident's original dimension");
+                h.assertTrue(village.ownsResidentHome(id, bed) && village.getResidentNames().containsKey(id)
+                                && visitor.getResidency().getHomeVillage().isEmpty(),
+                        "REST moved or retired the visitor's permanent membership");
+            } finally {
+                if (visitor != null) visitor.discard();
+                villager.discard();
+                home.getPoiManager().remove(bed);
+            }
+        });
+        h.succeed();
+    }
+
+    @GameTest(batch = "mca_standalone_home", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void crossDimensionStandaloneHomeRetiresSourceMembership(GameTestHelper h) {
+        verifyStandaloneHomeTransfer(h, PreviousVillage.LIVE);
+    }
+
+    @GameTest(batch = "mca_standalone_home", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void unresolvedLegacyMembershipDoesNotChangeHome(GameTestHelper h) {
+        verifyStandaloneHomeTransfer(h, PreviousVillage.UNREADABLE_THEN_LIVE);
+    }
+
+    @GameTest(batch = "mca_standalone_home", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void deletedLegacyVillageDoesNotBlockSetHome(GameTestHelper h) {
+        verifyStandaloneHomeTransfer(h, PreviousVillage.DELETED);
+    }
+
+    @GameTest(batch = "mca_standalone_home", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void ambiguousLegacyVillagePreservesOldBedAndRoster(GameTestHelper h) {
+        verifyStandaloneHomeTransfer(h, PreviousVillage.CONFLICTING_ROSTER);
+    }
+
+    private enum PreviousVillage { LIVE, UNREADABLE_THEN_LIVE, DELETED, CONFLICTING_ROSTER }
+
+    private static void verifyStandaloneHomeTransfer(GameTestHelper h, PreviousVillage previousVillage) {
+        boolean deleted = previousVillage == PreviousVillage.DELETED
+                || previousVillage == PreviousVillage.CONFLICTING_ROSTER;
+        var destination = h.getLevel();
+        var source = java.util.Objects.requireNonNull(destination.getServer().getLevel(Level.NETHER));
+        var oldBed = new BlockPos(7, 80, 7);
+        var foot = h.absolutePos(new BlockPos(5, 1, 5));
+        for (var pos : BlockPos.betweenClosed(foot.west(3).north(), foot.east(2).south())) {
+            destination.setBlock(pos.below(), Blocks.STONE.defaultBlockState(), 3);
+            destination.setBlock(pos, Blocks.AIR.defaultBlockState(), 3);
+            destination.setBlock(pos.above(), Blocks.AIR.defaultBlockState(), 3);
+        }
+        var newBed = GameTestTerrain.placeBed(destination, foot, Direction.EAST, Blocks.BED.pick(net.minecraft.world.item.DyeColor.RED).defaultBlockState());
+        CompoundTag destinationSnapshot = previousVillage == PreviousVillage.CONFLICTING_ROSTER
+                ? residentVillageSnapshot(destination, foot.offset(256, 0, 256)) : new CompoundTag();
+        if (previousVillage != PreviousVillage.CONFLICTING_ROSTER) {
+            destinationSnapshot.put("villages", new ListTag());
+        }
+        VillageIndexGameTestFixture.withIndex(source, residentVillageSnapshot(source, oldBed), previous ->
+                VillageIndexGameTestFixture.withIndex(destination, destinationSnapshot, standalone -> {
+                    var original = java.util.Objects.requireNonNull(EntitiesMCA.MALE_VILLAGER.create(source, EntitySpawnReason.STRUCTURE));
+                    var homeVillage = previous.getOrEmpty(0).orElseThrow();
+                    original.setAge(0);
+                    original.setPos(Vec3.atBottomCenterOf(oldBed));
+                    try {
+                        completeHomeClaim(h, original, source, oldBed);
+                        var id = original.getUUID();
+                        var snapshot = new CompoundTag();
+                        h.assertTrue(GameTestEntity.save(original, snapshot) && homeVillage.ownsResidentHome(id, oldBed),
+                                "fixture: source membership was not established");
+                        var savedResidency = snapshot.getCompound(VillagerEntityMCA.MCA_DATA_KEY).orElseThrow();
+                        h.assertTrue(savedResidency.getIntOr("HomeVillage", -1) == 0,
+                                "fixture: source village number was not saved");
+                        if (previousVillage != PreviousVillage.LIVE) {
+                            savedResidency.remove("HomeVillageDimension");
+                        }
+                        if (deleted) {
+                            h.assertTrue(previous.removeVillage(0) && !previous.hasUnreadableSavedData()
+                                            && !previous.iterator().hasNext(),
+                                    "fixture: the old village was not deleted from a complete readable index");
+                        }
+                        var visitor = (VillagerEntityMCA) EntityType.loadEntityRecursive(snapshot, destination, new EntitySpawnRequest(EntitySpawnReason.LOAD, false), entity -> entity);
+                        h.assertTrue(visitor != null, "fixture: cannot load the travelling resident");
+                        visitor.setPos(Vec3.atBottomCenterOf(foot.west()));
+                        visitor.setOnGround(true);
+                        h.assertTrue(destination.addFreshEntity(visitor), "fixture: cannot add the travelling resident");
+                        var player = new FakePlayer(destination, new GameProfile(UUID.randomUUID(), "standalone-home"));
+                        player.setPos(visitor.position());
+                        try {
+                            var originHome = GlobalPos.of(source.dimension(), oldBed);
+                            h.assertTrue(visitor.getResidency().getHome().filter(originHome::equals).isPresent()
+                                            && GameTestPoi.getFreeTickets(destination.getPoiManager(), newBed) == 1,
+                                    "fixture: prior HOME or free standalone candidate is missing");
+                            if (deleted) {
+                                var approach = BedApproachTarget.create(destination, newBed).orElseThrow();
+                                var route = visitor.getNavigation().createPath(approach.getPathTargets(visitor), 0);
+                                h.assertTrue(route != null && route.canReach(), "fixture: the new bed is not reachable");
+                            }
+                            if (previousVillage == PreviousVillage.CONFLICTING_ROSTER) {
+                                var other = standalone.getOrEmpty(0).orElseThrow();
+                                h.assertTrue(!standalone.hasUnreadableSavedData() && other.updateResident(visitor)
+                                                && other.getResidentNames().containsKey(id),
+                                        "fixture: a readable competing roster must preserve the legacy villager");
+                                h.assertTrue(visitor.getInteractions().handle(player, "sethome"),
+                                        "fixture: Set Home command was not handled");
+                                h.assertTrue(visitor.getResidency().getHome().filter(originHome::equals).isPresent()
+                                                && GameTestPoi.getFreeTickets(source.getPoiManager(), oldBed) == 0
+                                                && GameTestPoi.getFreeTickets(destination.getPoiManager(), newBed) == 1
+                                                && other.getResidentNames().containsKey(id),
+                                        "ambiguous history must preserve the current bed, its ticket and the surviving roster");
+                                return;
+                            }
+                            if (previousVillage == PreviousVillage.UNREADABLE_THEN_LIVE) {
+                                // The intact source is restored after the attempt, as when its index becomes readable again.
+                                VillageIndexGameTestFixture.withIndex(source, new CompoundTag(), protectedIndex -> {
+                                    h.assertTrue(protectedIndex.hasUnreadableSavedData(), "fixture: source should be protected");
+                                    h.assertTrue(visitor.getInteractions().handle(player, "sethome"),
+                                            "fixture: Set Home command was not handled");
+                                    h.assertTrue(visitor.getResidency().getHome().filter(originHome::equals).isPresent()
+                                                    && !visitor.getBrain().isMemoryValue(MemoryModuleTypeMCA.FORCED_HOME, true)
+                                                    && GameTestPoi.getFreeTickets(source.getPoiManager(), oldBed) == 0
+                                                    && GameTestPoi.getFreeTickets(destination.getPoiManager(), newBed) == 1,
+                                            "Set Home changed a reservation before the prior village could be resolved");
+                                });
+                                h.assertTrue(homeVillage.ownsResidentHome(id, oldBed), "rejected move lost the source assignment");
+                            }
+                            h.assertTrue(visitor.getInteractions().handle(player, "sethome"),
+                                    "fixture: Set Home command was not handled");
+                            visitor.getResidency().reconcileVillageMembership();
+                            visitor.getResidency().reconcileVillageMembership();
+                            h.assertTrue(visitor.getResidency().getHome().filter(
+                                            GlobalPos.of(destination.dimension(), newBed)::equals).isPresent()
+                                            && visitor.getBrain().isMemoryValue(MemoryModuleTypeMCA.FORCED_HOME, true),
+                                    deleted ? "Set Home refused a reachable new bed after a confirmed legacy village deletion"
+                                            : "a reachable standalone bed did not become the new pinned HOME");
+                            h.assertTrue(GameTestPoi.getFreeTickets(source.getPoiManager(), oldBed) == 1
+                                            && GameTestPoi.getFreeTickets(destination.getPoiManager(), newBed) == 0,
+                                    "the relocation did not move the single HOME ticket");
+                            var newSave = new CompoundTag();
+                            h.assertTrue(GameTestEntity.save(visitor, newSave), "fixture: visitor could not be saved");
+                            var newResidency = newSave.getCompound(VillagerEntityMCA.MCA_DATA_KEY).orElseThrow();
+                            h.assertTrue(newResidency.getIntOr("HomeVillage", -2) == -1
+                                            && newResidency.getStringOr("HomeVillageDimension", "").isEmpty()
+                                            && visitor.getResidency().getHomeVillage().isEmpty() && !standalone.iterator().hasNext()
+                                            && (deleted ? previous.getOrEmpty(0).isEmpty()
+                                                    : !homeVillage.ownsResidentHome(id, oldBed)
+                                                            && !homeVillage.getResidentNames().containsKey(id)),
+                                    "the standalone home kept old membership or created a destination village");
+
+                            if (previousVillage == PreviousVillage.LIVE) {
+                                var visitingOldVillage = transferResident(h, visitor, source, oldBed);
+                                try {
+                                    visitingOldVillage.getResidency().reconcileVillageMembership();
+                                    h.assertTrue(!homeVillage.getResidentNames().containsKey(id)
+                                                    && visitingOldVillage.getResidency().getHome().filter(
+                                                            GlobalPos.of(destination.dimension(), newBed)::equals).isPresent()
+                                                    && visitingOldVillage.getBrain().isMemoryValue(MemoryModuleTypeMCA.FORCED_HOME, true),
+                                            "returning to the old village reattached residency or lost the standalone pin");
+                                    var returned = transferResident(h, visitingOldVillage, destination, foot.west());
+                                    try {
+                                        var bell = foot.north(2);
+                                        destination.setBlock(bell.below(), Blocks.STONE.defaultBlockState(), 3);
+                                        destination.setBlock(bell, Blocks.BELL.defaultBlockState(), 3);
+                                        h.assertTrue(standalone.processBuilding(bell) == Building.validationResult.SUCCESS,
+                                                "fixture: could not register the village now covering the standalone bed");
+                                        var adopted = standalone.findNearestVillage(newBed, Village.BORDER_MARGIN).orElseThrow();
+                                        returned.getResidency().reconcileVillageMembership();
+                                        returned.getResidency().reconcileVillageMembership();
+                                        h.assertTrue(returned.getResidency().getHomeVillage().orElse(null) == adopted
+                                                        && adopted.getPopulation() == 1 && adopted.ownsResidentHome(id, newBed)
+                                                        && GameTestPoi.getFreeTickets(destination.getPoiManager(), newBed) == 0
+                                                        && returned.getBrain().isMemoryValue(MemoryModuleTypeMCA.FORCED_HOME, true),
+                                                "later village registration did not adopt the existing pinned reservation exactly once");
+                                    } finally {
+                                        returned.discard();
+                                    }
+                                } finally {
+                                    visitingOldVillage.discard();
+                                }
+                            }
+                        } finally {
+                            visitor.discard();
+                        }
+                    } finally {
+                        original.discard();
+                        source.getPoiManager().remove(oldBed);
+                        destination.getPoiManager().remove(newBed);
                     }
                 }));
         h.succeed();

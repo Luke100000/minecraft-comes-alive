@@ -12,7 +12,7 @@ import java.util.*;
 
 /** Resolves and caches the nearest physical non-leaf ceiling above exact floor cells. */
 final class FloorCeilingResolver {
-    private static final int MAX_SCAN_HEIGHT = 128;
+    static final int MAX_SCAN_HEIGHT = 128;
     private final BlockGetter world;
     private final Map<BlockPos, OptionalInt> cache = new HashMap<>();
     private final Map<BlockPos, Integer> inferred = new HashMap<>();
@@ -57,9 +57,9 @@ final class FloorCeilingResolver {
         if (!hasColumn(feet)) return OptionalInt.empty();
         OptionalInt known = knownCeilingY(feet);
         if (known.isPresent()) return known;
-        if (knownRoofY <= feet.getY() + 1 || knownRoofY > feet.getY() + MAX_SCAN_HEIGHT
-                || world.isOutsideBuildHeight(knownRoofY)) return OptionalInt.empty();
+        if (knownRoofY <= feet.getY() + 1 || knownRoofY > feet.getY() + MAX_SCAN_HEIGHT) return OptionalInt.empty();
         BlockPos roof = feet.atY(knownRoofY);
+        if (!canReadHeight(roof)) return OptionalInt.empty();
         List<BlockPos> gaps = roofGaps.computeIfAbsent(roof, this::resolveSmallRoofGap);
         if (gaps.isEmpty()) {
             OptionalInt stepped = steppedRoofGaps.computeIfAbsent(roof, this::resolveSingleSteppedRoofGap);
@@ -109,9 +109,9 @@ final class FloorCeilingResolver {
                 if (!state.isAir()) return OptionalInt.empty();
                 BlockPos above = border.above();
                 BlockPos below = border.below();
-                if (!world.isOutsideBuildHeight(above) && isRoofBlock(above, world.getBlockState(above))) {
+                if (canReadHeight(above) && isRoofBlock(above, world.getBlockState(above))) {
                     border = above;
-                } else if (!world.isOutsideBuildHeight(below) && isRoofBlock(below, world.getBlockState(below))) {
+                } else if (canReadHeight(below) && isRoofBlock(below, world.getBlockState(below))) {
                     border = below;
                 } else {
                     return OptionalInt.empty();
@@ -123,10 +123,17 @@ final class FloorCeilingResolver {
         return maxY - minY == 1 ? OptionalInt.of(maxY) : OptionalInt.empty();
     }
 
-    @SuppressWarnings("deprecation")
     private boolean hasColumn(BlockPos pos) {
-        if (world instanceof SelectedFloorScanner.LoadedColumns loaded) return loaded.hasColumn(pos);
-        return !(world instanceof LevelReader reader) || reader.hasChunk(pos.getX() >> 4, pos.getZ() >> 4);
+        return SelectedFloorScanner.isLoadedColumn(world, pos);
+    }
+
+    // A cubic level can serve loaded blocks beyond the carrier dimension's declared height.
+    // Vanilla's non-loading volume check rejects those positions.
+    @SuppressWarnings("deprecation")
+    boolean canReadHeight(BlockPos pos) {
+        return !world.isOutsideBuildHeight(pos)
+                || world instanceof SelectedFloorScanner.LoadedColumns loaded && loaded.hasColumn(pos)
+                || world instanceof LevelReader reader && reader.hasChunksAt(pos, pos);
     }
 
     /** Optional loaded-column proof that blocks above this height are air, never a roof result. */
@@ -136,10 +143,11 @@ final class FloorCeilingResolver {
 
     private OptionalInt resolve(BlockPos feet) {
         BlockPos.MutableBlockPos probe = new BlockPos.MutableBlockPos();
-        int maximumY = Math.min(feet.getY() + MAX_SCAN_HEIGHT, world.getMaxY());
+        int maximumY = feet.getY() + MAX_SCAN_HEIGHT;
         if (world instanceof ColumnHeight columns) maximumY = Math.min(maximumY, columns.highestBlockY(feet));
         for (int y = feet.getY() + 1; y <= maximumY; y++) {
             probe.set(feet.getX(), y, feet.getZ());
+            if (!canReadHeight(probe)) break;
             BlockState state = world.getBlockState(probe);
             if (isRoofBlock(probe, state)) return OptionalInt.of(y);
         }

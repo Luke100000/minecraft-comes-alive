@@ -4,6 +4,7 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import net.conczin.mca.MCA;
 import net.conczin.mca.client.model.MCAModelLayers;
 import net.conczin.mca.client.model.VillagerOverlayModel;
+import net.conczin.mca.client.model.VillagerPlayerModel;
 import net.conczin.mca.client.render.DynamicSkinCache;
 import net.conczin.mca.client.render.GeneratedTextures;
 import net.conczin.mca.client.render.VillagerRenderState;
@@ -54,7 +55,7 @@ public abstract class VillagerLayer extends RenderLayer<AvatarRenderState, Playe
         layers.add(new HairLayer(renderer, new VillagerOverlayModel(context.bakeLayer(hair), false)));
     }
 
-    protected boolean isTranslucent() {
+    protected boolean cullBackFaces() {
         return false;
     }
 
@@ -88,9 +89,11 @@ public abstract class VillagerLayer extends RenderLayer<AvatarRenderState, Playe
             return state.appearsGlowing() ? OUTLINE : HIDDEN;
         }
 
-        @Nullable RenderType renderType(PlayerModel model, Identifier texture, boolean translucentLayer) {
+        @Nullable RenderType renderType(PlayerModel model, Identifier texture, boolean cullBackFaces) {
             return switch (this) {
-                case VISIBLE -> translucentLayer ? RenderTypes.entityTranslucentCull(texture) : model.renderType(texture);
+                case VISIBLE -> cullBackFaces
+                        ? RenderTypes.entityCutoutCull(texture)
+                        : model instanceof VillagerPlayerModel ? RenderTypes.entityCutout(texture) : model.renderType(texture);
                 case TRANSLUCENT -> RenderTypes.entityTranslucentCull(texture);
                 case OUTLINE -> RenderTypes.outline(texture);
                 case HIDDEN -> null;
@@ -106,12 +109,19 @@ public abstract class VillagerLayer extends RenderLayer<AvatarRenderState, Playe
                                         VillagerVisuals visuals, float tickDelta, Visibility visibility);
     protected void renderModel(PoseStack poseStack, SubmitNodeCollector collector, int light, AvatarRenderState state,
                                AvatarRenderState modelState, int color, Identifier texture, int overlay, Visibility visibility) {
-        RenderType layer = visibility.renderType(model, texture, isTranslucent());
+        boolean villagerBody = state instanceof VillagerRenderState;
+        boolean playerLayer = !villagerBody && visibility == Visibility.VISIBLE;
+        // Player skins still use the vanilla translucent submission. Do not place their
+        // dependent layers in an earlier solid pass, where the rendered pose is not ready.
+        RenderType layer = playerLayer
+                ? (cullBackFaces() ? RenderTypes.entityTranslucentCull(texture) : model.renderType(texture))
+                : visibility.renderType(model, texture, cullBackFaces());
         if (layer == null) return;
         int tint = visibility.tint(color);
-        // Solid outline buckets have no guaranteed texture order. Draw dependent
-        // outlines after the skin without changing translucent depth sorting.
-        var orderedCollector = layer.isOutline() ? collector.order(1) : collector;
+        // Solid texture buckets have no guaranteed order. Consume the primary pose after
+        // the skin for opaque villagers and outlines, leaving translucent depth sorting intact.
+        boolean dependsOnSolidSkin = villagerBody && visibility == Visibility.VISIBLE || layer.isOutline();
+        var orderedCollector = dependsOnSolidSkin ? collector.order(1) : collector;
         orderedCollector.submitModel(model, modelState, poseStack, layer, light, overlay, tint, null, state.outlineColor);
     }
 

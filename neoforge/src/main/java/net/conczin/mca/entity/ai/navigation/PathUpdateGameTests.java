@@ -54,6 +54,26 @@ public final class PathUpdateGameTests {
     }
 
     @GameTest(batch = BATCH, templateNamespace = "mca", template = "gametest/isolated_ai_arena", timeoutTicks = 80)
+    public static void rotatingWoodenDoorStillInvalidatesPath(GameTestHelper helper) {
+        checkUpdate(helper, door(false), door(false).setValue(BlockStateProperties.HORIZONTAL_FACING, Direction.WEST), 0, true);
+    }
+
+    @GameTest(batch = BATCH, templateNamespace = "mca", template = "gametest/isolated_ai_arena", timeoutTicks = 80)
+    public static void neighboringDoorDoesNotRestartParallelRoute(GameTestHelper helper) {
+        checkUpdate(helper, door(false), door(true), 0, 1, false, false);
+    }
+
+    @GameTest(batch = BATCH, templateNamespace = "mca", template = "gametest/isolated_ai_arena", timeoutTicks = 80)
+    public static void parallelDoorKeepsPartialRouteUntilIronDoorOpens(GameTestHelper helper) {
+        checkUpdate(helper, door(false), door(true), 0, 1, false, true);
+    }
+
+    @GameTest(batch = BATCH, templateNamespace = "mca", template = "gametest/isolated_ai_arena", timeoutTicks = 80)
+    public static void operableDoorCrossingKeepsPartialRouteUntilIronDoorOpens(GameTestHelper helper) {
+        checkUpdate(helper, door(false), door(true), 0, 0, false, true);
+    }
+
+    @GameTest(batch = BATCH, templateNamespace = "mca", template = "gametest/isolated_ai_arena", timeoutTicks = 80)
     public static void operableGateToggleKeepsReachablePath(GameTestHelper helper) {
         BlockState gate = Blocks.OAK_FENCE_GATE.defaultBlockState();
         checkUpdate(helper, gate, gate.setValue(BlockStateProperties.OPEN, true), 0, false);
@@ -99,7 +119,7 @@ public final class PathUpdateGameTests {
     @GameTest(batch = BATCH, templateNamespace = "mca", template = "gametest/isolated_ai_arena", timeoutTicks = 80)
     public static void gateToggleStillInvalidatesPartialPath(GameTestHelper helper) {
         BlockState gate = Blocks.OAK_FENCE_GATE.defaultBlockState();
-        checkUpdate(helper, gate, gate.setValue(BlockStateProperties.OPEN, true), 0, true, true);
+        checkUpdate(helper, gate, gate.setValue(BlockStateProperties.OPEN, true), 0, 0, true, true);
     }
 
     private static BlockState door(boolean open) {
@@ -110,14 +130,14 @@ public final class PathUpdateGameTests {
     /** Exercise world notifications and the live navigator, with locomotion outside this policy test's scope. */
     private static void checkUpdate(GameTestHelper helper, BlockState before, BlockState after,
                                     int height, boolean invalidates) {
-        checkUpdate(helper, before, after, height, invalidates, false);
+        checkUpdate(helper, before, after, height, 0, invalidates, false);
     }
 
     private static void checkUpdate(GameTestHelper helper, BlockState before, BlockState after,
-                                    int height, boolean invalidates, boolean partial) {
+                                    int height, int lateralOffset, boolean invalidates, boolean partial) {
         BlockPos start = helper.absolutePos(new BlockPos(4, height < 0 ? 2 : 1, 4));
         BlockPos target = start.east(24);
-        BlockPos changed = start.east(12).above(height);
+        BlockPos changed = start.east(12).above(height).south(lateralOffset);
         helper.assertTrue(helper.getBounds().contains(target.getX() + 0.5, changed.getY() + 0.5, target.getZ() + 0.5),
                 "path-update terrain must stay inside its allocated arena");
         ChunkPos min = ChunkPos.containing(start.offset(-1, 0, -1));
@@ -132,6 +152,16 @@ public final class PathUpdateGameTests {
             ORIGINAL_FLOORS.putIfAbsent(pos.immutable(), helper.getLevel().getBlockState(pos));
         }
         GameTestTerrain.prepareFlatPath(helper, start, target);
+        if (partial) {
+            // The only entrance to the target cell is a closed iron door.
+            for (BlockPos wall : List.of(target.north(), target.south(), target.east())) {
+                for (int y = 0; y < 3; y++) helper.getLevel().setBlock(wall.above(y), Blocks.STONE.defaultBlockState(), 3);
+            }
+            helper.getLevel().setBlock(target.above(2), Blocks.STONE.defaultBlockState(), 3);
+            BlockState iron = Blocks.IRON_DOOR.defaultBlockState().setValue(BlockStateProperties.HORIZONTAL_FACING, Direction.EAST);
+            helper.getLevel().setBlock(target.west(), iron, 3);
+            helper.getLevel().setBlock(target.west().above(), iron.setValue(BlockStateProperties.DOUBLE_BLOCK_HALF, DoubleBlockHalf.UPPER), 3);
+        }
         helper.getLevel().setBlock(changed, before, 3);
         if (before.hasProperty(BlockStateProperties.DOUBLE_BLOCK_HALF)) {
             helper.getLevel().setBlock(changed.above(),
@@ -141,64 +171,77 @@ public final class PathUpdateGameTests {
                 .withPosition(Vec3.atBottomCenterOf(start)).spawn(EntitySpawnReason.STRUCTURE);
         ACTORS.add(villager);
         boolean overheadTrapdoor = height == OVERHEAD_TRAPDOOR_HEIGHT && before.is(Blocks.OAK_TRAPDOOR);
-        if (overheadTrapdoor) {
+        if (overheadTrapdoor || partial) {
             villager.getGenetics().setGene(Genetics.SIZE, 0.0F);
             villager.getTraits().removeTrait(Traits.DWARFISM);
             villager.refreshDimensions();
         }
         villager.setNoAi(true);
         villager.setOnGround(true);
-        Path path = villager.getNavigation().createPath(target, 0);
-        helper.assertTrue(path != null && path.canReach() && path.getNodeCount() > 16,
-                "fixture did not establish a reachable route");
-        // This test isolates invalidation policy, including its canReach boundary.
-        if (partial) {
-            List<net.minecraft.world.level.pathfinder.Node> nodes = new ArrayList<>();
-            for (int i = 0; i < path.getNodeCount(); i++) nodes.add(path.getNode(i));
-            path = new Path(nodes, target.east(20), false);
-        }
-        Path activePath = path;
+        Path activePath = villager.getNavigation().createPath(target, 0);
+        helper.assertTrue(activePath != null && activePath.canReach() != partial && activePath.getNodeCount() > 16
+                        && activePath.getTarget().equals(target),
+                "expected route to " + target + ", partial=" + partial + ", got " + activePath
+                        + (activePath == null ? "" : ", target=" + activePath.getTarget() + ", reachable=" + activePath.canReach()));
         helper.assertTrue(villager.getNavigation().moveTo(activePath, 0), "fixture did not activate its route");
         helper.runAfterDelay(21, () -> {
-            try {
-                // Other fixtures can trigger a real recomputation while this test
-                // waits for the navigator cooldown. Clear it before restoring the
-                // intended path: vanilla compares node lists, not reachability.
-                villager.getNavigation().stop();
-                helper.assertTrue(villager.getNavigation().moveTo(activePath, 0)
-                                && villager.getNavigation().getPath() == activePath
-                                && activePath.canReach() != partial,
-                        "fixture lost its intended reachable or partial route");
-                List<BlockPos> routeNodes = new ArrayList<>();
-                for (int i = 0; i < activePath.getNodeCount(); i++) {
-                    routeNodes.add(activePath.getNode(i).asBlockPos().subtract(changed));
+            // Other fixtures can trigger a real recomputation while this test
+            // waits for the navigator cooldown. Clear it before restoring the
+            // intended path: vanilla compares node lists, not reachability.
+            villager.getNavigation().stop();
+            helper.assertTrue(villager.getNavigation().moveTo(activePath, 0)
+                            && villager.getNavigation().getPath() == activePath
+                            && activePath.canReach() != partial,
+                    "fixture lost its intended reachable or partial route");
+            List<BlockPos> routeNodes = new ArrayList<>();
+            for (int i = 0; i < activePath.getNodeCount(); i++) {
+                routeNodes.add(activePath.getNode(i).asBlockPos().subtract(changed));
+            }
+            if (overheadTrapdoor) {
+                float bodyHeight = villager.getBbHeight();
+                float stepHeight = villager.maxUpStep();
+                helper.assertTrue(routeNodes.contains(new BlockPos(0, -height, 0))
+                                && routeNodes.stream().allMatch(node -> node.getY() == -height)
+                                && villager.getBoundingBox().maxY + stepHeight + 0.5D < changed.getY()
+                                && bodyHeight + stepHeight + 0.5D < height
+                                && height <= Mth.ceil(bodyHeight) + 1,
+                        "overhead trapdoor must be above the flat route's step clearance but inside its update band"
+                                + "; height=" + bodyHeight + ", step=" + stepHeight + ", offset=" + height);
+            }
+            var initial = PathRequestDiagnostics.recomputeSnapshot(villager);
+            var searches = PathRequestDiagnostics.snapshot(villager).ordinarySearches();
+            helper.getLevel().setBlock(changed, after, 3);
+            var updated = PathRequestDiagnostics.recomputeSnapshot(villager);
+            if (!invalidates) {
+                int extra = PathRequestDiagnostics.snapshot(villager).ordinarySearches() - searches;
+                helper.assertTrue(extra == 0, "toggle caused " + extra + " unnecessary path searches");
+            }
+            helper.assertTrue((updated.blockUpdates() > initial.blockUpdates()) == invalidates,
+                    "unexpected toggle invalidation: " + before + " -> " + after + "; " + updated
+                            + ", route relative to changed=" + routeNodes + ", width=" + villager.getBbWidth()
+                            + ", height=" + villager.getBbHeight() + ", step=" + villager.maxUpStep());
+            if (!invalidates) {
+                helper.getLevel().setBlock(changed, before, 3);
+                helper.assertTrue(PathRequestDiagnostics.recomputeSnapshot(villager).blockUpdates()
+                                == initial.blockUpdates() && villager.getNavigation().getPath() == activePath,
+                        "reverse toggle invalidated or replaced the retained route");
+                if (partial) {
+                    BlockState iron = helper.getLevel().getBlockState(target.west());
+                    helper.getLevel().setBlock(target.west(), iron.setValue(BlockStateProperties.OPEN, true), 3);
+                    helper.assertTrue(PathRequestDiagnostics.recomputeSnapshot(villager).blockUpdates() > initial.blockUpdates(),
+                            "opening the iron door did not invalidate the partial route");
+                    // The second half updates after the first notification. NoAI actors
+                    // need a navigation tick to service vanilla's delayed recomputation.
+                    helper.runAfterDelay(21, () -> {
+                        villager.getNavigation().tick();
+                        Path refreshed = villager.getNavigation().getPath();
+                        helper.assertTrue(refreshed != null && refreshed.canReach() && refreshed.getTarget().equals(target),
+                                "opening the iron door must restore access to " + target + ", got " + refreshed
+                                        + ", searches=" + PathRequestDiagnostics.snapshot(villager));
+                        helper.succeed();
+                    });
+                    return;
                 }
-                if (overheadTrapdoor) {
-                    float bodyHeight = villager.getBbHeight();
-                    float stepHeight = villager.maxUpStep();
-                    helper.assertTrue(routeNodes.contains(new BlockPos(0, -height, 0))
-                                    && routeNodes.stream().allMatch(node -> node.getY() == -height)
-                                    && villager.getBoundingBox().maxY + stepHeight + 0.5D < changed.getY()
-                                    && bodyHeight + stepHeight + 0.5D < height
-                                    && height <= Mth.ceil(bodyHeight) + 1,
-                            "overhead trapdoor must be above the flat route's step clearance but inside its update band"
-                                    + "; height=" + bodyHeight + ", step=" + stepHeight + ", offset=" + height);
-                }
-                var initial = PathRequestDiagnostics.recomputeSnapshot(villager);
-                helper.getLevel().setBlock(changed, after, 3);
-                var updated = PathRequestDiagnostics.recomputeSnapshot(villager);
-                helper.assertTrue((updated.blockUpdates() > initial.blockUpdates()) == invalidates,
-                        "unexpected toggle invalidation: " + before + " -> " + after + "; " + updated
-                                + ", route relative to changed=" + routeNodes + ", width=" + villager.getBbWidth()
-                                + ", height=" + villager.getBbHeight() + ", step=" + villager.maxUpStep());
-                if (!invalidates) {
-                    helper.getLevel().setBlock(changed, before, 3);
-                    helper.assertTrue(PathRequestDiagnostics.recomputeSnapshot(villager).blockUpdates()
-                                    == initial.blockUpdates() && villager.getNavigation().getPath() == activePath,
-                            "reverse toggle invalidated or replaced the retained route");
-                }
-            } finally {
-                villager.discard();
             }
             helper.succeed();
         });

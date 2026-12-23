@@ -43,7 +43,7 @@ public class ReaperSpawner {
             Direction.NORTH, Direction.SOUTH, Direction.EAST, Direction.WEST
     };
 
-    private final Map<Long, ActiveSummon> activeSummons = new ConcurrentHashMap<>();
+    private final Map<BlockPos, ActiveSummon> activeSummons = new ConcurrentHashMap<>();
     private final ListTag quarantinedSummons = new ListTag();
     @Nullable private final Tag unreadableSummonCollection;
     private final VillageManager manager;
@@ -78,7 +78,7 @@ public class ReaperSpawner {
                 CompoundTag entry = summons.getCompound(i).orElseThrow();
                 try {
                     ActiveSummon summon = new ActiveSummon(entry);
-                    if (activeSummons.putIfAbsent(summon.position.spawnPosition.asLong(), summon) != null) {
+                    if (activeSummons.putIfAbsent(summon.position.spawnPosition, summon) != null) {
                         throw new IllegalArgumentException("Duplicate Reaper spawn position");
                     }
                 } catch (IllegalArgumentException e) {
@@ -150,7 +150,7 @@ public class ReaperSpawner {
     }
 
     private void start(SummonPosition pos) {
-        activeSummons.computeIfAbsent(pos.spawnPosition.asLong(), ignored -> new ActiveSummon(pos));
+        activeSummons.computeIfAbsent(pos.spawnPosition, ignored -> new ActiveSummon(pos));
         manager.setDirty();
     }
 

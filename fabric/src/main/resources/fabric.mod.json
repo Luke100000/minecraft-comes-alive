@@ -26,8 +26,7 @@
   "mixins": [
     "${mod_id}.mixins.json",
     "${mod_id}.fabric.mixins.json",
-    "${mod_id}.opentogether.mixins.json",
-    "${mod_id}.smarterfarmers.mixins.json"
+    "${mod_id}.opentogether.mixins.json"
   ],
   "accessWidener": "${mod_id}.classtweaker",
   "custom": {

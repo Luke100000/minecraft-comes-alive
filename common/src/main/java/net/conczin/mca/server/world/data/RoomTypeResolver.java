@@ -52,9 +52,8 @@ public final class RoomTypeResolver {
         return types.size() == 1 ? types.getFirst() : null;
     }
 
-    static String automaticTypeFor(Building room, boolean mainRoom) {
-        if (room == null) return null;
-        return automaticType(room.getVisibleMatchingTypes(), mainRoom);
+    String defaultDirectType(Building room) {
+        return automaticType(List.of(), sameRoom(room, findMainRoom(room)));
     }
 
     private static String automaticType(List<BuildingType> matches, boolean mainRoom) {

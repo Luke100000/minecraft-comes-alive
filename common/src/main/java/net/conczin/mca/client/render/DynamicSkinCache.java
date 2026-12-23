@@ -214,7 +214,8 @@ public final class DynamicSkinCache {
         if (baked == null) return null;
         String path = baked.hasFace() ? BAKED_PLAYER_FACE_PATH : BAKED_PLAYER_SKIN_PATH;
         try {
-            Identifier id = GeneratedTextures.register(MCA.locate(path + UUID.randomUUID()), baked.pixels());
+            String appearanceId = UUID.nameUUIDFromBytes(key.toString().getBytes(StandardCharsets.UTF_8)).toString();
+            Identifier id = GeneratedTextures.registerPlayerAppearance(MCA.locate(path + appearanceId), baked.pixels());
             return new PlayerBodySkin(id, body.slim() ? PlayerModelType.SLIM : PlayerModelType.WIDE);
         } catch (RuntimeException exception) {
             MCA.LOGGER.warn("Failed to register baked MCA player skin {}", body.skin(), exception);

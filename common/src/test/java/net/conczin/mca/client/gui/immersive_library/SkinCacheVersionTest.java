@@ -19,6 +19,9 @@ import net.conczin.mca.client.gui.immersive_library.types.Content;
 import net.conczin.mca.client.gui.immersive_library.types.LiteContent;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Gui;
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.player.AbstractClientPlayer;
+import net.minecraft.client.player.RemotePlayer;
 import net.minecraft.client.renderer.rendertype.RenderTypes;
 import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.client.renderer.texture.TextureManager;
@@ -380,11 +383,73 @@ class SkinCacheVersionTest {
         }
     }
 
+    @Test
+    void rebakingTheSameOutfitWaitsForThePreviousRenderToRetire() throws Exception {
+        FamilyTreeTestSupport.bootstrapMinecraft();
+        var previous = Minecraft.getInstance();
+        int sourceId = uniqueTestId();
+        var source = Identifier.fromNamespaceAndPath("immersive_library", Integer.toString(sourceId));
+        var bake = DynamicSkinCache.class.getDeclaredMethod("getBakedPlayerSkin",
+                Minecraft.class, AbstractClientPlayer.class, VillagerVisuals.class);
+        bake.setAccessible(true);
+        try (var textures = new TestTextureManager()) {
+            var client = allocate(Minecraft.class);
+            field(Minecraft.class, "gameThread").set(client, Thread.currentThread());
+            field(Minecraft.class, "textureManager").set(client, textures);
+            field(Minecraft.class, "instance").set(null, client);
+            client.level = allocate(ClientLevel.class);
+            var player = allocate(RemotePlayer.class);
+            field(ClientLevel.class, "players").set(client.level, List.of(player));
+            SkinCache.cachedVersions.put(sourceId, 1);
+            SkinCache.loadedVersions.put(sourceId, 1);
+            SkinCache.textureIdentifiers.put(sourceId, source);
+            textures.register(source, new DynamicTexture(source::toString, NativeImage.read(createSolidPng(0xFFFFFFFF))));
+            var appearance = slimAppearance(source, null, 0xFF112233);
+            try {
+                GeneratedTextures.beginFrame();
+                var first = (DynamicSkinCache.PlayerBodySkin) bake.invoke(null, client, player, appearance);
+                assertNotNull(first);
+                var pixels = GeneratedTextures.registered(textures, first.texture());
+                assertNotNull(pixels);
+                DynamicSkinCache.invalidateSourceTexture(source);
+                var inFlight = (DynamicSkinCache.PlayerBodySkin) bake.invoke(null, client, player, appearance);
+                assertNotEquals(first.texture(), inFlight.texture());
+                assertSame(pixels, GeneratedTextures.registered(textures, first.texture()));
+                GeneratedTextures.endFrame(textures);
+                assertNull(GeneratedTextures.registered(textures, first.texture()));
+                assertNotNull(GeneratedTextures.registered(textures, inFlight.texture()));
+                DynamicSkinCache.clear();
+                assertEquals(first, bake.invoke(null, client, player, appearance));
+                assertNotEquals(first, bake.invoke(null, client, player, slimAppearance(source, null, 0xFF445566)));
+            } finally {
+                DynamicSkinCache.clear();
+                GeneratedTextures.endFrame(textures);
+            }
+        } finally {
+            field(Minecraft.class, "instance").set(null, previous);
+            cleanup(sourceId);
+        }
+    }
+
+    @Test
+    void portraitWorkerDoesNotReadLiveVillagerData() throws Exception {
+        var previous = Minecraft.getInstance();
+        var client = allocate(Minecraft.class);
+        field(Minecraft.class, "gameThread").set(client, Thread.currentThread());
+        field(Minecraft.class, "instance").set(null, client);
+        try (var worker = Executors.newSingleThreadExecutor()) {
+            var villager = allocate(net.conczin.mca.entity.VillagerEntityMCA.class);
+            assertNull(worker.submit(() -> DynamicSkinCache.getOrCreateCroppedFace(villager)).get(5, TimeUnit.SECONDS));
+        } finally {
+            field(Minecraft.class, "instance").set(null, previous);
+        }
+    }
+
     private static VillagerVisuals slimAppearance(Identifier skin, Identifier clothing, int dye) {
         return new VillagerVisuals("male", false, false, 0,
                 new VillagerVisuals.Dimensions(1, 1, 0, 1), 1, 1, false, false, false,
                 0, 0, 0, 0, 0, null, skin.toString(), "", "", "", "", "", dye, 0,
-                clothing.toString(), 0, 0, 0, false, false, true, false);
+                clothing == null ? "" : clothing.toString(), 0, 0, 0, false, false, true, false);
     }
 
     @Test
