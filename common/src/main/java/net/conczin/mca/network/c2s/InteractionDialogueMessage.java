@@ -31,7 +31,11 @@ public record InteractionDialogueMessage(
     public void handleServer(ServerPlayer player) {
         Entity v = player.serverLevel().getEntity(villagerUUID);
         if (v instanceof VillagerEntityMCA villager) {
-            Dialogues.getInstance().selectAnswer(villager, player, question, answer);
+            if (villager.getInteractions().isQuestionPending(player, question)) {
+                Dialogues.getInstance().selectAnswer(villager, player, question, answer);
+            } else {
+                MCA.LOGGER.warn("Player {} tried to answer dialogue question '{}' without being asked", player.getGameProfile().getName(), question);
+            }
         }
     }
 

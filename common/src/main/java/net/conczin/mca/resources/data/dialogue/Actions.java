@@ -7,7 +7,6 @@ import net.conczin.mca.entity.VillagerEntityMCA;
 import net.conczin.mca.entity.ai.LongTermMemory;
 import net.conczin.mca.network.Network;
 import net.conczin.mca.network.s2c.InteractionDialogueQuestionResponse;
-import net.conczin.mca.network.s2c.InteractionDialogueResponse;
 import net.conczin.mca.resources.Dialogues;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.server.level.ServerPlayer;
@@ -34,7 +33,7 @@ public class Actions {
                     } else {
                         // a silent message might be a question the player asks one self and should not be spoken by the villager
                         MutableComponent text = villager.getTranslatable(player, Question.getTranslationKey(id));
-                        Network.sendToPlayer(new InteractionDialogueResponse(newQuestion, player, villager), player);
+                        villager.getInteractions().askQuestion(player, newQuestion);
                         Network.sendToPlayer(new InteractionDialogueQuestionResponse(text, newQuestion.isSilent()), player);
                     }
                 } else {

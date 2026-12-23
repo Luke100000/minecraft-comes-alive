@@ -129,6 +129,9 @@ public class Dialogues extends SimpleJsonResourceReloadListener {
             Network.sendToPlayer(new AnalysisResults(finalAnalysis), player);
         }
 
+        //each question can only be answered once, the actions may ask the next one
+        villager.getInteractions().clearPendingQuestion(player);
+
         //execute that results actions
         chosenActions.trigger(villager, player);
     }

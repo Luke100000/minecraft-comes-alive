@@ -3,8 +3,6 @@ package net.conczin.mca.network.c2s;
 import net.conczin.mca.MCA;
 import net.conczin.mca.entity.VillagerEntityMCA;
 import net.conczin.mca.network.HandleablePayload;
-import net.conczin.mca.network.Network;
-import net.conczin.mca.network.s2c.InteractionDialogueResponse;
 import net.conczin.mca.resources.Dialogues;
 import net.conczin.mca.resources.data.dialogue.Question;
 import net.minecraft.core.UUIDUtil;
@@ -31,8 +29,7 @@ public record InteractionDialogueInitMessage(UUID villagerUUID) implements Handl
             if (question.isAuto()) {
                 Dialogues.getInstance().selectAnswer(villager, player, question.getName(), question.getRandomAnswer().getName());
             } else {
-                InteractionDialogueResponse response = new InteractionDialogueResponse(question, player, villager);
-                Network.sendToPlayer(response, player);
+                villager.getInteractions().askQuestion(player, question);
             }
         }
     }
