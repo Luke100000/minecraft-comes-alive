@@ -1,5 +1,7 @@
 package net.conczin.mca.neoforge;
 
+import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
+import net.conczin.mca.Config;
 import net.conczin.mca.MCA;
 import net.conczin.mca.block.BlockEntityTypesMCA;
 import net.conczin.mca.entity.ai.ActivitiesMCA;
@@ -10,9 +12,11 @@ import net.conczin.mca.entity.interaction.gifts.GiftLoader;
 import net.conczin.mca.network.HandleablePayload;
 import net.conczin.mca.network.MessagesMCA;
 import net.conczin.mca.network.Network;
+import net.conczin.mca.network.s2c.AppearanceCatalogSync;
 import net.conczin.mca.registry.*;
 import net.conczin.mca.resources.*;
 import net.conczin.mca.server.ServerInteractionManager;
+import net.conczin.mca.server.DestinyLocationResolver;
 import net.conczin.mca.server.command.AdminCommand;
 import net.conczin.mca.server.command.Command;
 import net.conczin.mca.server.world.data.VillageManager;
@@ -25,23 +29,30 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.npc.villager.Villager;
+import net.minecraft.world.item.trading.VillagerTrades;
 import net.minecraft.world.item.CreativeModeTab;
 import net.minecraft.world.item.CreativeModeTabs;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.bus.api.EventPriority;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.fml.common.Mod;
 import net.neoforged.neoforge.client.network.ClientPacketDistributor;
 import net.neoforged.neoforge.event.AddServerReloadListenersEvent;
+import net.neoforged.neoforge.event.OnDatapackSyncEvent;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
 import net.neoforged.neoforge.event.entity.EntityAttributeCreationEvent;
+import net.neoforged.neoforge.event.entity.EntityJoinLevelEvent;
+import net.neoforged.neoforge.event.entity.EntityLeaveLevelEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
-import net.neoforged.neoforge.event.server.ServerStartingEvent;
+import net.neoforged.neoforge.event.server.ServerAboutToStartEvent;
+import net.neoforged.neoforge.event.server.ServerStartedEvent;
 import net.neoforged.neoforge.event.server.ServerStoppingEvent;
+import net.neoforged.neoforge.event.server.ServerStoppedEvent;
 import net.neoforged.neoforge.event.tick.LevelTickEvent;
-import net.neoforged.neoforge.event.tick.ServerTickEvent;
 import net.neoforged.neoforge.network.PacketDistributor;
 import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 import net.neoforged.neoforge.network.registration.PayloadRegistrar;
@@ -111,10 +122,7 @@ public final class CommonNeoForge {
     @SubscribeEvent
     public static void onAddReloadListener(AddServerReloadListenersEvent event) {
         event.addListener(MCA.locate("api"), new ApiReloadListener());
-        event.addListener(MCA.locate("body_skins"), new BodySkinList());
-        event.addListener(MCA.locate("clothing"), new ClothingList());
-        event.addListener(MCA.locate("hair_styles"), new HairStyleList());
-        event.addListener(MCA.locate("layered_hair"), new LayeredHairList());
+        NeoforgePlatformHelper.registerAppearanceReloadListeners(event);
         event.addListener(MCA.locate("gifts"), new GiftLoader());
         event.addListener(MCA.locate("dialogues"), new Dialogues());
         event.addListener(MCA.locate("tasks"), new Tasks());
@@ -136,19 +144,50 @@ public final class CommonNeoForge {
     }
 
     @SubscribeEvent
-    public static void onServerTick(ServerTickEvent.Post event) {
-        ServerInteractionManager.getInstance().tick();
-        MCA.setServer(event.getServer());
+    public static void onDatapackSync(OnDatapackSyncEvent event) {
+        if (event.getPlayer() == null) {
+            var server = event.getPlayerList().getServer();
+            DestinyLocationResolver.refreshCachedDestinations(server, Config.getInstance());
+            AppearanceCatalogSync.sendToAll(server);
+        } else {
+            AppearanceCatalogSync.send(event.getPlayer());
+        }
     }
 
     @SubscribeEvent
-    public static void onServerStarting(ServerStartingEvent event) {
-        MCA.startExecutorService();
+    public static void onServerAboutToStart(ServerAboutToStartEvent event) {
+        MCA.startServer(event.getServer());
+    }
+
+    @SubscribeEvent(priority = EventPriority.LOWEST)
+    public static void onEntityJoin(EntityJoinLevelEvent event) {
+        if (event.getLevel() instanceof ServerLevel level && event.getEntity() instanceof Villager villager) {
+            // Only index the reference here; joining chunks need not be FULL yet.
+            VillageManager.get(level).trackVillager(villager);
+        }
+    }
+
+    @SubscribeEvent
+    public static void onEntityLeave(EntityLeaveLevelEvent event) {
+        if (event.getLevel() instanceof ServerLevel level && event.getEntity() instanceof Villager villager) {
+            VillageManager.get(level).untrackVillager(villager);
+        }
+    }
+
+    @SubscribeEvent
+    public static void onServerStarted(ServerStartedEvent event) {
+        DestinyLocationResolver.refreshCachedDestinations(event.getServer(), Config.getInstance());
     }
 
     @SubscribeEvent
     public static void onServerStopping(ServerStoppingEvent event) {
-        MCA.shutdownExecutorService();
+        DestinyLocationResolver.clearCachedDestinations(event.getServer());
+        MCA.stopServer(event.getServer());
+    }
+
+    @SubscribeEvent
+    public static void onServerStopped(ServerStoppedEvent event) {
+        MCA.finishServerStop(event.getServer());
     }
 
     @SubscribeEvent
@@ -159,13 +198,28 @@ public final class CommonNeoForge {
     }
 
     @SubscribeEvent
+    public static void onPlayerLoggedOutEvent(PlayerEvent.PlayerLoggedOutEvent event) {
+        if (event.getEntity() instanceof ServerPlayer player) {
+            AppearanceCatalogSync.forget(player.connection);
+            ServerInteractionManager.getInstance().clearDestinySession(player.getUUID());
+        }
+    }
+
+    @SubscribeEvent
+    public static void onPlayerRespawnEvent(PlayerEvent.PlayerRespawnEvent event) {
+        if (event.getEntity() instanceof ServerPlayer player) {
+            ServerInteractionManager.getInstance().onPlayerRespawn(player);
+        }
+    }
+
+    @SubscribeEvent
     public static void createDefaultAttributes(EntityAttributeCreationEvent event) {
         EntitiesMCA.registerAttributes((type, supplier) -> event.put(type, supplier.build()));
     }
 
     @SubscribeEvent
     public static void registerNetwork(final RegisterPayloadHandlersEvent event) {
-        MessagesMCA.register(new NeoForgeRegistrar(event.registrar("1")));
+        MessagesMCA.register(new NeoForgeRegistrar(event.registrar("4")));
         Network.registerSender(PacketDistributor::sendToPlayer);
         Network.registerClientSender(ClientPacketDistributor::sendToServer);
     }
@@ -180,9 +234,9 @@ public final class CommonNeoForge {
         @Override
         public <T extends HandleablePayload> void register(HandleablePayload.Type<T> type, StreamCodec<? super RegistryFriendlyByteBuf, T> codec, boolean isServer) {
             if (isServer) {
-                registrar.playToServer(type, codec, (payload, ctx) -> ctx.enqueueWork(() -> payload.handle(ctx.player())));
+                registrar.playToServer(type, codec, (payload, ctx) -> payload.handle(ctx.player()));
             } else {
-                registrar.playToClient(type, codec, (payload, ctx) -> ctx.enqueueWork(() -> payload.handle(ctx.player())));
+                registrar.playToClient(type, codec, (payload, ctx) -> payload.handle(ctx.player()));
             }
         }
     }

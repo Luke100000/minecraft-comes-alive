@@ -19,6 +19,10 @@ public interface VillagerStateHolder {
 
     void mca$setHumanoidModelPose(@Nullable HumanoidModelPose pose);
 
+    @Nullable DeferredPlayerPose mca$getDeferredPlayerPose();
+
+    void mca$setDeferredPlayerPose(@Nullable DeferredPlayerPose pose);
+
     @Nullable State mca$getPreviewEntityAnimationState();
 
     void mca$setPreviewEntityAnimationState(@Nullable State state);

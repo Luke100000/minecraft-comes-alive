@@ -3,6 +3,7 @@ package net.conczin.mca.client.gui;
 import net.conczin.mca.entity.VillagerEntityMCA;
 import net.conczin.mca.registry.EntitiesMCA;
 import net.minecraft.client.Minecraft;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntitySpawnReason;
 
 import java.util.Objects;
@@ -22,7 +23,12 @@ final class PreviewEntities {
                         EntitySpawnReason.LOAD
                 )
         );
-        villager.setId(NEXT_ID.getAndDecrement());
+        assignRenderId(villager);
         return villager;
+    }
+
+    static void assignRenderId(Entity preview) {
+        // Vanilla render-state extraction reads an ID even for entities outside the world.
+        preview.setId(NEXT_ID.getAndDecrement());
     }
 }

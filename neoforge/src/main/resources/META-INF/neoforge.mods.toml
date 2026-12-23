@@ -6,13 +6,25 @@ issueTrackerURL = "${mod_issues}"
 [[mixins]]
 config = "${mod_id}.mixins.json"
 
+[[mixins]]
+config = "${mod_id}.neoforge.mixins.json"
+
+[[mixins]]
+config = "${mod_id}.opentogether.mixins.json"
+requiredMods = ["opentogether"]
+
+[[mixins]]
+config = "${mod_id}.smarterfarmers.mixins.json"
+requiredMods = ["smarterfarmers"]
+
 [[mods]]
 modId = "${mod_id}"
 version = "${version}"
 displayName = "${mod_name}"
 displayURL = "${mod_homepage}"
 updateJSONURL = "https://api.modrinth.com/updates/minecraft-comes-alive-reborn/forge_updates.json?neoforge=only"
-logoFile = "icon.png"
+bannerFile = "assets/mca/textures/banner.png"
+iconFile = "icon.png"
 credits = ""
 authors = "${mod_author}"
 description = '''${description}'''
@@ -29,4 +41,11 @@ modId = "minecraft"
 type = "required"
 versionRange = "${minecraft_version_range}"
 ordering = "NONE"
+side = "BOTH"
+
+[[dependencies.${ mod_id }]]
+modId = "immersive_melodies"
+type = "optional"
+versionRange = "[${immersive_melodies_min_version},)"
+ordering = "AFTER"
 side = "BOTH"

@@ -10,7 +10,6 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.server.packs.resources.ResourceManager;
 import net.minecraft.server.packs.resources.SimpleJsonResourceReloadListener;
 import net.minecraft.util.ExtraCodecs;
-import net.minecraft.util.GsonHelper;
 import net.minecraft.util.profiling.ProfilerFiller;
 
 import java.util.HashMap;
@@ -18,32 +17,20 @@ import java.util.Map;
 
 public class BodySkinList extends SimpleJsonResourceReloadListener<JsonElement> {
     public static final Identifier ID = MCA.locate("skins/body");
-    private static BodySkinList INSTANCE;
     public final HashMap<String, BodySkin> skins = new HashMap<>();
 
     public BodySkinList() {
         super(ExtraCodecs.JSON, FileToIdConverter.json("skins/body"));
-        INSTANCE = this;
     }
 
     public static BodySkinList getInstance() {
-        return INSTANCE;
+        return MCA.getServer().map(ServerAppearanceCatalog::current).map(ServerAppearanceCatalog::bodySkins).orElse(null);
     }
 
     @Override
     protected void apply(Map<Identifier, JsonElement> data, ResourceManager manager, ProfilerFiller profiler) {
         skins.clear();
-
-        data.forEach(this::addEntries);
-    }
-
-    private void addEntries(Identifier id, JsonElement file) {
-        Gender fileGender = getGenderFromPath(id);
-        SkinListJson.entries(id, file).forEach(entry -> {
-            Gender entryGender = SkinListJson.resolveGender(fileGender, entry);
-            float chance = GsonHelper.getAsFloat(entry.metadata(), "chance", 1.0f);
-            skins.put(entry.identifier(), new BodySkin(entry.identifier(), entryGender, chance));
-        });
+        data.forEach((id, file) -> AppearanceCatalogLoader.addBodySkins(skins, id, file));
     }
 
     public BodySkin get(String identifier) {
@@ -52,7 +39,7 @@ public class BodySkinList extends SimpleJsonResourceReloadListener<JsonElement> 
 
     public WeightedPool<String> getPool(Gender gender) {
         return skins.values().stream()
-                .filter(s -> s.getGender() == Gender.NEUTRAL || gender == Gender.NEUTRAL || s.getGender() == gender)
+                .filter(s -> SkinSelection.matchesGender(s, gender))
                 .sorted((a, b) -> SkinListEntry.compareIdentifiers(a.getIdentifier(), b.getIdentifier()))
                 .collect(() -> new WeightedPool.Mutable<>(""),
                         (list, entry) -> list.add(entry.getIdentifier(), entry.getChance()),

@@ -1,46 +1,38 @@
 package net.conczin.mca.client.render.layer;
 
-import net.conczin.mca.MCA;
-import net.conczin.mca.client.gui.immersive_library.SkinCache;
+import com.mojang.blaze3d.vertex.PoseStack;
+import net.conczin.mca.client.model.VillagerOverlayModel;
+import net.conczin.mca.client.render.VillagerLikeEntityMCARenderer;
+import net.conczin.mca.client.render.VillagerRenderState;
 import net.conczin.mca.client.render.VillagerVisuals;
-import net.conczin.mca.util.ImmersiveLibraryIds;
-import net.minecraft.client.model.HumanoidModel;
-import net.minecraft.client.renderer.entity.RenderLayerParent;
-import net.minecraft.client.renderer.entity.state.HumanoidRenderState;
+import net.minecraft.client.renderer.SubmitNodeCollector;
+import net.minecraft.client.renderer.entity.LivingEntityRenderer;
+import net.minecraft.client.renderer.entity.state.AvatarRenderState;
 import net.minecraft.resources.Identifier;
 
-public class ClothingLayer<S extends HumanoidRenderState, M extends HumanoidModel<S>> extends VillagerLayer<S, M> {
-    private final String variant;
+public class ClothingLayer extends VillagerLayer {
+    private final VillagerLikeEntityMCARenderer<?> renderer;
+    private final boolean slimTexture;
 
-    public ClothingLayer(RenderLayerParent<S, M> renderer, M model, String variant) {
+    public ClothingLayer(VillagerLikeEntityMCARenderer<?> renderer, VillagerOverlayModel model, boolean slimTexture) {
         super(renderer, model);
-        this.variant = variant;
+        this.renderer = renderer;
+        this.slimTexture = slimTexture;
     }
 
     @Override
-    public Identifier getSkin(S state) {
-        return getSkin(VillagerVisuals.require(state));
+    protected boolean accepts(AvatarRenderState state) {
+        return state instanceof VillagerRenderState villager && villager.body.slim() == slimTexture;
     }
 
-    public Identifier getSkin(VillagerVisuals visuals) {
-        String identifier = visuals.clothes();
-        if (MCA.isBlankString(identifier)) {
-            return null;
+    @Override
+    protected void renderFinal(PoseStack poseStack, SubmitNodeCollector collector, int light, AvatarRenderState state,
+                               VillagerVisuals visuals, float tickDelta, Visibility visibility) {
+        Identifier texture = renderer.clothingTexture(state);
+        if (canUse(texture)) {
+            var modelState = model.capture(getParentModel(), state, visuals, false, true, false);
+            renderModel(poseStack, collector, light, state, modelState, 0xFFFFFFFF, texture,
+                    LivingEntityRenderer.getOverlayCoords(state, 0.0F), visibility);
         }
-        String v = visuals.burned() ? "burnt" : variant;
-        var contentId = ImmersiveLibraryIds.contentId(identifier);
-        if (contentId.isPresent()) {
-            return SkinCache.getTextureIdentifier(contentId.getAsInt());
-        }
-        return cached(identifier + v, clothes -> {
-            Identifier id = Identifier.parse(visuals.clothes());
-
-            Identifier idNew = Identifier.fromNamespaceAndPath(id.getNamespace(), id.getPath().replace("normal", v));
-            if (canUse(idNew)) {
-                return idNew;
-            }
-
-            return id;
-        });
     }
 }

@@ -8,8 +8,6 @@ import net.conczin.mca.entity.ai.relationship.AgeState;
 import net.conczin.mca.entity.ai.relationship.Gender;
 import net.conczin.mca.entity.ai.relationship.VillagerDimensions;
 import net.conczin.mca.resources.data.skin.LayeredHair;
-import net.minecraft.util.ARGB;
-import net.minecraft.util.Mth;
 import net.minecraft.world.entity.LivingEntity;
 
 public record VillagerVisuals(
@@ -23,15 +21,12 @@ public record VillagerVisuals(
         boolean burned,
         boolean albinism,
         boolean rainbowHair,
-        boolean rainbowEyes,
-        boolean heterochromia,
         float skinGene,
         float melaninGene,
         float hemoglobinGene,
-        float faceGene,
         float eumelaninGene,
         float pheomelaninGene,
-        float eyeBrightnessGene,
+        EyeTextureLayers.Appearance eyes,
         String skin,
         String hairBase,
         String hairBangs,
@@ -40,27 +35,15 @@ public record VillagerVisuals(
         String hairExtra,
         int skinDye,
         int hairDye,
-        int eyeDye,
-        int eyeLeftDye,
         String clothes,
         float infectionProgress,
         int tickCount,
-        int entityId,
+        int blinkTime,
         boolean sleeping,
-        boolean deadOrDying
+        boolean deadOrDying,
+        boolean slim,
+        boolean zombie
 ) {
-    private static final int MIN_BLINK_INTERVAL_A = 50;
-    private static final int MIN_BLINK_INTERVAL_B = 57;
-    private static final int BLINK_INTERVAL_VARIANCE = 80;
-    private static final int MIN_BLINK_DURATION = 1;
-    private static final int BLINK_DURATION_VARIANCE = 4;
-    private static final int NATURAL_DYE = 0xFFFFFFFF;
-    private static final int ALBINISM_EYE_COLOR = 0xFFE8A0A0;
-    private static final int BLUE_EYE_COLOR = 0xFF557FA6;
-    private static final int GREEN_EYE_COLOR = 0xFF5B8756;
-    private static final int HAZEL_EYE_COLOR = 0xFF8A6A35;
-    private static final int BROWN_EYE_COLOR = 0xFF4A2B18;
-
     public static VillagerVisuals require(Object state) {
         VillagerVisuals visuals = VillagerStateHolder.require(state).mca$getVisuals();
         if (visuals == null) {
@@ -73,7 +56,7 @@ public record VillagerVisuals(
         return capture(villager, villager.asEntity());
     }
 
-    public static VillagerVisuals capture(VillagerLike<?> villager, LivingEntity renderEntity) {
+    public static VillagerVisuals capture(VillagerLike<?> villager, LivingEntity rendered) {
         Genetics genetics = villager.getGenetics();
         Traits traits = villager.getTraits();
         LivingEntity entity = villager.asEntity();
@@ -106,15 +89,12 @@ public record VillagerVisuals(
                 villager.isBurned(),
                 traits.hasTrait(Traits.ALBINISM),
                 traits.hasTrait(Traits.RAINBOW),
-                traits.hasTrait(Traits.RAINBOW_EYES),
-                traits.hasTrait(Traits.HETEROCHROMIA),
                 genetics.getGene(Genetics.SKIN),
                 genetics.getGene(Genetics.MELANIN),
                 genetics.getGene(Genetics.HEMOGLOBIN),
-                genetics.getGene(Genetics.FACE),
                 genetics.getGene(Genetics.EUMELANIN),
                 genetics.getGene(Genetics.PHEOMELANIN),
-                genetics.getGene(Genetics.EYE_BRIGHTNESS),
+                EyeTextureLayers.capture(villager),
                 villager.getSkin(),
                 getHairLayer(villager, LayeredHair.Category.BASE),
                 getHairLayer(villager, LayeredHair.Category.BANGS),
@@ -123,14 +103,14 @@ public record VillagerVisuals(
                 getHairLayer(villager, LayeredHair.Category.EXTRA),
                 villager.getSkinDye(),
                 villager.getHairDye(),
-                villager.getEyeDye(),
-                villager.getEyeLeftDye(),
                 villager.getClothes(),
                 villager.getInfectionProgress(),
-                animationTickCount(renderEntity),
-                renderEntity.getId(),
-                renderEntity.isSleeping(),
-                renderEntity.isDeadOrDying()
+                animationTickCount(rendered),
+                rendered.tickCount / 2 + (int) (genetics.getGene(Genetics.HEMOGLOBIN) * 65536),
+                rendered.isSleeping(),
+                rendered.isDeadOrDying(),
+                villager.isSlim(),
+                villager instanceof net.conczin.mca.entity.ZombieVillagerEntityMCA
         );
     }
 
@@ -151,31 +131,7 @@ public record VillagerVisuals(
     }
 
     public boolean isBlinking() {
-        if (sleeping || deadOrDying) {
-            return true;
-        }
-
-        int time = tickCount / 2 + (int) (hemoglobinGene * 65536);
-        return isInBlinkWindow(time, MIN_BLINK_INTERVAL_A, 0x1EAF)
-                || isInBlinkWindow(time, MIN_BLINK_INTERVAL_B, 0x57B1);
-    }
-
-    private boolean isInBlinkWindow(int time, int minInterval, int salt) {
-        int interval = minInterval + randomBlinkValue(salt, BLINK_INTERVAL_VARIANCE + 1);
-        int phase = randomBlinkValue(salt ^ 0x3459, interval);
-        int phasedTime = time + phase;
-        int cycle = Math.floorDiv(phasedTime, interval);
-        int duration = MIN_BLINK_DURATION + randomBlinkValue(salt ^ cycle, BLINK_DURATION_VARIANCE + 1);
-        return Math.floorMod(phasedTime, interval) < duration;
-    }
-
-    private int randomBlinkValue(int salt, int bound) {
-        int seed = entityId * 0x45D9F3B + salt;
-        seed ^= (int) (hemoglobinGene * 0x10000);
-        seed ^= seed >>> 16;
-        seed *= 0x45D9F3B;
-        seed ^= seed >>> 16;
-        return Math.floorMod(seed, bound);
+        return EyeTextureLayers.shouldRenderBlink(eyes.style(), blinkTime, sleeping, deadOrDying);
     }
 
     public String layeredHair(LayeredHair.Category category) {
@@ -189,36 +145,11 @@ public record VillagerVisuals(
     }
 
     public int eyeColor(float tickDelta, boolean left) {
-        int color;
-        if (rainbowEyes) {
-            int offset = left && heterochromia ? RainbowColor.CYCLE_DURATION / 2 : 0;
-            color = RainbowColor.sheep(tickCount + tickDelta + offset);
-        } else {
-            color = staticEyeColor(left);
-        }
-
-        return EyeTextureLayers.applyBrightness(color, eyeBrightnessGene);
+        return EyeTextureLayers.applyBrightness(eyes.color(tickCount + tickDelta, left), eyes.brightness());
     }
 
     public int staticEyeColor(boolean left) {
-        int dye = left && heterochromia ? eyeLeftDye : eyeDye;
-        return dye != NATURAL_DYE ? dye : geneticEyeColor(left && heterochromia);
-    }
-
-    private int geneticEyeColor(boolean shifted) {
-        if (albinism) {
-            return ALBINISM_EYE_COLOR;
-        }
-
-        float eyeColor = Mth.frac(faceGene + (shifted ? 0.43F : 0.0F));
-
-        if (eyeColor < 0.35F) {
-            return ARGB.srgbLerp(eyeColor / 0.35F, BLUE_EYE_COLOR, GREEN_EYE_COLOR);
-        }
-        if (eyeColor < 0.70F) {
-            return ARGB.srgbLerp((eyeColor - 0.35F) / 0.35F, GREEN_EYE_COLOR, HAZEL_EYE_COLOR);
-        }
-        return ARGB.srgbLerp((eyeColor - 0.70F) / 0.30F, HAZEL_EYE_COLOR, BROWN_EYE_COLOR);
+        return eyes.staticColor(left);
     }
 
     private static boolean isBlank(String value) {

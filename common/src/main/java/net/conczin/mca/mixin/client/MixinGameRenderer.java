@@ -1,15 +1,22 @@
 package net.conczin.mca.mixin.client;
 
+import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import net.conczin.mca.Config;
 import net.conczin.mca.MCAClient;
+import net.conczin.mca.client.render.GeneratedTextures;
+import net.conczin.mca.client.render.PlayerRenderState;
 import net.conczin.mca.entity.VillagerLike;
 import net.conczin.mca.resources.data.SerializablePair;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.renderer.GameRenderer;
+import net.minecraft.client.renderer.state.level.CameraRenderState;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
 import org.jetbrains.annotations.Nullable;
+import org.joml.Matrix4fc;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
@@ -36,13 +43,42 @@ public abstract class MixinGameRenderer {
     @Unique
     private SerializablePair<String, Identifier> mca$currentShader;
 
+    // The light and hand lookups use the same local player.
+    @WrapMethod(method = "renderItemInHand(Lnet/minecraft/client/renderer/state/level/CameraRenderState;FLorg/joml/Matrix4fc;)V")
+    private void mca$sharePlayerSkinForHands(CameraRenderState camera, float delta, Matrix4fc modelView, Operation<Void> original) {
+        try (var scope = PlayerRenderState.openIfNeeded(minecraft.player)) {
+            original.call(camera, delta, modelView);
+        }
+    }
+
+    // Vanilla resets world-owned render resources on the client thread.
+    @Inject(method = "resetData", at = @At("TAIL"))
+    private void mca$resetClientSession(CallbackInfo ci) {
+        MCAClient.onLogout();
+    }
+
+    @Inject(method = "extract(Lnet/minecraft/client/DeltaTracker;Z)V", at = @At("HEAD"))
+    private void mca$beginTextureFrame(DeltaTracker deltaTracker, boolean advanceGameTime, CallbackInfo ci) {
+        GeneratedTextures.beginFrame();
+    }
+
+    @Inject(method = "render(Lnet/minecraft/client/DeltaTracker;Z)V", at = @At("TAIL"))
+    private void mca$finishTextureFrame(DeltaTracker deltaTracker, boolean advanceGameTime, CallbackInfo ci) {
+        GeneratedTextures.endFrame(minecraft.getTextureManager());
+    }
+
+    @Inject(method = "close", at = @At("HEAD"))
+    private void mca$finishTextureRetirementOnClose(CallbackInfo ci) {
+        GeneratedTextures.endFrame(minecraft.getTextureManager());
+    }
+
     @Unique
     private static @Nullable VillagerLike<?> mca$getCameraVillager(Entity entity) {
         if (entity instanceof VillagerLike<?> villager) {
             return villager;
         }
         if (entity instanceof Player player) {
-            return MCAClient.getPlayerData(player.getUUID()).orElse(null);
+            return MCAClient.resolveVillager(player);
         }
         return null;
     }

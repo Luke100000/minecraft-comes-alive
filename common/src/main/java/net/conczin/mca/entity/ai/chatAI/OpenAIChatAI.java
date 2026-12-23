@@ -28,13 +28,7 @@ import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
-import java.util.HashMap;
-import java.util.LinkedList;
-import java.util.List;
-import java.util.Locale;
-import java.util.Map;
-import java.util.Optional;
-import java.util.UUID;
+import java.util.*;
 import java.util.concurrent.CompletableFuture;
 
 public class OpenAIChatAI extends AbstractChatAIStrategy {
@@ -43,8 +37,22 @@ public class OpenAIChatAI extends AbstractChatAIStrategy {
     private static final int HTTP_CONNECT_TIMEOUT_MS = 15_000;
     private static final int HTTP_READ_TIMEOUT_MS = 120_000;
 
-    private static final Map<UUID, List<DialogueEntry>> memory = new HashMap<>();
-    private static final Map<UUID, Long> lastInteractions = new HashMap<>();
+    // ChatAI owns one strategy per villager per server session. Everyone who talks to that
+    // villager shares its recent turns, independently of the provider's long-term memory.
+    private final List<DialogueEntry> dialogue = new LinkedList<>();
+    private long lastInteraction;
+
+    List<DialogueEntry> recentDialogue(long now) {
+        if (now < lastInteraction || now - lastInteraction > MAX_MEMORY_TIME) {
+            dialogue.clear();
+        }
+        lastInteraction = now;
+        int estimatedTokens = dialogue.stream().mapToInt(DialogueEntry::estimatedTokens).sum();
+        while (estimatedTokens > MAX_MEMORY) {
+            estimatedTokens -= dialogue.removeFirst().estimatedTokens();
+        }
+        return dialogue;
+    }
 
     public static String translate(String phrase) {
         return phrase.replace("_", " ").toLowerCase(Locale.ROOT).replace("mca.", "");
@@ -197,7 +205,7 @@ public class OpenAIChatAI extends AbstractChatAIStrategy {
                     }
 
                     try {
-                        return applyAnswer(player, villager, msg, message);
+                        return applyAnswer(player, villager, request, message);
                     } catch (Exception e) {
                         handleFailure(player, "Failed to apply LLM response!", e);
                         return Optional.empty();
@@ -211,19 +219,7 @@ public class OpenAIChatAI extends AbstractChatAIStrategy {
 
         String playerName = Messenger.getName(player);
         String villagerName = villager.getName().getString();
-        UUID memoryKey = villager.getUUID();
-
-        long time = villager.level().getGameTime();
-        if (time > lastInteractions.getOrDefault(memoryKey, 0L) + MAX_MEMORY_TIME) {
-            memory.remove(memoryKey);
-        }
-        lastInteractions.put(memoryKey, time);
-
-        List<DialogueEntry> pastDialogue = memory.computeIfAbsent(memoryKey, key -> new LinkedList<>());
-        int estimatedTokens = pastDialogue.stream().mapToInt(entry -> entry.content().length() / 4).sum();
-        while (estimatedTokens > MAX_MEMORY && !pastDialogue.isEmpty()) {
-            estimatedTokens -= pastDialogue.removeFirst().content().length() / 4;
-        }
+        List<DialogueEntry> pastDialogue = recentDialogue(villager.level().getGameTime());
 
         List<String> input = new LinkedList<>();
         PersonalityModule.apply(input, villager, player);
@@ -306,13 +302,11 @@ public class OpenAIChatAI extends AbstractChatAIStrategy {
             body.append("{\"role\": \"system\", \"content\": ").append(jsonStringQuote(system)).append("},");
         }
         for (DialogueEntry entry : pastDialogue) {
-            body.append("{\"role\": \"").append(entry.role())
-                    .append("\", \"name\": \"").append(entry.speakerName())
-                    .append("\", \"content\": ").append(jsonStringQuote(entry.content())).append("},");
+            entry.appendTo(body);
+            body.append(',');
         }
         String userContent = config.villagerChatAIFuseSystemPrompt ? system + "\n\n" + msg : msg;
-        body.append("{\"role\": \"user\", \"name\": \"").append(playerName)
-                .append("\", \"content\": ").append(jsonStringQuote(userContent)).append("}");
+        new DialogueEntry("user", playerName, userContent).appendTo(body);
         body.append("]");
         body.append("}");
 
@@ -321,17 +315,22 @@ public class OpenAIChatAI extends AbstractChatAIStrategy {
             token = player.getName().getString();
         }
 
-        return new PreparedRequest(config.villagerChatAIEndpoint, body.toString(), token);
+        return new PreparedRequest(config.villagerChatAIEndpoint, body.toString(), token,
+                new DialogueEntry("user", playerName, msg), villagerName,
+                Set.copyOf(validCommands.stream().map(command -> command.command).toList()));
     }
 
-    private Optional<String> applyAnswer(ServerPlayer player, VillagerEntityMCA villager, String msg, Answer message) {
+    private Optional<String> applyAnswer(ServerPlayer player, VillagerEntityMCA villager,
+                                         PreparedRequest request, Answer message) {
         if (message.error == null) {
             if (message.answer != null) {
-                List<DialogueEntry> pastDialogue = memory.computeIfAbsent(villager.getUUID(), key -> new LinkedList<>());
-                pastDialogue.add(new DialogueEntry("user", Messenger.getName(player), msg));
-                pastDialogue.add(new DialogueEntry("assistant", villager.getName().getString(), message.answer.message != null ? message.answer.message : "..."));
+                // Capture the original speakers and plain message, never a fused system prompt.
+                List<DialogueEntry> pastDialogue = recentDialogue(villager.level().getGameTime());
+                pastDialogue.add(request.playerTurn());
+                pastDialogue.add(new DialogueEntry("assistant", request.villagerName(),
+                        message.answer.message != null ? message.answer.message : "..."));
 
-                if (message.answer.optionalCommand() != null && !message.answer.optionalCommand().isEmpty()) {
+                if (canApplyCommand(message.answer.optionalCommand(), Config.getInstance().villagerChatAIUseTools, request.allowedCommands())) {
                     TriggerCommandInfos.findCommand(message.answer.optionalCommand(), player, villager)
                             .ifPresent(command -> command.call.accept(player, villager));
                 }
@@ -362,10 +361,24 @@ public class OpenAIChatAI extends AbstractChatAIStrategy {
         }
     }
 
-    private record PreparedRequest(String url, String body, String token) {
+    static boolean canApplyCommand(@Nullable String command, boolean toolsEnabled, Set<String> allowedCommands) {
+        return toolsEnabled && command != null && !command.isEmpty() && allowedCommands.contains(command);
     }
 
-    private record DialogueEntry(String role, String speakerName, String content) {
+    private record PreparedRequest(String url, String body, String token, DialogueEntry playerTurn,
+                                   String villagerName, Set<String> allowedCommands) {
+    }
+
+    record DialogueEntry(String role, String speakerName, String content) {
+        int estimatedTokens() {
+            return Math.max(1, content.length() / 4);
+        }
+
+        void appendTo(StringBuilder body) {
+            body.append("{\"role\": ").append(jsonStringQuote(role))
+                    .append(", \"name\": ").append(jsonStringQuote(speakerName))
+                    .append(", \"content\": ").append(jsonStringQuote(content)).append('}');
+        }
     }
 
     public record StructuredResponse(@Nullable String message, String optionalCommand) {

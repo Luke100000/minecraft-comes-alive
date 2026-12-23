@@ -6,21 +6,23 @@ import net.conczin.mca.client.gui.immersive_library.SkinCache;
 import net.conczin.mca.client.render.RainbowColor;
 import net.conczin.mca.client.render.VillagerVisuals;
 import net.conczin.mca.entity.VillagerEntityMCA;
-import net.conczin.mca.resources.FaceList;
-import net.conczin.mca.resources.data.skin.LayeredHair;
-import net.conczin.mca.util.ImmersiveLibraryIds;
+import net.conczin.mca.resources.EyeDefinition;
+import net.conczin.mca.entity.VillagerLike;
+import net.conczin.mca.entity.ai.Genetics;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.util.ARGB;
-import java.io.File;
-import java.io.FileInputStream;
+import org.jspecify.annotations.Nullable;
+
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -34,27 +36,7 @@ public class SkinExporter {
 
     public static boolean export(VillagerEntityMCA villager, String customName) {
         try {
-            VillagerVisuals visuals = VillagerVisuals.capture(villager);
-            
-            try (NativeImage base = new NativeImage(64, 64, true)) {
-                Identifier skinId = getSkin(visuals);
-                int skinColor = getSkinColor(visuals);
-                composite(base, skinId, skinColor);
-                
-                Identifier faceId = getFace(visuals);
-                compositeFace(base, faceId, visuals);
-                
-                Identifier clothesId = getClothes(visuals);
-                composite(base, clothesId, 0xFFFFFFFF);
-                
-                int hairColor = getHairColor(visuals);
-                for (LayeredHair.Category category : LayeredHair.Category.RENDER_ORDER) {
-                    String identifier = visuals.layeredHair(category);
-                    if (!MCA.isBlankString(identifier)) {
-                        composite(base, getLibraryOrResourceIdentifier(identifier), hairColor);
-                    }
-                }
-                
+            try (NativeImage base = createSkin(villager, "normal")) {
                 Path exportDir = Minecraft.getInstance().gameDirectory.toPath().resolve("mca/exported_skins");
                 Files.createDirectories(exportDir);
                 
@@ -90,6 +72,98 @@ public class SkinExporter {
         return true;
     }
 
+    public static NativeImage createSkin(VillagerLike<?> villager, String variant) {
+        return createSkin(VillagerVisuals.capture(villager), variant);
+    }
+
+    public static NativeImage createSkin(VillagerVisuals visuals, String variant) {
+        return createSkin(visuals, variant, visuals.eyes(), getHairColor(visuals));
+    }
+
+    /** Cached portraits must not freeze the rainbow colors of the frame that filled the cache. */
+    public static NativeImage createCachedSkin(VillagerVisuals visuals, String variant) {
+        return createSkin(visuals, variant, visuals.eyes().withStaticColors(), getStaticHairColor(visuals));
+    }
+
+    private static NativeImage createSkin(VillagerVisuals visuals, String variant,
+                                          EyeTextureLayers.Appearance eyes, int hairColor) {
+        List<SkinLayer> layers = new ArrayList<>();
+        NativeImage base = null;
+        boolean complete = false;
+        try {
+            addLayer(layers, getSkin(visuals), getSkinColor(visuals), LayerKind.NORMAL);
+            addLayer(layers, eyes.texture(), 0xFFFFFFFF, LayerKind.FACE);
+            addLayer(layers, getClothes(visuals, variant), 0xFFFFFFFF, LayerKind.NORMAL);
+            VillagerAppearance.forEachHairLayer(visuals, identifier -> {
+                Identifier texture = getLibraryOrResourceIdentifier(identifier);
+                if (SkinCache.isLibraryIdentifier(identifier)) {
+                    NativeImage hair = texture == null ? null : loadTexture(texture);
+                    if (hair != null) layers.add(new SkinLayer(hair, hairColor, LayerKind.LIBRARY_HAIR));
+                } else {
+                    addLayer(layers, texture, hairColor, LayerKind.NORMAL);
+                }
+                String overlay = VillagerAppearance.hairOverlayIdentifier(identifier);
+                if (overlay != null) {
+                    addLayer(layers, Identifier.tryParse(overlay), 0xFFFFFFFF, LayerKind.NORMAL);
+                }
+            });
+
+            int size = 64;
+            for (SkinLayer layer : layers) {
+                NativeImage image = layer.image();
+                if (isSquareSkin(image)) {
+                    size = Math.max(size, image.getWidth());
+                }
+            }
+            base = new NativeImage(size, size, true);
+            for (SkinLayer layer : layers) {
+                switch (layer.kind()) {
+                    case FACE -> compositeFace(base, layer.image(), eyes, visuals.tickCount());
+                    case LIBRARY_HAIR -> compositeLibraryHair(base, layer.image(), layer.tint());
+                    case NORMAL -> composite(base, layer.image(), layer.tint());
+                }
+            }
+            complete = true;
+            return base;
+        } finally {
+            for (SkinLayer layer : layers) {
+                layer.image().close();
+            }
+            if (!complete && base != null) {
+                base.close();
+            }
+        }
+    }
+
+    static void compositeLibraryHair(NativeImage base, NativeImage hair, int color) {
+        HairTextureLayers layers = HairTextureLayers.split(hair);
+        if (layers.tinted() == hair || layers.fixed() == hair) {
+            composite(base, hair, layers.tinted() == hair ? color : 0xFFFFFFFF);
+        } else {
+            try (NativeImage tinted = layers.tinted(); NativeImage fixed = layers.fixed()) {
+                composite(base, tinted, color);
+                composite(base, fixed, 0xFFFFFFFF);
+            }
+        }
+    }
+
+    private enum LayerKind { NORMAL, FACE, LIBRARY_HAIR }
+
+    private record SkinLayer(NativeImage image, int tint, LayerKind kind) {}
+
+    private static void addLayer(List<SkinLayer> layers, Identifier id, int tint, LayerKind kind) {
+        if (id != null) {
+            NativeImage image = loadTexture(id);
+            if (image != null) {
+                layers.add(new SkinLayer(image, tint, kind));
+            }
+        }
+    }
+
+    private static boolean isSquareSkin(NativeImage image) {
+        return image.getWidth() == image.getHeight() && image.getWidth() % 64 == 0;
+    }
+
     private static Path getAvailableExportFile(Path exportDir, String customName) throws IOException {
         String fileName;
         if (MCA.isBlankString(customName)) {
@@ -112,12 +186,27 @@ public class SkinExporter {
         return exportDir.resolve(candidateName);
     }
 
-    public static Identifier getSkin(VillagerVisuals visuals) {
-        if (!MCA.isBlankString(visuals.skin())) {
-            return Identifier.parse(visuals.skin());
+    public static Identifier getSkin(VillagerLike<?> villager) {
+        Identifier customSkin = parseSkin(villager.getSkin());
+        if (customSkin != null) {
+            return customSkin;
         }
-        int skin = (int) Math.min(4, Math.max(0, visuals.skinGene() * 5));
-        return Identifier.fromNamespaceAndPath("mca", "skins/skin/" + visuals.genderDataName() + "/" + skin + ".png");
+        Genetics genetics = villager.getGenetics();
+        return geneticSkin(genetics.getGene(Genetics.SKIN), genetics.getGender().getDataName());
+    }
+
+    public static Identifier getSkin(VillagerVisuals visuals) {
+        Identifier customSkin = parseSkin(visuals.skin());
+        return customSkin != null ? customSkin : geneticSkin(visuals.skinGene(), visuals.genderDataName());
+    }
+
+    private static Identifier parseSkin(String storedSkin) {
+        return MCA.isBlankString(storedSkin) ? null : Identifier.tryParse(storedSkin);
+    }
+
+    private static Identifier geneticSkin(float skinGene, String gender) {
+        int skin = (int) Math.min(4, Math.max(0, skinGene * 5));
+        return Identifier.fromNamespaceAndPath("mca", "skins/skin/" + gender + "/" + skin + ".png");
     }
 
     public static int getSkinColor(VillagerVisuals visuals) {
@@ -134,8 +223,7 @@ public class SkinExporter {
     }
 
     public static Identifier getFace(VillagerVisuals visuals) {
-        FaceList list = FaceList.getInstance();
-        return list == null ? BLINK_FACE : list.pick("normal", visuals.faceGene());
+        return visuals.eyes().texture();
     }
 
     public static Identifier getClothes(VillagerVisuals visuals) {
@@ -143,28 +231,36 @@ public class SkinExporter {
     }
 
     public static Identifier getClothes(VillagerVisuals visuals, String variant) {
-        String identifier = visuals.clothes();
+        return resolveClothes(visuals.clothes(), visuals.burned() ? "burnt" : variant);
+    }
+
+    public static Identifier getClothes(VillagerLike<?> villager, String variant) {
+        return resolveClothes(villager.getClothes(), variant);
+    }
+
+    private static Identifier resolveClothes(String identifier, String variant) {
         if (MCA.isBlankString(identifier)) {
             return null;
         }
-        String v = visuals.burned() ? "burnt" : variant;
-        var contentId = ImmersiveLibraryIds.contentId(identifier);
-        if (contentId.isPresent()) {
-            return SkinCache.getTextureIdentifier(contentId.getAsInt());
+        if (SkinCache.isLibraryIdentifier(identifier)) {
+            return SkinCache.resolveTextureIdentifier(identifier);
         }
-
-        Identifier id = Identifier.parse(identifier);
-        Identifier idNew = Identifier.fromNamespaceAndPath(id.getNamespace(), id.getPath().replace("normal", v));
-        if (Minecraft.getInstance().getResourceManager().getResource(idNew).isPresent()) {
-            return idNew;
+        Identifier id = Identifier.tryParse(identifier);
+        if (id == null) {
+            return null;
         }
-        return id;
+        Identifier variantId = Identifier.fromNamespaceAndPath(id.getNamespace(), id.getPath().replace("normal", variant));
+        return Minecraft.getInstance().getResourceManager().getResource(variantId).isPresent() ? variantId : id;
     }
 
     public static int getHairColor(VillagerVisuals visuals) {
         if (visuals.rainbowHair()) {
             return RainbowColor.sheep(visuals.tickCount());
         }
+        return getStaticHairColor(visuals);
+    }
+
+    private static int getStaticHairColor(VillagerVisuals visuals) {
         int hairDye = visuals.hairDye();
         if (hairDye != 0xFF000000) {
             return hairDye;
@@ -177,19 +273,65 @@ public class SkinExporter {
         );
     }
 
+    public static @Nullable BakedPlayerImage createBakedPlayerSkin(Identifier skinId, @Nullable Identifier clothesId,
+                                                                    int skinColor, boolean slim, EyeTextureLayers.@Nullable Appearance facePaint) {
+        try (NativeImage skin = loadBakeTexture(skinId);
+             NativeImage clothes = clothesId == null ? null : loadBakeTexture(clothesId);
+             NativeImage face = facePaint == null ? null : loadTexture(facePaint.texture())) {
+            return clothesId != null && clothes == null ? null : bakePlayerSkin(skin, clothes, skinColor, slim, face, facePaint);
+        }
+    }
+
+    static @Nullable BakedPlayerImage bakePlayerSkin(@Nullable NativeImage skin, @Nullable NativeImage clothes,
+                                                      int skinColor, boolean slim, @Nullable NativeImage face,
+                                                      EyeTextureLayers.@Nullable Appearance facePaint) {
+        if (skin == null || EyeTextureLayers.skinScale(skin) == 0
+                || (clothes != null && EyeTextureLayers.skinScale(clothes) == 0)) {
+            return null;
+        }
+        boolean hasFace = facePaint != null && face != null && EyeTextureLayers.skinScale(face) > 0;
+        int size = skin.getWidth();
+        if (clothes != null) {
+            size = Math.max(size, clothes.getWidth());
+        }
+        if (hasFace) {
+            size = Math.max(size, face.getWidth());
+        }
+        NativeImage result = new NativeImage(size, size, true);
+        boolean complete = false;
+        try {
+            composite(result, skin, skinColor);
+            if (hasFace) {
+                compositeFace(result, face, facePaint, 0.0F);
+            }
+            if (clothes != null) {
+                composite(result, clothes, 0xFFFFFFFF);
+            }
+            if (slim) {
+                SkinPorter.convertDefaultToSlim(result);
+            }
+            complete = true;
+            return new BakedPlayerImage(result, hasFace);
+        } finally {
+            if (!complete) {
+                result.close();
+            }
+        }
+    }
+
+    public record BakedPlayerImage(NativeImage pixels, boolean hasFace) {
+    }
+
+    private static @Nullable NativeImage loadBakeTexture(Identifier id) {
+        return SkinCache.isLibraryIdentifier(id.toString())
+                ? SkinCache.copyRegisteredImage(id) : loadTexture(id);
+    }
+
     public static NativeImage loadTexture(Identifier id) {
         if (id.getNamespace().equals("immersive_library")) {
-            try {
-                int contentId = Integer.parseInt(id.getPath());
-                File file = new File("immersive_library/" + contentId + ".png");
-                if (file.exists()) {
-                    try (InputStream stream = new FileInputStream(file)) {
-                        return NativeImage.read(stream);
-                    }
-                }
-            } catch (Exception e) {
-                // ignore
-            }
+            Identifier registered = SkinCache.resolveTextureIdentifier(id.toString());
+            return registered == null || !registered.getNamespace().equals("immersive_library")
+                    ? null : SkinCache.copyRegisteredImage(registered);
         }
         try {
             var resource = Minecraft.getInstance().getResourceManager().getResource(id);
@@ -205,53 +347,46 @@ public class SkinExporter {
     }
 
     public static Identifier getLibraryOrResourceIdentifier(String identifier) {
-        var contentId = ImmersiveLibraryIds.contentId(identifier);
-        if (contentId.isPresent()) {
-            return SkinCache.getTextureIdentifier(contentId.getAsInt());
-        }
-        return Identifier.parse(identifier);
+        return SkinCache.resolveTextureIdentifier(identifier);
     }
 
-    public static void compositeFace(NativeImage base, Identifier faceId, VillagerVisuals visuals) {
-        NativeImage face = loadTexture(faceId);
-        if (face == null) {
+    static void compositeFace(NativeImage base, NativeImage face, EyeTextureLayers.Appearance eyes, float time) {
+        if (eyes.definition() == null) {
+            composite(base, face, 0xFFFFFFFF);
             return;
         }
-
-        try {
-            EyeTextureLayers.Bounds bounds = EyeTextureLayers.findBounds(face);
-            int splitX = bounds.minX() + bounds.width() / 2;
-            compositeEyeLayer(base, face, EyeTextureLayers.Layer.SCLERA, EyeTextureLayers.Side.FULL, splitX, 0xFFFFFFFF);
-            compositeEyeLayer(base, face, EyeTextureLayers.Layer.DETAILS, EyeTextureLayers.Side.FULL, splitX, EyeTextureLayers.DETAILS_TINT);
-            if (visuals.heterochromia()) {
-                compositeEyeLayer(base, face, EyeTextureLayers.Layer.IRIS, EyeTextureLayers.Side.LEFT, splitX, getEyeColor(visuals, true));
-                compositeEyeLayer(base, face, EyeTextureLayers.Layer.IRIS, EyeTextureLayers.Side.RIGHT, splitX, getEyeColor(visuals, false));
-            } else {
-                compositeEyeLayer(base, face, EyeTextureLayers.Layer.IRIS, EyeTextureLayers.Side.FULL, splitX, getEyeColor(visuals, false));
+        if (eyes.height() == 0) {
+            compositeFacePixels(base, face, eyes, time);
+        } else {
+            try (NativeImage shifted = EyeTextureLayers.translate(face, eyes.height())) {
+                compositeFacePixels(base, shifted, eyes, time);
             }
-        } finally {
-            face.close();
         }
     }
 
-    public static int getEyeColor(VillagerVisuals visuals, boolean left) {
-        return visuals.eyeColor(0.0f, left);
-    }
-
-    public static void compositeEyeLayer(NativeImage base, NativeImage face, EyeTextureLayers.Layer layer, EyeTextureLayers.Side side, int splitX, int tintColor) {
-        int width = Math.min(base.getWidth(), face.getWidth());
-        int height = Math.min(base.getHeight(), face.getHeight());
+    private static void compositeFacePixels(NativeImage base, NativeImage face, EyeTextureLayers.Appearance eyes, float time) {
+        EyeTextureLayers.Bounds bounds = EyeTextureLayers.findBounds(face);
+        int splitX = bounds.minX() + bounds.width() / 2;
+        EyeDefinition.Tones right = eyes.tones(time, false);
+        EyeDefinition.Tones left = eyes.heterochromia() ? eyes.tones(time, true) : right;
+        boolean scaled = isSquareSkin(base) && isSquareSkin(face);
+        int width = scaled ? base.getWidth() : Math.min(base.getWidth(), face.getWidth());
+        int height = scaled ? base.getHeight() : Math.min(base.getHeight(), face.getHeight());
         for (int x = 0; x < width; x++) {
-            if (!EyeTextureLayers.isInSide(x, splitX, side)) {
-                continue;
-            }
+            int sourceX = scaled ? x * face.getWidth() / width : x;
+            EyeDefinition.Tones tones = sourceX >= splitX ? left : right;
             for (int y = 0; y < height; y++) {
-                int pixel = face.getPixel(x, y);
-                int alpha = ARGB.alpha(pixel);
-                if (!EyeTextureLayers.isPixelForLayer(layer, alpha, ARGB.red(pixel), ARGB.green(pixel), ARGB.blue(pixel))) {
+                int sourceY = scaled ? y * face.getHeight() / height : y;
+                EyeTextureLayers.DecodedPixel decoded = EyeTextureLayers.decodePixel(face.getPixel(sourceX, sourceY));
+                if (decoded == null) {
                     continue;
                 }
-                compositePixel(base, x, y, pixel, tintColor);
+                int tint = decoded.kind() == EyeTextureLayers.PixelKind.FIXED ? 0xFFFFFFFF : switch (decoded.tone()) {
+                    case SHADOW -> tones.shadow();
+                    case PRIMARY -> tones.primary();
+                    case HIGHLIGHT -> tones.highlight();
+                };
+                compositePixel(base, x, y, decoded.pixel(), tint);
             }
         }
     }
@@ -266,17 +401,22 @@ public class SkinExporter {
         }
         
         try {
-            int width = Math.min(base.getWidth(), overlay.getWidth());
-            int height = Math.min(base.getHeight(), overlay.getHeight());
-
-            for (int x = 0; x < width; x++) {
-                for (int y = 0; y < height; y++) {
-                    int overPixel = overlay.getPixel(x, y);
-                    compositePixel(base, x, y, overPixel, tintColor);
-                }
-            }
+            composite(base, overlay, tintColor);
         } finally {
             overlay.close();
+        }
+    }
+
+    static void composite(NativeImage base, NativeImage overlay, int tintColor) {
+        boolean scaled = isSquareSkin(base) && isSquareSkin(overlay);
+        int width = scaled ? base.getWidth() : Math.min(base.getWidth(), overlay.getWidth());
+        int height = scaled ? base.getHeight() : Math.min(base.getHeight(), overlay.getHeight());
+        for (int x = 0; x < width; x++) {
+            int sourceX = scaled ? x * overlay.getWidth() / width : x;
+            for (int y = 0; y < height; y++) {
+                int sourceY = scaled ? y * overlay.getHeight() / height : y;
+                compositePixel(base, x, y, overlay.getPixel(sourceX, sourceY), tintColor);
+            }
         }
     }
 
