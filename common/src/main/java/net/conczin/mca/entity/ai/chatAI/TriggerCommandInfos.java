@@ -1,6 +1,7 @@
 package net.conczin.mca.entity.ai.chatAI;
 
 import com.google.common.collect.ImmutableList;
+import net.conczin.mca.Config;
 import net.conczin.mca.entity.VillagerEntityMCA;
 import net.conczin.mca.entity.ai.MoveState;
 import net.minecraft.server.level.ServerPlayer;
@@ -33,6 +34,8 @@ public class TriggerCommandInfos {
     );
 
     public static Optional<TriggerCommandInfo> findCommand(String command, ServerPlayer player, VillagerEntityMCA villagerEntityMCA) {
+        if (!Config.getInstance().villagerChatAIUseTools) return Optional.empty();
+
         for (TriggerCommandInfo commandInfo : TriggerCommandInfos.triggerCommands) {
             if (command.equals(commandInfo.command)) {
                 if (commandInfo.isActive != null && !commandInfo.isActive.test(player, villagerEntityMCA)) {

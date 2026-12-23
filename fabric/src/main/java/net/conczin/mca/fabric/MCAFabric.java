@@ -1,5 +1,6 @@
 package net.conczin.mca.fabric;
 
+import net.conczin.mca.Config;
 import net.conczin.mca.MCA;
 import net.conczin.mca.block.BlockEntityTypesMCA;
 import net.conczin.mca.entity.ai.ActivitiesMCA;
@@ -10,9 +11,11 @@ import net.conczin.mca.entity.interaction.gifts.GiftLoader;
 import net.conczin.mca.network.HandleablePayload;
 import net.conczin.mca.network.MessagesMCA;
 import net.conczin.mca.network.Network;
+import net.conczin.mca.network.s2c.AppearanceCatalogSync;
 import net.conczin.mca.registry.*;
 import net.conczin.mca.resources.*;
 import net.conczin.mca.server.ServerInteractionManager;
+import net.conczin.mca.server.DestinyLocationResolver;
 import net.conczin.mca.server.command.AdminCommand;
 import net.conczin.mca.server.command.Command;
 import net.conczin.mca.server.world.data.VillageManager;
@@ -22,7 +25,9 @@ import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.creativetab.v1.FabricCreativeModeTab;
+import net.fabricmc.fabric.api.entity.event.v1.ServerPlayerEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerEntityEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
@@ -42,6 +47,7 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.packs.PackType;
 import net.minecraft.server.packs.resources.PreparableReloadListener;
 import net.minecraft.world.item.CreativeModeTab;
+import net.minecraft.world.entity.npc.villager.Villager;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 
@@ -57,7 +63,7 @@ public final class MCAFabric implements ModInitializer {
         public <T extends HandleablePayload> void register(CustomPacketPayload.Type<T> type, StreamCodec<? super RegistryFriendlyByteBuf, T> codec, boolean isServer) {
             if (isServer) {
                 PayloadTypeRegistry.serverboundPlay().register(type, codec);
-                ServerPlayNetworking.registerGlobalReceiver(type, (payload, ctx) -> ctx.server().execute(() -> payload.handle(ctx.player())));
+                ServerPlayNetworking.registerGlobalReceiver(type, (payload, ctx) -> payload.handle(ctx.player()));
             } else {
                 PayloadTypeRegistry.clientboundPlay().register(type, codec);
                 if (FabricLoader.getInstance().getEnvironmentType() == EnvType.CLIENT) {
@@ -80,6 +86,13 @@ public final class MCAFabric implements ModInitializer {
         FabricEntityDataRegistry.register(MCAEntityDataSerializers.COMPOUND_TAG_ID, MCAEntityDataSerializers.COMPOUND_TAG);
         FabricEntityDataRegistry.register(MCAEntityDataSerializers.OPTIONAL_UUID_ID, MCAEntityDataSerializers.OPTIONAL_UUID);
 
+        ServerEntityEvents.ENTITY_LOAD.register((entity, level) -> {
+            if (entity instanceof Villager villager) VillageManager.get(level).trackVillager(villager);
+        });
+        ServerEntityEvents.ENTITY_UNLOAD.register((entity, level) -> {
+            if (entity instanceof Villager villager) VillageManager.get(level).untrackVillager(villager);
+        });
+        BedPoiCompatibilityFabric.init();
         registerHelper(BuiltInRegistries.ITEM, ItemsMCA::registerItems);
         registerHelper(BuiltInRegistries.BLOCK, BlocksMCA::registerBlocks);
         registerHelper(BuiltInRegistries.SOUND_EVENT, SoundsMCA::registerSounds);
@@ -107,10 +120,7 @@ public final class MCAFabric implements ModInitializer {
         // Register resource reload listeners
         ResourceLoader resourceLoader = ResourceLoader.get(PackType.SERVER_DATA);
         registerReloadListener(resourceLoader, ApiReloadListener.ID, new ApiReloadListener());
-        registerReloadListener(resourceLoader, BodySkinList.ID, new BodySkinList());
-        registerReloadListener(resourceLoader, ClothingList.ID, new ClothingList());
-        registerReloadListener(resourceLoader, HairStyleList.ID, new HairStyleList());
-        registerReloadListener(resourceLoader, LayeredHairList.ID, new LayeredHairList());
+        FabricPlatformHelper.registerAppearanceReloadListeners();
         registerReloadListener(resourceLoader, GiftLoader.ID, new GiftLoader());
         registerReloadListener(resourceLoader, Dialogues.ID, new Dialogues());
         registerReloadListener(resourceLoader, Tasks.ID, new Tasks());
@@ -131,14 +141,38 @@ public final class MCAFabric implements ModInitializer {
         Registry.register(BuiltInRegistries.CREATIVE_MODE_TAB, mcaTab, build);
 
         // Register events
-        ServerLifecycleEvents.SERVER_STARTING.register(server -> MCA.startExecutorService());
-        ServerLifecycleEvents.SERVER_STOPPING.register(server -> MCA.shutdownExecutorService());
+        ServerLifecycleEvents.SERVER_STARTING.register(MCA::startServer);
+        ServerLifecycleEvents.SERVER_STARTED.register(server ->
+                DestinyLocationResolver.refreshCachedDestinations(server, Config.getInstance())
+        );
+        ServerLifecycleEvents.END_DATA_PACK_RELOAD.register((server, resourceManager, success) -> {
+            if (success) {
+                DestinyLocationResolver.refreshCachedDestinations(server, Config.getInstance());
+                AppearanceCatalogSync.sendToAll(server);
+            }
+        });
+        ServerLifecycleEvents.SERVER_STOPPING.register(server -> {
+            DestinyLocationResolver.clearCachedDestinations(server);
+            MCA.stopServer(server);
+        });
+        ServerLifecycleEvents.SERVER_STOPPED.register(MCA::finishServerStop);
         ServerTickEvents.END_LEVEL_TICK.register(w -> VillageManager.get(w).tick());
-        ServerTickEvents.END_SERVER_TICK.register(s -> ServerInteractionManager.getInstance().tick());
-        ServerTickEvents.END_SERVER_TICK.register(MCA::setServer);
+        ServerLifecycleEvents.SYNC_DATA_PACK_CONTENTS.register((player, joined) -> {
+            if (joined) {
+                AppearanceCatalogSync.send(player);
+            }
+        });
 
         ServerPlayConnectionEvents.JOIN.register((handler, sender, server) ->
                 ServerInteractionManager.getInstance().onPlayerJoin(handler.player)
+        );
+        ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> {
+            AppearanceCatalogSync.forget(handler);
+            ServerInteractionManager.getInstance().clearDestinySession(handler.player.getUUID());
+        });
+
+        ServerPlayerEvents.AFTER_RESPAWN.register((oldPlayer, newPlayer, alive) ->
+                ServerInteractionManager.getInstance().onPlayerRespawn(newPlayer)
         );
 
         CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) -> {
@@ -149,8 +183,7 @@ public final class MCAFabric implements ModInitializer {
 
     private static final class ClientProxy {
         public static <T extends HandleablePayload> void register(HandleablePayload.Type<T> type) {
-            ClientPlayNetworking.registerGlobalReceiver(type, (payload, ctx) -> ctx.client().execute(() -> payload.handle(ctx.player())));
+            ClientPlayNetworking.registerGlobalReceiver(type, (payload, ctx) -> payload.handle(ctx.player()));
         }
     }
 }
-

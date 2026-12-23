@@ -1,7 +1,10 @@
 package net.conczin.mca.entity;
 
 import net.conczin.mca.Config;
+import net.conczin.mca.datafix.McaDataFixers;
 import net.conczin.mca.entity.ai.Genetics;
+import net.conczin.mca.entity.ai.EyeGenetics;
+import net.conczin.mca.entity.ai.LongTermMemory;
 import net.conczin.mca.entity.ai.Relationship;
 import net.conczin.mca.entity.ai.Traits;
 import net.conczin.mca.entity.ai.brain.VillagerBrain;
@@ -56,11 +59,13 @@ public class ZombieVillagerEntityMCA extends ZombieVillager implements VillagerL
     private final UpdatableInventory inventory = new UpdatableInventory(27);
     private String chatAIPrompt = "";
     private CompoundTag nicknameData = new CompoundTag();
+    private CompoundTag longTermMemoryData = new CompoundTag();
     private int burned;
 
     public ZombieVillagerEntityMCA(EntityType<? extends ZombieVillager> type, Level world, Gender gender) {
         super(type, world);
         genetics.setGender(gender);
+        refreshDimensions();
     }
 
     @Override
@@ -155,12 +160,14 @@ public class ZombieVillagerEntityMCA extends ZombieVillager implements VillagerL
             return SLEEPING_DIMENSIONS;
         }
 
-        boolean useRawDimensions = getAgeState() == AgeState.TEEN || getAgeState() == AgeState.ADULT;
-        float height = (useRawDimensions ? getRawVerticalScaleFactor() : getVerticalScaleFactor()) * 2.0F;
-        float width = getHorizontalScaleFactor() * 0.6F;
+        float height = getPhysicalStandingHeight();
+        float width = getPhysicalHorizontalScaleFactor() * 0.6F;
 
-        return EntityDimensions.scalable(width, height).withAttachments(EntityAttachments.builder()
-                .attach(EntityAttachment.VEHICLE, 0.0F, getRawVerticalScaleFactor() * VEHICLE_ATTACHMENT_Y, 0.0F));
+        return EntityDimensions.scalable(width, height)
+                .withEyeHeight(getPhysicalStandingEyeHeight())
+                .withAttachments(EntityAttachments.builder()
+                        .attach(EntityAttachment.VEHICLE, 0.0F, getVisualVerticalScaleFactor() * VEHICLE_ATTACHMENT_Y, 0.0F)
+                        .attach(EntityAttachment.NAME_TAG, 0.0F, getVisualNameTagHeight(), 0.0F));
     }
 
     @Override
@@ -232,9 +239,15 @@ public class ZombieVillagerEntityMCA extends ZombieVillager implements VillagerL
 
     @Override
     public void die(DamageSource cause) {
+        if (dead) {
+            return;
+        }
+
         super.die(cause);
 
-        if (level().isClientSide()) {
+        // NeoForge can cancel LivingDeathEvent inside super.die(). Only commit MCA's
+        // inventory and relationship death handling after vanilla commits the death.
+        if (!dead || level().isClientSide()) {
             return;
         }
 
@@ -244,64 +257,72 @@ public class ZombieVillagerEntityMCA extends ZombieVillager implements VillagerL
     }
 
     public void setInventory(UpdatableInventory inventory) {
-        CompoundTag nbt = new CompoundTag();
-        InventoryUtils.saveToNBT(this.registryAccess(), inventory, nbt);
-        InventoryUtils.readFromNBT(this.registryAccess(), this.inventory, nbt);
+        this.inventory.copyFrom(inventory);
     }
 
-    @SuppressWarnings({"unchecked", "rawtypes", "RedundantSuppression"})
+    @SuppressWarnings("unchecked")
     @Override
     @Nullable
-    public <T extends Mob> T convertTo(EntityType<T> type, ConversionParams params, ConversionParams.AfterConversion<T> afterConversion) {
-        EntityType<? extends Mob> convertedType = !isRemoved() && type == EntityType.VILLAGER ? getGenetics().getGender().getVillagerType() : type;
+    public <T extends Mob> T convertTo(EntityType<T> type, ConversionParams params,
+                                      EntitySpawnReason reason, ConversionParams.AfterConversion<T> afterConversion) {
+        if (type != EntityType.VILLAGER || !params.type().shouldDiscardAfterConversion()) {
+            return super.convertTo(type, params, reason, afterConversion);
+        }
 
-        UUID oldUuid = getUUID();
+        VillagerEntityMCA villager = VillagerLike.convertPreservingUuid(this, getGenetics().getGender().getVillagerType(),
+                params, reason, () -> {
+                    for (EquipmentSlot slot : EquipmentSlot.values()) {
+                        if (InventoryUtils.isTemporary(getItemBySlot(slot))) setItemSlot(slot, ItemStack.EMPTY);
+                    }
+                });
+        if (villager == null) return null;
 
-        return (T) super.convertTo((EntityType) convertedType, params, mob -> {
-            ((ConversionParams.AfterConversion) afterConversion).finalizeConversion(mob);
-
-            if (mob instanceof VillagerLike<?> villager) {
-                villager.copyVillagerAttributesFrom(this);
-                villager.setInfected(false);
-            }
-
-            if (mob instanceof VillagerEntityMCA villager) {
-                villager.setUUID(oldUuid);
-                villager.setInventory(inventory);
-                villager.setAge(getAgeState().toAge());
-            }
-
-            this.discard();
-        });
+        // Curing can drop gear and award credit, so a rejected spawn must not run this callback.
+        afterConversion.finalizeConversion((T) villager);
+        villager.copyVillagerAttributesFrom(this);
+        villager.setInfected(false);
+        villager.setInventory(inventory);
+        villager.setAge(getAgeState().toAge());
+        return (T) villager;
     }
 
     @Override
     public void readAdditionalSaveData(ValueInput input) {
-        CompoundTag nbt = VillagerEntityMCA.readMcaSaveData(input);
+        CompoundTag nbt = McaDataFixers.update(VillagerEntityMCA.readMcaSaveData(input));
         super.readAdditionalSaveData(input);
         getTypeDataManager().load(this, nbt);
+        restoreGenderAfterLoad();
+        if (getAgeState() == AgeState.UNASSIGNED) {
+            setTrackedValue(AGE_STATE, isBaby() ? AgeState.BABY : AgeState.ADULT);
+        }
+        getGenetics().finishEyeExpression(EyeGenetics.seed(getUUID(), 0));
         relations.readFromNbt(nbt);
-        chatAIPrompt = nbt.getString(VillagerEntityMCA.CHAT_AI_PROMPT_KEY).orElse("");
-        nicknameData = nbt.getCompound(VillagerEntityMCA.NICKNAMES_KEY).orElseGet(CompoundTag::new).copy();
+        readAdditionalConversionData(nbt);
 
         updateAttributes();
 
         inventory.clearContent();
         InventoryUtils.readFromNBT(this.registryAccess(), inventory, nbt);
 
-        validateClothes();
+        restoreMissingAppearance(nbt);
+        validateAppearance();
+        refreshDimensions();
     }
 
     @Override
     public void writeAdditionalConversionData(CompoundTag output) {
         output.putString(VillagerEntityMCA.CHAT_AI_PROMPT_KEY, chatAIPrompt);
         output.put(VillagerEntityMCA.NICKNAMES_KEY, nicknameData.copy());
+        output.put(LongTermMemory.NBT_KEY, longTermMemoryData.copy());
+        relations.writeConception(output);
     }
 
     @Override
     public void readAdditionalConversionData(CompoundTag input) {
         chatAIPrompt = input.getString(VillagerEntityMCA.CHAT_AI_PROMPT_KEY).orElse("");
         nicknameData = input.getCompound(VillagerEntityMCA.NICKNAMES_KEY).orElseGet(CompoundTag::new).copy();
+        longTermMemoryData = input.getCompound(LongTermMemory.NBT_KEY).orElseGet(CompoundTag::new).copy();
+        relations.readConception(input);
     }
 
     @Override
@@ -313,17 +334,19 @@ public class ZombieVillagerEntityMCA extends ZombieVillager implements VillagerL
     public final void addAdditionalSaveData(ValueOutput output) {
         CompoundTag nbt = new CompoundTag();
         super.addAdditionalSaveData(output);
+        // A veto can leave a completed cure below zero. Vanilla reads negative times as no cure.
+        if (isConverting() && villagerConversionTime < 0) output.putInt("ConversionTime", 0);
         getTypeDataManager().save(this, nbt);
         relations.writeToNbt(nbt);
         InventoryUtils.saveToNBT(this.registryAccess(), inventory, nbt);
-        nbt.putString(VillagerEntityMCA.CHAT_AI_PROMPT_KEY, chatAIPrompt);
-        nbt.put(VillagerEntityMCA.NICKNAMES_KEY, nicknameData.copy());
+        writeAdditionalConversionData(nbt);
+        McaDataFixers.stampCurrentVersion(nbt);
         VillagerEntityMCA.storeMcaSaveData(output, nbt);
     }
 
     @Override
     public void onSyncedDataUpdated(EntityDataAccessor<?> par) {
-        if (getTypeDataManager().isParam(AGE_STATE, par) || getTypeDataManager().isParam(Genetics.SIZE.getParam(), par)) {
+        if (getTypeDataManager().isParam(AGE_STATE, par) || affectsDimensions(par)) {
             refreshDimensions();
         }
 

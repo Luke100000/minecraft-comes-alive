@@ -25,7 +25,8 @@
   },
   "mixins": [
     "${mod_id}.mixins.json",
-    "${mod_id}.fabric.mixins.json"
+    "${mod_id}.fabric.mixins.json",
+    "${mod_id}.opentogether.mixins.json"
   ],
   "accessWidener": "${mod_id}.classtweaker",
   "custom": {
@@ -43,5 +44,9 @@
     "java": ">=${java_version}"
   },
   "suggests": {
+    "immersive_melodies": ">=${immersive_melodies_min_version}"
+  },
+  "breaks": {
+    "immersive_melodies": "<${immersive_melodies_min_version}"
   }
 }

@@ -9,6 +9,8 @@ import net.conczin.mca.util.NbtHelper;
 import net.minecraft.core.UUIDUtil;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.IntArrayTag;
+import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.network.codec.ByteBufCodecs;
@@ -19,14 +21,14 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.npc.villager.VillagerProfession;
 import org.jetbrains.annotations.Nullable;
 
-import java.util.HashSet;
-import java.util.Optional;
-import java.util.Set;
-import java.util.UUID;
+import java.text.Normalizer;
+import java.util.*;
 import java.util.function.Function;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 public final class FamilyTreeNode {
+    private static final Pattern COMBINING_MARKS = Pattern.compile("\\p{M}");
     public static final StreamCodec<ByteBuf, FamilyTreeNode> STREAM_CODEC = StreamCodec.of(
             (out, value) -> {
                 ByteBufCodecs.COMPOUND_TAG.encode(out, value.save());
@@ -38,6 +40,8 @@ public final class FamilyTreeNode {
     private final boolean isPlayer;
     private final UUID id;
     private final Set<UUID> children = new HashSet<>();
+    // Other parents carrying a child conceived with this villager, even after remarriage.
+    private Set<UUID> pendingBirths = Collections.emptySet();
     private transient final FamilyTree rootNode;
     private Gender gender;
     private String name;
@@ -47,6 +51,8 @@ public final class FamilyTreeNode {
     private UUID partner = Util.NIL_UUID;
     private RelationshipState relationshipState = RelationshipState.SINGLE;
     private boolean deceased;
+    @Nullable
+    private transient String normalizedSearchName;
 
     public FamilyTreeNode(FamilyTree rootNode, UUID id, String name, boolean isPlayer, Gender gender, UUID father, UUID mother) {
         this.rootNode = rootNode;
@@ -61,46 +67,137 @@ public final class FamilyTreeNode {
     public FamilyTreeNode(FamilyTree rootNode, CompoundTag nbt) {
         this(
                 rootNode,
-                nbt.read("id", UUIDUtil.CODEC).orElseThrow(),
+                requireFamilyUuid(nbt.get("id")),
                 nbt.getString("name").orElse(""),
                 nbt.getBoolean("isPlayer").orElse(false),
                 Gender.byId(nbt.getInt("gender").orElse(0)),
-                nbt.read("father", UUIDUtil.CODEC).orElse(Util.NIL_UUID),
-                nbt.read("mother", UUIDUtil.CODEC).orElse(Util.NIL_UUID)
+                readFamilyUuid(nbt, "father"),
+                readFamilyUuid(nbt, "mother")
         );
-        nbt.getList("children").ifPresent(listTag -> children.addAll(
-                NbtHelper.toList(listTag, c -> ((CompoundTag) c).read("uuid", UUIDUtil.CODEC).orElse(Util.NIL_UUID))
-        ));
+        if (nbt.contains("children")) {
+            children.addAll(NbtHelper.toList(nbt.getList("children")
+                    .orElseThrow(() -> new IllegalArgumentException("Invalid family children list")),
+                    child -> requireFamilyUuid(((CompoundTag) child).get("uuid"))));
+        }
+        if (rootNode != null && nbt.contains("pendingBirths")) {
+            pendingBirths = new HashSet<>(NbtHelper.toList(nbt.getList("pendingBirths")
+                    .orElseThrow(() -> new IllegalArgumentException("Invalid family pending births")),
+                    FamilyTreeNode::requireFamilyUuid));
+        }
         profession = nbt.getString("profession").orElse(profession);
         deceased = nbt.getBoolean("isDeceased").orElse(false);
-        partner = nbt.read("spouse", UUIDUtil.CODEC).orElse(Util.NIL_UUID);
+        partner = readFamilyUuid(nbt, "spouse");
         relationshipState = RelationshipState.byId(nbt.getInt("marriageState").orElse(0));
+    }
+
+    private static UUID readFamilyUuid(CompoundTag nbt, String key) {
+        return nbt.contains(key) ? requireFamilyUuid(nbt.get(key)) : Util.NIL_UUID;
+    }
+
+    // CompoundTag.read accepts partial codec results. A partial UUID or birth list must quarantine the save.
+    private static UUID requireFamilyUuid(@Nullable Tag tag) {
+        if (!(tag instanceof IntArrayTag array) || array.size() != 4) {
+            throw new IllegalArgumentException("Expected a family UUID with exactly four integers");
+        }
+        return UUIDUtil.uuidFromIntArray(array.getAsIntArray());
+    }
+
+    static FamilyTreeNode detachedCopy(FamilyTreeNode source, Set<UUID> children) {
+        FamilyTreeNode copy = new FamilyTreeNode(
+                null,
+                source.id,
+                source.name,
+                source.isPlayer,
+                source.gender,
+                source.father,
+                source.mother
+        );
+        copy.profession = source.profession;
+        copy.partner = source.partner;
+        copy.relationshipState = source.relationshipState;
+        copy.deceased = source.deceased;
+        copy.normalizedSearchName = source.normalizedSearchName;
+        copy.children.addAll(children);
+        return copy;
+    }
+
+    /** A standalone snapshot that does not share mutable family relationships with its source. */
+    public FamilyTreeNode detachedCopy() {
+        return detachedCopy(this, children);
     }
 
     public static boolean isValid(@Nullable UUID uuid) {
         return uuid != null && !Util.NIL_UUID.equals(uuid);
     }
 
-    private static void gatherParents(FamilyTreeNode current, Set<UUID> family, int depth) {
-        gather(current, family, depth, FamilyTreeNode::streamParents);
-    }
+    enum LineageDirection {
+        ANCESTORS(FamilyTreeNode::streamParents),
+        DESCENDANTS(FamilyTreeNode::streamChildren);
 
-    private static void gatherChildren(FamilyTreeNode current, Set<UUID> family, int depth) {
-        gather(current, family, depth, FamilyTreeNode::streamChildren);
-    }
+        private final Function<FamilyTreeNode, Stream<UUID>> references;
 
-    private static void gather(@Nullable FamilyTreeNode entry, Set<UUID> output, int depth, Function<FamilyTreeNode, Stream<UUID>> walker) {
-        if (entry == null || depth <= 0) {
-            return;
+        LineageDirection(Function<FamilyTreeNode, Stream<UUID>> references) {
+            this.references = references;
         }
-        walker.apply(entry).forEach(id -> {
-            if (!Util.NIL_UUID.equals(id)) {
-                output.add(id); //zero UUIDs are no real members
+
+        Stream<UUID> references(FamilyTreeNode node) {
+            return references.apply(node);
+        }
+    }
+
+    enum TraversalDecision {
+        CONTINUE,
+        DESCEND,
+        STOP
+    }
+
+    @FunctionalInterface
+    interface LineageVisitor {
+        TraversalDecision visit(
+                FamilyTreeNode source,
+                UUID relativeId,
+                @Nullable FamilyTreeNode relative,
+                int remainingDepth
+        );
+    }
+
+    static final class LineageTraversal {
+        private final LineageDirection direction;
+        private final Map<UUID, Integer> visitedRemaining = new HashMap<>();
+
+        LineageTraversal(LineageDirection direction) {
+            this.direction = direction;
+        }
+
+        Integer remainingDepth(UUID id) {
+            return visitedRemaining.get(id);
+        }
+
+        LineageDirection direction() {
+            return direction;
+        }
+
+        void walk(FamilyTreeNode start, int remainingDepth, LineageVisitor visitor) {
+            Integer previousRemaining = visitedRemaining.get(start.id());
+            if (previousRemaining != null && previousRemaining >= remainingDepth) {
+                return;
             }
-            if (depth > 1) {
-                entry.getRoot().getOrEmpty(id).ifPresent(e -> gather(e, output, depth - 1, walker));
+            visitedRemaining.put(start.id(), remainingDepth);
+
+            FamilyTree tree = start.getRoot();
+            Iterator<UUID> relatives = direction.references(start).iterator();
+            while (relatives.hasNext()) {
+                UUID relativeId = relatives.next();
+                FamilyTreeNode relative = tree.getOrEmpty(relativeId).orElse(null);
+                TraversalDecision decision = visitor.visit(start, relativeId, relative, remainingDepth);
+                if (decision == TraversalDecision.STOP) {
+                    return;
+                }
+                if (decision == TraversalDecision.DESCEND && relative != null && remainingDepth > 0) {
+                    walk(relative, remainingDepth - 1, visitor);
+                }
             }
-        });
+        }
     }
 
     public UUID id() {
@@ -128,7 +225,26 @@ public final class FamilyTreeNode {
 
     public void setName(String name) {
         this.name = name;
+        this.normalizedSearchName = null;
         markDirty();
+    }
+
+    public String normalizedSearchName() {
+        String cached = normalizedSearchName;
+        if (cached == null) {
+            cached = normalizeSearchName(name);
+            normalizedSearchName = cached;
+        }
+        return cached;
+    }
+
+    static String normalizeSearchName(@Nullable String value) {
+        if (value == null || value.isEmpty()) {
+            return "";
+        }
+        String normalized = Normalizer.normalize(value, Normalizer.Form.NFD);
+        return COMBINING_MARKS.matcher(normalized).replaceAll("")
+                .toLowerCase(Locale.ROOT);
     }
 
     public VillagerProfession getProfession() {
@@ -141,14 +257,16 @@ public final class FamilyTreeNode {
     }
 
     public Identifier getProfessionId() {
-        return Identifier.tryParse(profession);
+        Identifier id = Identifier.tryParse(profession);
+        return id != null ? id : VillagerProfession.NONE.identifier();
     }
 
     public String getProfessionName() {
+        Identifier id = getProfessionId();
         String professionName = (
-                getProfessionId().getNamespace().equalsIgnoreCase("minecraft") ?
-                        (getProfessionId().getPath().equals("none") ? "mca.none" : getProfessionId().getPath()) :
-                        getProfessionId().toString()
+                id.getNamespace().equalsIgnoreCase("minecraft") ?
+                        (id.getPath().equals("none") ? "mca.none" : id.getPath()) :
+                        id.toString()
         ).replace(":", ".");
 
         return MCA.isBlankString(professionName) ? "mca.none" : professionName;
@@ -181,6 +299,18 @@ public final class FamilyTreeNode {
         return partner;
     }
 
+    /**
+     * Returns the current relationship partner, excluding historical widow data.
+     */
+    public Optional<UUID> activePartner() {
+        if (!isValid(partner)
+                || relationshipState == RelationshipState.SINGLE
+                || relationshipState == RelationshipState.WIDOW) {
+            return Optional.empty();
+        }
+        return Optional.of(partner);
+    }
+
     public RelationshipState getRelationshipState() {
         return relationshipState;
     }
@@ -191,28 +321,61 @@ public final class FamilyTreeNode {
     }
 
     public void updatePartner(@Nullable Entity newPartner, @Nullable RelationshipState state) {
-        //cancel relationship with previous partner
-        if (!this.partner.equals(Util.NIL_UUID) && (newPartner == null || !this.partner.equals(newPartner.getUUID()))) {
-            getRoot().getOrEmpty(this.partner).ifPresent(n -> {
-                n.partner = Util.NIL_UUID;
-                n.relationshipState = RelationshipState.SINGLE;
-            });
+        if (newPartner == null && state == RelationshipState.WIDOW && !partner.equals(Util.NIL_UUID)) {
+            relationshipState = RelationshipState.WIDOW;
+            markDirty();
+            return;
         }
 
-        this.partner = newPartner == null ? Util.NIL_UUID : newPartner.getUUID();
-        this.relationshipState = state == null && newPartner == null ? RelationshipState.SINGLE : state;
-
-        // ensure the family tree has an entry
         if (newPartner != null) {
             rootNode.getOrCreate(newPartner);
         }
+        replacePartner(newPartner == null ? Util.NIL_UUID : newPartner.getUUID(),
+                newPartner == null && state == null ? RelationshipState.SINGLE : state);
+    }
 
-        rootNode.setDirty();
+    /** Update the stored pair without depending on either entity being loaded. */
+    public void endRelationshipOnDeath() {
+        if (activePartner().isEmpty()) {
+            return;
+        }
+        getRoot().getOrEmpty(partner)
+                .filter(other -> id.equals(other.partner) && other.relationshipState.base() == relationshipState.base())
+                .ifPresent(FamilyTreeNode::endOwnRelationshipOnDeath);
+        endOwnRelationshipOnDeath();
+        markDirty();
+    }
+
+    private void endOwnRelationshipOnDeath() {
+        if (relationshipState.isMarried()) {
+            relationshipState = RelationshipState.WIDOW;
+        } else {
+            partner = Util.NIL_UUID;
+            relationshipState = RelationshipState.SINGLE;
+        }
+    }
+
+    public void marry(FamilyTreeNode spouse) {
+        updatePartner(spouse);
+        spouse.updatePartner(this);
     }
 
     public void updatePartner(FamilyTreeNode spouse) {
-        this.partner = spouse.id();
-        this.relationshipState = spouse.isPlayer ? RelationshipState.MARRIED_TO_PLAYER : RelationshipState.MARRIED_TO_VILLAGER;
+        replacePartner(spouse.id, spouse.isPlayer ? RelationshipState.MARRIED_TO_PLAYER : RelationshipState.MARRIED_TO_VILLAGER);
+    }
+
+    private void replacePartner(UUID next, RelationshipState state) {
+        if (rootNode != null && !partner.equals(next)) {
+            // A historical or one-sided link does not own the other person's current marriage.
+            activePartner().flatMap(rootNode::getOrEmpty)
+                    .filter(previous -> previous.activePartner().filter(id::equals).isPresent())
+                    .ifPresent(previous -> {
+                        previous.partner = Util.NIL_UUID;
+                        previous.relationshipState = RelationshipState.SINGLE;
+                    });
+        }
+        partner = next;
+        relationshipState = state;
         markDirty();
     }
 
@@ -233,8 +396,11 @@ public final class FamilyTreeNode {
      */
     public Set<UUID> siblings() {
         Set<UUID> siblings = new HashSet<>();
-
-        streamParents().forEach(parent -> getRoot().getOrEmpty(parent).ifPresent(p -> gatherChildren(p, siblings, 1)));
+        streamParents()
+                .map(getRoot()::getOrEmpty)
+                .flatMap(Optional::stream)
+                .flatMap(FamilyTreeNode::streamChildren)
+                .forEach(siblings::add);
 
         return siblings;
     }
@@ -277,14 +443,29 @@ public final class FamilyTreeNode {
     public Stream<UUID> getRelatives(int parentDepth, int childrenDepth) {
         Set<UUID> family = new HashSet<>();
 
-        //fetch parents and children
-        gatherParents(this, family, parentDepth);
-        gatherChildren(this, family, childrenDepth);
+        collectRelatives(LineageDirection.ANCESTORS, parentDepth, family);
+        collectRelatives(LineageDirection.DESCENDANTS, childrenDepth, family);
 
         //and the caller is not meant either
         family.remove(id);
 
         return family.stream();
+    }
+
+    private void collectRelatives(LineageDirection direction, int depth, Set<UUID> family) {
+        if (depth <= 0) {
+            return;
+        }
+
+        new LineageTraversal(direction).walk(this, depth, (source, relativeId, relative, remainingDepth) -> {
+            if (remainingDepth <= 0) {
+                return TraversalDecision.CONTINUE;
+            }
+            family.add(relativeId);
+            return relative != null && remainingDepth > 1
+                    ? TraversalDecision.DESCEND
+                    : TraversalDecision.CONTINUE;
+        });
     }
 
     public boolean isRelative(UUID with) {
@@ -395,6 +576,21 @@ public final class FamilyTreeNode {
         return removeFather() | removeMother();
     }
 
+    public void clearParentsAndDiscardPlaceholders() {
+        getParents()
+                .filter(parent -> parent.isUnpairedGeneratedParentOf(id))
+                .forEach(parent -> rootNode.remove(parent.id()));
+        clearParents();
+    }
+
+    /** The co-parent can die and be pruned while the expecting parent is in a grave. */
+    public void restoreMissingParent(UUID parent) {
+        if (!isValid(father) && isValid(mother)) father = parent;
+        else if (!isValid(mother) && isValid(father)) mother = parent;
+        else return;
+        markDirty();
+    }
+
     public boolean setFather(FamilyTreeNode parent) {
         father = parent.id();
         parent.children().add(id);
@@ -441,6 +637,13 @@ public final class FamilyTreeNode {
         return mother.equals(Util.NIL_UUID) && father.equals(Util.NIL_UUID) && children.size() == 1 && deceased && !isPlayer();
     }
 
+    public boolean isUnpairedGeneratedParentOf(UUID childId) {
+        return probablyGenerated()
+                && children.contains(childId)
+                && !isValid(partner)
+                && relationshipState == RelationshipState.SINGLE;
+    }
+
     // true if there is at least one non-generated relative
     public boolean willBeRemembered() {
         if (!children.isEmpty()) {
@@ -450,6 +653,22 @@ public final class FamilyTreeNode {
             return true;
         }
         return !getParents().allMatch(FamilyTreeNode::probablyGenerated);
+    }
+
+    public boolean hasPendingBirths() {
+        return !pendingBirths.isEmpty();
+    }
+
+    public void setPendingBirth(UUID expectingParent, boolean pending) {
+        if (pending && pendingBirths.isEmpty()) pendingBirths = new HashSet<>();
+        if (pending ? pendingBirths.add(expectingParent) : pendingBirths.remove(expectingParent)) markDirty();
+    }
+
+    // Pending births prevent pruning but are neither children nor client-visible relationships.
+    CompoundTag saveForStorage() {
+        CompoundTag nbt = save();
+        if (hasPendingBirths()) nbt.store("pendingBirths", UUIDUtil.CODEC_SET, pendingBirths);
+        return nbt;
     }
 
     public CompoundTag save() {

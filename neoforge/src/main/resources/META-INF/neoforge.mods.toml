@@ -6,6 +6,13 @@ issueTrackerURL = "${mod_issues}"
 [[mixins]]
 config = "${mod_id}.mixins.json"
 
+[[mixins]]
+config = "${mod_id}.neoforge.mixins.json"
+
+[[mixins]]
+config = "${mod_id}.opentogether.mixins.json"
+requiredMods = ["opentogether"]
+
 [[mods]]
 modId = "${mod_id}"
 version = "${version}"
@@ -29,4 +36,11 @@ modId = "minecraft"
 type = "required"
 versionRange = "${minecraft_version_range}"
 ordering = "NONE"
+side = "BOTH"
+
+[[dependencies.${ mod_id }]]
+modId = "immersive_melodies"
+type = "optional"
+versionRange = "[${immersive_melodies_min_version},)"
+ordering = "AFTER"
 side = "BOTH"

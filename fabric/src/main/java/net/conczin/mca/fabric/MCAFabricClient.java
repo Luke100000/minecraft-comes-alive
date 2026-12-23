@@ -6,6 +6,7 @@ import net.conczin.mca.KeyBindings;
 import net.conczin.mca.MCAClient;
 import net.conczin.mca.block.BlockEntityTypesMCA;
 import net.conczin.mca.client.gui.MCAScreens;
+import net.conczin.mca.client.model.MCALayerDefinitions;
 import net.conczin.mca.client.particle.InteractionParticle;
 import net.conczin.mca.client.render.*;
 import net.conczin.mca.client.resources.ColorPaletteLoader;
@@ -14,7 +15,6 @@ import net.conczin.mca.network.Network;
 import net.conczin.mca.registry.EntitiesMCA;
 import net.conczin.mca.registry.ParticleTypesMCA;
 import net.conczin.mca.resources.ApiReloadListener;
-import net.conczin.mca.resources.FaceList;
 import net.conczin.mca.resources.Supporters;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
@@ -23,6 +23,7 @@ import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.fabricmc.fabric.api.client.particle.v1.ParticleProviderRegistry;
 import net.fabricmc.fabric.api.resource.v1.ResourceLoader;
+import net.fabricmc.fabric.api.client.rendering.v1.ModelLayerRegistry;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.blockentity.BlockEntityRenderers;
 import net.minecraft.client.renderer.entity.EntityRenderers;
@@ -39,7 +40,14 @@ public final class MCAFabricClient extends ClientProxyAbstractImpl implements Cl
 
     @Override
     public void onInitializeClient() {
-        Network.registerClientSender(ClientPlayNetworking::send);
+        Network.registerClientSender(new Network.ClientSender() {
+            @Override public void sendToServer(net.conczin.mca.network.HandleablePayload payload) { ClientPlayNetworking.send(payload); }
+            @Override public boolean canSend(net.minecraft.network.protocol.common.custom.CustomPacketPayload.Type<?> type) {
+                return ClientPlayNetworking.canSend(type);
+            }
+        });
+        MCALayerDefinitions.register((layer, supplier) ->
+                ModelLayerRegistry.registerModelLayer(layer, supplier::get));
 
         if (Config.getInstance().useSquidwardModels) {
             EntityRenderers.register(EntitiesMCA.MALE_VILLAGER, VillagerRenderer::new);
@@ -57,6 +65,7 @@ public final class MCAFabricClient extends ClientProxyAbstractImpl implements Cl
 
         EntityRenderers.register(EntitiesMCA.GRIM_REAPER, GrimReaperRenderer::new);
         EntityRenderers.register(EntitiesMCA.CRIB, CribEntityRenderer::new);
+        EntityRenderers.register(EntitiesMCA.FISHING_BOBBER, MCAFishingBobberRenderer::new);
 
         ParticleProviderRegistry.getInstance().register(ParticleTypesMCA.NEG_INTERACTION, InteractionParticle.Factory::new);
         ParticleProviderRegistry.getInstance().register(ParticleTypesMCA.POS_INTERACTION, InteractionParticle.Factory::new);
@@ -69,7 +78,6 @@ public final class MCAFabricClient extends ClientProxyAbstractImpl implements Cl
         registerReloadListener(resourceLoader, ColorPaletteLoader.ID, new ColorPaletteLoader());
         registerReloadListener(resourceLoader, Supporters.ID, new Supporters());
         registerReloadListener(resourceLoader, ApiReloadListener.ID, new ApiReloadListener());
-        registerReloadListener(resourceLoader, FaceList.ID, new FaceList());
         registerReloadListener(resourceLoader, GeneratedEyeTextureReloadListener.ID, GeneratedEyeTextureReloadListener.INSTANCE);
 
         ClientPlayConnectionEvents.JOIN.register((handler, sender, server) ->

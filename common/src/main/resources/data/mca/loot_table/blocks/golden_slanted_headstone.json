@@ -14,9 +14,11 @@
                 {
                   "condition": "minecraft:match_tool",
                   "predicate": {
-                    "enchantments": [
-                      {"enchantment": "minecraft:silk_touch", "levels": {"min": 1}}
-                    ]
+                    "predicates": {
+                      "minecraft:enchantments": [
+                        {"enchantments": "minecraft:silk_touch", "levels": {"min": 1}}
+                      ]
+                    }
                   }
                 }
               ]
@@ -52,13 +54,6 @@
           "functions": [
             {"function": "minecraft:set_count", "count": {"min": 3, "max": 8}}
           ]
-        },
-        {
-          "type": "minecraft:item",
-          "name": "minecraft:bone",
-          "conditions": [
-            {"condition": "minecraft:survives_explosion"}
-          ]
         }
       ],
       "conditions": [
@@ -67,9 +62,11 @@
           "term": {
             "condition": "minecraft:match_tool",
             "predicate": {
-              "enchantments": [
-                {"enchantment": "minecraft:silk_touch", "levels": {"min": 1}}
-              ]
+              "predicates": {
+                "minecraft:enchantments": [
+                  {"enchantments": "minecraft:silk_touch", "levels": {"min": 1}}
+                ]
+              }
             }
           }
         }

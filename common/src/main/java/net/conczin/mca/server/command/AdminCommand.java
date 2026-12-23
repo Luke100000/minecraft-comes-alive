@@ -45,11 +45,15 @@ import java.util.stream.Stream;
 import static net.minecraft.ChatFormatting.*;
 
 public class AdminCommand {
-    private static final List<CompoundTag> storedVillagers = new ArrayList<>();
+    // Commands run on the server thread. Snapshots belong to this exact level in this session.
+    private static final Map<ServerLevel, List<CompoundTag>> storedVillagers = new WeakHashMap<>();
 
     public static void register(CommandDispatcher<CommandSourceStack> dispatcher) {
         dispatcher.register(Commands.literal("mca-admin")
                 .then(register("help", AdminCommand::displayHelp))
+                .then(register("diagnose", AdminCommand::diagnoseBuilding)
+                        .then(Commands.argument("verbose", BoolArgumentType.bool())
+                                .executes(AdminCommand::diagnoseBuildingVerbose)))
                 .then(register("clearLoadedVillagers", AdminCommand::clearLoadedVillagers))
                 .then(register("restoreClearedVillagers", AdminCommand::restoreClearedVillagers))
                 .then(register("forceBuildingType").then(Commands.argument("type", StringArgumentType.string()).executes(AdminCommand::forceBuildingType)).executes(AdminCommand::clearForcedBuildingType))
@@ -66,7 +70,7 @@ public class AdminCommand {
                 .then(register("removeVillageWithId").then(Commands.argument("id", IntegerArgumentType.integer()).executes(AdminCommand::removeVillageWithId)))
                 .then(register("convertVanillaVillagers").then(Commands.argument("radius", IntegerArgumentType.integer()).executes(AdminCommand::convertVanillaVillagers)))
                 .then(register("removeVillage").then(Commands.argument("name", StringArgumentType.string()).executes(AdminCommand::removeVillage)))
-                .then(register("buildingProcessingRate").then(Commands.argument("cooldown", IntegerArgumentType.integer()).executes(AdminCommand::buildingProcessingRate)))
+                .then(register("buildingProcessingRate").then(Commands.argument("cooldown", IntegerArgumentType.integer(1)).executes(AdminCommand::buildingProcessingRate)))
                 .then(register("overrideVillageRequirements")
                         .then(Commands.argument("target", EntityArgument.player())
                                 .then(Commands.argument("value", BoolArgumentType.bool())
@@ -81,7 +85,7 @@ public class AdminCommand {
             success(String.format(Locale.ROOT, "%d: %s with %d buildings and %d/%d villager(s)",
                             village.getId(),
                             village.getName(),
-                            village.getBuildings().size(),
+                            village.getStructureCount(),
                             village.getPopulation(),
                             village.getMaxPopulation()
                     ), ctx,
@@ -98,8 +102,7 @@ public class AdminCommand {
         if (collect.isEmpty()) {
             fail("Villager does not exist.", ctx);
         } else if (collect.size() == 1) {
-            collect.getFirst().setDeceased(true);
-            assumeDead(ctx, collect.getFirst().id());
+            assumeDead(ctx, collect.getFirst());
             success("Villager has been marked as deceased", ctx);
         } else {
             fail("Villager not unique, use uuid!", ctx);
@@ -112,8 +115,7 @@ public class AdminCommand {
         FamilyTree tree = FamilyTree.get(ctx.getSource().getLevel());
         Optional<FamilyTreeNode> node = tree.getOrEmpty(uuid);
         if (node.isPresent()) {
-            node.get().setDeceased(true);
-            assumeDead(ctx, uuid);
+            assumeDead(ctx, node.get());
             success("Villager has been marked as deceased", ctx);
         } else {
             fail("Villager does not exist.", ctx);
@@ -121,24 +123,12 @@ public class AdminCommand {
         return 0;
     }
 
-    private static void assumeDead(CommandContext<CommandSourceStack> ctx, UUID uuid) {
-        //remove from villages
+    private static void assumeDead(CommandContext<CommandSourceStack> ctx, FamilyTreeNode deceased) {
+        deceased.setDeceased(true);
+        deceased.endRelationshipOnDeath();
         for (Village village : VillageManager.get(ctx.getSource().getLevel())) {
-            village.removeResident(uuid);
+            village.removeResident(deceased.id());
         }
-
-        //remove spouse too
-        FamilyTree tree = FamilyTree.get(ctx.getSource().getLevel());
-        Optional<FamilyTreeNode> node = tree.getOrEmpty(uuid);
-        node.filter(n -> n.partner() != null).ifPresent(n -> n.updatePartner(null, RelationshipState.WIDOW));
-
-        //remove from player spouse
-        ctx.getSource().getLevel().players().forEach(player -> {
-            PlayerSaveData playerData = PlayerSaveData.get(player);
-            if (playerData.getPartnerUUID().orElse(Util.NIL_UUID).equals(uuid)) {
-                playerData.endRelationShip(RelationshipState.SINGLE);
-            }
-        });
     }
 
     private static int removeVillageWithId(CommandContext<CommandSourceStack> ctx) {
@@ -155,7 +145,7 @@ public class AdminCommand {
         int radius = IntegerArgumentType.getInteger(ctx, "radius");
         ServerLevel world = ctx.getSource().getLevel();
         world.getEntities(EntityType.VILLAGER, x -> true).stream().map(Villager.class::cast).forEach(v -> {
-            if (v.distanceTo(ctx.getSource().getEntity()) < radius) {
+            if (radius > 0 && v.distanceToSqr(ctx.getSource().getPosition()) < (double) radius * radius) {
                 SpawnQueue.getInstance().convert(v);
             }
         });
@@ -167,20 +157,11 @@ public class AdminCommand {
         if (player == null) return 0;
 
         VillageManager villages = VillageManager.get(ctx.getSource().getLevel());
-        Optional<Village> village = villages.findNearestVillage(player);
-
-        Optional<Building> building = village.flatMap(v -> v.getBuildings().values().stream().filter((b) ->
-                b.containsPos(player.blockPosition())).findAny());
-        if (building.isPresent()) {
-            if (building.get().getType().equals(type)) {
-                building.get().setTypeForced(false);
-                building.get().determineType();
-            } else {
-                building.get().setTypeForced(true);
-                building.get().setType(type);
-            }
-        } else {
+        VillageManager.BuildingEditResult result = villages.forceRoomType(player.blockPosition(), type);
+        if (result == VillageManager.BuildingEditResult.NO_BUILDING) {
             fail(Component.translatable("blueprint.noBuilding").getString(), ctx);
+        } else if (result == VillageManager.BuildingEditResult.INVALID_TYPE) {
+            fail(Component.translatable("blueprint.scan.invalid_type").getString(), ctx);
         }
         return 0;
     }
@@ -199,8 +180,8 @@ public class AdminCommand {
         if (collect.isEmpty()) {
             fail("No village with this name exists.", ctx);
         } else if (collect.size() > 1) {
-            success("Village deleted.", ctx);
-            fail("No village with this name exists.", ctx);
+            fail("More than one village has that name. Run /mca-admin listVillages in this dimension to find the village ID, "
+                    + "then use /mca-admin removeVillageWithId <id>.", ctx);
         } else if (VillageManager.get(ctx.getSource().getLevel()).removeVillage(collect.getFirst().getId())) {
             success("Village deleted.", ctx);
         } else {
@@ -212,6 +193,28 @@ public class AdminCommand {
     private static int buildingProcessingRate(CommandContext<CommandSourceStack> ctx) {
         int cooldown = IntegerArgumentType.getInteger(ctx, "cooldown");
         VillageManager.get(ctx.getSource().getLevel()).setBuildingCooldown(cooldown);
+        return 0;
+    }
+
+    private static int diagnoseBuilding(CommandContext<CommandSourceStack> ctx) {
+        return diagnoseBuilding(ctx, false);
+    }
+
+    private static int diagnoseBuildingVerbose(CommandContext<CommandSourceStack> ctx) {
+        return diagnoseBuilding(ctx, BoolArgumentType.getBool(ctx, "verbose"));
+    }
+
+    private static int diagnoseBuilding(CommandContext<CommandSourceStack> ctx, boolean verbose) {
+        ServerPlayer player = ctx.getSource().getPlayer();
+        if (player == null) {
+            fail("This command must be run by a player standing at the position to diagnose.", ctx);
+            return 0;
+        }
+
+        BuildingDiagnostics.Result result = BuildingDiagnostics.diagnose(
+                ctx.getSource().getLevel(), player.blockPosition(), verbose);
+        success("Building diagnose trace " + result.traceId() + ": " + result.position()
+                + " -> " + result.uiAction() + " | " + result.verdict(), ctx);
         return 0;
     }
 
@@ -279,13 +282,20 @@ public class AdminCommand {
     }
 
     private static int restoreClearedVillagers(CommandContext<CommandSourceStack> ctx) {
-        storedVillagers.forEach(tag ->
-                EntityType.create(TagValueInput.create(ProblemReporter.DISCARDING, ctx.getSource().getLevel().registryAccess(), tag), ctx.getSource().getLevel(), EntitySpawnReason.LOAD).ifPresent(v ->
-                        ctx.getSource().getLevel().addFreshEntity(v)
-                )
-        );
-        storedVillagers.clear();
-        success("Restored cleared villagers.", ctx);
+        ServerLevel level = ctx.getSource().getLevel();
+        List<CompoundTag> batch = storedVillagers.get(level);
+        if (batch == null || batch.isEmpty()) {
+            fail("No cleared villagers to restore in this dimension.", ctx);
+            return 0;
+        }
+        int total = batch.size();
+        batch.removeIf(tag -> EntityType.create(TagValueInput.create(ProblemReporter.DISCARDING, level.registryAccess(), tag), level, EntitySpawnReason.LOAD).filter(level::addFreshEntity).isPresent());
+        if (batch.isEmpty()) {
+            storedVillagers.remove(level);
+            success("Restored " + total + " cleared villagers.", ctx);
+        } else {
+            fail("Restored " + (total - batch.size()) + " of " + total + "; remaining villagers are available to retry.", ctx);
+        }
         return 0;
     }
 
@@ -298,11 +308,16 @@ public class AdminCommand {
     }
 
     private static int clearLoadedVillagers(final CommandContext<CommandSourceStack> ctx) {
-        storedVillagers.clear();
+        ServerLevel level = ctx.getSource().getLevel();
+        List<CompoundTag> batch = storedVillagers.computeIfAbsent(level, key -> new ArrayList<>());
+        if (!batch.isEmpty()) {
+            fail("Restore the previous batch in this dimension before clearing more villagers.", ctx);
+            return 0;
+        }
         getLoadedVillagers(ctx).forEach(v -> {
             TagValueOutput output = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, v.registryAccess());
             if (v.saveAsPassenger(output)) {
-                storedVillagers.add(output.buildResult());
+                batch.add(output.buildResult());
                 v.discard();
             }
         });
@@ -350,9 +365,10 @@ public class AdminCommand {
         sendMessage(player, WHITE + " /mca-admin forceChildGrowth " + GOLD + " - Force nearby children to grow.");
         sendMessage(player, WHITE + " /mca-admin clearLoadedVillagers " + GOLD + " - Clear all loaded villagers. " + RED + "(IRREVERSIBLE)");
         sendMessage(player, WHITE + " /mca-admin restoreClearedVillagers " + GOLD + " - Restores cleared villagers. ");
+        sendMessage(player, WHITE + " /mca-admin diagnose " + GOLD + " - Log Structure/Floor/Room traversal diagnostics for your position.");
 
-        sendMessage(player, WHITE + " /mca-admin listVillages " + GOLD + " - Prints a list of all villages.");
-        sendMessage(player, WHITE + " /mca-admin removeVillage id" + GOLD + " - Removed a village with given ID.");
+        sendMessage(player, WHITE + " /mca-admin listVillages " + GOLD + " - List villages and IDs in the current dimension.");
+        sendMessage(player, WHITE + " /mca-admin removeVillageWithId <id> " + GOLD + " - Remove the village with this ID.");
 
         sendMessage(player, WHITE + " /mca-admin convertVanillaVillagers radius" + GOLD + " - Convert vanilla villagers in the given radius");
 
@@ -361,8 +377,7 @@ public class AdminCommand {
         sendMessage(player, WHITE + " /mca-admin resetPlayerData " + GOLD + " - Resets genetics.");
         sendMessage(player, WHITE + " /mca-admin resetMarriage " + GOLD + " - Resets your marriage.");
 
-        sendMessage(player, WHITE + " /mca-admin listVillages " + GOLD + " - List all known villages.");
-        sendMessage(player, WHITE + " /mca-admin removeVillage " + GOLD + " - Remove a given village.");
+        sendMessage(player, WHITE + " /mca-admin removeVillage <name> " + GOLD + " - Remove a village by its unique name.");
         sendMessage(player, WHITE + " /mca-admin overrideVillageRequirements <player> <true|false> " + GOLD + " - Toggles ignoring village requirements for the target player.");
 
         sendMessage(player, DARK_RED + "--- " + GOLD + "GLOBAL COMMANDS" + DARK_RED + " ---");

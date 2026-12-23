@@ -2,10 +2,13 @@ package net.conczin.mca.network;
 
 import net.conczin.mca.Config;
 import net.conczin.mca.MCAClient;
+import net.conczin.mca.block.TombstoneBlock;
 import net.conczin.mca.client.book.Book;
 import net.conczin.mca.client.book.CivilRegistryBook;
 import net.conczin.mca.client.gui.*;
-import net.conczin.mca.client.resources.ClientSkinCatalog;
+import net.conczin.mca.client.render.DynamicSkinCache;
+import net.conczin.mca.client.render.layer.FaceLayer;
+import net.conczin.mca.client.resources.ClientAppearanceCatalog;
 import net.conczin.mca.client.tts.SpeechManager;
 import net.conczin.mca.entity.VillagerEntityMCA;
 import net.conczin.mca.entity.VillagerLike;
@@ -20,6 +23,7 @@ import net.minecraft.client.gui.components.toasts.SystemToast;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.MutableComponent;
+import net.minecraft.resources.Identifier;
 import net.minecraft.util.ProblemReporter;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Entity;
@@ -96,12 +100,22 @@ public class ClientHandlerImpl implements ClientHandler {
                 }
                 break;
             case FAMILY_TREE:
-                client.setScreen(new FamilyTreeSearchScreen());
+                if (client.player != null) {
+                    client.setScreen(new FamilyTreeScreen(client.player.getUUID()));
+                }
                 break;
             case VILLAGER_TRACKER:
                 client.setScreen(new VillagerTrackerSearchScreen());
                 break;
             default:
+        }
+    }
+
+    @Override
+    public void handleTombstoneEditor(OpenTombstoneEditorMessage message) {
+        if (client.level != null && client.level.getBlockEntity(message.pos()) instanceof TombstoneBlock.Data data
+                && data.getBlockState().getBlock() instanceof TombstoneBlock block) {
+            client.setScreen(new TombstoneEditScreen(message.pos(), block, data));
         }
     }
 
@@ -114,7 +128,7 @@ public class ClientHandlerImpl implements ClientHandler {
     public void handleFamilyTreeResponse(GetFamilyTreeResponse message) {
         Screen screen = client.screen;
         if (screen instanceof FamilyTreeScreen gui) {
-            gui.setFamilyData(message.uuid(), message.family());
+            gui.acceptFamilyData(message);
         }
     }
 
@@ -209,8 +223,10 @@ public class ClientHandlerImpl implements ClientHandler {
     @Override
     public void handleFamilyTreeUUIDResponse(FamilyTreeUUIDResponse response) {
         Screen screen = client.screen;
-        if (screen instanceof FamilyTreeSearchScreen gui) {
-            gui.setList(response.list());
+        if (screen instanceof FamilyTreeScreen gui) {
+            gui.setSearchResults(response.requestId(), response.search(), response.list());
+        } else if (screen instanceof FamilyTreeSearchScreen gui) {
+            gui.setList(response.requestId(), response.search(), response.list());
         }
     }
 
@@ -224,17 +240,56 @@ public class ClientHandlerImpl implements ClientHandler {
     }
 
     @Override
-    public void handleCustomSkinListResponse(CustomSkinListResponse message) {
-        Screen screen = client.screen;
-        ClientSkinCatalog.installServerDelta(message.clothing(), message.bodySkins(), message.layeredHair(), message.hairStyles(), message.hair());
-        if (screen instanceof SkinListUpdateListener gui) {
-            gui.skinListUpdatedCallback();
+    public void handleAppearanceCatalogSync(AppearanceCatalogSync message) {
+        ClientAppearanceCatalog.installServerSnapshot(
+                message.clothing(),
+                message.bodySkins(),
+                message.layeredHair(),
+                message.hairStyles(),
+                message.hair(),
+                message.eyes()
+        );
+        appearanceCatalogReplaced();
+    }
+
+    @Override
+    public void handleAppearanceCatalogUnavailable() {
+        ClientAppearanceCatalog.serverUnavailable();
+        appearanceCatalogReplaced();
+    }
+
+    private void appearanceCatalogReplaced() {
+        FaceLayer.clearGeneratedEyeTextureCache();
+        DynamicSkinCache.clear();
+        if (client.screen instanceof AppearanceCatalogUpdateListener gui) {
+            gui.appearanceCatalogUpdated();
+        }
+    }
+
+    @Override
+    public void handleAppearanceClothingUpdate(AppearanceClothingUpdate message) {
+        if (ClientAppearanceCatalog.applyClothingUpdate(message.identifier(), message.effectiveClothing())) {
+            appearanceEntryUpdated(message.identifier());
+        }
+    }
+
+    @Override
+    public void handleAppearanceHairUpdate(AppearanceHairUpdate message) {
+        if (ClientAppearanceCatalog.applyHairUpdate(message.identifier(), message.customHair(), message.effectiveStyle())) {
+            appearanceEntryUpdated(message.identifier());
+        }
+    }
+
+    private void appearanceEntryUpdated(String identifier) {
+        DynamicSkinCache.invalidateSourceTexture(Identifier.tryParse(identifier));
+        if (client.screen instanceof AppearanceCatalogUpdateListener listener) {
+            listener.appearanceCatalogUpdated();
         }
     }
 
     @Override
     public void handleDestinyGuiRequest(OpenDestinyGuiRequest message) {
-        MCAClient.getDestinyManager().requestOpen(message.allowTeleportation());
+        MCAClient.getDestinyManager().requestOpen(message.allowTeleportation(), message.destinations());
     }
 
     @Override
@@ -251,20 +306,18 @@ public class ClientHandlerImpl implements ClientHandler {
     }
 
     @Override
-    public void handleCustomSkinsChangedMessage(CustomSkinsChangedMessage message) {
-        ClientSkinCatalog.markCustomSkinsOutdated();
-    }
-
-    @Override
     public void handleCivilRegistryResponse(CivilRegistryResponse response) {
         Screen screen = client.screen;
         if (screen instanceof ExtendedBookScreen extendedBookScreen && (extendedBookScreen.getBook() instanceof CivilRegistryBook civilRegistryBook)) {
-            civilRegistryBook.receive(response.getIndex(), response.getLines());
+            civilRegistryBook.receive(response);
+            extendedBookScreen.refreshPageCount();
         }
     }
 
     @Override
     public void handleBuildingPolymorph(BuildingPolymorphMessage message) {
-        client.setScreen(new BuildingPolymorphScreen(message.matchingTypes(), message.scanPos(), message.isRoom()));
+        client.setScreen(new BuildingPolymorphScreen(
+                message.matchingTypes(), message.scanPos(), message.action(),
+                message.expectedTargetId(), client.screen));
     }
 }

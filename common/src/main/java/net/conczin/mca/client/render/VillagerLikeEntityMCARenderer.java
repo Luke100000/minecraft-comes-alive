@@ -3,69 +3,51 @@ package net.conczin.mca.client.render;
 import com.mojang.blaze3d.vertex.PoseStack;
 import net.conczin.mca.Config;
 import net.conczin.mca.client.gui.VillagerEditorScreen;
-import net.conczin.mca.client.model.VillagerEntityBaseModelMCA;
-import net.conczin.mca.client.model.VillagerEntityModelMCA;
+import net.conczin.mca.client.model.MCAArmorModel;
+import net.conczin.mca.client.model.MCAModelLayers;
+import net.conczin.mca.client.model.MCAModelMorphology;
+import net.conczin.mca.client.model.VillagerOverlayModel;
+import net.conczin.mca.client.model.VillagerPlayerModel;
+import net.conczin.mca.client.render.layer.ClothingLayer;
+import net.conczin.mca.client.render.layer.VillagerLayer;
 import net.conczin.mca.entity.Infectable;
 import net.conczin.mca.entity.VillagerLike;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.model.HumanoidModel;
-import net.minecraft.client.model.geom.builders.CubeDeformation;
-import net.minecraft.client.model.geom.builders.LayerDefinition;
-import net.minecraft.client.model.geom.builders.MeshDefinition;
+import net.minecraft.client.model.geom.ModelLayerLocation;
+import net.minecraft.client.model.geom.ModelLayers;
+import net.minecraft.client.model.player.PlayerModel;
 import net.minecraft.client.renderer.entity.ArmorModelSet;
 import net.minecraft.client.renderer.entity.EntityRendererProvider;
 import net.minecraft.client.renderer.entity.HumanoidMobRenderer;
 import net.minecraft.client.renderer.entity.layers.HumanoidArmorLayer;
-import net.minecraft.client.renderer.rendertype.RenderType;
+import net.minecraft.client.renderer.entity.state.AvatarRenderState;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.InteractionHand;
-import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.HumanoidArm;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.ItemUseAnimation;
-import org.jetbrains.annotations.Nullable;
-import java.util.Set;
+import org.jspecify.annotations.Nullable;
 
-@SuppressWarnings({"rawtypes", "unchecked"})
-public class VillagerLikeEntityMCARenderer<T extends Mob & VillagerLike<T>>
-    extends HumanoidMobRenderer<T, VillagerRenderState, VillagerEntityModelMCA> {
-    private static final Identifier TEXTURE = Identifier.parse("textures/entity/steve.png");
-    private static final float BABY_SITTING_OFFSET_Y = 0.6F;
+public abstract class VillagerLikeEntityMCARenderer<T extends Mob & VillagerLike<T>>
+        extends HumanoidMobRenderer<T, AvatarRenderState, PlayerModel> {
+    private final PlayerModel wideModel;
+    private final PlayerModel slimModel;
 
-    public VillagerLikeEntityMCARenderer(EntityRendererProvider.Context ctx, VillagerEntityModelMCA model) {
-        super(ctx, model, 0.5F);
-        addLayer(new HumanoidArmorLayer<>(this, createArmorModelSet(), ctx.getEquipmentRenderer()));
-    }
-
-    private ArmorModelSet<VillagerEntityBaseModelMCA> createArmorModelSet() {
-        return new ArmorModelSet<>(
-            createArmorModel(0.55F, EquipmentSlot.HEAD),
-            createArmorModel(0.55F, EquipmentSlot.CHEST),
-            createArmorModel(0.3F, EquipmentSlot.LEGS),
-            createArmorModel(0.55F, EquipmentSlot.FEET)
-        );
-    }
-
-    private VillagerEntityBaseModelMCA createArmorModel(float dilation, EquipmentSlot slot) {
-        MeshDefinition mesh = VillagerEntityBaseModelMCA.getModelData(new CubeDeformation(dilation));
-        if (slot == EquipmentSlot.HEAD) {
-            mesh.getRoot().retainPartsAndChildren(armorParts(slot));
-        } else {
-            mesh.getRoot().retainExactParts(armorParts(slot));
-        }
-        return new VillagerEntityBaseModelMCA(LayerDefinition.create(mesh, 64, 32).bakeRoot());
-    }
-
-    private Set<String> armorParts(EquipmentSlot slot) {
-        return switch (slot) {
-            case HEAD -> Set.of("head");
-            case CHEST -> Set.of("body", "left_arm", "right_arm", "breasts");
-            case LEGS -> Set.of("left_leg", "right_leg", "body");
-            case FEET -> Set.of("left_leg", "right_leg");
-            default -> throw new IllegalStateException("No armor model parts for slot: " + slot);
-        };
+    protected VillagerLikeEntityMCARenderer(EntityRendererProvider.Context ctx, ModelLayerLocation face,
+                                            ModelLayerLocation clothing, ModelLayerLocation slimClothing,
+                                            ModelLayerLocation hair) {
+        super(ctx, new VillagerPlayerModel(ctx.bakeLayer(ModelLayers.PLAYER), false), 0.5F);
+        this.wideModel = model;
+        this.slimModel = new VillagerPlayerModel(ctx.bakeLayer(ModelLayers.PLAYER_SLIM), true);
+        addLayer(new HumanoidArmorLayer<>(this,
+                ArmorModelSet.bake(MCAModelLayers.VILLAGER_ARMOR, ctx.getModelSet(), MCAArmorModel<AvatarRenderState>::new),
+                ctx.getEquipmentRenderer()));
+        VillagerLayer.install(ctx, this, layers, face, hair, false,
+                new ClothingLayer(this, new VillagerOverlayModel(ctx.bakeLayer(clothing), false), false),
+                new ClothingLayer(this, new VillagerOverlayModel(ctx.bakeLayer(slimClothing), true), true));
     }
 
     @Override
@@ -90,57 +72,65 @@ public class VillagerLikeEntityMCARenderer<T extends Mob & VillagerLike<T>>
     }
 
     @Override
-    public void extractRenderState(T entity, VillagerRenderState state, float partialTicks) {
+    public void extractRenderState(T entity, AvatarRenderState state, float partialTicks) {
         super.extractRenderState(entity, state, partialTicks);
+        VillagerRenderState villagerState = (VillagerRenderState) state;
         VillagerStateHolder holder = VillagerStateHolder.require(state);
         holder.mca$setVillagerRenderData(VillagerRenderData.create(VillagerLike.PlayerModel.VILLAGER, entity));
-        state.panicAnimationProgress = entity.getVillagerBrain().getPanicAnimationProgress(partialTicks);
+        villagerState.panicAnimationProgress = entity.getVillagerBrain().getPanicAnimationProgress(partialTicks);
         VillagerRenderStateHooks.extractScaledBounds(entity, state);
+        villagerState.wideBody = DynamicSkinCache.BodyTextures.resolve(VillagerVisuals.require(state));
+        villagerState.body = villagerState.wideBody.forVillager();
+        villagerState.vanillaBaby = state.isBaby;
+        state.isBaby = false;
     }
 
     @Override
-    protected void scale(VillagerRenderState state, PoseStack matrices) {
-        VillagerVisuals visuals = VillagerVisuals.require(state);
-        float height = visuals.rawVerticalScaleFactor();
-        float width = visuals.rawHorizontalScaleFactor();
-        matrices.scale(width, height, width);
-        if (visuals.baby() && !state.isPassenger) {
-            matrices.translate(0.0F, BABY_SITTING_OFFSET_Y, 0.0F);
-        }
-    }
-
-    @Nullable
-    @Override
-    protected RenderType getRenderType(VillagerRenderState state, boolean showBody, boolean translucent, boolean showOutlines) {
-        //setting the type to null prevents it from rendering
-        //we need a skin layer anyway because of the color
-        return null;
+    protected void scale(AvatarRenderState state, PoseStack matrices) {
+        model = ((VillagerRenderState) state).body.slim() ? slimModel : wideModel;
+        MCAModelMorphology.applyBodyScale(matrices, VillagerVisuals.require(state), state.isPassenger);
     }
 
     @Override
     protected boolean shouldShowName(T villager, double distanceToCameraSq) {
         Player player = Minecraft.getInstance().player;
         return villager.getCustomName() != null
-               && !(Minecraft.getInstance().screen instanceof VillagerEditorScreen)
-               && player != null
-               && Config.getInstance().showNameTags
-               && player.distanceToSqr(villager) < Math.pow(Config.getInstance().nameTagDistance, 2.0f)
-               && !villager.isInvisibleTo(player);
+                && !(Minecraft.getInstance().screen instanceof VillagerEditorScreen)
+                && player != null
+                && Config.getInstance().showNameTags
+                && player.distanceToSqr(villager) < Math.pow(Config.getInstance().nameTagDistance, 2.0f)
+                && !villager.isInvisibleTo(player);
     }
 
     @Override
-    public Identifier getTextureLocation(VillagerRenderState state) {
-        if (state instanceof VillagerStateHolder holder) {
-            VillagerVisuals visuals = holder.mca$getVisuals();
-            if (visuals != null) {
-                return DynamicSkinCache.getOrCreateStitchedSkin(visuals);
-            }
+    public Identifier getTextureLocation(AvatarRenderState state) {
+        return DynamicSkinCache.getOrCreateStitchedSkin(VillagerVisuals.require(state));
+    }
+
+    @Override
+    protected net.minecraft.client.renderer.rendertype.RenderType getRenderType(AvatarRenderState state,
+            boolean showBody, boolean translucent, boolean glowing) {
+        Identifier skin = getBaseTexture(state);
+        if (translucent) {
+            return net.minecraft.client.renderer.rendertype.RenderTypes.entityTranslucentCullItemTarget(skin);
         }
-        return TEXTURE;
+        if (showBody) {
+            return net.minecraft.client.renderer.rendertype.RenderTypes.entityCutout(skin);
+        }
+        return glowing ? net.minecraft.client.renderer.rendertype.RenderTypes.outline(skin) : null;
+    }
+
+    public Identifier getBaseTexture(AvatarRenderState state) {
+        Identifier skin = ((VillagerRenderState) state).body.skin();
+        return skin != null ? skin : DynamicSkinCache.EMPTY_LIBRARY_TEXTURE;
+    }
+
+    public @Nullable Identifier clothingTexture(AvatarRenderState state) {
+        return ((VillagerRenderState) state).body.clothes();
     }
 
     @Override
-    protected boolean isShaking(VillagerRenderState state) {
+    protected boolean isShaking(AvatarRenderState state) {
         return VillagerVisuals.require(state).infectionProgress() > Infectable.FEVER_THRESHOLD;
     }
 }

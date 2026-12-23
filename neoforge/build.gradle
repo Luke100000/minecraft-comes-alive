@@ -1,3 +1,7 @@
+import groovy.xml.XmlSlurper
+import java.nio.file.Files
+import java.time.Duration
+
 import net.neoforged.minecraftdependencies.MinecraftDistribution
 import net.neoforged.minecraftdependencies.OperatingSystem as NeoForgeOperatingSystem
 
@@ -7,6 +11,7 @@ plugins {
 }
 
 dependencies {
+    compileOnly "net.conczin:immersive_melodies:${immersive_melodies_version}+${minecraft_version}+neoforge"
     implementation(jarJar(
             "io.github.llamalad7:mixinextras-neoforge:${mixin_extras_version}"
     )) {
@@ -16,11 +21,61 @@ dependencies {
         }
     }
     runtimeOnly "maven.modrinth:sodium:${sodium_neoforge_version}"
+    runtimeOnly "maven.modrinth:lithium:${lithium_neoforge_version}"
     runtimeOnly "maven.modrinth:jei:${jei_neoforge_version}"
+    runtimeOnly "net.mezzdev.config:mezz_config-${minecraft_version}-neoforge:${mezz_config_version}"
     //runtimeOnly "maven.modrinth:iris:${iris_neoforge_version}"
     runtimeOnly "maven.modrinth:ferrite-core:${ferritecore_neoforge_version}"
     runtimeOnly "maven.modrinth:immediatelyfast:${immediatelyfast_neoforge_version}"
     runtimeOnly "maven.modrinth:packet-fixer:${packetfixer_neoforge_version}"
+    runtimeOnly "maven.modrinth:entity-model-features:${emf_neoforge_version}"
+    runtimeOnly "maven.modrinth:entitytexturefeatures:${etf_neoforge_version}"
+}
+
+def focusedGameTest = providers.gradleProperty('mcaGameTest')
+// Java registration resolves classes, methods and native test names. Do not parse Java source here.
+def validateFocusedGameTest = { String rawSelector ->
+    if (!(rawSelector.trim() ==~ /[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*(?:#[A-Za-z_$][\w$]*)?/)) {
+        throw new GradleException("Invalid mcaGameTest selector '$rawSelector'; expected ClassName or ClassName#methodName")
+    }
+}
+
+def expectedTests = file('run-gametest/gametest-expected.txt')
+def gameTestReport = file('run-gametest/gametest-results.xml')
+tasks.matching { it.name == 'runGameTestServer' }.configureEach {
+    // Vanilla can wait for chunks before the gameplay timeout starts. Bound the whole JVM separately.
+    timeout.set(Duration.ofMinutes(60))
+    outputs.upToDateWhen { false }
+    doFirst {
+        Files.deleteIfExists(expectedTests.toPath())
+        Files.deleteIfExists(gameTestReport.toPath())
+    }
+    doLast {
+        if (!expectedTests.isFile() || !gameTestReport.isFile()) {
+            throw new GradleException('GameTest server did not produce both a fresh MCA test selection and XML report')
+        }
+        def expected = expectedTests.readLines('UTF-8') as Set
+        if (!expected || expected.contains('')) {
+            throw new GradleException('No eligible MCA GameTests were selected')
+        }
+        // The 26.x report uses nested <testsuite> elements; classname is the template, not the test.
+        def report = new XmlSlurper(false, false, false).parse(gameTestReport)
+        def seen = new TreeSet<String>()
+        def duplicates = new TreeSet<String>()
+        def failed = new TreeSet<String>()
+        report.depthFirst().findAll { it.name() == 'testcase' }.each { row ->
+            String id = row.@name.text()
+            if (!seen.add(id)) duplicates.add(id)
+            if (row.failure.size() || row.error.size() || row.skipped.size()) failed.add(id)
+        }
+        def missing = expected - seen
+        // The native runner also registers the vanilla smoke test. Never ignore its failures.
+        def unexpected = seen - expected - ['minecraft:always_pass']
+        if (missing || unexpected || duplicates || failed) {
+            throw new GradleException("MCA GameTest mismatch: missing=$missing unexpected=$unexpected duplicate=$duplicates failed/skipped=$failed")
+        }
+        logger.lifecycle("Verified all ${expected.size()} MCA GameTests against the fresh XML report")
+    }
 }
 
 neoForge {
@@ -43,6 +98,56 @@ neoForge {
         }
         server {
             server()
+        }
+        gameTestServer {
+            type.set('gameTestServer')
+            gameDirectory = file('run-gametest/')
+            ideName = "NeoForge GameTest Server (${project.path})"
+            systemProperty('neoforge.enabledGameTestNamespaces', "${mod_id},minecraft")
+            systemProperty('mca.gametest.enabled', 'true')
+            systemProperty('mca.gametest.repairChunkTickets', 'true')
+            systemProperty('mca.gametest.smallBatches', 'true')
+            programArguments.addAll '--report', 'gametest-results.xml'
+            focusedGameTest.orNull?.with { selectedGameTest ->
+                selectedGameTest.split(',', -1).each { validateFocusedGameTest(it) }
+                systemProperty('mca.gametest.select', selectedGameTest)
+            }
+        }
+        benchmarkGameTestServer {
+            type.set('gameTestServer')
+            gameDirectory = file('run-abbenchmark/')
+            ideName = "NeoForge A/B GameTest Server (${project.path})"
+            // 26.x selects registered test IDs, not the legacy annotation namespace.
+            programArguments.addAll '--tests', 'mca:pathfindingabgametests/*'
+            systemProperty('mca.gametest.repairChunkTickets', 'true')
+            systemProperty('mca.pathABBenchmark', 'true')
+        }
+        benchmarkOpenGameTestServer {
+            type.set('gameTestServer')
+            gameDirectory = file('run-abopen/')
+            ideName = "NeoForge Open-Only Path Benchmark (${project.path})"
+            programArguments.addAll '--tests', 'mca:openpathabgametests/*'
+            systemProperty('mca.gametest.repairChunkTickets', 'true')
+            systemProperty('mca.pathABBenchmark', 'true')
+            systemProperty('mca.pathABOpenOnly', 'true')
+        }
+        searchBudgetGameTestServer {
+            type.set('gameTestServer')
+            def horizon = providers.gradleProperty('mcaSearchHorizon').getOrElse('160')
+            def nodeCap = providers.gradleProperty('mcaSearchNodeCap').getOrElse('0')
+            def runLabel = providers.gradleProperty('mcaSearchRun').getOrElse('first')
+            if (!(horizon ==~ /\d+/) || !(nodeCap ==~ /\d+/) || !(runLabel ==~ /[a-z0-9-]+/)) {
+                throw new GradleException('Search experiment settings must be numeric with a simple run label')
+            }
+            // Each alternative gets its own disposable world; never use a player's save.
+            gameDirectory = file("run-searchbudget-${horizon}-${nodeCap}-${runLabel}/")
+            programArguments.addAll '--tests', 'mca:pathsearchbudgetgametests/*'
+            // Use the same 26.x batch-readiness repair as normal GameTests.
+            systemProperty('mca.gametest.repairChunkTickets', 'true')
+            systemProperty('mca.pathSearchBenchmark', 'true')
+            systemProperty('mca.pathSearchHorizon', horizon)
+            systemProperty('mca.pathSearchNodeCap', nodeCap)
+            // Work-count experiment, not a release CPU comparison: keep diagnostics enabled.
         }
     }
     mods {

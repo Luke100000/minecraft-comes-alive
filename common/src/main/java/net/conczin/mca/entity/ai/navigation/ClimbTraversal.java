@@ -1,13 +1,11 @@
 package net.conczin.mca.entity.ai.navigation;
 
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.Direction;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.level.Level;
-import net.minecraft.world.level.block.LadderBlock;
-import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.pathfinder.Node;
 import net.minecraft.world.level.pathfinder.Path;
 import net.minecraft.world.phys.Vec3;
@@ -22,7 +20,6 @@ final class ClimbTraversal {
     private static final double VERTICAL_SPEED = 0.16D;
     private static final double HORIZONTAL_SPEED = 0.12D;
     private static final double HORIZONTAL_GAIN = 0.35D;
-    private static final double LADDER_ENTRY_OFFSET = 0.1D;
     private static final double ASCENT_NODE_TOLERANCE = 0.20D;
     private static final double DESCENT_NODE_TOLERANCE = 0.08D;
     private static final double EXIT_HEIGHT_TOLERANCE = 0.25D;
@@ -33,14 +30,14 @@ final class ClimbTraversal {
     private final Mob mob;
     private final Level level;
     private int lastMovementControlTick = Integer.MIN_VALUE;
-    private double lastControlledVerticalVelocity = Double.NaN;
+    private double lastControlledVerticalVelocity;
 
     ClimbTraversal(Mob mob, Level level) {
         this.mob = mob;
         this.level = level;
     }
 
-    boolean isActive(@Nullable Path path, int navigationTick) {
+    boolean hasPathContext(@Nullable Path path, int navigationTick) {
         return this.lastMovementControlTick == navigationTick || resolve(path) != null;
     }
 
@@ -50,27 +47,58 @@ final class ClimbTraversal {
         }
 
         Context context = resolve(path);
-        return context != null && ownsMotion(context);
+        return context != null && ownsMotion(context) && !needsLadderJump(path, context);
     }
 
-    double controlledVerticalVelocity(int navigationTick) {
-        return this.lastMovementControlTick == navigationTick
-                ? this.lastControlledVerticalVelocity
-                : Double.NaN;
+    Vec3 adjustTravelMovement(Vec3 movement, int navigationTick) {
+        if (this.lastMovementControlTick != navigationTick) {
+            return movement;
+        }
+        return new Vec3(movement.x(), this.lastControlledVerticalVelocity, movement.z());
+    }
+
+    boolean isDescendingScaffolding(@Nullable Path path, int navigationTick) {
+        if (this.lastMovementControlTick != navigationTick || this.lastControlledVerticalVelocity >= 0.0D) {
+            return false;
+        }
+
+        Context context = resolve(path);
+        return context != null
+                && this.level.getBlockState(context.climbableNode().asBlockPos()).is(Blocks.SCAFFOLDING);
+    }
+
+    void holdPosition(int navigationTick) {
+        if (!this.mob.onClimbable()) {
+            return;
+        }
+        // The brain runs after navigation and before travel. Claim this travel step
+        // immediately; a queued request would be consumed one navigation tick late.
+        this.lastMovementControlTick = navigationTick;
+        this.lastControlledVerticalVelocity = 0.0D;
+        Vec3 movement = this.mob.getDeltaMovement();
+        this.mob.setDeltaMovement(movement.x, 0.0D, movement.z);
     }
 
     void tick(@Nullable Path path, double speedModifier, int navigationTick) {
         Context context = resolve(path);
-        if (context == null) {
+        if (context == null || !ownsMotion(context)) {
             return;
         }
 
-        double controlledY = calculateVerticalVelocity(context);
-        if (!Double.isNaN(controlledY)) {
-            this.lastMovementControlTick = navigationTick;
-            this.lastControlledVerticalVelocity = controlledY;
+        // A ladder one rung above the hall requires a normal jump. Do not
+        // claim climb velocity before contact or the villager suppresses it.
+        if (needsLadderJump(path, context)) {
+            if (this.mob.onGround() && this.mob.blockPosition().equals(BlockPos.containing(context.anchor()).below())) {
+                this.mob.getJumpControl().jump();
+            }
+            return;
         }
-        applyMotion(context, controlledY, speedModifier);
+
+        boolean entering = !this.mob.onClimbable() && !isContinuingExit(context);
+        double controlledY = verticalVelocity(context, entering);
+        this.lastMovementControlTick = navigationTick;
+        this.lastControlledVerticalVelocity = controlledY;
+        applyMotion(context, entering, controlledY, speedModifier);
     }
 
     /**
@@ -83,9 +111,8 @@ final class ClimbTraversal {
             return false;
         }
 
-        if (hasReachedPartialHeightClimbable(context)) {
-            path.advance();
-            return true;
+        if (!ownsMotion(context)) {
+            return false;
         }
 
         if (this.mob.onClimbable()
@@ -102,7 +129,7 @@ final class ClimbTraversal {
                         : context.verticalDirection() < 0
                         ? DESCENT_NODE_TOLERANCE
                         : ASCENT_NODE_TOLERANCE;
-                reached = hasReachedHeight(context.targetNode().y, context.verticalDirection(), tolerance);
+                reached = hasReachedHeight(context.target().y, context.verticalDirection(), tolerance);
             }
 
             if (reached) {
@@ -133,16 +160,28 @@ final class ClimbTraversal {
 
         Node nextNode = path.getNode(nextNodeIndex);
         if (isClimbable(nextNode.asBlockPos())) {
+            Vec3 anchor = climbPosition(path, nextNodeIndex);
             Node followingNode = nextNodeIndex + 1 < path.getNodeCount()
                     ? path.getNode(nextNodeIndex + 1)
                     : null;
             boolean exitsClimbable = followingNode != null
                     && !isClimbable(followingNode.asBlockPos());
+            if (exitsClimbable && followingNode.y > nextNode.y && nextNodeIndex > 0
+                    && this.mob.getY() >= anchor.y
+                    && this.level.getBlockState(nextNode.asBlockPos()).is(Blocks.SCAFFOLDING)) {
+                Node previousNode = path.getNode(nextNodeIndex - 1);
+                if (previousNode.x == nextNode.x && previousNode.z == nextNode.z
+                        && previousNode.y == nextNode.y + 1) {
+                    // Consume the incoming rung even on exact contact before steering toward its higher exit.
+                    return new Context(nextNode, nextNode, anchor, anchor, true, -1);
+                }
+            }
             return new Context(
                     nextNode,
                     exitsClimbable ? followingNode : nextNode,
+                    anchor,
+                    exitsClimbable ? climbPosition(path, nextNodeIndex + 1) : anchor,
                     true,
-                    exitsClimbable,
                     getVerticalDirection(path, nextNodeIndex)
             );
         }
@@ -153,8 +192,9 @@ final class ClimbTraversal {
                 return new Context(
                         previousNode,
                         nextNode,
+                        climbPosition(path, nextNodeIndex - 1),
+                        climbPosition(path, nextNodeIndex),
                         false,
-                        true,
                         getVerticalDirection(path, nextNodeIndex - 1)
                 );
             }
@@ -165,7 +205,10 @@ final class ClimbTraversal {
 
     @Nullable
     private Context resolveCompleted(Path path) {
-        if (!this.mob.onClimbable()) {
+        // A partial route may end partway up a decorative vine with no exit.
+        // Its exhausted endpoint is not an arrived climb target: release motion
+        // so gravity can return the mob to support instead of holding it forever.
+        if (!path.canReach() || !this.mob.onClimbable()) {
             return null;
         }
 
@@ -175,13 +218,17 @@ final class ClimbTraversal {
             return null;
         }
 
-        return new Context(
-                endNode,
-                endNode,
-                true,
-                false,
-                getVerticalDirection(path, endNodeIndex)
-        );
+        Vec3 anchor = climbPosition(path, endNodeIndex);
+        return new Context(endNode, endNode, anchor, anchor, true, getVerticalDirection(path, endNodeIndex));
+    }
+
+    private Vec3 climbPosition(Path path, int index) {
+        // Sable projects the active waypoint at sub-block precision. Other nodes expose block
+        // positions only. Wide mobs also need the rung center instead of vanilla's width offset.
+        if (index == path.getNextNodeIndex() && this.mob.getBbWidth() < 1.0F) {
+            return path.getNextEntityPos(this.mob);
+        }
+        return PathNodeGeometry.climbingPosition(path.getNodePos(index));
     }
 
     private static int getVerticalDirection(Path path, int climbableNodeIndex) {
@@ -189,78 +236,44 @@ final class ClimbTraversal {
         if (climbableNodeIndex + 1 < path.getNodeCount()) {
             Node followingNode = path.getNode(climbableNodeIndex + 1);
             int direction = Integer.compare(followingNode.y, climbableNode.y);
-            if (direction != 0) {
+            // The first exit can be horizontal even when a later segment descends.
+            if (direction != 0 || climbableNodeIndex == 0) {
                 return direction;
             }
         }
 
         if (climbableNodeIndex > 0) {
             Node previousNode = path.getNode(climbableNodeIndex - 1);
-            int direction = Integer.compare(climbableNode.y, previousNode.y);
-            if (direction != 0) {
-                return direction;
-            }
+            return Integer.compare(climbableNode.y, previousNode.y);
         }
 
         return Integer.compare(path.getTarget().getY(), climbableNode.y);
     }
 
-    private boolean hasReachedPartialHeightClimbable(Context context) {
-        if (this.mob.onClimbable() || !this.mob.onGround()) {
-            return false;
-        }
-
-        Node climbableNode = context.climbableNode();
-        if (this.mob.blockPosition().getY() >= climbableNode.y
-                || Mth.floor(this.mob.getY() + 0.5D) != climbableNode.y
-                || Math.abs(this.mob.getY() - climbableNode.y) >= 1.0D) {
-            return false;
-        }
-
-        return isHorizontallyAlignedWithClimbable(climbableNode);
-    }
-
-    private void applyMotion(Context context, double controlledY, double speedModifier) {
-        if (Double.isNaN(controlledY)) {
-            return;
-        }
-
-        BlockPos climbablePos = findAttachedClimbable(context.climbableNode().asBlockPos());
-        Vec3 anchor = getClimbableAnchor(climbablePos);
-        double targetY = context.targetNode().y;
-        boolean continuingUpwardExit = !this.mob.onClimbable() && isContinuingUpwardExit(context);
-        boolean continuingDownwardExit = isContinuingDownwardExit(context);
-
-        if (!this.mob.onClimbable() && !continuingUpwardExit && !continuingDownwardExit) {
-            this.mob.getMoveControl().setWantedPosition(
-                    anchor.x(),
-                    context.climbableNode().y,
-                    anchor.z(),
-                    speedModifier
-            );
-            this.mob.setDeltaMovement(
-                    horizontalVelocity(anchor.x() - this.mob.getX()),
-                    controlledY,
-                    horizontalVelocity(anchor.z() - this.mob.getZ())
-            );
-            return;
-        }
-
-        boolean readyForHorizontalExit = isReadyForHorizontalExit(context, targetY);
-        boolean needsEarlyDownwardClearance = isLowerExit(context);
+    private void applyMotion(Context context, boolean entering, double controlledY, double speedModifier) {
+        Vec3 anchor = context.anchor();
+        double targetY = entering ? anchor.y : context.target().y;
         double targetX = anchor.x();
         double targetZ = anchor.z();
-        if (context.exitsClimbable()
+        if (!entering && context.exitsClimbable()
                 && (!context.pathTargetsClimbable()
-                || readyForHorizontalExit
-                || needsEarlyDownwardClearance)) {
-            targetX = context.targetNode().x + 0.5D;
-            targetZ = context.targetNode().z + 0.5D;
+                || isReadyForHorizontalExit(context, targetY)
+                || isLowerExit(context))) {
+            targetX = context.target().x;
+            targetZ = context.target().z;
+            // Approach the shared edge, but stay in the shaft until the feet can enter the raised frame.
+            if (context.verticalDirection() > 0 && this.mob.getY() + controlledY < targetY - 1.0D
+                    && this.level.getBlockState(context.targetNode().asBlockPos().below()).is(Blocks.SCAFFOLDING)) {
+                targetX = (anchor.x() + targetX) * 0.5D;
+                targetZ = (anchor.z() + targetZ) * 0.5D;
+            }
         }
 
         this.mob.getMoveControl().setWantedPosition(targetX, targetY, targetZ, speedModifier);
-        this.mob.setXxa(0.0F);
-        this.mob.setZza(0.0F);
+        if (!entering) {
+            this.mob.setXxa(0.0F);
+            this.mob.setZza(0.0F);
+        }
         this.mob.setDeltaMovement(
                 horizontalVelocity(targetX - this.mob.getX()),
                 controlledY,
@@ -268,34 +281,12 @@ final class ClimbTraversal {
         );
     }
 
-    private double calculateVerticalVelocity(Context context) {
-        boolean continuingUpwardExit = !this.mob.onClimbable() && isContinuingUpwardExit(context);
-        boolean continuingDownwardExit = isContinuingDownwardExit(context);
-        if (!this.mob.onClimbable() && !continuingUpwardExit && !continuingDownwardExit) {
-            if (isEnteringUpwardClimb(context)) {
-                return Mth.clamp(
-                        context.climbableNode().y - this.mob.getY(),
-                        0.0D,
-                        VERTICAL_SPEED
-                );
-            }
-            return Double.NaN;
-        }
-
-        return getControlledVerticalVelocity(context);
-    }
-
-    private double getControlledVerticalVelocity(Context context) {
-        double targetY = context.targetNode().y;
-        double verticalDelta = targetY - this.mob.getY();
-        double controlledY;
-        if (context.verticalDirection() > 0) {
-            controlledY = Mth.clamp(verticalDelta, 0.0D, VERTICAL_SPEED);
-        } else if (context.verticalDirection() < 0) {
-            controlledY = Mth.clamp(verticalDelta, -VERTICAL_SPEED, 0.0D);
-        } else {
-            controlledY = Mth.clamp(verticalDelta, -VERTICAL_SPEED, VERTICAL_SPEED);
-        }
+    private double verticalVelocity(Context context, boolean entering) {
+        double targetY = entering ? context.anchor().y : context.target().y;
+        double minVelocity = context.verticalDirection() > 0 ? 0.0D : -VERTICAL_SPEED;
+        double maxVelocity = context.verticalDirection() < 0 ? 0.0D : VERTICAL_SPEED;
+        double controlledY = Mth.clamp(targetY - this.mob.getY(), minVelocity, maxVelocity);
+        if (entering) return controlledY;
 
         if (context.exitsClimbable()
                 && context.verticalDirection() != 0
@@ -305,7 +296,7 @@ final class ClimbTraversal {
                         ? EXIT_VERTICAL_BIAS
                         : UPWARD_EXIT_CLEARANCE_SPEED;
                 controlledY = Math.max(controlledY, minimumUpwardSpeed);
-            } else if (isLowerExit(context)) {
+            } else if (isLowerExit(context) && !landsOnAdjacentScaffoldTop(context)) {
                 controlledY = Math.min(controlledY, -EXIT_VERTICAL_BIAS);
             }
         }
@@ -313,22 +304,50 @@ final class ClimbTraversal {
         return controlledY;
     }
 
+    private boolean landsOnAdjacentScaffoldTop(Context context) {
+        BlockPos from = context.climbableNode().asBlockPos();
+        BlockPos landing = context.targetNode().asBlockPos();
+        // Let the clamped approach stop at the top plate instead of forcing a descent through it.
+        return from.getY() == landing.getY() + 1 && from.distManhattan(landing) == 2
+                && this.level.getBlockState(from).is(Blocks.SCAFFOLDING)
+                && this.level.getBlockState(landing).isAir()
+                && this.level.getBlockState(landing.below()).is(Blocks.SCAFFOLDING);
+    }
+
     private boolean ownsMotion(Context context) {
+        if (context.verticalDirection() == 0
+                && this.level.getBlockState(context.climbableNode().asBlockPos()).is(Blocks.SCAFFOLDING)) {
+            return false;
+        }
         return this.mob.onClimbable()
-                || isContinuingUpwardExit(context)
-                || isContinuingDownwardExit(context)
-                || isEnteringUpwardClimb(context);
+                || isContinuingExit(context)
+                || isEnteringUpwardClimb(context)
+                || isEnteringDownwardScaffoldingClimb(context);
+    }
+
+    private boolean needsLadderJump(@Nullable Path path, Context context) {
+        if (path == null || path.isDone() || path.getNextNodeIndex() <= 0
+                || this.mob.onClimbable() || !isEnteringUpwardClimb(context)) return false;
+        Node previous = path.getNode(path.getNextNodeIndex() - 1);
+        Node rung = context.climbableNode();
+        return previous.x == rung.x && previous.z == rung.z && previous.y + 1 == rung.y
+                && this.level.getBlockState(rung.asBlockPos()).is(Blocks.LADDER)
+                && this.level.getBlockState(previous.asBlockPos()).isAir();
     }
 
     private boolean isEnteringUpwardClimb(Context context) {
         return context.pathTargetsClimbable()
                 && context.verticalDirection() > 0
-                && context.climbableNode().y - this.mob.getY() >= 0.5D
-                && isHorizontallyAlignedWithClimbable(context.climbableNode());
+                && context.anchor().y > this.mob.getY()
+                && isHorizontallyAlignedWithClimbable(context.anchor());
     }
 
-    private boolean hasPassedClimbableTowardExit(Context context) {
-        return progressTowardExit(context) > 0.0D;
+    private boolean isEnteringDownwardScaffoldingClimb(Context context) {
+        return context.pathTargetsClimbable()
+                && context.verticalDirection() < 0
+                && context.anchor().y < this.mob.getY()
+                && this.level.getBlockState(context.climbableNode().asBlockPos()).is(Blocks.SCAFFOLDING)
+                && isHorizontallyAlignedWithClimbable(context.anchor());
     }
 
     private boolean isAtExitHeight(Context context, double targetY) {
@@ -360,23 +379,35 @@ final class ClimbTraversal {
         if (context.targetNode().y == context.climbableNode().y) {
             if (context.verticalDirection() < 0) {
                 return hasReachedHeight(
-                        context.targetNode().y,
+                        context.target().y,
                         context.verticalDirection(),
                         EXIT_CROSSING_TOLERANCE
                 ) && hasClearedClimbableSupportTowardExit(context);
             }
             return hasReachedHeight(
-                    context.targetNode().y,
+                    context.target().y,
                     context.verticalDirection(),
                     ASCENT_NODE_TOLERANCE
             );
         }
 
-        if (isLowerExit(context) && hasClearedClimbableSupportTowardExit(context)) {
+        if (isLowerExit(context)
+                && hasEnteredClimbableForDescent(context)
+                && hasClearedClimbableSupportTowardExit(context)) {
             return true;
         }
 
-        return hasCrossedHeight(context.targetNode().y, context.verticalDirection());
+        // A stepped scaffold can already support the mob exactly at exit height.
+        // Requiring a vertical overshoot here keeps pulling it up from that same tread.
+        if (context.verticalDirection() > 0 && this.mob.onGround()
+                && this.mob.blockPosition().equals(BlockPos.containing(context.target()))
+                && hasClearedClimbableSupportTowardExit(context)
+                && Math.abs(this.mob.getY() - context.target().y) < EXIT_CROSSING_TOLERANCE
+                && this.level.getBlockState(this.mob.blockPosition().below()).is(Blocks.SCAFFOLDING)) {
+            return true;
+        }
+
+        return hasCrossedHeight(context.target().y, context.verticalDirection());
     }
 
     private boolean hasClearedClimbableSupportTowardExit(Context context) {
@@ -384,12 +415,10 @@ final class ClimbTraversal {
     }
 
     private double progressTowardExit(Context context) {
-        double climbX = context.climbableNode().x + 0.5D;
-        double climbZ = context.climbableNode().z + 0.5D;
-        double exitX = context.targetNode().x + 0.5D;
-        double exitZ = context.targetNode().z + 0.5D;
-        double dx = exitX - climbX;
-        double dz = exitZ - climbZ;
+        double climbX = context.anchor().x;
+        double climbZ = context.anchor().z;
+        double dx = context.target().x - climbX;
+        double dz = context.target().z - climbZ;
         double distance = Math.sqrt(dx * dx + dz * dz);
         if (distance <= 1.0E-6D) {
             return 0.0D;
@@ -418,69 +447,56 @@ final class ClimbTraversal {
         return context.exitsClimbable()
                 && context.verticalDirection() > 0
                 && context.targetNode().y > context.climbableNode().y
-                && this.mob.getY() > context.climbableNode().y;
+                && this.mob.getY() > context.anchor().y;
     }
 
-    private boolean isContinuingUpwardExit(Context context) {
+    private boolean isContinuingExit(Context context) {
         return hasLeftClimbableUpward(context)
-                && this.mob.getY() <= context.targetNode().y + EXIT_CROSSING_TOLERANCE;
+                && this.mob.getY() <= context.target().y + EXIT_CROSSING_TOLERANCE
+                || isContinuingDownwardExit(context);
     }
 
     private boolean isContinuingDownwardExit(Context context) {
         return !this.mob.onClimbable()
                 && context.exitsClimbable()
                 && context.verticalDirection() < 0
-                && (isAtExitHeight(context, context.targetNode().y)
-                || hasPassedClimbableTowardExit(context));
+                && hasEnteredClimbableForDescent(context)
+                && (progressTowardExit(context) > 0.0D
+                || isLowerExit(context) && isAtExitHeight(context, context.target().y));
     }
 
-    private Vec3 getClimbableAnchor(BlockPos pos) {
-        BlockState state = this.level.getBlockState(pos);
-        Vec3 center = Vec3.atCenterOf(pos);
-        if (state.getBlock() instanceof LadderBlock) {
-            Direction facing = state.getValue(LadderBlock.FACING);
-            return center.add(
-                    facing.getStepX() * LADDER_ENTRY_OFFSET,
-                    0.0D,
-                    facing.getStepZ() * LADDER_ENTRY_OFFSET
-            );
-        }
-        return center;
+    private boolean hasEnteredClimbableForDescent(Context context) {
+        // Horizontal progress toward a lower exit is only a downward exit after the mob has
+        // descended below the top of the climbable block; approaching from an overhang above
+        // the exit shares the same X/Z side and must enter the climbable first.
+        return this.mob.getY() < context.anchor().y + 1.0D - EXIT_CROSSING_TOLERANCE;
     }
 
     private static double horizontalVelocity(double delta) {
         return Mth.clamp(delta * HORIZONTAL_GAIN, -HORIZONTAL_SPEED, HORIZONTAL_SPEED);
     }
 
-    private boolean isHorizontallyAlignedWithClimbable(Node climbableNode) {
+    private boolean isHorizontallyAlignedWithClimbable(Vec3 anchor) {
         double maxDistanceToWaypoint = this.mob.getBbWidth() > 0.75F
                 ? this.mob.getBbWidth() / 2.0F
                 : 0.75F - this.mob.getBbWidth() / 2.0F;
-        return Math.abs(this.mob.getX() - (climbableNode.x + 0.5D)) < maxDistanceToWaypoint
-                && Math.abs(this.mob.getZ() - (climbableNode.z + 0.5D)) < maxDistanceToWaypoint;
+        return Math.abs(this.mob.getX() - anchor.x) < maxDistanceToWaypoint
+                && Math.abs(this.mob.getZ() - anchor.z) < maxDistanceToWaypoint;
     }
 
-    private BlockPos findAttachedClimbable(BlockPos fallback) {
-        BlockPos mobPos = this.mob.blockPosition();
-        if (isClimbable(mobPos)) {
-            return mobPos;
-        }
-
-        BlockPos above = mobPos.above();
-        if (isClimbable(above)) {
-            return above;
-        }
-
-        BlockPos below = mobPos.below();
-        return isClimbable(below) ? below : fallback;
-    }
-
+    // Nodes describe the stored blocks and their adjacency. Positions describe this tick's world motion.
     private record Context(
             Node climbableNode,
             Node targetNode,
+            Vec3 anchor,
+            Vec3 target,
             boolean pathTargetsClimbable,
-            boolean exitsClimbable,
             int verticalDirection
     ) {
+        boolean exitsClimbable() {
+            return climbableNode.x != targetNode.x
+                    || climbableNode.y != targetNode.y
+                    || climbableNode.z != targetNode.z;
+        }
     }
 }
