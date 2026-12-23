@@ -1,10 +1,12 @@
 package net.conczin.mca.network;
 
+import com.google.gson.JsonParser;
 import com.mojang.authlib.GameProfile;
 import net.conczin.mca.entity.VillagerEntityMCA;
 import net.conczin.mca.entity.VillagerFactory;
 import net.conczin.mca.network.c2s.InteractionDialogueMessage;
 import net.conczin.mca.resources.Dialogues;
+import net.conczin.mca.resources.data.dialogue.Actions;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
@@ -56,6 +58,19 @@ public final class DialogueAnswerGameTests {
             helper.assertTrue(villager.getInteractions().isQuestionPending(player, "main"), "an unavailable answer ended the conversation");
             answer(villager, player, "main", "chat");
             helper.assertTrue(!villager.getInteractions().isQuestionPending(player, "main"), "an available answer was rejected");
+        } finally {
+            villager.discard();
+        }
+        helper.succeed();
+    }
+
+    @GameTest(templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void dialogueActionRunsCommandAsVillager(GameTestHelper helper) {
+        var villager = villager(helper);
+        try {
+            Actions.fromJson(JsonParser.parseString("{\"command_entry\": \"/tag @s add mca_dialogue_command\"}").getAsJsonObject())
+                    .trigger(villager, player(helper));
+            helper.assertTrue(villager.getTags().contains("mca_dialogue_command"), "the command did not run as the villager");
         } finally {
             villager.discard();
         }

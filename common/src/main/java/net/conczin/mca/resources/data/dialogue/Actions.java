@@ -78,6 +78,12 @@ public class Actions {
 
         register("command", GsonHelper::convertToString, command -> (villager, player) ->
                 villager.getInteractions().handle(player, command));
+
+        //runs a server command as the villager, with the same permissions a datapack function has
+        register("command_entry", GsonHelper::convertToString, command -> (villager, player) ->
+                player.server.getCommands().performPrefixedCommand(villager.createCommandSourceStack()
+                        .withPermission(player.server.getFunctionCompilationLevel())
+                        .withSuppressedOutput(), command));
     }
 
     private final List<Action> actions;
