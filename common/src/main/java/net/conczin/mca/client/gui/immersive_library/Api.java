@@ -10,6 +10,7 @@ import net.conczin.mca.client.gui.immersive_library.responses.Response;
 import org.apache.commons.io.IOUtils;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.net.URLEncoder;
@@ -71,11 +72,11 @@ public class Api {
             }
 
             // Send the request and read response
-            if (con.getErrorStream() != null) {
-                int responseCode = con.getResponseCode();
-                String error = IOUtils.toString(con.getErrorStream(), StandardCharsets.UTF_8);
-                JsonObject object = gson.fromJson(error, JsonObject.class);
-                return new ErrorResponse(responseCode, object.get("message").getAsString());
+            int responseCode = con.getResponseCode();
+            if (responseCode >= 400) {
+                InputStream errorStream = con.getErrorStream();
+                String error = errorStream == null ? "" : IOUtils.toString(errorStream, StandardCharsets.UTF_8);
+                return new ErrorResponse(responseCode, errorMessage(error));
             }
 
             // Parse answer
@@ -94,5 +95,17 @@ public class Api {
             MCA.LOGGER.error(e);
             return new ErrorResponse(-1, e.toString());
         }
+    }
+
+    private static String errorMessage(String error) {
+        try {
+            JsonObject object = gson.fromJson(error, JsonObject.class);
+            if (object != null && object.has("message")) {
+                return object.get("message").getAsString();
+            }
+        } catch (RuntimeException ignored) {
+            // Fall back to the raw body
+        }
+        return error;
     }
 }
