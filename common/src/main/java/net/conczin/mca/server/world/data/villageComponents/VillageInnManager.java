@@ -32,10 +32,14 @@ public class VillageInnManager {
     public void updateInn(ServerLevel world) {
         village.getBuildingsOfType("inn").forEach(b -> {
             if (world.random.nextFloat() < Config.getInstance().adventurerAtInnChancePerMinute) {
-                List<BlockPos> values = new ArrayList<>(village.getEffectiveBlocks(b).values().stream().flatMap(Collection::stream).toList());
+                List<BlockPos> values = new ArrayList<>(village.getEffectiveBlocks(b).values().stream().flatMap(Collection::stream).map(BlockPos::above).toList());
+                if (values.stream().noneMatch(p -> world.isPositionEntityTicking(p) && doesNotSuffocateAt(world, p))) {
+                    // Low ceilings leave no room on top of the furniture.
+                    values = new ArrayList<>(village.getEffectiveFloorCells(b));
+                }
                 Collections.shuffle(values);
                 for (BlockPos p : values) {
-                    if (trySpawnAdventurer(world, p.above())) {
+                    if (trySpawnAdventurer(world, p)) {
                         break;
                     }
                 }

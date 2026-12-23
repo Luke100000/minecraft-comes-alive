@@ -12,6 +12,7 @@ import net.conczin.mca.server.world.data.villageComponents.VillageInnManager;
 import net.conczin.mca.server.world.data.villageComponents.VillageTaxesManager;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
@@ -21,12 +22,18 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.Container;
 import net.minecraft.world.SimpleContainer;
+import net.minecraft.world.entity.Mob;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.block.BedBlock;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.SlabBlock;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.ChestBlockEntity;
+import net.minecraft.world.level.block.state.properties.BedPart;
+import net.minecraft.world.level.block.state.properties.SlabType;
 import net.minecraft.world.phys.AABB;
 import net.neoforged.neoforge.common.util.FakePlayerFactory;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
@@ -153,6 +160,58 @@ public class VillageEconomyGameTests {
             config.innSpawnsCultists = cultists;
             config.innArrivalNotification = notifications;
         }
+    }
+
+    @GameTest(batch = "mca_inn_low_ceiling", templateNamespace = "mca", template = "gametest/isolated_ai_arena", timeoutTicks = 120)
+    public static void innWithLowCeilingStillReceivesVisitors(GameTestHelper helper) {
+        var world = helper.getLevel();
+        var min = helper.absolutePos(new BlockPos(40, 8, 40));
+        // A cellar with a slab ceiling: villagers fit, but nothing has two free blocks above it.
+        for (int x = -1; x <= 5; x++) {
+            for (int z = -1; z <= 5; z++) {
+                boolean wall = x == -1 || z == -1 || x == 5 || z == 5;
+                for (int y = -1; y <= 3; y++) {
+                    var state = wall || y == -1 || y == 3 ? Blocks.STONE.defaultBlockState()
+                            : y == 2 ? Blocks.OAK_SLAB.defaultBlockState().setValue(SlabBlock.TYPE, SlabType.TOP)
+                            : Blocks.AIR.defaultBlockState();
+                    world.setBlockAndUpdate(min.offset(x, y, z), state);
+                }
+            }
+        }
+        for (int x = 0; x < 4; x++) {
+            world.setBlock(min.offset(x, 0, 4), Blocks.WHITE_BED.defaultBlockState().setValue(BedBlock.PART, BedPart.HEAD).setValue(BedBlock.FACING, Direction.SOUTH), Block.UPDATE_CLIENTS);
+            world.setBlock(min.offset(x, 0, 3), Blocks.WHITE_BED.defaultBlockState().setValue(BedBlock.PART, BedPart.FOOT).setValue(BedBlock.FACING, Direction.SOUTH), Block.UPDATE_CLIENTS);
+        }
+        world.setBlockAndUpdate(min.offset(0, 0, 0), Blocks.JUKEBOX.defaultBlockState());
+        world.setBlockAndUpdate(min.offset(4, 0, 0), Blocks.SMOKER.defaultBlockState());
+
+        var manager = VillageManager.get(world);
+        var workflow = new RoomWorkflow(manager, world);
+        var addition = workflow.analyzeBuildingAddition(min.offset(2, 0, 1));
+        helper.assertTrue(addition.result() == Building.validationResult.SUCCESS, "cellar did not scan: " + addition.result());
+        helper.assertTrue(workflow.commitAddition(addition, addition.isAmbiguous() ? "inn" : null).status() == RoomWorkflow.Status.COMMITTED,
+                "cellar did not register");
+        var village = manager.findNearestVillage(min, 0).orElseThrow();
+        var config = Config.getInstance();
+        float previousChance = config.adventurerAtInnChancePerMinute;
+        try {
+            helper.assertTrue(village.getBuildingsOfType("inn").count() == 1, "cellar was not recognized as an inn");
+            config.adventurerAtInnChancePerMinute = 1.0F;
+            var bounds = AABB.encapsulatingFullBlocks(min, min.offset(4, 2, 4));
+            for (int attempt = 0; attempt < 8; attempt++) {
+                new VillageInnManager(village).updateInn(world);
+                var visitors = world.getEntitiesOfClass(Mob.class, bounds);
+                helper.assertTrue(visitors.size() == 1, "expected one visitor, found " + visitors.size());
+                helper.assertTrue(!visitors.getFirst().isInWall(), "visitor spawned inside a block at " + visitors.getFirst().position());
+                visitors.forEach(Mob::discard);
+            }
+        } finally {
+            config.adventurerAtInnChancePerMinute = previousChance;
+            manager.removeVillage(village.getId());
+            BlockPos.betweenClosed(min.offset(-1, -1, -1), min.offset(5, 3, 5))
+                    .forEach(p -> world.setBlock(p, Blocks.AIR.defaultBlockState(), Block.UPDATE_CLIENTS));
+        }
+        helper.succeed();
     }
 
     private static int runInn(ServerLevel world, AABB nearby, Building room) {
