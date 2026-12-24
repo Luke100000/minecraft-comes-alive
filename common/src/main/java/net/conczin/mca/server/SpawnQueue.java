@@ -39,7 +39,7 @@ public final class SpawnQueue {
 
     public static SpawnQueue getInstance() { return INSTANCE; }
 
-    public static boolean shouldGetConverted(Entity entity) {
+    private static boolean shouldGetConverted(Entity entity) {
         if (Config.getInstance().fractionOfVanillaVillages <= 0) return true;
         int region = Nationality.get((ServerLevel) entity.level()).getRegionId(entity.blockPosition());
         return Math.floorMod(region, 100) >= Config.getInstance().fractionOfVanillaVillages * 100.0;
@@ -134,16 +134,13 @@ public final class SpawnQueue {
         } else return;
 
         // Keep the original if a modded villager has items beyond MCA's last slot.
-        if (mob instanceof Villager original && replacement instanceof VillagerEntityMCA target
-                && !target.getInventory().canCopyFrom(original.getInventory())) {
-            FamilyTree.get(level).removeUnspawnedChild(target.getUUID());
-            return;
-        }
-        if (!WorldUtils.trySpawnEntity(level, replacement, reason)) {
+        boolean inventoryTooLarge = mob instanceof Villager original && replacement instanceof VillagerEntityMCA target
+                && !target.getInventory().canCopyFrom(original.getInventory());
+        if (inventoryTooLarge || !WorldUtils.trySpawnEntity(level, replacement, reason)) {
             if (replacement instanceof VillagerEntityMCA) FamilyTree.get(level).removeUnspawnedChild(replacement.getUUID());
             return;
         }
-        copySpawnProperties(replacement, (PathfinderMob) mob);
+        copySpawnProperties(replacement, mob);
         if (mob instanceof Villager source) {
             if (source.isSleeping()) source.stopSleeping();
             source.releasePoi(MemoryModuleType.HOME);
@@ -154,7 +151,7 @@ public final class SpawnQueue {
         mob.discard();
     }
 
-    private void copySpawnProperties(PathfinderMob villager, PathfinderMob entity) {
+    private void copySpawnProperties(PathfinderMob villager, Mob entity) {
         if (villager instanceof VillagerEntityMCA replacement && entity instanceof Villager original) {
             replacement.getInventory().copyFrom(original.getInventory());
             // getOffers() can generate trades. Only touch the source after admission succeeds.
