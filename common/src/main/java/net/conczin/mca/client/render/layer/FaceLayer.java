@@ -102,16 +102,16 @@ public class FaceLayer<T extends LivingEntity> extends VillagerLayer<T> {
     static void drawEyes(TextureManager textures, EyeDefinition definition, EyeLayerTextures layers,
                          int left, int right, float brightness, boolean rainbow, DrawTone draw) {
         if (layers.masks.length != 0) {
+            var rightTones = EyeTextureLayers.resolveTones(definition, right, brightness);
+            var leftTones = left == right ? rightTones : EyeTextureLayers.resolveTones(definition, left, brightness);
             if (!rainbow) {
-                var rightTones = EyeTextureLayers.resolveTones(definition, right, brightness);
-                var leftTones = left == right ? rightTones : EyeTextureLayers.resolveTones(definition, left, brightness);
                 ResourceLocation composed = getOrComposeEyeTexture(textures, layers, rightTones, leftTones);
                 if (composed != null) {
                     draw.draw(composed, OPAQUE_WHITE);
                     return;
                 }
             }
-            layers.renderTones(definition, left, right, brightness, draw);
+            layers.renderTones(rightTones, leftTones, draw);
         }
         if (layers.fixed != null) {
             draw.draw(layers.fixed, OPAQUE_WHITE);
@@ -310,11 +310,15 @@ public class FaceLayer<T extends LivingEntity> extends VillagerLayer<T> {
 
     record EyeLayerTextures(ResourceLocation fixed, ToneMask[] masks) {
         void renderTones(EyeDefinition definition, int left, int right, float brightness, DrawTone draw) {
-            var rightTones = definition.tones(right);
-            var leftTones = left == right ? rightTones : definition.tones(left);
+            var rightTones = EyeTextureLayers.resolveTones(definition, right, brightness);
+            var leftTones = left == right ? rightTones : EyeTextureLayers.resolveTones(definition, left, brightness);
+            renderTones(rightTones, leftTones, draw);
+        }
+
+        private void renderTones(EyeDefinition.Tones rightTones, EyeDefinition.Tones leftTones, DrawTone draw) {
             for (ToneMask mask : masks) {
-                int rightColor = mask.color(rightTones, brightness);
-                int leftColor = leftTones == rightTones ? rightColor : mask.color(leftTones, brightness);
+                int rightColor = mask.toneColor(rightTones);
+                int leftColor = leftTones == rightTones ? rightColor : mask.toneColor(leftTones);
                 if (leftColor != rightColor && mask.left && mask.right && mask.ensureSplit()) {
                     draw.draw(mask.leftId, leftColor);
                     draw.draw(mask.rightId, rightColor);
@@ -435,10 +439,6 @@ public class FaceLayer<T extends LivingEntity> extends VillagerLayer<T> {
                 case PRIMARY -> tones.primary();
                 case HIGHLIGHT -> tones.highlight();
             };
-        }
-
-        int color(EyeDefinition.Tones tones, float brightness) {
-            return EyeTextureLayers.applyBrightness(toneColor(tones), brightness);
         }
 
         boolean ensureSplit() {
