@@ -109,8 +109,14 @@ public final class SableNavigationGameTests {
         BlockPos worldGoal = BlockPos.containing(ship.logicalPose().transformPosition(goal.getCenter()));
         Path route = navigation.createPath(Set.of(worldGoal), 0);
         helper.assertTrue(route != null && route.canReach() && route.getNodeCount() == 3
-                && route.getNode(0).asBlockPos().equals(local) && !route.getNodePos(0).equals(local),
+                && route.getNode(0).asBlockPos().equals(local),
                 "expected a real Sable route with three projected rungs");
+        Vec3 firstWorld = ship.logicalPose().transformPosition(Vec3.atBottomCenterOf(local));
+        BlockPos firstBlock = BlockPos.containing(ship.logicalPose().transformPosition(local.getCenter()));
+        helper.assertTrue(!firstBlock.equals(local) && route.getNodePos(0).equals(firstBlock)
+                        && route.getNextNodePos().equals(firstBlock)
+                        && route.getNextEntityPos(mob).distanceTo(firstWorld) < 0.01,
+                "active Sable route must project each getter exactly once");
         Path copy = route.copy();
         BlockPos beyond = BlockPos.containing(ship.logicalPose().transformPosition(local.above(6).getCenter()));
         Path partial = navigation.createPath(Set.of(beyond), 0);
@@ -121,10 +127,49 @@ public final class SableNavigationGameTests {
         if (MCAGroundPathNavigation.isUsefulPartialPath(partial, beyond.east())) errors.add("wrong column accepted");
         BlockPos start = route.getNodePos(0);
         BlockPos across = start.east(8);
-        Path towardEdge = navigation.probePath(Set.of(across), 0);
-        helper.assertTrue(towardEdge != null && !towardEdge.canReach() && towardEdge.getNodeCount() > 1
-                        && towardEdge.getNodePos(towardEdge.getNodeCount() - 1).equals(start.east()),
-                "expected one reachable step toward the edge");
+        // Sable can recycle a plot without invalidating every position in the world cache.
+        // Emulate a previous deck at this currently empty support coordinate, not a live block edit.
+        var level = helper.getLevel();
+        BlockPos staleSupport = local.east(2).below();
+        helper.assertTrue(level.getBlockState(staleSupport).isAir(), "fixture must have no support outside the deck");
+        var cache = level.getPathTypeCache();
+        cache.invalidate(staleSupport);
+        var oldPlot = new ProjectedPathNavigationRegion(level, staleSupport, staleSupport,
+                Map.of(staleSupport, Blocks.STONE.defaultBlockState()));
+        Path towardEdge;
+        try {
+            helper.assertTrue(cache.getOrCompute(oldPlot, staleSupport) == net.minecraft.world.level.pathfinder.PathType.BLOCKED,
+                    "fixture must prime the stale support classification");
+            towardEdge = navigation.probePath(Set.of(across), 0);
+        } finally {
+            cache.invalidate(staleSupport);
+        }
+        if (towardEdge == null || towardEdge.canReach() || towardEdge.getNodeCount() <= 1
+                || !towardEdge.getNodePos(towardEdge.getNodeCount() - 1).equals(start.east())) {
+            var pose = ship.logicalPose();
+            var space = SablePathSpace.tracking(mob);
+            var plot = ship.getPlot();
+            var nodes = towardEdge == null ? List.of() : java.util.stream.IntStream.range(0, towardEdge.getNodeCount())
+                    .mapToObj(i -> {
+                        var node = towardEdge.getNode(i);
+                        var pos = node.asBlockPos();
+                        var chunk = plot.getChunk(plot.toLocal(new ChunkPos(pos)));
+                        return pos + " -> " + towardEdge.getNodePos(i) + " type=" + node.type
+                                + " feet=" + helper.getLevel().getBlockState(pos)
+                                + " support=" + helper.getLevel().getBlockState(pos.below())
+                                + " plotSupport=" + (chunk == null ? null : chunk.getBlockState(pos.below()));
+                    }).toList();
+            net.conczin.mca.MCA.LOGGER.error("[Sable regression] localStart=" + local + ", mobWorld=" + mob.position()
+                    + ", mobLocal=" + pose.transformPositionInverse(mob.position())
+                    + ", worldStart=" + start + ", worldEdge=" + start.east()
+                    + ", projectedLocalEdge=" + pose.transformPosition(local.east().getCenter())
+                    + ", worldAcross=" + across + ", rawAcross=" + (space == null ? null : space.local(across))
+                    + ", plot=" + plot.plotPos + ", bounds=" + plot.getBoundingBox()
+                    + ", pose=" + pose.position() + ", orientation=" + pose.orientation()
+                    + ", target=" + (towardEdge == null ? null : towardEdge.getTarget())
+                    + ", canReach=" + (towardEdge != null && towardEdge.canReach()) + ", nodes=" + nodes);
+            helper.fail("expected one reachable step toward the edge; see Sable regression diagnostic in server log");
+        }
         if (!MCAGroundPathNavigation.isUsefulPartialBeyondDetourOrigin(towardEdge, start, across))
             errors.add("one real step did not count toward the eight-block destination");
         if (MCAGroundPathNavigation.isUsefulPartialBeyondDetourOrigin(towardEdge, start.east(), towardEdge.getTarget()))

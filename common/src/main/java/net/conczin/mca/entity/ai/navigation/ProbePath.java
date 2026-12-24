@@ -57,6 +57,8 @@ final class ProbePath extends Path {
 
     // Search nodes and getTarget stay local. Movement, including indexed lookahead and
     // detached copies, must resolve the same world position as the active waypoint.
+    // Sable also projects Path return values after its navigation mixin marks a path.
+    // For our projected paths, avoid those patched getters and transform raw nodes once.
     @Override
     public BlockPos getNodePos(int index) {
         return space == null ? super.getNodePos(index) : inWorldSpace(getNode(index).asBlockPos());

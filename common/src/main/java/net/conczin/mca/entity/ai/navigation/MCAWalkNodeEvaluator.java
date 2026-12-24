@@ -62,11 +62,12 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
         this.expandedNodes = 0;
         this.countExpandedNodes = PathRequestDiagnostics.enabled();
         super.prepare(region, mob);
-        if (region instanceof ProjectedPathNavigationRegion) {
+        if (region instanceof ProjectedPathNavigationRegion
+                || !this.currentContext.mobPosition().equals(mob.blockPosition())) {
             this.currentContext = new PathfindingContext(region, mob) {
                 @Override
                 public PathType getPathTypeFromState(int x, int y, int z) {
-                    // The shared ServerLevel cache represents live blocks at these coordinates.
+                    // Proposed states and recycled Sable plot coordinates cannot share the world path-type cache.
                     // NeoForge's adjacent path-type hooks also read the inherited evaluation position.
                     return MCAWalkNodeEvaluator.getPathTypeFromState(region, this.mutablePos.set(x, y, z));
                 }
