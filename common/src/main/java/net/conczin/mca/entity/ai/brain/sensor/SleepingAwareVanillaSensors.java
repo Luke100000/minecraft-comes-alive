@@ -34,8 +34,13 @@ public final class SleepingAwareVanillaSensors {
             var items = level.getEntitiesOfClass(ItemEntity.class, entity.getBoundingBox().inflate(WANTED_ITEM_RANGE),
                     item -> item.closerThan(entity, WANTED_ITEM_RANGE) && entity.wantsToPickUp(item.getItem()));
             items.sort(Comparator.comparingDouble(entity::distanceToSqr));
-            entity.getBrain().setMemory(MemoryModuleType.NEAREST_VISIBLE_WANTED_ITEM,
-                    items.stream().filter(entity::hasLineOfSight).findFirst());
+            for (ItemEntity item : items) {
+                if (entity.hasLineOfSight(item)) {
+                    entity.getBrain().setMemory(MemoryModuleType.NEAREST_VISIBLE_WANTED_ITEM, item);
+                    return;
+                }
+            }
+            entity.getBrain().eraseMemory(MemoryModuleType.NEAREST_VISIBLE_WANTED_ITEM);
         }
     }
 
