@@ -23,7 +23,7 @@ public record InteractionCloseRequest(UUID villagerUUID) implements HandleablePa
     public void handleServer(ServerPlayer player) {
         Entity v = player.serverLevel().getEntity(villagerUUID);
         if (v instanceof VillagerEntityMCA villager) {
-            villager.getInteractions().stopInteracting();
+            villager.getInteractions().stopInteracting(player);
         }
     }
 

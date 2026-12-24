@@ -57,6 +57,22 @@ public class VillagerCommandHandler extends EntityCommandHandler<VillagerEntityM
         super(entity);
     }
 
+    @Override
+    public void stopInteracting() {
+        if (interactingPlayer instanceof ServerPlayer player) {
+            clearPendingQuestion(player);
+        }
+        super.stopInteracting();
+    }
+
+    public void stopInteracting(ServerPlayer player) {
+        if (interactingPlayer == player) {
+            stopInteracting();
+        } else {
+            clearPendingQuestion(player);
+        }
+    }
+
     public void askQuestion(ServerPlayer player, Question question) {
         pendingQuestions.put(player.getUUID(), question.getName());
         Network.sendToPlayer(new InteractionDialogueResponse(question, player, entity), player);
