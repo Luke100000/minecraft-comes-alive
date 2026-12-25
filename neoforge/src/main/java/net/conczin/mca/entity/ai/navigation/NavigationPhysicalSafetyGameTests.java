@@ -2100,6 +2100,67 @@ public final class NavigationPhysicalSafetyGameTests {
         });
     }
 
+    /** A builder resting half on the upper tread stood here for good, because a straight line to the next tread clips the post. */
+    @GameTest(batch = CLIMB_SAFETY_BATCH, templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 200)
+    public static void villagerBesidePostWalksDownSpiralSlabs(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        BlockPos post = helper.absolutePos(new BlockPos(16, 1, 16));
+        var forced = new ArrayList<ChunkPos>();
+        GameTestTerrain.prepareFlatArea(helper, post, 6, 10, forced);
+        CLIMB_SAFETY_CHUNKS.addAll(forced);
+        var stone = Blocks.STONE.defaultBlockState();
+        for (int y = 0; y <= 5; y++) {
+            level.setBlock(post.above(y), stone, 3);
+            for (int along = -2; along <= 2; along++) {
+                level.setBlock(post.offset(-2, y, along), stone, 3);
+                level.setBlock(post.offset(along, y, 2), stone, 3);
+            }
+        }
+        for (int x = -1; x <= 4; x++) level.setBlock(post.offset(x, 5, -2), stone, 3);
+        for (int z = -1; z <= 1; z++) level.setBlock(post.offset(2, 5, z), stone, 3);
+        var top = Blocks.SPRUCE_SLAB.defaultBlockState().setValue(SlabBlock.TYPE, SlabType.TOP);
+        var bottom = Blocks.SPRUCE_SLAB.defaultBlockState();
+        int[][] tops = {{0, 0, 1}, {-1, 1, 0}, {0, 2, -1}, {1, 3, 0}, {0, 4, 1}, {-1, 5, -1}, {0, 5, -1}, {-1, 5, 0}};
+        int[][] bottoms = {{1, 0, 1}, {-1, 1, 1}, {-1, 2, -1}, {1, 3, -1}, {1, 4, 1}, {-1, 5, 1}};
+        for (int[] at : tops) level.setBlock(post.offset(at[0], at[1], at[2]), top, 3);
+        for (int[] at : bottoms) level.setBlock(post.offset(at[0], at[1], at[2]), bottom, 3);
+        var panel = Blocks.SPRUCE_TRAPDOOR.defaultBlockState();
+        level.setBlock(post.offset(1, 5, -1), panel.setValue(TrapDoorBlock.HALF, Half.TOP).setValue(TrapDoorBlock.FACING, Direction.WEST), 3);
+        var rail = panel.setValue(TrapDoorBlock.OPEN, true).setValue(TrapDoorBlock.FACING, Direction.NORTH);
+        int[][] rails = {{-1, 0}, {-1, 1}, {0, 1}, {-1, 2}, {0, 2}, {1, 2}, {-1, 3}, {0, 3}, {1, 3}};
+        for (int[] at : rails) level.setBlock(post.offset(at[0], at[1], -2), rail, 3);
+        for (int z = -1; z <= 1; z++) level.setBlock(post.offset(2, 3, z), rail.setValue(TrapDoorBlock.FACING, Direction.EAST), 3);
+
+        var traveler = spawnScaffoldingTraveler(level, post.offset(4, 0, -3));
+        CLIMB_SAFETY_ACTORS.add(traveler);
+        traveler.getGenetics().setGene(Genetics.SIZE, 0.5F);
+        traveler.getGenetics().setGene(Genetics.WIDTH, 0.5F);
+        traveler.refreshDimensions();
+        traveler.setPos(post.getX() + 1.568D, post.getY() + 4.0D, post.getZ() - 0.0904D);
+        traveler.setOnGround(true);
+        helper.assertTrue(traveler.getBbHeight() > 1.5F && traveler.getBbHeight() < 1.81F && level.noCollision(traveler),
+                "The body must fit where it stands: height=" + traveler.getBbHeight());
+
+        BlockPos feet = traveler.blockPosition();
+        BlockPos tread = post.offset(0, 3, -1);
+        level.setBlock(tread.above(), stone, 3);
+        helper.assertTrue(!neighborsAtPlannedNode(level, traveler, feet).contains(tread), "A blocked tread must stay closed");
+        level.setBlock(tread.above(), Blocks.AIR.defaultBlockState(), 3);
+
+        BlockPos floor = post.offset(4, 0, -3);
+        var navigation = traveler.getNavigation();
+        Path route = navigation.createPath(floor, 0);
+        String planned = describePath(route);
+        helper.assertTrue(route != null && route.canReach() && navigation.moveTo(route, 0.55D),
+                "The stairs must stay usable from beside the post: " + planned);
+        float health = traveler.getHealth();
+        helper.succeedWhen(() -> helper.assertTrue(traveler.onGround() && traveler.blockPosition().equals(floor)
+                        && traveler.getHealth() == health,
+                "The villager never walked down: feet=" + traveler.position().subtract(Vec3.atLowerCornerOf(post))
+                        + ", planned=" + planned));
+    }
+
     /** The body fits under the slab on the ground, but not while it is still level with the ledge it is leaving. */
     @GameTest(batch = "mca_ledge_top_slab", templateNamespace = "minecraft", template = "bastion/blocks/air", timeoutTicks = 100)
     public static void villagerStepsAroundTopSlabBesideOneBlockLedge(GameTestHelper helper) {

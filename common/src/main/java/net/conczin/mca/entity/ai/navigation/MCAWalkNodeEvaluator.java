@@ -26,6 +26,7 @@ import net.minecraft.world.phys.shapes.VoxelShape;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import java.util.Arrays;
 import java.util.IdentityHashMap;
 
 public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
@@ -43,6 +44,7 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
     private static final byte SCAFFOLDING_SUPPORT_BOTTOM = 3;
     private final Long2BooleanMap clearanceCache = new Long2BooleanOpenHashMap();
     private double liveOverhangDepartureFloor = Double.NEGATIVE_INFINITY;
+    private boolean departFromSettledStart;
     private final Long2ObjectMap<Terrain> terrainByPos = new Long2ObjectOpenHashMap<>();
     private final IdentityHashMap<BlockState, Terrain> terrainByState = new IdentityHashMap<>();
     private final LongSet terminalClimbNodes = new LongOpenHashSet();
@@ -424,7 +426,8 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
     }
 
     private boolean requiresRaisedSurfaceSweep(Node origin) {
-        if (origin == this.startNode && (!this.mob.onGround() || this.mob.onClimbable())) {
+        boolean live = origin == this.startNode && !this.departFromSettledStart;
+        if (live && (!this.mob.onGround() || this.mob.onClimbable())) {
             return false;
         }
 
@@ -434,21 +437,56 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
         }
         // Air cannot raise a modeled node above its vanilla floor. Only the live start
         // can have a raised body position here without a supporting shape in the node.
-        if (origin != this.startNode && terrainAt(originPos).state.isAir()) {
+        if (!live && terrainAt(originPos).state.isAir()) {
             return false;
         }
         double modeledFloor = this.getFloorLevel(originPos);
-        double standingFloor = origin == this.startNode ? this.mob.getBoundingBox().minY
+        double standingFloor = live ? this.mob.getBoundingBox().minY
                 : PathNodeGeometry.walkingFloorY(this.currentContext.level(), originPos, this.mob, modeledFloor);
         return standingFloor > modeledFloor + RAISED_START_EPSILON;
     }
 
     private AABB getDepartureBox(Node origin) {
         // Only the actual first edge has a live pose; later edges start from their modeled node.
-        return origin == this.startNode && this.mob.onGround() ? this.mob.getBoundingBox() : getMobBoxAt(origin);
+        return origin == this.startNode && !this.departFromSettledStart && this.mob.onGround() ? this.mob.getBoundingBox() : getMobBoxAt(origin);
     }
 
     private int rejectBlockedTransitions(Node[] nodes, int nodeCount, Node origin, boolean overhangingDeparture) {
+        Node[] offered = overhangingDeparture ? Arrays.copyOf(nodes, nodeCount) : null;
+        int accepted = filterBlockedTransitions(nodes, nodeCount, origin, overhangingDeparture);
+        if (offered == null || accepted == nodeCount || !canSettleOnStart(origin)) return accepted;
+
+        // A straight line from an off-center body can clip a post that it slides past while settling on its own tread.
+        this.departFromSettledStart = true;
+        int settled;
+        try {
+            settled = filterBlockedTransitions(offered, nodeCount, origin, false);
+        } finally {
+            this.departFromSettledStart = false;
+        }
+        int direct = accepted;
+        double settledFloor = getMobBoxAt(origin).minY;
+        for (int i = 0; i < settled; i++) {
+            Node candidate = offered[i];
+            // Settling gives up the higher footing, so only a level step or a descent is left.
+            // The body can still leave from its present height, so that is the fall to measure.
+            if (getMobBoxAt(candidate).minY <= settledFloor + BOX_EPSILON
+                    && !Arrays.asList(nodes).subList(0, direct).contains(candidate) && !hasUnsafeDrop(origin, candidate)) {
+                nodes[accepted++] = candidate;
+            }
+        }
+        return accepted;
+    }
+
+    private boolean canSettleOnStart(Node origin) {
+        AABB body = this.mob.getBoundingBox();
+        AABB settled = getMobBoxAt(origin);
+        CollisionGetter level = this.currentContext.level();
+        return canSweepTo(body, settled, level)
+                && level.noBlockCollision(this.mob, settled.expandTowards(0.0D, Math.max(0.0D, body.minY - settled.minY), 0.0D));
+    }
+
+    private int filterBlockedTransitions(Node[] nodes, int nodeCount, Node origin, boolean overhangingDeparture) {
         boolean raisedSurface = requiresRaisedSurfaceSweep(origin);
         AABB originBox = null;
         int writeIndex = 0;
