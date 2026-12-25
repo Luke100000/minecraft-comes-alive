@@ -80,13 +80,15 @@ public final class GuardEnemiesSensorGameTests {
 
         // The one-block air template only forces its own chunk. Actor offsets
         // can cross that boundary; getChunk alone does not enable entity ticks.
-        for (BlockPos actorPos : List.of(guardPos, enemyPos, foot, head)) {
-            ChunkPos chunk = new ChunkPos(actorPos);
+        // Include the neighbors: a kiting archer that steps into an unforced chunk freezes.
+        for (ChunkPos chunk : java.util.stream.Stream.concat(
+                ChunkPos.rangeClosed(new ChunkPos(guardPos), 1),
+                java.util.stream.Stream.of(new ChunkPos(enemyPos))).toList()) {
             if (!level.getForcedChunks().contains(chunk.toLong())) {
                 BEDTIME_FORCED_CHUNKS.add(chunk);
                 level.setChunkForced(chunk.x, chunk.z, true);
             }
-            level.getChunk(actorPos);
+            level.getChunk(chunk.x, chunk.z);
         }
         VillagerEntityMCA guard = VillagerFactory.newVillager(level)
                 .withAge(0)

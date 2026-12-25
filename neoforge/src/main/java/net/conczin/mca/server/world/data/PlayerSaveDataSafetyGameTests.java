@@ -151,6 +151,8 @@ public final class PlayerSaveDataSafetyGameTests {
             Config.getInstance().launchIntoDestiny = originalLaunchDestiny;
             ServerInteractionManager.getInstance().clearDestinySession(playerUuid);
             try {
+                // A queued read still lists this folder; deleting under it poisons the shared IO worker.
+                net.neoforged.neoforge.common.IOUtilities.waitUntilIOWorkerComplete();
                 Files.deleteIfExists(saveFile);
             } catch (Exception ignored) {
             }

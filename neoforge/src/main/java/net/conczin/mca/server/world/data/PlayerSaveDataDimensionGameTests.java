@@ -745,6 +745,8 @@ public final class PlayerSaveDataDimensionGameTests {
             h.assertTrue(restored != current && lines(restored).equals(expected), "fresh disk load lost or reimported old entries");
             h.assertTrue(Arrays.equals(original, Files.readAllBytes(legacy)), "migration changed the original legacy file");
         } finally {
+            // A queued read still lists this folder; deleting under it poisons the shared IO worker.
+            net.neoforged.neoforge.common.IOUtilities.waitUntilIOWorkerComplete();
             Files.deleteIfExists(legacy);
             Files.deleteIfExists(modern);
         }
@@ -774,6 +776,8 @@ public final class PlayerSaveDataDimensionGameTests {
             h.assertTrue(lines(entry.getCivilRegistry().orElseThrow()).equals(java.util.List.of("still current", "recovered")),
                     "repairing the original did not make its old entries available");
         } finally {
+            // A queued read still lists this folder; deleting under it poisons the shared IO worker.
+            net.neoforged.neoforge.common.IOUtilities.waitUntilIOWorkerComplete();
             Files.deleteIfExists(legacy);
             Files.deleteIfExists(modern);
         }
@@ -794,6 +798,8 @@ public final class PlayerSaveDataDimensionGameTests {
         unopenedJournal = null;
         level.getServer().overworld().getDataStorage().set("mca_villages", fixture.previous());
         fixture.previous().setDirty(fixture.dirty());
+        // A queued read still lists this folder; deleting under it poisons the shared IO worker.
+        net.neoforged.neoforge.common.IOUtilities.waitUntilIOWorkerComplete();
         Files.deleteIfExists(fixture.legacy());
         Files.deleteIfExists(fixture.modern());
     }
@@ -848,6 +854,8 @@ public final class PlayerSaveDataDimensionGameTests {
             h.assertTrue(Arrays.equals(original, Files.readAllBytes(modern)) && Arrays.equals(archive, Files.readAllBytes(legacy)),
                     "attempting migration overwrote one side of an unreadable journal");
         } finally {
+            // A queued read still lists this folder; deleting under it poisons the shared IO worker.
+            net.neoforged.neoforge.common.IOUtilities.waitUntilIOWorkerComplete();
             Files.deleteIfExists(legacy);
             Files.deleteIfExists(modern);
         }
@@ -879,6 +887,8 @@ public final class PlayerSaveDataDimensionGameTests {
                     "repairing the original journal did not make its history available on reload");
         } finally {
             world.getDataStorage().set(key, null);
+            // A queued read still lists this folder; deleting under it poisons the shared IO worker.
+            net.neoforged.neoforge.common.IOUtilities.waitUntilIOWorkerComplete();
             Files.deleteIfExists(file);
         }
         h.succeed();
@@ -1035,6 +1045,8 @@ public final class PlayerSaveDataDimensionGameTests {
             world.getDataStorage().set(oldKey, null);
             world.getDataStorage().set(survivorKey, null);
             world.getDataStorage().set(unrelatedKey, null);
+            // A queued read still lists this folder; deleting under it poisons the shared IO worker.
+            net.neoforged.neoforge.common.IOUtilities.waitUntilIOWorkerComplete();
             Files.deleteIfExists(oldFile);
             world.setBlock(bridge, Blocks.AIR.defaultBlockState(), 3);
             world.setBlock(bridge.below(), Blocks.AIR.defaultBlockState(), 3);
@@ -1120,6 +1132,8 @@ public final class PlayerSaveDataDimensionGameTests {
             helper.assertTrue(Arrays.equals(original, Files.readAllBytes(file)),
                     "an optional lookup allowed the corrupt original save to be overwritten");
         } finally {
+            // A queued read still lists this folder; deleting under it poisons the shared IO worker.
+            net.neoforged.neoforge.common.IOUtilities.waitUntilIOWorkerComplete();
             Files.deleteIfExists(file);
         }
         helper.succeed();

@@ -55,6 +55,7 @@ def validateFocusedGameTest = { String rawSelector ->
 
 def expectedTests = file('run-gametest/gametest-expected.txt')
 def gameTestReport = file('run-gametest/gametest-results.xml')
+def gameTestWorld = file('run-gametest/world')
 tasks.matching { it.name == 'runGameTestServer' }.configureEach {
     // Vanilla can wait for chunks before the gameplay timeout starts. Bound the whole JVM separately.
     timeout.set(Duration.ofMinutes(60))
@@ -62,6 +63,8 @@ tasks.matching { it.name == 'runGameTestServer' }.configureEach {
     doFirst {
         Files.deleteIfExists(expectedTests.toPath())
         Files.deleteIfExists(gameTestReport.toPath())
+        // Every run adds far-away test chunks; a reused world grows until the server runs out of heap.
+        gameTestWorld.deleteDir()
     }
     doLast {
         if (!expectedTests.isFile() || !gameTestReport.isFile()) {

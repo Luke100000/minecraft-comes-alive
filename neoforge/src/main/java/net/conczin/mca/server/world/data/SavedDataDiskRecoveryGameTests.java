@@ -175,6 +175,8 @@ public final class SavedDataDiskRecoveryGameTests {
                         "player save lost its unreadable guard");
             }
         } finally {
+            // A queued read still lists this folder; deleting under it poisons the shared IO worker.
+            IOUtilities.waitUntilIOWorkerComplete();
             Files.deleteIfExists(file);
         }
     }
