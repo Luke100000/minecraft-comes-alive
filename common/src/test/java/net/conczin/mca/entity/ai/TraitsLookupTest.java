@@ -54,6 +54,30 @@ class TraitsLookupTest {
         assertFalse(state.tag.contains("mca:rainbow"));
     }
 
+    @Test
+    void glowingEyesCanBeInheritedFromACarrierButNotFromANoncarrier() {
+        Traits parent = new Traits(new TrackedTraits().villager());
+        parent.addTrait(Traits.GLOWING_EYES);
+        var config = net.conczin.mca.Config.getInstance();
+        float previousChance = config.traitInheritChance;
+        try {
+            config.traitInheritChance = 0.0F;
+            Traits blockedChild = new Traits(new TrackedTraits().villager());
+            blockedChild.inherit(parent);
+            assertFalse(blockedChild.hasTrait(Traits.GLOWING_EYES));
+
+            config.traitInheritChance = 1.0F;
+            Traits inheritingChild = new Traits(new TrackedTraits().villager());
+            inheritingChild.inherit(parent);
+            assertTrue(inheritingChild.hasTrait(Traits.GLOWING_EYES));
+
+            Traits noncarrierChild = new Traits(new TrackedTraits().villager());
+            noncarrierChild.inherit(new Traits(new TrackedTraits().villager()));
+            assertFalse(noncarrierChild.hasTrait(Traits.GLOWING_EYES));
+        } finally {
+            config.traitInheritChance = previousChance;
+        }
+    }
     private static final class TrackedTraits {
         private CompoundTag tag = new CompoundTag();
 

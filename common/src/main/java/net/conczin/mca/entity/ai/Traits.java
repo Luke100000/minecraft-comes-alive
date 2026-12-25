@@ -27,6 +27,7 @@ public class Traits {
     public static final Trait ALBINISM = register(MCA.locate("albinism"), 1.0F, 1.0F);
     public static final Trait RAINBOW = register(MCA.locate("rainbow"), 0.05F, 0.0F);
     public static final Trait RAINBOW_EYES = register(MCA.locate("rainbow_eyes"), 0.05F, 0.0F);
+    public static final Trait GLOWING_EYES = register(MCA.locate("glowing_eyes"), 0.05F, 1.0F);
     public static final Trait SIRBEN = register(MCA.locate("sirben"), 0.025F, 1.0F);
     public static final Trait DWARFISM = register(MCA.locate("dwarfism"), 1.0F, 1.0F);
     public static final Trait HOMOSEXUAL = register(MCA.locate("homosexual"), 1.0F, 0.0F);

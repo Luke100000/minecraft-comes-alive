@@ -91,14 +91,15 @@ public class FaceLayer<T extends LivingEntity> extends VillagerLayer<T> {
             return;
         }
 
-        boolean rainbow = appearance.getTraits().hasTrait(Traits.RAINBOW_EYES);
+        var traits = appearance.getTraits();
+        boolean rainbow = traits.hasTrait(Traits.RAINBOW_EYES);
         int right = EyeTextureLayers.getBaseEyeColor(appearance, false, tickDelta, artwork.heterochromia(), rainbow);
         int left = artwork.heterochromia()
                 ? EyeTextureLayers.getBaseEyeColor(appearance, true, tickDelta, true, rainbow) : right;
         float brightness = appearance.getGenetics().getGene(Genetics.EYE_BRIGHTNESS);
         boolean separateLayers = rainbow;
         boolean emissiveIris = false;
-        var settings = EyeRenderCustomization.resolveForAppearance(appearance, tickDelta, left, right);
+        var settings = EyeRenderCustomization.resolveForAppearance(appearance, traits, tickDelta, left, right);
         if (settings != null) {
             left = settings.leftColor();
             right = settings.rightColor();

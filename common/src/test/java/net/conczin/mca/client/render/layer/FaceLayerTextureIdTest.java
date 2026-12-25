@@ -422,6 +422,41 @@ class FaceLayerTextureIdTest {
                 .requiresSeparateLayers(false));
     }
     @Test
+    void glowingTraitKeepsOriginalIrisColoursAndSelectsSeparateEmissivePasses() {
+        var savedTraits = new net.minecraft.nbt.CompoundTag();
+        var appearance = (net.conczin.mca.entity.VillagerLike<?>) java.lang.reflect.Proxy.newProxyInstance(
+                net.conczin.mca.entity.VillagerLike.class.getClassLoader(),
+                new Class<?>[]{net.conczin.mca.entity.VillagerLike.class}, (proxy, method, args) -> {
+                    if (method.getName().equals("getTrackedValue")) return savedTraits;
+                    throw new AssertionError("Unexpected appearance access: " + method.getName());
+                });
+        var traits = new net.conczin.mca.entity.ai.Traits(appearance);
+        assertNull(EyeRenderCustomization.resolveForAppearance(appearance, traits, 0.0F, 2, 1));
+        savedTraits.putBoolean("mca:glowing_eyes", true);
+        var settings = EyeRenderCustomization.resolveForAppearance(appearance, traits, 0.0F, 2, 1);
+        assertNotNull(settings);
+        assertEquals(2, settings.leftColor());
+        assertEquals(1, settings.rightColor());
+        assertTrue(settings.emissiveIris());
+        assertTrue(settings.requiresSeparateLayers(false));
+        assertTrue(settings.requiresSeparateLayers(true));
+
+        // The trait uses the same addon policy: a colour-only customizer retains native glow.
+        var unregister = EyeRenderCustomization.register((villager, tickDelta, current) ->
+                new EyeRenderCustomization.Settings(3, current.rightColor(), current.mode(), current.emissiveIris()));
+        try {
+            var customized = EyeRenderCustomization.resolveForAppearance(appearance, traits, 0.0F, 2, 1);
+            assertNotNull(customized);
+            assertEquals(3, customized.leftColor());
+            assertEquals(1, customized.rightColor());
+            assertTrue(customized.emissiveIris());
+        } finally {
+            unregister.run();
+        }
+        savedTraits.remove("mca:glowing_eyes");
+        assertNull(EyeRenderCustomization.resolveForAppearance(appearance, traits, 0.0F, 2, 1));
+    }
+    @Test
     void rainbowEyesKeepMultiPassRenderingInsteadOfCachingPerFrameTextures() {
         var id = ResourceLocation.parse("test:rainbow_eyes.png");
         var key = new FaceLayer.EyeLayerKey(id, 0);

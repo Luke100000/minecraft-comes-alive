@@ -1,6 +1,7 @@
 package net.conczin.mca.client.render.layer;
 
 import net.conczin.mca.entity.VillagerLike;
+import net.conczin.mca.entity.ai.Traits;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.Objects;
@@ -46,11 +47,12 @@ public final class EyeRenderCustomization {
         return () -> CUSTOMIZERS.remove(callback);
     }
 
-    /** Null keeps the uncustomized render path allocation-free. */
-    static @Nullable Settings resolveForAppearance(VillagerLike<?> appearance, float tickDelta,
+    /** Null keeps the untraited, uncustomized render path allocation-free. */
+    static @Nullable Settings resolveForAppearance(VillagerLike<?> appearance, Traits traits, float tickDelta,
                                                    int leftColor, int rightColor) {
-        if (CUSTOMIZERS.isEmpty()) return null;
-        return resolve(appearance, tickDelta, new Settings(leftColor, rightColor, Mode.AUTO, false));
+        boolean glowing = traits.hasTrait(Traits.GLOWING_EYES);
+        if (!glowing && CUSTOMIZERS.isEmpty()) return null;
+        return resolve(appearance, tickDelta, new Settings(leftColor, rightColor, Mode.AUTO, glowing));
     }
 
     static Settings resolve(VillagerLike<?> appearance, float tickDelta, Settings defaults) {
