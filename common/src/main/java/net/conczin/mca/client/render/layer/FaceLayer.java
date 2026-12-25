@@ -97,14 +97,14 @@ public class FaceLayer<T extends LivingEntity> extends VillagerLayer<T> {
         int left = artwork.heterochromia()
                 ? EyeTextureLayers.getBaseEyeColor(appearance, true, tickDelta, true, rainbow) : right;
         float brightness = appearance.getGenetics().getGene(Genetics.EYE_BRIGHTNESS);
-        boolean separateLayers = rainbow;
-        boolean emissiveIris = false;
-        var settings = EyeRenderCustomization.resolveForAppearance(appearance, traits, tickDelta, left, right);
+        boolean emissiveIris = traits.hasTrait(Traits.GLOWING_EYES);
+        boolean separateLayers = rainbow || emissiveIris;
+        var settings = customizeEyes(appearance, tickDelta, left, right, separateLayers, emissiveIris);
         if (settings != null) {
             left = settings.leftColor();
             right = settings.rightColor();
-            separateLayers = settings.requiresSeparateLayers(rainbow);
             emissiveIris = settings.emissiveIris();
+            separateLayers = rainbow || settings.separateLayers() || emissiveIris;
         }
         if (!emissiveIris || visibility != Visibility.VISIBLE) {
             drawEyes(Minecraft.getInstance().getTextureManager(), artwork.definition(), layers, left, right, brightness,
@@ -121,6 +121,16 @@ public class FaceLayer<T extends LivingEntity> extends VillagerLayer<T> {
                     }
                 });
     }
+
+    /** Optional live-eye override for addons; null retains MCA's colours and rendering mode. */
+    protected @Nullable EyeRenderSettings customizeEyes(VillagerLike<?> appearance, float tickDelta,
+                                                        int leftColor, int rightColor,
+                                                        boolean separateLayers, boolean emissiveIris) {
+        return null;
+    }
+
+    /** Iris base colours and rendering preferences; fixed artwork and visibility remain unchanged. */
+    public record EyeRenderSettings(int leftColor, int rightColor, boolean separateLayers, boolean emissiveIris) {}
 
     static void drawEyes(TextureManager textures, EyeDefinition definition, EyeLayerTextures layers,
                          int left, int right, float brightness, boolean separateLayers, DrawTone draw) {
