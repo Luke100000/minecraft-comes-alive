@@ -72,6 +72,7 @@ import net.conczin.mca.entity.ai.navigation.StairSteppingGameTests;
 import net.conczin.mca.entity.ai.navigation.PathUpdateGameTests;
 import net.conczin.mca.network.BabyNamingValidationGameTests;
 import net.conczin.mca.network.DialogueAnswerGameTests;
+import net.conczin.mca.server.command.ChatAICommandGameTests;
 import net.conczin.mca.network.EditorAuthorizationGameTests;
 import net.conczin.mca.network.VillagerTrackerGameTests;
 import net.conczin.mca.network.WhistleAuthorizationGameTests;
@@ -192,6 +193,7 @@ public final class McaGameTestsRegistration {
             StairSteppingGameTests.class,
             BabyNamingValidationGameTests.class,
             DialogueAnswerGameTests.class,
+            ChatAICommandGameTests.class,
             EditorAuthorizationGameTests.class,
             VillagerTrackerGameTests.class,
             WhistleAuthorizationGameTests.class,
