@@ -1,4 +1,4 @@
-# Unreleased
+# 7.8.6
 
 ## Appearance
 * Added Glowing Eyes, a rare inherited trait that makes the irises glow in the dark.
@@ -6,13 +6,15 @@
 
 ## Villagers and villages
 * Spouses and children use dialogue written for their family relationship more often instead of generic personality lines.
-* Closing a villager conversation now clears the unanswered question.
+* Villagers only accept answers to their current dialogue question. Closing the conversation clears the unanswered question.
 * Inn visitors can spawn on a solid floor when low ceilings leave no space above the furniture.
 * Fixed pressing Escape while Destiny is loading from skipping character creation.
 
 ## Configuration and mod compatibility
 * Added the `villagersFleeFromEntities` setting to configure additional entities villagers flee from.
-* Add-ons can customise live iris colours, separate eye layers and visible rendering materials without replacing MCA's renderer.
+* Datapack authors can now run commands as villagers through dialogue actions.
+* Players without access to ChatAI no longer see its command in command suggestions.
+* Adjusted how villager pathfinding reads blocks on Sable's moving structures.
 * Updated translations.
 
 # 7.8.5
