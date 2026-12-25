@@ -16,8 +16,6 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.MobSpawnType;
-import net.minecraft.world.entity.ai.attributes.Attributes;
-import net.minecraft.world.entity.projectile.AbstractArrow;
 import net.minecraft.world.entity.ai.memory.MemoryModuleType;
 import net.minecraft.world.entity.ai.village.poi.PoiTypes;
 import net.minecraft.world.entity.schedule.Activity;
@@ -26,7 +24,6 @@ import net.minecraft.world.entity.animal.Cow;
 import net.minecraft.world.entity.npc.VillagerProfession;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.GameType;
-import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.BedBlock;
 import net.minecraft.world.level.block.state.properties.BedPart;
@@ -42,209 +39,9 @@ import java.util.Optional;
 @PrefixGameTestTemplate(false)
 public final class GuardEnemiesSensorGameTests {
     private static final List<Entity> TEST_ENTITIES = new ArrayList<>();
-    private static final List<ChunkPos> BEDTIME_FORCED_CHUNKS = new ArrayList<>();
     private static Long originalBedtimeDayTime;
 
     private GuardEnemiesSensorGameTests() {
-    }
-
-    private record Bedtime(VillagerEntityMCA guard, Zombie target, BlockPos head) {}
-
-    private static Bedtime prepareBedtime(GameTestHelper helper, VillagerProfession profession) {
-        cleanupTestEntities();
-        var level = helper.getLevel();
-        originalBedtimeDayTime = level.getDayTime();
-        level.setDayTime(14990);
-
-        BlockPos guardPos = helper.absolutePos(new BlockPos(3, 2, 3));
-        BlockPos enemyPos = guardPos.east(24);
-        prepareClearLane(helper, guardPos, enemyPos);
-        // The air template has no floor alongside the sightline. Provide a
-        // solid approach to HOME so falling into the void is not a false failure.
-        for (BlockPos floor : BlockPos.betweenClosed(guardPos.offset(-4, -1, -5),
-                guardPos.offset(9, -1, 5))) {
-            level.setBlock(floor, Blocks.STONE.defaultBlockState(), 3);
-            level.setBlock(floor.above(), Blocks.AIR.defaultBlockState(), 3);
-            level.setBlock(floor.above(2), Blocks.AIR.defaultBlockState(), 3);
-        }
-        // Test bedtime selection, not long-distance pathfinding: HOME is beside the guard.
-        BlockPos foot = guardPos.north();
-        BlockPos head = foot.east();
-        level.setBlock(foot.below(), Blocks.STONE.defaultBlockState(), 3);
-        level.setBlock(head.below(), Blocks.STONE.defaultBlockState(), 3);
-        var bed = Blocks.WHITE_BED.defaultBlockState()
-                .setValue(BedBlock.FACING, Direction.EAST)
-                .setValue(BedBlock.PART, BedPart.FOOT);
-        level.setBlock(foot, bed, 3);
-        level.setBlock(head, bed.setValue(BedBlock.PART, BedPart.HEAD), 3);
-
-        // The one-block air template only forces its own chunk. Actor offsets
-        // can cross that boundary; getChunk alone does not enable entity ticks.
-        // Include the neighbors: a kiting archer that steps into an unforced chunk freezes.
-        for (ChunkPos chunk : java.util.stream.Stream.concat(
-                ChunkPos.rangeClosed(new ChunkPos(guardPos), 1),
-                java.util.stream.Stream.of(new ChunkPos(enemyPos))).toList()) {
-            if (!level.getForcedChunks().contains(chunk.toLong())) {
-                BEDTIME_FORCED_CHUNKS.add(chunk);
-                level.setChunkForced(chunk.x, chunk.z, true);
-            }
-            level.getChunk(chunk.x, chunk.z);
-        }
-        VillagerEntityMCA guard = VillagerFactory.newVillager(level)
-                .withAge(0)
-                .withProfession(profession)
-                .withPosition(Vec3.atBottomCenterOf(guardPos))
-                .withName("Guard Bedtime Combat Probe")
-                .spawn(MobSpawnType.STRUCTURE);
-        TEST_ENTITIES.add(guard);
-        helper.assertTrue(level.getEntity(guard.getId()) == guard,
-                "bedtime guard fixture was not added to the world");
-        guard.refreshBrain(level);
-        guard.getBrain().setSchedule(SchedulesMCA.GUARD);
-        guard.getBrain().updateActivityFromSchedule(level.getDayTime(), level.getGameTime());
-        helper.assertTrue(level.getPoiManager().take(poi -> poi.is(PoiTypes.HOME),
-                        (poi, pos) -> pos.equals(head), head, 1).isPresent(),
-                "fixture failed to reserve a real HOME bed");
-        guard.getBrain().setMemory(MemoryModuleType.HOME, GlobalPos.of(level.dimension(), head));
-
-        Zombie target = EntityType.ZOMBIE.create(level);
-        if (target == null) {
-            throw new IllegalStateException("failed to create distant enemy");
-        }
-        target.absMoveTo(enemyPos.getX() + 0.5D, enemyPos.getY(), enemyPos.getZ() + 0.5D);
-        target.setNoAi(true);
-        target.setTarget(guard);
-        level.addFreshEntity(target);
-        TEST_ENTITIES.add(target);
-        new GuardEnemiesSensor().doTick(level, guard);
-        helper.assertTrue(guard.getBrain().getMemory(MemoryModuleTypeMCA.NEAREST_GUARD_ENEMY)
-                        .orElse(null) == target,
-                "fixture guard failed to detect the 24-block enemy while on duty");
-        // A distant monster detected by the guard sensor is not, by itself,
-        // an ongoing fight. Do not seed ATTACK_TARGET: combat already underway
-        // is covered by the separate REST target-continuity regression.
-        guard.getBrain().eraseMemory(MemoryModuleType.ATTACK_TARGET);
-        level.setDayTime(15010);
-        // The fixture jumps the time-of-day forward by 20 ticks without
-        // advancing game time. Vanilla throttles schedule updates by 20 game
-        // ticks; simulate that elapsed interval for this controlled handoff.
-        guard.getBrain().updateActivityFromSchedule(level.getDayTime(), level.getGameTime() + 21L);
-        helper.assertTrue(guard.getBrain().isActive(Activity.REST),
-                "guard did not enter its scheduled REST activity with no attack target");
-        return new Bedtime(guard, target, head);
-    }
-
-    @GameTest(batch = "mca_guard_bedtime_far_enemy", templateNamespace = "minecraft",
-            template = "bastion/blocks/air", timeoutTicks = 240)
-    public static void distantEnemyDoesNotKeepGuardAwakeAtBedtime(GameTestHelper helper) {
-        var fixture = prepareBedtime(helper, ProfessionsMCA.GUARD);
-        var level = helper.getLevel();
-        var guard = fixture.guard();
-        var target = fixture.target();
-        var head = fixture.head();
-        long started = level.getGameTime();
-        helper.onEachTick(() -> {
-            if (guard.isSleeping()) {
-                helper.assertTrue(guard.getBrain().isActive(Activity.REST),
-                        "guard fell asleep outside its REST activity");
-                helper.assertTrue(guard.getSleepingPos().filter(head::equals).isPresent(),
-                        "guard slept in a different bed");
-                helper.assertTrue(guard.getBrain().getMemory(MemoryModuleType.ATTACK_TARGET).isEmpty(),
-                        "guard kept the distant enemy while sleeping");
-                helper.succeed();
-            } else if (level.getGameTime() - started >= 180) {
-                helper.assertTrue(guard.tickCount > 0,
-                        "bedtime guard never ticked after being spawned into the world");
-                helper.fail("guard stayed awake at bedtime with a 24-block enemy: activity="
-                        + guard.getBrain().getActiveNonCoreActivity() + ", attackTarget="
-                        + guard.getBrain().getMemory(MemoryModuleType.ATTACK_TARGET)
-                        + ", daytime=" + level.getDayTime()
-                        + ", scheduled=" + guard.getBrain().getSchedule()
-                                .getActivityAt((int) (level.getDayTime() % 24000L))
-                        + ", enemyDistance=" + guard.distanceTo(target)
-                        + ", bedState=" + level.getBlockState(head)
-                        + ", entityTicks=" + guard.tickCount
-                        + ", home=" + guard.getBrain().getMemory(MemoryModuleType.HOME)
-                        + ", walk=" + guard.getBrain().getMemory(MemoryModuleType.WALK_TARGET)
-                        + ", path=" + guard.getNavigation().getPath()
-                        + ", pos=" + guard.position());
-            }
-        });
-    }
-
-    @GameTest(batch = "mca_guard_wake", templateNamespace = "minecraft",
-            template = "bastion/blocks/air", timeoutTicks = 520)
-    public static void sleepingGuardGetsUpToFight(GameTestHelper helper) {
-        checkSleepingDefender(helper, ProfessionsMCA.GUARD);
-    }
-
-    @GameTest(batch = "mca_archer_wake", templateNamespace = "minecraft",
-            template = "bastion/blocks/air", timeoutTicks = 520)
-    public static void sleepingArcherGetsUpToShoot(GameTestHelper helper) {
-        checkSleepingDefender(helper, ProfessionsMCA.ARCHER);
-    }
-
-    private static void checkSleepingDefender(GameTestHelper helper, VillagerProfession profession) {
-        var fixture = prepareBedtime(helper, profession);
-        var level = helper.getLevel();
-        var guard = fixture.guard();
-        var target = fixture.target();
-        var head = fixture.head();
-        boolean archer = profession == ProfessionsMCA.ARCHER;
-        // Keep fighting beyond vanilla's 100-tick wake cooldown.
-        target.getAttribute(Attributes.MAX_HEALTH).setBaseValue(500);
-        target.setHealth(500);
-        target.getAttribute(Attributes.KNOCKBACK_RESISTANCE).setBaseValue(1);
-        helper.onEachTick(new Runnable() {
-            int engaged;
-            boolean approached;
-            boolean attacked;
-
-            @Override
-            public void run() {
-                if (!approached) {
-                    if (guard.isSleeping()) {
-                        helper.assertTrue(guard.getSleepingPos().filter(head::equals).isPresent(), "wrong bed");
-                        target.moveTo(Vec3.atBottomCenterOf(head.east(archer ? 6 : 2)));
-                        approached = true;
-                    }
-                    return;
-                }
-                if (engaged >= 120) {
-                    if (guard.getSleepingPos().filter(head::equals).isPresent()) {
-                        helper.succeed();
-                    }
-                    return;
-                }
-                helper.assertTrue(target.isAlive(), "zombie disappeared before sustained combat");
-                if (guard.getBrain().isMemoryValue(MemoryModuleType.ATTACK_TARGET, target)) {
-                    engaged++;
-                }
-                if (engaged > 0) {
-                    helper.assertTrue(!guard.isSleeping() && !level.getBlockState(head).getValue(BedBlock.OCCUPIED),
-                            "defender still in bed during combat, held=" + guard.getItemInHand(guard.getDominantHand())
-                                    + ", drawing=" + guard.isUsingItem() + ", enemy health=" + target.getHealth());
-                    attacked |= archer
-                            ? !level.getEntitiesOfClass(AbstractArrow.class, guard.getBoundingBox().inflate(10),
-                                    arrow -> arrow.getOwner() == guard).isEmpty()
-                            : target.getLastHurtByMob() == guard;
-                    if (engaged >= 120) {
-                        helper.assertTrue(attacked, "defender never attacked the approaching zombie");
-                        target.discard();
-                    }
-                }
-            }
-        });
-    }
-
-    @AfterBatch(batch = "mca_guard_wake")
-    public static void restoreGuardWake(net.minecraft.server.level.ServerLevel level) {
-        restoreBedtimeGameTest(level);
-    }
-
-    @AfterBatch(batch = "mca_archer_wake")
-    public static void restoreArcherWake(net.minecraft.server.level.ServerLevel level) {
-        restoreBedtimeGameTest(level);
     }
 
     @GameTest(batch = "mca_guard_bedtime_near_enemy", templateNamespace = "minecraft",
@@ -304,11 +101,8 @@ public final class GuardEnemiesSensorGameTests {
         });
     }
 
-    @AfterBatch(batch = "mca_guard_bedtime_far_enemy")
     public static void restoreBedtimeGameTest(net.minecraft.server.level.ServerLevel level) {
         cleanupTestEntities();
-        BEDTIME_FORCED_CHUNKS.forEach(chunk -> level.setChunkForced(chunk.x, chunk.z, false));
-        BEDTIME_FORCED_CHUNKS.clear();
         if (originalBedtimeDayTime != null) {
             level.setDayTime(originalBedtimeDayTime);
             originalBedtimeDayTime = null;

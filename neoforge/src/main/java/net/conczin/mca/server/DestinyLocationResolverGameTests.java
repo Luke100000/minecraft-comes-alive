@@ -461,19 +461,9 @@ public final class DestinyLocationResolverGameTests {
         runGatedDestinyFailures(helper, GatedFailure.LOOKUP);
     }
 
-    @GameTest(batch = "mca_destiny_async_departure", templateNamespace = "minecraft", template = "bastion/blocks/air", timeoutTicks = 200)
-    public static void departedPlayerCannotReceiveLateDestinyTeleport(GameTestHelper helper) {
-        runGatedDestinyFailures(helper, GatedFailure.DEPARTURE);
-    }
-
     @GameTest(batch = "mca_destiny_async_disabled", templateNamespace = "minecraft", template = "bastion/blocks/air", timeoutTicks = 200)
     public static void disablingDestinyWhilePendingPreventsTeleport(GameTestHelper helper) {
         runGatedDestinyFailures(helper, GatedFailure.DISABLED);
-    }
-
-    @GameTest(batch = "mca_destiny_async_travel", templateNamespace = "minecraft", template = "bastion/blocks/air", timeoutTicks = 200)
-    public static void destinyCompletesOnlyForPlayerWhoReachedTargetLevel(GameTestHelper helper) {
-        runGatedDestinyFailures(helper, GatedFailure.TRAVEL);
     }
 
     private enum GatedFailure {

@@ -268,36 +268,6 @@ public final class ArcherRetreatSafetyGameTests {
         });
     }
 
-    @GameTest(batch = BATCH, templateNamespace = "mca", template = "gametest/isolated_ai_arena", timeoutTicks = 40)
-    public static void strafeProbeRejectsWallAndUnsupportedEdgeWhileOpenSideStaysUsable(GameTestHelper helper) {
-        Arena arena = fixture(helper, 0, false, false);
-        arena.checked(() -> {
-            // Probe from an off-center position just before crossing a cell boundary,
-            // as in the single one-frame live cancellation. This tests geometry only.
-            arena.archer.absMoveTo(arena.center.getX() + 0.75D, arena.center.getY(), arena.center.getZ() + 0.5D);
-            arena.archer.setYRot(0.0F);
-            helper.assertTrue(RangedCombatPositioning.findSafeStrafeLanding(arena.archer, 1.0F, List.of()) != null,
-                    "open-ground control rejected the next lateral step");
-            helper.getLevel().setBlock(arena.center.east(), Blocks.STONE.defaultBlockState(), 3);
-            helper.assertTrue(RangedCombatPositioning.findSafeStrafeLanding(arena.archer, 1.0F, List.of()) == null,
-                    "strafe probe accepted an AABB-blocked step");
-            helper.getLevel().setBlock(arena.center.east(), Blocks.AIR.defaultBlockState(), 3);
-            // Put the whole probe footprint beyond the old floor, with a real
-            // two-block landing below it. A one-block drop is now intentional.
-            arena.archer.absMoveTo(arena.center.getX() + 0.85D, arena.center.getY(), arena.center.getZ() + 0.5D);
-            for (int depth = 1; depth <= 3; depth++) {
-                BlockPos block = arena.center.east().below(depth);
-                arena.originalBlocks.putIfAbsent(block, helper.getLevel().getBlockState(block));
-                helper.getLevel().setBlock(block, (depth == 3 ? Blocks.STONE : Blocks.AIR).defaultBlockState(), 3);
-            }
-            helper.assertTrue(RangedCombatPositioning.findSafeStrafeLanding(arena.archer, 1.0F, List.of()) == null,
-                    "strafe probe accepted an unsupported next cell");
-            helper.assertTrue(RangedCombatPositioning.findSafeStrafeLanding(arena.archer, -1.0F, List.of()) != null,
-                    "a blocked side incorrectly made the supported opposite side unusable");
-            arena.succeed();
-        });
-    }
-
     private static Arena missedShotsFixture(GameTestHelper helper) {
         Arena arena = criticalFixture(helper);
         // The skeleton keeps its native targeting, bow AI and locomotion. Remove

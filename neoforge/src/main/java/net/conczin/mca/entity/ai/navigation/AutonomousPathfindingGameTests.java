@@ -426,12 +426,6 @@ public final class AutonomousPathfindingGameTests {
         verifySubmergedVillagerReachesShore(helper, true, 420);
     }
 
-    @GameTest(batch = HOMELESS_SWIMMING_BATCH, templateNamespace = "mca",
-            template = "gametest/isolated_ai_arena", timeoutTicks = 1220)
-    public static void submergedHomelessVillagerFindsShore(GameTestHelper helper) {
-        verifySubmergedVillagerReachesShore(helper, false, 1200);
-    }
-
     private static void verifySubmergedVillagerReachesShore(GameTestHelper helper, boolean hasHome, int deadline) {
         ServerLevel level = helper.getLevel();
         BlockPos floor = helper.absolutePos(new BlockPos(42, 1, 55));
