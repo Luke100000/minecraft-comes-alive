@@ -369,6 +369,59 @@ class FaceLayerTextureIdTest {
     }
 
     @Test
+    void addonColoursAndSeparateLayersKeepIrisDistinctFromFixedArtwork() {
+        var appearance = (net.conczin.mca.entity.VillagerLike<?>) java.lang.reflect.Proxy.newProxyInstance(
+                net.conczin.mca.entity.VillagerLike.class.getClassLoader(),
+                new Class<?>[]{net.conczin.mca.entity.VillagerLike.class}, (proxy, method, args) -> {
+                    throw new AssertionError("Unexpected appearance access: " + method.getName());
+                });
+        var defaults = new EyeRenderCustomization.Settings(1, 1, EyeRenderCustomization.Mode.AUTO, false);
+        var unregister = EyeRenderCustomization.register((villager, tickDelta, current) -> {
+            assertSame(appearance, villager);
+            assertEquals(0.25F, tickDelta);
+            assertEquals(defaults, current);
+            return new EyeRenderCustomization.Settings(2, 1, EyeRenderCustomization.Mode.SEPARATE_LAYERS, true);
+        });
+        try {
+            var settings = EyeRenderCustomization.resolve(appearance, 0.25F, defaults);
+            assertTrue(settings.requiresSeparateLayers(false));
+            var id = ResourceLocation.parse("test:custom_eyes.png");
+            var definition = new EyeDefinition(id, null, 1, Map.of(
+                    1, new EyeDefinition.Tones(0, 0xFF112233, 0xFFFFFFFF),
+                    2, new EyeDefinition.Tones(0, 0xFF445566, 0xFFFFFFFF)));
+            try (var textures = new TextureManager(null); var image = new NativeImage(8, 2, true)) {
+                image.setPixelRGBA(0, 0, 0xFFFFFFFF);
+                image.setPixelRGBA(1, 0, 0xFE00FF00);
+                image.setPixelRGBA(6, 0, 0xFE00FF00);
+                var layers = FaceLayer.generateLayers(new FaceLayer.EyeLayerKey(id, 0), image,
+                        EyeTextureLayers.findBounds(image), textures);
+                try {
+                    var iris = new java.util.HashSet<Integer>();
+                    var fixed = new java.util.ArrayList<ResourceLocation>();
+                    FaceLayer.drawEyes(textures, definition, layers, settings.leftColor(), settings.rightColor(),
+                            0.5F, settings.requiresSeparateLayers(false), (FaceLayer.DrawEyePass) (texture, tint, pass) -> {
+                                switch (pass) {
+                                    case IRIS -> iris.add(tint);
+                                    case FIXED -> fixed.add(texture);
+                                    case COMPOSED -> fail("A non-rainbow customizer explicitly requested separate layers");
+                                }
+                            });
+                    assertEquals(java.util.Set.of(0xFF112233, 0xFF445566), iris);
+                    assertEquals(java.util.List.of(layers.fixed()), fixed);
+                } finally {
+                    layers.release(textures);
+                }
+            }
+        } finally {
+            unregister.run();
+        }
+        assertEquals(defaults, EyeRenderCustomization.resolve(appearance, 0.25F, defaults));
+        assertFalse(defaults.requiresSeparateLayers(false));
+        assertTrue(defaults.requiresSeparateLayers(true));
+        assertTrue(new EyeRenderCustomization.Settings(1, 1, EyeRenderCustomization.Mode.AUTO, true)
+                .requiresSeparateLayers(false));
+    }
+    @Test
     void rainbowEyesKeepMultiPassRenderingInsteadOfCachingPerFrameTextures() {
         var id = ResourceLocation.parse("test:rainbow_eyes.png");
         var key = new FaceLayer.EyeLayerKey(id, 0);

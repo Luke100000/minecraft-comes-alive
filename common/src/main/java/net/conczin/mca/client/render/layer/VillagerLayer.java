@@ -61,6 +61,14 @@ public abstract class VillagerLayer<T extends LivingEntity> extends RenderLayer<
         return false;
     }
 
+    /**
+     * Material for a normally visible villager layer. Addon overlays may override this to blend
+     * translucent pixels without replacing rendering or changing invisibility and outline rules.
+     */
+    protected RenderType visibleRenderType(ResourceLocation texture) {
+        return Visibility.VISIBLE.renderType(model, texture, cullBackFaces());
+    }
+
     @Override
     public void render(PoseStack transform, MultiBufferSource provider, int light, T villager, float limbAngle, float limbDistance, float tickDelta, float animationProgress, float headYaw, float headPitch) {
         if (villager instanceof AbstractClientPlayer player && PlayerRenderState.skin(player) == null) {
@@ -108,7 +116,14 @@ public abstract class VillagerLayer<T extends LivingEntity> extends RenderLayer<
                                         VillagerLike<?> appearance, float tickDelta, Visibility visibility);
 
     protected void renderModel(PoseStack transform, MultiBufferSource provider, int light, int color, ResourceLocation texture, int overlay, Visibility visibility) {
-        RenderType layer = visibility.renderType(model, texture, cullBackFaces());
+        renderModelWithVisibleType(transform, provider, light, color, texture, overlay, visibility,
+                visibility == Visibility.VISIBLE ? visibleRenderType(texture) : null);
+    }
+
+    /** Draw using a special visible material while retaining MCA's other visibility policies. */
+    protected final void renderModelWithVisibleType(PoseStack transform, MultiBufferSource provider, int light,
+            int color, ResourceLocation texture, int overlay, Visibility visibility, @Nullable RenderType visibleType) {
+        RenderType layer = visibility == Visibility.VISIBLE ? visibleType : visibility.renderType(model, texture, cullBackFaces());
         if (layer == null) return;
         VertexConsumer buffer = provider.getBuffer(layer);
         model.renderToBuffer(transform, buffer, light, overlay, visibility.tint(color));

@@ -32,6 +32,46 @@ class VillagerLayerVisibilityTest {
     }
 
     @Test
+    void addonVisibleMaterialDoesNotOverrideInvisibilityOrOutline() {
+        FamilyTreeTestSupport.bootstrapMinecraft();
+        var texture = ResourceLocation.parse("test:overlay");
+        var model = new net.conczin.mca.client.model.VillagerOverlayModel<LivingEntity>(LayerDefinition.create(
+                net.conczin.mca.client.model.MCAModelGeometry.overlayData(CubeDeformation.NONE, false), 64, 64).bakeRoot(), false);
+        var layer = new VillagerLayer<LivingEntity>(null, model) {
+            protected RenderType visibleRenderType(ResourceLocation id) {
+                return RenderType.entityTranslucent(id);
+            }
+
+            @Override
+            protected void renderLayer(com.mojang.blaze3d.vertex.PoseStack transform,
+                    net.minecraft.client.renderer.MultiBufferSource provider, int light, LivingEntity villager,
+                    net.conczin.mca.entity.VillagerLike<?> appearance, float tickDelta, Visibility visibility) {
+            }
+        };
+        // Observe the actual material passed to the renderer; abort before submitting vertex data.
+        for (Visibility visibility : Visibility.values()) {
+            var actual = new java.util.concurrent.atomic.AtomicReference<RenderType>();
+            var captured = new IllegalStateException("material captured");
+            net.minecraft.client.renderer.MultiBufferSource buffers = type -> {
+                actual.set(type);
+                throw captured;
+            };
+            if (visibility == Visibility.HIDDEN) {
+                assertDoesNotThrow(() -> layer.renderModel(null, buffers, 0, -1, texture, 0, visibility));
+                assertNull(actual.get());
+            } else {
+                assertSame(captured, assertThrows(IllegalStateException.class,
+                        () -> layer.renderModel(null, buffers, 0, -1, texture, 0, visibility)));
+                assertSame(switch (visibility) {
+                    case VISIBLE -> RenderType.entityTranslucent(texture);
+                    case TRANSLUCENT -> RenderType.itemEntityTranslucentCull(texture);
+                    case OUTLINE -> RenderType.outline(texture);
+                    case HIDDEN -> throw new AssertionError();
+                }, actual.get());
+            }
+        }
+    }
+    @Test
     void villagerModelsUseCutoutInsteadOfTranslucentWhenOpaque() {
         FamilyTreeTestSupport.bootstrapMinecraft();
         var texture = ResourceLocation.parse("test:skin");

@@ -15,6 +15,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.model.PlayerModel;
 import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.client.renderer.MultiBufferSource;
+import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.entity.LivingEntityRenderer;
 import net.minecraft.client.renderer.entity.RenderLayerParent;
 import net.minecraft.client.renderer.texture.DynamicTexture;
@@ -95,26 +96,47 @@ public class FaceLayer<T extends LivingEntity> extends VillagerLayer<T> {
         int left = artwork.heterochromia()
                 ? EyeTextureLayers.getBaseEyeColor(appearance, true, tickDelta, true, rainbow) : right;
         float brightness = appearance.getGenetics().getGene(Genetics.EYE_BRIGHTNESS);
-        drawEyes(Minecraft.getInstance().getTextureManager(), artwork.definition(), layers, left, right, brightness, rainbow,
-                (texture, tint) -> renderModel(transform, provider, light, tint, texture, overlay, visibility));
+        boolean separateLayers = rainbow;
+        boolean emissiveIris = false;
+        var settings = EyeRenderCustomization.resolveForAppearance(appearance, tickDelta, left, right);
+        if (settings != null) {
+            left = settings.leftColor();
+            right = settings.rightColor();
+            separateLayers = settings.requiresSeparateLayers(rainbow);
+            emissiveIris = settings.emissiveIris();
+        }
+        if (!emissiveIris || visibility != Visibility.VISIBLE) {
+            drawEyes(Minecraft.getInstance().getTextureManager(), artwork.definition(), layers, left, right, brightness,
+                    separateLayers, (texture, tint) -> renderModel(transform, provider, light, tint, texture, overlay, visibility));
+            return;
+        }
+        drawEyes(Minecraft.getInstance().getTextureManager(), artwork.definition(), layers, left, right, brightness,
+                separateLayers, (DrawEyePass) (texture, tint, pass) -> {
+                    if (pass == EyePass.IRIS) {
+                        renderModelWithVisibleType(transform, provider, light, tint, texture, overlay, visibility,
+                                RenderType.eyes(texture));
+                    } else {
+                        renderModel(transform, provider, light, tint, texture, overlay, visibility);
+                    }
+                });
     }
 
     static void drawEyes(TextureManager textures, EyeDefinition definition, EyeLayerTextures layers,
-                         int left, int right, float brightness, boolean rainbow, DrawTone draw) {
+                         int left, int right, float brightness, boolean separateLayers, DrawTone draw) {
         if (layers.masks.length != 0) {
             var rightTones = EyeTextureLayers.resolveTones(definition, right, brightness);
             var leftTones = left == right ? rightTones : EyeTextureLayers.resolveTones(definition, left, brightness);
-            if (!rainbow) {
+            if (!separateLayers) {
                 ResourceLocation composed = getOrComposeEyeTexture(textures, layers, rightTones, leftTones);
                 if (composed != null) {
-                    draw.draw(composed, OPAQUE_WHITE);
+                    draw.draw(composed, OPAQUE_WHITE, EyePass.COMPOSED);
                     return;
                 }
             }
             layers.renderTones(rightTones, leftTones, draw);
         }
         if (layers.fixed != null) {
-            draw.draw(layers.fixed, OPAQUE_WHITE);
+            draw.draw(layers.fixed, OPAQUE_WHITE, EyePass.FIXED);
         }
     }
 
@@ -304,8 +326,24 @@ public class FaceLayer<T extends LivingEntity> extends VillagerLayer<T> {
 
     record ComposedEyeKey(EyeLayerKey eye, EyeDefinition.Tones rightTones, EyeDefinition.Tones leftTones) {}
 
+    enum EyePass { COMPOSED, IRIS, FIXED }
+
+    interface DrawEyePass extends DrawTone {
+        @Override
+        default void draw(ResourceLocation texture, int color) {
+            draw(texture, color, EyePass.IRIS);
+        }
+
+        @Override
+        void draw(ResourceLocation texture, int color, EyePass pass);
+    }
+
     interface DrawTone {
         void draw(ResourceLocation texture, int color);
+
+        default void draw(ResourceLocation texture, int color, EyePass pass) {
+            draw(texture, color);
+        }
     }
 
     record EyeLayerTextures(ResourceLocation fixed, ToneMask[] masks) {
