@@ -7,6 +7,7 @@
 ## Villagers and villages
 * Spouses and children use dialogue written for their family relationship more often instead of generic personality lines.
 * Villagers only accept answers to their current dialogue question. Closing the conversation clears the unanswered question.
+* Villagers no longer try drops or scaffold exits they can't fit through, and judge fall height more accurately.
 * Inn visitors can spawn on a solid floor when low ceilings leave no space above the furniture.
 * Fixed pressing Escape while Destiny is loading from skipping character creation.
 
