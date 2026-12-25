@@ -38,6 +38,7 @@ import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.PathNavigationRegion;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.block.SlabBlock;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.FenceBlock;
@@ -881,6 +882,188 @@ public final class NavigationPhysicalSafetyGameTests {
             helper.assertTrue(!detour || usedLowerTread[0], "The traveler did not use a supported lower tread: " + planned);
             helper.assertTrue(!raisedWall || !direct, "Accepted an exact 3.5-block diagonal from the later wall");
         });
+    }
+
+    /** Cutting the corner steps onto the taller wall first, which turns a safe three-block drop into three and a half. */
+    @GameTest(batch = CLIMB_SAFETY_BATCH, templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 40)
+    public static void diagonalDropBesideWallCountsTheStepOntoIt(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        BlockPos ground = helper.absolutePos(new BlockPos(16, 1, 16));
+        BlockPos perch = ground.above(3);
+        BlockPos beside = perch.north();
+        BlockPos landing = beside.west().below(3);
+        var forced = new ArrayList<ChunkPos>();
+        GameTestTerrain.prepareFlatArea(helper, ground, 4, 8, forced);
+        CLIMB_SAFETY_CHUNKS.addAll(forced);
+        for (int dy = 1; dy <= 3; dy++) {
+            level.setBlock(perch.below(dy), Blocks.STONE.defaultBlockState(), 3);
+            level.setBlock(beside.below(dy), Blocks.STONE.defaultBlockState(), 3);
+        }
+        var traveler = spawnScaffoldingTraveler(level, perch.south(2).below(3));
+        CLIMB_SAFETY_ACTORS.add(traveler);
+        helper.assertTrue(traveler.getMaxFallDistance() == 3, "Expected the ordinary three-block fall tolerance");
+        helper.assertTrue(neighborsAtPlannedNode(level, traveler, perch).contains(landing),
+                "A level corner must keep the safe three-block diagonal");
+        level.setBlock(beside.below(), Blocks.COBBLESTONE_WALL.defaultBlockState(), 3);
+        helper.assertTrue(!neighborsAtPlannedNode(level, traveler, perch).contains(landing),
+                "The body climbs the wall beside the corner before it falls to " + landing);
+        helper.succeed();
+    }
+
+    /** An open panel's node sits a block above the floor, but the body slips past the thin panel and keeps falling. */
+    @GameTest(batch = CLIMB_SAFETY_BATCH, templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 40)
+    public static void dropOverOpenTrapdoorCountsTheFloorBelowIt(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        BlockPos ground = helper.absolutePos(new BlockPos(16, 1, 16));
+        BlockPos perch = ground.above(4);
+        BlockPos panel = perch.west().below(4);
+        BlockPos landing = panel.above();
+        var forced = new ArrayList<ChunkPos>();
+        GameTestTerrain.prepareFlatArea(helper, ground, 4, 8, forced);
+        CLIMB_SAFETY_CHUNKS.addAll(forced);
+        for (int dy = 1; dy <= 4; dy++) level.setBlock(perch.below(dy), Blocks.STONE.defaultBlockState(), 3);
+        var traveler = spawnScaffoldingTraveler(level, ground.south(3));
+        CLIMB_SAFETY_ACTORS.add(traveler);
+        helper.assertTrue(traveler.getMaxFallDistance() == 3, "Expected the ordinary three-block fall tolerance");
+        level.setBlock(panel, Blocks.STONE.defaultBlockState(), 3);
+        helper.assertTrue(neighborsAtPlannedNode(level, traveler, perch).contains(landing),
+                "A solid landing three blocks down must stay usable");
+        level.setBlock(panel, Blocks.OAK_TRAPDOOR.defaultBlockState().setValue(TrapDoorBlock.OPEN, true)
+                .setValue(TrapDoorBlock.FACING, Direction.SOUTH), 3);
+        helper.assertTrue(!neighborsAtPlannedNode(level, traveler, perch).contains(landing),
+                "The body misses the open panel and falls four blocks past " + landing);
+        helper.succeed();
+    }
+
+    /** A body leaving at the drop limit can still rest on a slightly taller neighbor, here a closed hatch. */
+    @GameTest(batch = CLIMB_SAFETY_BATCH, templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 40)
+    public static void straightDropBesideHatchCountsItsTallerFooting(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        BlockPos ground = helper.absolutePos(new BlockPos(16, 1, 16));
+        BlockPos perch = ground.above(3);
+        BlockPos landing = perch.north().below(3);
+        var forced = new ArrayList<ChunkPos>();
+        GameTestTerrain.prepareFlatArea(helper, ground, 4, 8, forced);
+        CLIMB_SAFETY_CHUNKS.addAll(forced);
+        for (int dy = 1; dy <= 3; dy++) {
+            level.setBlock(perch.below(dy), Blocks.STONE.defaultBlockState(), 3);
+            level.setBlock(perch.east().below(dy), Blocks.STONE.defaultBlockState(), 3);
+        }
+        var traveler = spawnScaffoldingTraveler(level, ground.south(3));
+        CLIMB_SAFETY_ACTORS.add(traveler);
+        helper.assertTrue(traveler.getMaxFallDistance() == 3, "Expected the ordinary three-block fall tolerance");
+        helper.assertTrue(neighborsAtPlannedNode(level, traveler, perch).contains(landing),
+                "A level perch must keep the safe three-block drop");
+        level.setBlock(perch.east(), Blocks.OAK_TRAPDOOR.defaultBlockState(), 3);
+        helper.assertTrue(!neighborsAtPlannedNode(level, traveler, perch).contains(landing),
+                "Feet still on the hatch start the fall too high for " + landing);
+        helper.succeed();
+    }
+
+    /** A closed hatch over the shaft is a door, not a ceiling: the villager opens it on the way up. */
+    @GameTest(batch = CLIMB_SAFETY_BATCH, templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 40)
+    public static void shaftExitKeepsHandOpenableHatch(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        BlockPos base = helper.absolutePos(new BlockPos(16, 1, 16));
+        BlockPos rung = base.above();
+        BlockPos floor = rung.north().above(2);
+        var forced = new ArrayList<ChunkPos>();
+        GameTestTerrain.prepareFlatArea(helper, base, 4, 8, forced);
+        CLIMB_SAFETY_CHUNKS.addAll(forced);
+        level.setBlock(floor.below(), Blocks.STONE.defaultBlockState(), 3);
+        level.setBlock(base, Blocks.SCAFFOLDING.defaultBlockState(), 3);
+        level.setBlock(rung, Blocks.SCAFFOLDING.defaultBlockState(), 3);
+        var hatch = Blocks.OAK_TRAPDOOR.defaultBlockState().setValue(TrapDoorBlock.HALF, Half.TOP);
+        level.setBlock(rung.above(), hatch, 3);
+        var traveler = spawnScaffoldingTraveler(level, base.south(3));
+        CLIMB_SAFETY_ACTORS.add(traveler);
+        traveler.getGenetics().setGene(Genetics.SIZE, 0.0F);
+        traveler.refreshDimensions();
+        helper.assertTrue(neighborsAtPlannedNode(level, traveler, rung).contains(floor),
+                "A closed hatch the villager can open must keep the exit to " + floor + ", height=" + traveler.getBbHeight());
+        level.setBlock(rung.above(), Blocks.IRON_TRAPDOOR.withPropertiesOf(hatch), 3);
+        helper.assertTrue(!neighborsAtPlannedNode(level, traveler, rung).contains(floor),
+                "An iron hatch stays shut and must close the exit");
+        helper.succeed();
+    }
+
+    /** The climber crosses only once its feet reach the ledge, so the whole rise needs room and not just the last step. */
+    @GameTest(batch = CLIMB_SAFETY_BATCH, templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 40)
+    public static void shaftExitNeedsRoomForTheWholeRise(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        BlockPos base = helper.absolutePos(new BlockPos(16, 1, 16));
+        BlockPos rung = base.above();
+        BlockPos ledge = rung.north().above();
+        var forced = new ArrayList<ChunkPos>();
+        GameTestTerrain.prepareFlatArea(helper, base, 4, 8, forced);
+        CLIMB_SAFETY_CHUNKS.addAll(forced);
+        level.setBlock(ledge.below(), Blocks.STONE.defaultBlockState(), 3);
+        level.setBlock(base, Blocks.SCAFFOLDING.defaultBlockState(), 3);
+        level.setBlock(rung, Blocks.SCAFFOLDING.defaultBlockState(), 3);
+        var traveler = spawnScaffoldingTraveler(level, base.south(3));
+        CLIMB_SAFETY_ACTORS.add(traveler);
+        helper.assertTrue(neighborsAtPlannedNode(level, traveler, rung).contains(ledge), "An open shaft must keep its exit");
+        level.setBlock(rung.above(2), Blocks.STONE_SLAB.defaultBlockState().setValue(SlabBlock.TYPE, SlabType.TOP), 3);
+        helper.assertTrue(!neighborsAtPlannedNode(level, traveler, rung).contains(ledge),
+                "The slab stops the body part of the way up to " + ledge + ", height=" + traveler.getBbHeight());
+        helper.succeed();
+    }
+
+    /** Footing behind the villager is left before it reaches the edge, so it cannot make the fall longer. */
+    @GameTest(batch = CLIMB_SAFETY_BATCH, templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 40)
+    public static void straightDropIgnoresTallerFootingBehind(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        BlockPos ground = helper.absolutePos(new BlockPos(16, 1, 16));
+        BlockPos perch = ground.above(3);
+        BlockPos landing = perch.north().below(3);
+        var forced = new ArrayList<ChunkPos>();
+        GameTestTerrain.prepareFlatArea(helper, ground, 4, 8, forced);
+        CLIMB_SAFETY_CHUNKS.addAll(forced);
+        for (int dy = 1; dy <= 3; dy++) {
+            level.setBlock(perch.below(dy), Blocks.STONE.defaultBlockState(), 3);
+            level.setBlock(perch.south().below(dy), Blocks.STONE.defaultBlockState(), 3);
+        }
+        level.setBlock(perch.south(), Blocks.STONE_SLAB.defaultBlockState(), 3);
+        var traveler = spawnScaffoldingTraveler(level, ground.south(4));
+        CLIMB_SAFETY_ACTORS.add(traveler);
+        helper.assertTrue(neighborsAtPlannedNode(level, traveler, perch).contains(landing),
+                "A slab roof behind the wall must not close the safe drop to " + landing);
+        level.setBlock(perch.south(), Blocks.AIR.defaultBlockState(), 3);
+        level.setBlock(perch.west().below(), Blocks.COBBLESTONE_WALL.defaultBlockState(), 3);
+        helper.assertTrue(!neighborsAtPlannedNode(level, traveler, perch).contains(landing),
+                "A taller footing beside the edge can still lift the body before it falls");
+        helper.succeed();
+    }
+
+    /** Leaving a shaft over a ledge means rising inside it first, which a low ceiling above the shaft prevents. */
+    @GameTest(batch = CLIMB_SAFETY_BATCH, templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 40)
+    public static void shaftExitOverLedgeNeedsRoomToRise(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        BlockPos base = helper.absolutePos(new BlockPos(16, 1, 16));
+        BlockPos rung = base.above();
+        BlockPos ledge = base.north().above(2);
+        var forced = new ArrayList<ChunkPos>();
+        GameTestTerrain.prepareFlatArea(helper, base, 4, 8, forced);
+        CLIMB_SAFETY_CHUNKS.addAll(forced);
+        level.setBlock(base.north(), Blocks.STONE.defaultBlockState(), 3);
+        level.setBlock(base.north().above(), Blocks.STONE.defaultBlockState(), 3);
+        level.setBlock(base, Blocks.SCAFFOLDING.defaultBlockState(), 3);
+        level.setBlock(rung, Blocks.SCAFFOLDING.defaultBlockState(), 3);
+        var traveler = spawnScaffoldingTraveler(level, base.south(3));
+        CLIMB_SAFETY_ACTORS.add(traveler);
+        helper.assertTrue(neighborsAtPlannedNode(level, traveler, rung).contains(ledge),
+                "An open shaft must keep its exit onto the ledge");
+        level.setBlock(rung.above(2), Blocks.WHITE_WOOL.defaultBlockState(), 3);
+        helper.assertTrue(!neighborsAtPlannedNode(level, traveler, rung).contains(ledge),
+                "The wool above the shaft stops the body before it can reach " + ledge);
+        helper.succeed();
     }
 
     private static void prepareSmithyWallDrop(ServerLevel level, BlockPos perch, boolean raisedWall) {
@@ -1915,6 +2098,36 @@ public final class NavigationPhysicalSafetyGameTests {
                             + ", wantedY=" + villager.getMoveControl().getWantedY());
             villager.discard();
         });
+    }
+
+    /** The body fits under the slab on the ground, but not while it is still level with the ledge it is leaving. */
+    @GameTest(batch = "mca_ledge_top_slab", templateNamespace = "minecraft", template = "bastion/blocks/air", timeoutTicks = 100)
+    public static void villagerStepsAroundTopSlabBesideOneBlockLedge(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        BlockPos base = helper.absolutePos(new BlockPos(8, 2, 8));
+        GameTestTerrain.prepareFlatArea(helper, base, 4, 4);
+        level.setBlock(base, Blocks.STONE.defaultBlockState(), 3);
+        BlockPos sheltered = base.north();
+        level.setBlock(sheltered.above(2), Blocks.OAK_SLAB.defaultBlockState()
+                .setValue(BlockStateProperties.SLAB_TYPE, SlabType.TOP), 3);
+        var traveler = spawnScaffoldingTraveler(level, base.above());
+        helper.testInfo.addListener(new net.minecraft.gametest.framework.GameTestListener() {
+            public void testStructureLoaded(net.minecraft.gametest.framework.GameTestInfo test) {}
+            public void testPassed(net.minecraft.gametest.framework.GameTestInfo test, net.minecraft.gametest.framework.GameTestRunner runner) { traveler.discard(); }
+            public void testFailed(net.minecraft.gametest.framework.GameTestInfo test, net.minecraft.gametest.framework.GameTestRunner runner) { traveler.discard(); }
+            public void testAddedForRerun(net.minecraft.gametest.framework.GameTestInfo test, net.minecraft.gametest.framework.GameTestInfo next, net.minecraft.gametest.framework.GameTestRunner runner) { traveler.discard(); }
+        });
+        helper.assertTrue(traveler.getBbHeight() > 1.5F && traveler.getBbHeight() < 2.5F,
+                "The traveler must fit under the slab from the ground but not from the ledge: " + traveler.getBbHeight());
+
+        var navigation = traveler.getNavigation();
+        Path route = navigation.createPath(sheltered, 0);
+        helper.assertTrue(route != null && route.canReach() && navigation.moveTo(route, 0.55D),
+                "The sheltered floor must stay reachable around the ledge: " + describePath(route));
+        String planned = describePath(route);
+        helper.succeedWhen(() -> helper.assertTrue(traveler.onGround() && traveler.blockPosition().equals(sheltered),
+                "The villager never got under the slab: feet=" + traveler.position().subtract(Vec3.atLowerCornerOf(base))
+                        + ", planned=" + planned));
     }
 
     @GameTest(batch = "mca_partial_floor_lintel", templateNamespace = "minecraft", template = "bastion/blocks/air", timeoutTicks = 80)

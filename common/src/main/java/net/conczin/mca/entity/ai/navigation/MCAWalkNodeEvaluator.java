@@ -457,7 +457,8 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
             if (candidate == null) {
                 continue;
             }
-            if (requiresGroundJumpFromFlowingWater(origin, candidate) || hasUnsafeDrop(origin, candidate)) {
+            if (requiresGroundJumpFromFlowingWater(origin, candidate) || hasUnsafeDrop(origin, candidate)
+                    || hitsTopSlabBeforeDrop(origin, candidate)) {
                 continue;
             }
 
@@ -512,6 +513,20 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
             nodes[index] = null;
         }
         return writeIndex;
+    }
+
+    /** classifyBody fits a drop under a top slab from its lower floor, but the body leaves the ledge at its present height. */
+    private boolean hitsTopSlabBeforeDrop(Node origin, Node candidate) {
+        if (candidate.y >= origin.y || candidate.x == origin.x && candidate.z == origin.z
+                || isClimbable(origin.x, origin.y, origin.z) || isClimbable(candidate.x, candidate.y, candidate.z)) {
+            return false;
+        }
+        AABB landing = getMobBoxAt(candidate);
+        AABB crossing = landing.move(0.0D, getDepartureBox(origin).minY - landing.minY, 0.0D);
+        BlockPos ceiling = this.collisionPos.set(candidate.x, Mth.floor(crossing.maxY), candidate.z);
+        BlockState state = this.currentContext.getBlockState(ceiling);
+        return state.getBlock() instanceof SlabBlock && state.getValue(SlabBlock.TYPE) == SlabType.TOP
+                && hitsBlockCollisionShape(crossing, ceiling, state);
     }
 
     private boolean hasStepHeadroom(Node origin, Node candidate) {
@@ -573,7 +588,8 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
         }
         // Vanilla counts whole node levels. At the limit an actor can land on a
         // lower tread, including by overhanging the far edge of the block.
-        if (leavingClimbable || origin.y - destination.y < limit || destination.type != PathType.WALKABLE) return false;
+        boolean panel = destination.type == PathType.TRAPDOOR || destination.type == PathType.DANGER_TRAPDOOR;
+        if (leavingClimbable || origin.y - destination.y < limit || destination.type != PathType.WALKABLE && !panel) return false;
 
         var level = this.currentContext.level();
         BlockPos support = this.collisionPos.set(destination.x, destination.y - 1, destination.z);
@@ -584,7 +600,7 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
         // Even a full landing can be too low if the departure stands above its node
         // (for example, on a wall top). Use the same physical threshold for both shapes.
         AABB body = getDepartureBox(origin);
-        double safeLandingY = body.minY - limit - 2 * FLOOR_EPSILON;
+        double safeLandingY = highestFootingBeforeDrop(origin, destination, body.minY) - limit - 2 * FLOOR_EPSILON;
         if (Block.isFaceFull(shape, Direction.UP)) return destination.y < safeLandingY;
 
         // Could the body fit just below the safe height while still overlapping this tile?
@@ -595,6 +611,30 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
                 1 + body.getZsize() - 2 * FLOOR_EPSILON);
         return level.findFreePosition(this.mob, Shapes.create(centers), center,
                 body.getXsize(), body.getYsize(), body.getZsize()).isPresent();
+    }
+
+    /** The body can still rest on, or step onto, any slightly taller neighbor as it leaves, so the fall starts from there. */
+    private double highestFootingBeforeDrop(Node origin, Node destination, double departureY) {
+        var level = this.currentContext.level();
+        double reachable = departureY + this.mob.maxUpStep() + 2 * FLOOR_EPSILON;
+        double highest = departureY;
+        for (int dx = -1; dx <= 1; dx++) {
+            for (int dz = -1; dz <= 1; dz++) {
+                // Footing behind the body is left before it reaches the edge.
+                if (dx * (destination.x - origin.x) + dz * (destination.z - origin.z) < 0) continue;
+                BlockPos side = new BlockPos(origin.x + dx, origin.y, origin.z + dz);
+                double floor = this.getFloorLevel(side);
+                if (floor <= reachable) highest = Math.max(highest, floor);
+                BlockState state = this.currentContext.getBlockState(side);
+                // An open hatch can be shut again before the villager gets here.
+                if (state.getBlock() instanceof TrapDoorBlock) state = state.setValue(TrapDoorBlock.OPEN, false);
+                VoxelShape shape = state.getCollisionShape(level, side, CollisionContext.of(this.mob));
+                if (shape.isEmpty()) continue;
+                double top = side.getY() + shape.max(Direction.Axis.Y);
+                if (top <= reachable) highest = Math.max(highest, top);
+            }
+        }
+        return highest;
     }
 
     private boolean requiresGroundJumpFromFlowingWater(Node origin, Node candidate) {
@@ -798,6 +838,11 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
                 if (scaffold && getFloorLevel(landing) - (climbable.getY() + 1) > PathNodeGeometry.jumpHeight(this.mob)) {
                     break;
                 }
+                // A neighboring scaffold can be entered lower down and climbed from inside. A solid ledge cannot.
+                if (scaffold && !this.currentContext.getBlockState(landing.below()).is(Blocks.SCAFFOLDING)
+                        && !canRiseInShaft(climbable, Math.max(getFloorLevel(landing), landing.getY()))) {
+                    break;
+                }
 
                 if (!node.closed && nodeCount < nodes.length) {
                     nodes[nodeCount++] = node;
@@ -806,6 +851,16 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
             }
         }
         return nodeCount;
+    }
+
+    /** The body lifts inside the shaft before it can step across, so a ceiling above the shaft closes its raised exits. */
+    private boolean canRiseInShaft(BlockPos climbable, double feetY) {
+        double rise = feetY - climbable.getY();
+        if (rise <= 0.0D) return true;
+        AABB body = PathNodeGeometry.bodyAt(this.mob, PathNodeGeometry.climbingPosition(climbable)).move(0.0D, FLOOR_EPSILON, 0.0D);
+        // The villager opens a wooden hatch directly above its last rung before leaving.
+        return hasScaffoldingClimbClearance(this.getNode(climbable), body.expandTowards(0.0D, rise, 0.0D),
+                new PathingCollisionView(this.currentContext.level(), climbable, climbable.above(2), this.mob));
     }
 
     private int addClimbableNode(Node[] nodes, int nodeCount, Node node, BlockPos pos) {
