@@ -1,6 +1,7 @@
 # 7.8.7
 
 * Fixed villagers getting stuck on stairs or slabs when they stop off-centre beside a post or wall.
+* Fixed villagers getting stuck under a low ceiling while climbing out of scaffolding onto a hanging scaffold.
 
 # 7.8.6
 

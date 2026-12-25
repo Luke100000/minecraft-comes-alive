@@ -1014,6 +1014,31 @@ public final class NavigationPhysicalSafetyGameTests {
         helper.succeed();
     }
 
+    /** A builder in a chimney shaft pressed its head against wool for good, trying to rise onto a hanging scaffold beside it. */
+    @GameTest(batch = CLIMB_SAFETY_BATCH, templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 40)
+    public static void shaftExitOntoHangingScaffoldNeedsRoomToRise(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        BlockPos base = helper.absolutePos(new BlockPos(16, 1, 16));
+        BlockPos rung = base.above();
+        BlockPos hanging = rung.north();
+        var forced = new ArrayList<ChunkPos>();
+        GameTestTerrain.prepareFlatArea(helper, base, 4, 8, forced);
+        CLIMB_SAFETY_CHUNKS.addAll(forced);
+        level.setBlock(base, Blocks.SCAFFOLDING.defaultBlockState().setValue(ScaffoldingBlock.DISTANCE, 0), 3);
+        level.setBlock(rung, Blocks.SCAFFOLDING.defaultBlockState().setValue(ScaffoldingBlock.DISTANCE, 0), 3);
+        level.setBlock(hanging, Blocks.SCAFFOLDING.defaultBlockState()
+                .setValue(ScaffoldingBlock.DISTANCE, 1).setValue(ScaffoldingBlock.BOTTOM, true), 3);
+        var traveler = spawnScaffoldingTraveler(level, base.south(3));
+        CLIMB_SAFETY_ACTORS.add(traveler);
+        helper.assertTrue(neighborsAtPlannedNode(level, traveler, rung).contains(hanging.above()),
+                "An open shaft must keep its exit onto the hanging scaffold");
+        level.setBlock(rung.above(2), Blocks.WHITE_WOOL.defaultBlockState(), 3);
+        helper.assertTrue(!neighborsAtPlannedNode(level, traveler, rung).contains(hanging.above()),
+                "The wool stops the body before it can rise onto " + hanging);
+        helper.succeed();
+    }
+
     /** Footing behind the villager is left before it reaches the edge, so it cannot make the fall longer. */
     @GameTest(batch = CLIMB_SAFETY_BATCH, templateNamespace = "mca",
             template = "gametest/isolated_ai_arena", timeoutTicks = 40)

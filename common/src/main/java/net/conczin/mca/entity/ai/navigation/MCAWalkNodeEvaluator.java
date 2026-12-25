@@ -876,8 +876,10 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
                 if (scaffold && getFloorLevel(landing) - (climbable.getY() + 1) > PathNodeGeometry.jumpHeight(this.mob)) {
                     break;
                 }
-                // A neighboring scaffold can be entered lower down and climbed from inside. A solid ledge cannot.
-                if (scaffold && !this.currentContext.getBlockState(landing.below()).is(Blocks.SCAFFOLDING)
+                // A neighboring scaffold can be entered lower down and climbed from inside.
+                // A solid ledge or the bottom plate of a hanging scaffold cannot.
+                BlockState below = this.currentContext.getBlockState(landing.below());
+                if (scaffold && (!below.is(Blocks.SCAFFOLDING) || below.getValue(ScaffoldingBlock.BOTTOM))
                         && !canRiseInShaft(climbable, Math.max(getFloorLevel(landing), landing.getY()))) {
                     break;
                 }
