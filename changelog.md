@@ -1,4 +1,4 @@
-# 7.8.8
+# 7.8.7
 
 * Fixed villagers getting stuck on stairs or slabs when they stop off-centre beside a post or wall.
 
