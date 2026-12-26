@@ -8,6 +8,7 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.CollisionGetter;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.TrapDoorBlock;
 import net.minecraft.world.level.block.entity.BlockEntity;
@@ -30,6 +31,9 @@ final class PathingCollisionView implements CollisionGetter {
     private final BlockPos first;
     private final BlockPos second;
     private final int bodyHeight;
+    private final Mob mob;
+    private final double feetY;
+    private final boolean opensBlocks;
     @Nullable private final BlockPos openedHatch;
 
     PathingCollisionView(CollisionGetter level, Node first, Node second, Mob mob) {
@@ -46,6 +50,9 @@ final class PathingCollisionView implements CollisionGetter {
         this.first = first;
         this.second = second;
         this.bodyHeight = Mth.ceil(mob.getBbHeight());
+        this.mob = mob;
+        this.feetY = first.getY();
+        this.opensBlocks = true;
     }
 
     PathingCollisionView(CollisionGetter level, BlockPos node, Mob mob) {
@@ -57,11 +64,36 @@ final class PathingCollisionView implements CollisionGetter {
                 Mth.ceil(mob.getBbHeight()),
                 Mth.ceil(mob.getType().getDimensions().height())
         );
+        this.mob = mob;
+        this.feetY = node.getY();
+        this.opensBlocks = true;
+    }
+
+    /** The world as it is, except that scaffolding is judged from where the body will be. */
+    PathingCollisionView(CollisionGetter level, double feetY, Mob mob) {
+        this.level = level;
+        this.openedHatch = null;
+        this.first = BlockPos.ZERO;
+        this.second = BlockPos.ZERO;
+        this.bodyHeight = Mth.ceil(mob.getBbHeight());
+        this.mob = mob;
+        this.feetY = feetY;
+        this.opensBlocks = false;
+    }
+
+    /** Scaffolding is only solid to a body above it. The villager can be above it now and beside it by the time it arrives. */
+    static boolean isEnteredFromBeside(Mob mob, double feetY, BlockPos scaffold) {
+        double top = scaffold.getY() + 1.0D - 1.0E-5D;
+        return feetY < top && mob.getY() >= top;
     }
 
     @Override
     public BlockState getBlockState(BlockPos pos) {
         BlockState state = this.level.getBlockState(pos);
+        if (state.is(Blocks.SCAFFOLDING)) {
+            return isEnteredFromBeside(this.mob, this.feetY, pos) ? Blocks.AIR.defaultBlockState() : state;
+        }
+        if (!this.opensBlocks) return state;
         if (state.getBlock() instanceof TrapDoorBlock) {
             if (!PathingBlockInteraction.isHandOpenableTrapDoor(state)) return state;
             if (pos.equals(this.openedHatch)) return state.setValue(TrapDoorBlock.OPEN, true);

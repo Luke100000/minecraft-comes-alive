@@ -1055,6 +1055,40 @@ public final class NavigationPhysicalSafetyGameTests {
         helper.succeed();
     }
 
+    /** Builders upstairs thought every scaffold tower on the ground was walled off, because they stood higher than its base. */
+    @GameTest(batch = CLIMB_SAFETY_BATCH, templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 40)
+    public static void towerCanBeEnteredFromTheGroundWhenSearchStartsUpstairs(GameTestHelper helper) {
+        checkTowerEntry(helper, true);
+    }
+
+    @GameTest(batch = CLIMB_SAFETY_BATCH, templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 40)
+    public static void towerCanBeEnteredFromTheGroundWhenSearchStartsBesideIt(GameTestHelper helper) {
+        checkTowerEntry(helper, false);
+    }
+
+    private static void checkTowerEntry(GameTestHelper helper, boolean upstairs) {
+        ServerLevel level = helper.getLevel();
+        BlockPos base = helper.absolutePos(new BlockPos(16, 1, 16));
+        BlockPos beside = base.south();
+        BlockPos floor = beside.south(3).above(4);
+        var forced = new ArrayList<ChunkPos>();
+        GameTestTerrain.prepareFlatArea(helper, base, 5, 9, forced);
+        CLIMB_SAFETY_CHUNKS.addAll(forced);
+        for (int y = 0; y <= 4; y++) {
+            level.setBlock(base.above(y), Blocks.SCAFFOLDING.defaultBlockState().setValue(ScaffoldingBlock.DISTANCE, 0), 3);
+        }
+        level.setBlock(floor.below(), Blocks.STONE.defaultBlockState(), 3);
+        var traveler = spawnScaffoldingTraveler(level, upstairs ? floor : beside.south());
+        CLIMB_SAFETY_ACTORS.add(traveler);
+        helper.assertTrue(neighborsAtPlannedNode(level, traveler, beside).contains(base),
+                "The tower must be open at its base while the villager is at " + traveler.position());
+        level.setBlock(base.above(), Blocks.STONE.defaultBlockState(), 3);
+        helper.assertTrue(!neighborsAtPlannedNode(level, traveler, beside).contains(base), "A block at head height closes the tower");
+        helper.succeed();
+    }
+
     /** A builder slid off a wall and hopped at it for 100 ticks. Its path began on top, and the wall is too tall to jump back onto. */
     @GameTest(batch = CLIMB_SAFETY_BATCH, templateNamespace = "mca",
             template = "gametest/isolated_ai_arena", timeoutTicks = 40)

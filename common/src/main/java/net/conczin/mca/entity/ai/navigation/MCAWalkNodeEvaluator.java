@@ -1248,7 +1248,7 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
         }
 
         return !hasPartialCollision
-               || this.currentContext.level().noBlockCollision(this.mob, clearanceBox);
+               || new PathingCollisionView(this.currentContext.level(), clearanceBox.minY, this.mob).noBlockCollision(this.mob, clearanceBox);
     }
 
     @Override
