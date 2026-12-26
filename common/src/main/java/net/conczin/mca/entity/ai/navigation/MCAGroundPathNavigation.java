@@ -1683,13 +1683,16 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
                 return;
             }
         }
-        if (verticalGap < FALL_RESYNC_MIN_VERTICAL_DROP) {
+        // A wall is one cell high but stands a block and a half tall, so a one-cell gap can still be too high to jump.
+        boolean tooHighToJump = verticalGap > 0 && getStandingPosition(next, path.getNextEntityPos(this.mob)).y - this.mob.getY()
+                > PathNodeGeometry.jumpHeight(this.mob) + PathNodeGeometry.FLOOR_EPSILON;
+        if (!tooHighToJump && verticalGap < FALL_RESYNC_MIN_VERTICAL_DROP) {
             return;
         }
 
         // Partial-height floors quantize blockPosition downward although the physical body
         // has not fallen two blocks. Preserve the unreached raised waypoint in that case.
-        if (next.getY() - this.mob.getBoundingBox().minY < FALL_RESYNC_MIN_VERTICAL_DROP) {
+        if (!tooHighToJump && next.getY() - this.mob.getBoundingBox().minY < FALL_RESYNC_MIN_VERTICAL_DROP) {
             return;
         }
 

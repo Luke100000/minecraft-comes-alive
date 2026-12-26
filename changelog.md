@@ -2,6 +2,8 @@
 
 * Fixed villagers getting stuck on stairs or slabs when they stop off-centre beside a post or wall.
 * Fixed villagers getting stuck under a low ceiling while climbing out of scaffolding onto a hanging scaffold.
+* Fixed villagers not using scaffolding right beside a ledge to climb down.
+* Fixed villagers hopping at a wall they had slid off and could not jump back onto.
 
 # 7.8.6
 

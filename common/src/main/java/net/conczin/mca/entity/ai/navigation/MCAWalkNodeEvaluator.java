@@ -410,11 +410,12 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
                 .move(0.0D, FLOOR_EPSILON, 0.0D);
         CollisionGetter collisions = new PathingCollisionView(
                 this.currentContext.level(), departure, destination, this.mob);
-        if (departure != this.startNode && origin.getY() == target.getY()
-                && Math.abs(from.minY - to.minY) <= RAISED_START_EPSILON) {
-            // Sweep this modeled cardinal step at platform height. The live mob may
-            // still be a block higher, where the entered frame acts as a solid lid.
-            if (!hasScaffoldingClimbClearance(destination, from.minmax(to), collisions)) {
+        double drop = from.minY - to.minY;
+        if (departure != this.startNode && targetState.is(Blocks.SCAFFOLDING) && drop >= -RAISED_START_EPSILON) {
+            // Sweep this modeled cardinal step at departure height, then down inside the shaft. The live
+            // mob may still be a block higher, where the entered frame acts as a solid lid.
+            if (!hasScaffoldingClimbClearance(destination, from.minmax(to.move(0.0D, drop, 0.0D)), collisions)
+                    || !hasScaffoldingClimbClearance(destination, to.expandTowards(0.0D, drop, 0.0D), collisions)) {
                 return nodeCount;
             }
         } else if (!canSweepTo(from, to, collisions)

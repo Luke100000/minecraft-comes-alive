@@ -434,6 +434,19 @@ public final class NavigationPhysicalSafetyGameTests {
 
     @GameTest(batch = CLIMB_SAFETY_BATCH, templateNamespace = "mca",
             template = "gametest/isolated_ai_arena", timeoutTicks = 120)
+    public static void villagerLeavesRoofThroughShaftBelowIt(GameTestHelper helper) {
+        var level = helper.getLevel();
+        BlockPos shaft = prepareClimbSafetyFixture(helper).east(2);
+        for (int y = 0; y <= 5; y++) placeScaffold(level, shaft.above(y));
+        BlockPos ledge = shaft.south().above(5);
+        BlockPos roof = ledge.south().above();
+        placeLedgeFixtureBlock(level, ledge.below(), Blocks.STONE.defaultBlockState());
+        placeLedgeFixtureBlock(level, roof.below(), Blocks.STONE.defaultBlockState());
+        checkScaffoldCrossing(helper, roof, shaft.north(), shaft.above(4));
+    }
+
+    @GameTest(batch = CLIMB_SAFETY_BATCH, templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 120)
     public static void stepDownOntoScaffoldArmKeepsFeetOnTop(GameTestHelper helper) {
         var level = helper.getLevel();
         BlockPos middle = prepareClimbSafetyFixture(helper).east(2).above(4);
@@ -1011,6 +1024,75 @@ public final class NavigationPhysicalSafetyGameTests {
         level.setBlock(rung.above(2), Blocks.STONE_SLAB.defaultBlockState().setValue(SlabBlock.TYPE, SlabType.TOP), 3);
         helper.assertTrue(!neighborsAtPlannedNode(level, traveler, rung).contains(ledge),
                 "The slab stops the body part of the way up to " + ledge + ", height=" + traveler.getBbHeight());
+        helper.succeed();
+    }
+
+    /** A builder on a roof stopped one step from its scaffold tower. The top plate only blocks a body above it, not one on the ledge. */
+    @GameTest(batch = CLIMB_SAFETY_BATCH, templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 40)
+    public static void ledgeEntersShaftWhenSearchStartsAboveIt(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        BlockPos base = helper.absolutePos(new BlockPos(16, 1, 16));
+        BlockPos top = base.above(4);
+        BlockPos ledge = top.south();
+        BlockPos roof = ledge.south(2).above();
+        var forced = new ArrayList<ChunkPos>();
+        GameTestTerrain.prepareFlatArea(helper, base, 5, 9, forced);
+        CLIMB_SAFETY_CHUNKS.addAll(forced);
+        for (int y = 0; y <= 4; y++) {
+            level.setBlock(base.above(y), Blocks.SCAFFOLDING.defaultBlockState().setValue(ScaffoldingBlock.DISTANCE, 0), 3);
+        }
+        level.setBlock(ledge.below(), Blocks.STONE.defaultBlockState(), 3);
+        level.setBlock(ledge.south().below(), Blocks.STONE.defaultBlockState(), 3);
+        level.setBlock(roof.below(), Blocks.STONE.defaultBlockState(), 3);
+        var traveler = spawnScaffoldingTraveler(level, roof);
+        CLIMB_SAFETY_ACTORS.add(traveler);
+        helper.assertTrue(neighborsAtPlannedNode(level, traveler, ledge).contains(top.below()),
+                "The ledge must open into the shaft at " + top.below() + " while the villager is still at " + traveler.position());
+        level.setBlock(top.above(), Blocks.STONE.defaultBlockState(), 3);
+        helper.assertTrue(!neighborsAtPlannedNode(level, traveler, ledge).contains(top.below()),
+                "A block at head height closes the shaft");
+        helper.succeed();
+    }
+
+    /** A builder slid off a wall and hopped at it for 100 ticks. Its path began on top, and the wall is too tall to jump back onto. */
+    @GameTest(batch = CLIMB_SAFETY_BATCH, templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 40)
+    public static void slidingOffWallDropsPathBackOntoIt(GameTestHelper helper) {
+        checkPathAfterSlidingOff(helper, Blocks.COBBLED_DEEPSLATE_WALL.defaultBlockState(), false);
+    }
+
+    @GameTest(batch = CLIMB_SAFETY_BATCH, templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 40)
+    public static void slidingOffFullBlockKeepsPathBackOntoIt(GameTestHelper helper) {
+        checkPathAfterSlidingOff(helper, Blocks.COBBLED_DEEPSLATE.defaultBlockState(), true);
+    }
+
+    private static void checkPathAfterSlidingOff(GameTestHelper helper, BlockState perch, boolean keeps) {
+        ServerLevel level = helper.getLevel();
+        BlockPos base = helper.absolutePos(new BlockPos(16, 1, 16));
+        BlockPos stand = base.above();
+        var forced = new ArrayList<ChunkPos>();
+        GameTestTerrain.prepareFlatArea(helper, base, 4, 8, forced);
+        CLIMB_SAFETY_CHUNKS.addAll(forced);
+        level.setBlock(base, perch, 3);
+        var traveler = spawnScaffoldingTraveler(level, base.north());
+        CLIMB_SAFETY_ACTORS.add(traveler);
+        traveler.move(net.minecraft.world.entity.MoverType.SELF, new net.minecraft.world.phys.Vec3(0, -0.125, 0));
+        helper.assertTrue(traveler.onGround(), "The villager must have landed beside the block");
+        // The path was planned from the edge of the block, one level step from the middle of its top.
+        BlockPos edge = stand.north();
+        var path = new net.minecraft.world.level.pathfinder.Path(java.util.List.of(
+                new net.minecraft.world.level.pathfinder.Node(edge.getX(), edge.getY(), edge.getZ()),
+                new net.minecraft.world.level.pathfinder.Node(stand.getX(), stand.getY(), stand.getZ())), stand, true);
+        var navigation = traveler.getNavigation();
+        helper.assertTrue(navigation.moveTo(path, 0.5D), "The path must be accepted");
+        path.setNextNodeIndex(1);
+        navigation.tick();
+        var current = navigation.getPath();
+        boolean leadsBack = current != null && !current.isDone() && current.getNextNodePos().equals(stand);
+        helper.assertTrue(leadsBack == keeps, (keeps ? "One block is an ordinary hop, so the path stays: " : "The wall is too tall to jump: ")
+                + current + " from " + traveler.position());
         helper.succeed();
     }
 
