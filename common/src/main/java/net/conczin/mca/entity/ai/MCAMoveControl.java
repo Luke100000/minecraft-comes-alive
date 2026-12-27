@@ -102,14 +102,17 @@ public class MCAMoveControl extends MoveControl {
         return true;
     }
 
-    /** A walk may end up to half a block short of the middle. Take that last step, without leaving the feet cell. */
+    /** A walk may end up to half a block short of the middle. Take that last step, without leaving the feet cell or its floor. */
     public boolean stepToCenter(BlockPos feet) {
         if (ledge != null || !feet.equals(mob.blockPosition()) || !mob.onGround() || mob.isPassenger() || mob.isInLiquid()
                 || mob.isSleeping() || isClimbNavigationActive() || !mob.getNavigation().isDone() || mob.isNoAi()) return false;
         double dx = feet.getX() + 0.5D - mob.getX();
         double dz = feet.getZ() + 0.5D - mob.getZ();
-        if (dx * dx + dz * dz < CENTERED_SQR || !mob.level().noBlockCollision(mob,
-                mob.getBoundingBox().expandTowards(dx, 0.0D, dz).deflate(MOVEMENT_EPSILON))) return false;
+        var body = mob.getBoundingBox();
+        if (dx * dx + dz * dz < CENTERED_SQR
+                || !mob.level().noBlockCollision(mob, body.expandTowards(dx, 0.0D, dz).deflate(MOVEMENT_EPSILON))) return false;
+        // The feet can be over the next block while the body still rests on this one, so the middle needs a floor of its own.
+        if (mob.level().noBlockCollision(mob, body.move(dx, -mob.maxUpStep(), dz))) return false;
         setWantedPosition(feet.getX() + 0.5D, mob.getY(), feet.getZ() + 0.5D, CENTERING_SPEED);
         return true;
     }

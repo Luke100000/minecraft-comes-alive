@@ -305,6 +305,59 @@ public final class NavigationPhysicalSafetyGameTests {
         });
     }
 
+    /** The feet can be over the next block while the body still rests on this one. The middle is then a drop. */
+    @GameTest(batch = CLIMB_SAFETY_BATCH, templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 60)
+    public static void stepToTheMiddleRefusesAMiddleWithNoFloor(GameTestHelper helper) {
+        checkStepFromOverhang(helper, false);
+    }
+
+    @GameTest(batch = CLIMB_SAFETY_BATCH, templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 60)
+    public static void stepToTheMiddleAcceptsALowStep(GameTestHelper helper) {
+        checkStepFromOverhang(helper, true);
+    }
+
+    private static void checkStepFromOverhang(GameTestHelper helper, boolean slabInTheMiddle) {
+        var level = helper.getLevel();
+        BlockPos support = prepareClimbSafetyFixture(helper).north(2).above(4);
+        BlockPos feet = support.east().above();
+        placeLedgeFixtureBlock(level, support, Blocks.STONE.defaultBlockState());
+        if (slabInTheMiddle) placeLedgeFixtureBlock(level, support.east(), Blocks.STONE_SLAB.defaultBlockState());
+        var worker = spawnClimbSafetyVillager(level, support.above());
+        worker.setPos(feet.getX() + 0.1D, feet.getY(), feet.getZ() + 0.5D);
+        helper.runAfterDelay(3, () -> {
+            helper.assertTrue(worker.onGround() && worker.blockPosition().equals(feet), "not overhanging: " + worker.position());
+            helper.assertTrue(worker.stepToCenter(feet) == slabInTheMiddle, "wrong answer over "
+                    + level.getBlockState(support.east()));
+            helper.succeed();
+        });
+    }
+
+    /** Settling on the start block is only planned from a block the villager can stand on. Over a pit, the walk starts from its real footing. */
+    @GameTest(batch = CLIMB_SAFETY_BATCH, templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 60)
+    public static void routeFromAnOverhangStartsAtTheRealFooting(GameTestHelper helper) {
+        var level = helper.getLevel();
+        BlockPos support = prepareClimbSafetyFixture(helper).north(2).above(4);
+        placeLedgeFixtureBlock(level, support, Blocks.STONE.defaultBlockState());
+        var worker = spawnClimbSafetyVillager(level, support.above());
+        BlockPos feet = support.east().above();
+        worker.setPos(feet.getX() + 0.1D, feet.getY(), feet.getZ() + 0.5D);
+        helper.runAfterDelay(3, () -> {
+            helper.assertTrue(worker.onGround() && worker.blockPosition().equals(feet), "not overhanging: " + worker.position());
+            MCAWalkNodeEvaluator evaluator = new MCAWalkNodeEvaluator();
+            try {
+                evaluator.prepare(new PathNavigationRegion(level, feet.offset(-5, -5, -5), feet.offset(5, 5, 5)), worker);
+                var start = evaluator.getStart().asBlockPos();
+                helper.assertTrue(start.equals(support.above()), "planned from " + start.subtract(support));
+            } finally {
+                evaluator.done();
+            }
+            helper.succeed();
+        });
+    }
+
     private static void exerciseLedge(GameTestHelper helper, boolean extend) {
         var level = helper.getLevel();
         BlockPos support = prepareClimbSafetyFixture(helper).north(2).above(4);
@@ -1398,6 +1451,52 @@ public final class NavigationPhysicalSafetyGameTests {
                 "The tower must be open at its base while the villager is at " + traveler.position());
         level.setBlock(base.above(), Blocks.STONE.defaultBlockState(), 3);
         helper.assertTrue(!neighborsAtPlannedNode(level, traveler, beside).contains(base), "A block at head height closes the tower");
+        helper.succeed();
+    }
+
+    /** A hanging scaffold has a thin floor of its own. Whether a body fits on it cannot depend on where the villager is now. */
+    @GameTest(batch = CLIMB_SAFETY_BATCH, templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 60)
+    public static void lowRoomOnAHangingScaffoldIsJudgedTheSameFromUpstairs(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        BlockPos base = helper.absolutePos(new BlockPos(16, 1, 16));
+        var forced = new ArrayList<ChunkPos>();
+        GameTestTerrain.prepareFlatArea(helper, base, 5, 11, forced);
+        CLIMB_SAFETY_CHUNKS.addAll(forced);
+        for (int y = 0; y <= 3; y++) {
+            level.setBlock(base.above(y), Blocks.SCAFFOLDING.defaultBlockState().setValue(ScaffoldingBlock.DISTANCE, 0), 3);
+        }
+        BlockPos arm = base.above(3).east();
+        level.setBlock(arm, Blocks.SCAFFOLDING.defaultBlockState().setValue(ScaffoldingBlock.DISTANCE, 1)
+                .setValue(ScaffoldingBlock.BOTTOM, true), 3);
+        BlockPos beside = arm.east();
+        level.setBlock(beside.below(), Blocks.STONE.defaultBlockState(), 3);
+        BlockPos upstairs = beside.south(3).above(4);
+        level.setBlock(upstairs.below(), Blocks.STONE.defaultBlockState(), 3);
+        var near = spawnScaffoldingTraveler(level, beside);
+        var above = spawnScaffoldingTraveler(level, upstairs);
+        CLIMB_SAFETY_ACTORS.add(near);
+        CLIMB_SAFETY_ACTORS.add(above);
+        var found = new ArrayList<String>();
+        boolean usable = false;
+        for (BlockPos from : List.of(beside, base.above(3), base.above(4), base.above(2))) {
+            for (BlockPos to : List.of(arm, arm.above())) {
+                for (int ceiling = 1; ceiling <= 4; ceiling++) {
+                    level.setBlock(arm.above(ceiling), Blocks.STONE.defaultBlockState(), 3);
+                    helper.assertTrue(level.getBlockState(arm).getValue(ScaffoldingBlock.BOTTOM), "the scaffold must stay hanging");
+                    boolean fromNear = neighborsAtPlannedNode(level, near, from).contains(to);
+                    boolean fromAbove = neighborsAtPlannedNode(level, above, from).contains(to);
+                    String text = from.subtract(base) + " to " + to.subtract(base) + " ceiling +" + ceiling
+                            + " near=" + fromNear + " upstairs=" + fromAbove;
+                    if (fromNear != fromAbove) found.add(text);
+                    usable |= fromNear;
+                    MCA.LOGGER.info("Hanging scaffold {}", text);
+                    level.removeBlock(arm.above(ceiling), false);
+                }
+            }
+        }
+        helper.assertTrue(usable, "The hanging scaffold could never be used, so this proves nothing");
+        helper.assertTrue(found.isEmpty(), "different answers: " + found);
         helper.succeed();
     }
 
