@@ -21,6 +21,8 @@ public class MCAMoveControl extends MoveControl {
     private static final double MOVEMENT_EPSILON = 1.0E-6D;
     // Stay within one half-block tread when checking the immediate obstacle.
     private static final double STEP_PROBE_DISTANCE = 0.25D;
+    private static final double CENTERED_SQR = 0.15D * 0.15D;
+    private static final double CENTERING_SPEED = 0.5D;
     private BlockPos ledge;
     private Direction requestedEdge;
 
@@ -100,6 +102,18 @@ public class MCAMoveControl extends MoveControl {
         return true;
     }
 
+    /** A walk may end up to half a block short of the middle. Take that last step, without leaving the feet cell. */
+    public boolean stepToCenter(BlockPos feet) {
+        if (ledge != null || !feet.equals(mob.blockPosition()) || !mob.onGround() || mob.isPassenger() || mob.isInLiquid()
+                || mob.isSleeping() || isClimbNavigationActive() || !mob.getNavigation().isDone() || mob.isNoAi()) return false;
+        double dx = feet.getX() + 0.5D - mob.getX();
+        double dz = feet.getZ() + 0.5D - mob.getZ();
+        if (dx * dx + dz * dz < CENTERED_SQR || !mob.level().noBlockCollision(mob,
+                mob.getBoundingBox().expandTowards(dx, 0.0D, dz).deflate(MOVEMENT_EPSILON))) return false;
+        setWantedPosition(feet.getX() + 0.5D, mob.getY(), feet.getZ() + 0.5D, CENTERING_SPEED);
+        return true;
+    }
+
     public boolean isSneakingOn(BlockPos support) {
         return support.equals(ledge) && mob.isShiftKeyDown() && mob.onGround() && mob.isSupportedBy(support);
     }
@@ -116,7 +130,7 @@ public class MCAMoveControl extends MoveControl {
         double dx = ledge.getX() + 0.5D - mob.getX();
         double dz = ledge.getZ() + 0.5D - mob.getZ();
         if (!mob.onGround() || !mob.isSupportedBy(ledge) || mob.isPassenger() || mob.isSleeping()
-                || mob.isInLiquid() || (face == null && (dx * dx + dz * dz < 0.0225D || canYieldLedgeToNavigation()))) {
+                || mob.isInLiquid() || (face == null && (dx * dx + dz * dz < CENTERED_SQR || canYieldLedgeToNavigation()))) {
             ledge = null;
             mob.setShiftKeyDown(false);
             if (mob.hasPose(Pose.CROUCHING)) mob.setPose(Pose.STANDING);

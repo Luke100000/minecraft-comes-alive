@@ -11,6 +11,8 @@ import net.conczin.mca.entity.ai.brain.tasks.ExtendedWalkTowardsTask;
 import net.conczin.mca.entity.ai.brain.tasks.WanderOrTeleportToTargetTask;
 import net.conczin.mca.entity.ai.relationship.Gender;
 import net.conczin.mca.gametest.GameTestTerrain;
+import com.google.common.collect.ImmutableList;
+import com.mojang.datafixers.util.Pair;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.GlobalPos;
@@ -31,6 +33,8 @@ import net.minecraft.world.entity.vehicle.ChestBoat;
 import net.minecraft.world.entity.npc.Villager;
 import net.minecraft.world.entity.ai.behavior.Behavior;
 import net.minecraft.world.entity.ai.behavior.BehaviorUtils;
+import net.minecraft.world.entity.ai.behavior.VillageBoundRandomStroll;
+import net.minecraft.world.entity.ai.behavior.MoveToTargetSink;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.ai.memory.MemoryModuleType;
 import net.minecraft.world.entity.ai.memory.WalkTarget;
@@ -252,6 +256,52 @@ public final class NavigationPhysicalSafetyGameTests {
                     helper.succeed();
                 }
             }
+        });
+    }
+
+    /** The villager stands at the edge of a lone pillar, so a step the wrong way would drop it. */
+    @GameTest(batch = CLIMB_SAFETY_BATCH, templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 60)
+    public static void offCenterVillagerStepsToTheMiddleOfItsBlock(GameTestHelper helper) {
+        var level = helper.getLevel();
+        BlockPos support = prepareClimbSafetyFixture(helper).north(2).above(4);
+        BlockPos feet = support.above();
+        placeLedgeFixtureBlock(level, support, Blocks.STONE.defaultBlockState());
+        var worker = spawnClimbSafetyVillager(level, feet);
+        Vec3 middle = Vec3.atBottomCenterOf(feet);
+        worker.setPos(middle.add(0.44D, 0.0D, -0.4D));
+        worker.setYRot(-90.0F);
+        float health = worker.getHealth();
+        int[] steps = {0};
+        helper.onEachTick(() -> {
+            helper.assertTrue(worker.getHealth() == health && worker.getY() >= feet.getY(), "fell off at " + worker.position());
+            if (!worker.onGround()) return;
+            helper.assertTrue(!worker.stepToCenter(feet.east()), "accepted a block it is not standing on");
+            if (worker.stepToCenter(feet)) {
+                steps[0]++;
+                return;
+            }
+            helper.assertTrue(steps[0] > 0 && worker.position().distanceTo(middle) < 0.15D && worker.blockPosition().equals(feet),
+                    "stopped at " + worker.position().subtract(middle) + " after " + steps[0]);
+            helper.succeed();
+        });
+    }
+
+    /** A post between the villager and the middle leaves no room to step, so it must say so and stay. */
+    @GameTest(batch = CLIMB_SAFETY_BATCH, templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 60)
+    public static void stepToTheMiddleRefusesABlockedWay(GameTestHelper helper) {
+        var level = helper.getLevel();
+        BlockPos support = prepareClimbSafetyFixture(helper).north(2).above(4);
+        BlockPos feet = support.above();
+        placeLedgeFixtureBlock(level, support, Blocks.STONE.defaultBlockState());
+        var worker = spawnClimbSafetyVillager(level, feet);
+        worker.setPos(feet.getX() + 0.5D, feet.getY(), feet.getZ() + 0.02D);
+        placeLedgeFixtureBlock(level, feet, Blocks.OAK_FENCE.defaultBlockState());
+        helper.runAfterDelay(3, () -> {
+            helper.assertTrue(worker.onGround() && worker.blockPosition().equals(feet), "not standing beside the post: " + worker.position());
+            helper.assertTrue(!worker.stepToCenter(feet), "tried to walk into the post from " + worker.position());
+            helper.succeed();
         });
     }
 
@@ -992,9 +1042,15 @@ public final class NavigationPhysicalSafetyGameTests {
         OUTER_CORNER(1, 1, 0, 1),
         INNER_CORNER(-1, 1, 0, 1),
         CUT_CORNER(0, 1, 1, 1),
-        FLOOR(0, 1, 0, 1);
+        FLOOR(0, 1, 0, 1),
+        /** Two blocks down by path cells, but the villager starts on a fence and stands half a block higher. */
+        FLOOR_BELOW_FENCE(0, 1, 0, 1);
 
         private final int x, z, landingX, landingZ;
+
+        private boolean isFloor() {
+            return this == FLOOR || this == FLOOR_BELOW_FENCE;
+        }
 
         DropSpot(int x, int z, int landingX, int landingZ) {
             this.x = x;
@@ -1094,7 +1150,7 @@ public final class NavigationPhysicalSafetyGameTests {
     private static List<DropCase> dropCases(VillagerEntityMCA villager) {
         var cases = new ArrayList<DropCase>();
         for (DropSpot spot : DropSpot.values()) {
-            cases.add(new DropCase(spot, 0, (spot == DropSpot.FLOOR ? Blocks.STONE : Blocks.AIR).defaultBlockState()));
+            cases.add(new DropCase(spot, 0, (spot.isFloor() ? Blocks.STONE : Blocks.AIR).defaultBlockState()));
         }
         cases.add(new DropCase(DropSpot.AHEAD, 0, Blocks.STONE.defaultBlockState()));
         cases.add(new DropCase(DropSpot.OUTER_CORNER, 0, Blocks.STONE.defaultBlockState()));
@@ -1111,12 +1167,13 @@ public final class NavigationPhysicalSafetyGameTests {
                 if (step || tall) {
                     if (seen.add(block.getClass() + boxes.toString())) {
                         for (DropSpot spot : DropSpot.values()) {
-                            if (spot != DropSpot.FLOOR) cases.add(new DropCase(spot, step ? 0 : -1, state));
+                            if (!spot.isFloor()) cases.add(new DropCase(spot, step ? 0 : -1, state));
                         }
                     }
                 }
-                if (!Block.isFaceFull(shape, Direction.UP) && seen.add("floor" + boxes)) {
+                if (!Block.isFaceFull(shape, Direction.UP) && seen.add("floor" + (block instanceof TrapDoorBlock) + boxes)) {
                     cases.add(new DropCase(DropSpot.FLOOR, 0, state));
+                    cases.add(new DropCase(DropSpot.FLOOR_BELOW_FENCE, 0, state));
                 }
             }
         }
@@ -1132,14 +1189,16 @@ public final class NavigationPhysicalSafetyGameTests {
                 }
             }
         }
-        BlockPos perch = ground.above(3);
+        boolean fence = drop.spot == DropSpot.FLOOR_BELOW_FENCE;
+        BlockPos perch = ground.above(fence ? 2 : 3);
         BlockPos landing = ground.offset(drop.spot.landingX, 0, drop.spot.landingZ);
-        for (int y = 0; y < 3; y++) {
+        for (int y = 0; y < perch.getY() - ground.getY(); y++) {
             for (BlockPos column : List.of(ground, ground.east(), ground.offset(drop.spot.x, 0, drop.spot.z))) {
                 if (!column.equals(landing)) level.setBlock(column.above(y), Blocks.STONE.defaultBlockState(), flags);
             }
         }
-        BlockPos placed = drop.spot == DropSpot.FLOOR ? landing.below() : perch.offset(drop.spot.x, drop.height, drop.spot.z);
+        if (fence) level.setBlock(perch.below(), Blocks.OAK_FENCE.defaultBlockState(), flags);
+        BlockPos placed = drop.spot.isFloor() ? landing.below() : perch.offset(drop.spot.x, drop.height, drop.spot.z);
         level.setBlock(placed, drop.state, flags);
 
         walker.getNavigation().stop();
@@ -1155,7 +1214,8 @@ public final class NavigationPhysicalSafetyGameTests {
         // Walking feet overshoot the middle of the cell. Start from the highest place they can stand on that side.
         VoxelShape shape = level.getBlockState(placed).getCollisionShape(level, placed, CollisionContext.of(walker));
         var heights = new ArrayList<Double>();
-        if (drop.spot != DropSpot.FLOOR) {
+        if (fence) heights.add(0.5D);
+        if (!drop.spot.isFloor()) {
             shape.toAabbs().forEach(box -> heights.add(drop.height + box.maxY));
         }
         heights.removeIf(height -> height <= 0.0D || height > 0.6D);
@@ -1166,7 +1226,7 @@ public final class NavigationPhysicalSafetyGameTests {
         for (double lean : new double[]{0.38D, 0.18D, 0.0D}) {
             boolean sideways = drop.spot != DropSpot.CUT_CORNER;
             double toward = drop.spot == DropSpot.INNER_CORNER ? -lean : lean;
-            if (drop.spot == DropSpot.FLOOR && lean > 0.0D) continue;
+            if (drop.spot.isFloor() && lean > 0.0D) continue;
             for (double height : heights) {
                 Vec3 feet = middle.add(sideways ? toward : 0.0D, height, sideways ? 0.0D : toward);
                 AABB body = walker.getDimensions(walker.getPose()).makeBoundingBox(feet);

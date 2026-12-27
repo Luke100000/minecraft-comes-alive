@@ -625,10 +625,10 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
                 return true;
             }
         }
-        // Vanilla counts whole node levels. At the limit an actor can land on a
-        // lower tread, including by overhanging the far edge of the block.
+        // Vanilla counts whole node levels. An actor can land on a lower tread, including by overhanging
+        // the far edge of the block, or start from a fence top. Together those can hide one more level.
         boolean panel = destination.type == PathType.TRAPDOOR || destination.type == PathType.DANGER_TRAPDOOR;
-        if (leavingClimbable || origin.y - destination.y < limit || destination.type != PathType.WALKABLE && !panel) return false;
+        if (leavingClimbable || origin.y - destination.y < limit - 1 || destination.type != PathType.WALKABLE && !panel) return false;
 
         var level = this.currentContext.level();
         BlockPos support = this.collisionPos.set(destination.x, destination.y - 1, destination.z);

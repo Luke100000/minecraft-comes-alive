@@ -6,6 +6,7 @@
 * Fixed villagers upstairs treating scaffolding towers on the ground as blocked.
 * Fixed villagers hopping at a wall they had slid off and could not jump back onto.
 * Fixed villagers hurting themselves on three-block drops by stepping onto a stair or another low block beside the edge first.
+* Fixed villagers hurting themselves by stepping off a fence onto an open trapdoor.
 
 # 7.8.6
 

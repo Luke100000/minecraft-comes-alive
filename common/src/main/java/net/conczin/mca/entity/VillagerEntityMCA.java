@@ -1349,6 +1349,11 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
         return moveControl instanceof MCAMoveControl control && control.sneakToEdge(support, face);
     }
 
+    /** Walks to the middle of the block the villager already stands on. Call each tick; false once there, or if it can't. */
+    public boolean stepToCenter(BlockPos feet) {
+        return moveControl instanceof MCAMoveControl control && control.stepToCenter(feet);
+    }
+
     public boolean isSneakingOn(BlockPos support) {
         return moveControl instanceof MCAMoveControl control && control.isSneakingOn(support);
     }
