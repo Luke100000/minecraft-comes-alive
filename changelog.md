@@ -5,6 +5,7 @@
 * Fixed villagers not using scaffolding right beside a ledge to climb down.
 * Fixed villagers upstairs treating scaffolding towers on the ground as blocked.
 * Fixed villagers hopping at a wall they had slid off and could not jump back onto.
+* Fixed villagers hurting themselves on three-block drops by stepping onto a stair or another low block beside the edge first.
 
 # 7.8.6
 

@@ -669,8 +669,28 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
                 if (state.getBlock() instanceof TrapDoorBlock) state = state.setValue(TrapDoorBlock.OPEN, false);
                 VoxelShape shape = state.getCollisionShape(level, side, CollisionContext.of(this.mob));
                 if (shape.isEmpty()) continue;
-                double top = side.getY() + shape.max(Direction.Axis.Y);
-                if (top <= reachable) highest = Math.max(highest, top);
+                highest = Math.max(highest, side.getY() + highestStepAtMost(shape, reachable - side.getY()));
+            }
+        }
+        return highest;
+    }
+
+    /** A stair may expose a reachable lower tread. A slab underside or an internal boundary is not footing. */
+    private static double highestStepAtMost(VoxelShape shape, double limit) {
+        double top = shape.max(Direction.Axis.Y);
+        if (top <= limit) return top;
+        if (shape.getCoords(Direction.Axis.Y).size() <= 2) return Double.NEGATIVE_INFINITY;
+
+        // Sample each distinct vertical column once. For Y, VoxelShape.max takes Z then X.
+        var xs = shape.getCoords(Direction.Axis.X);
+        var zs = shape.getCoords(Direction.Axis.Z);
+        double highest = Double.NEGATIVE_INFINITY;
+        for (int i = 1; i < xs.size(); i++) {
+            double x = (xs.getDouble(i - 1) + xs.getDouble(i)) * 0.5D;
+            for (int j = 1; j < zs.size(); j++) {
+                double z = (zs.getDouble(j - 1) + zs.getDouble(j)) * 0.5D;
+                double surface = shape.max(Direction.Axis.Y, z, x);
+                if (surface <= limit) highest = Math.max(highest, surface);
             }
         }
         return highest;

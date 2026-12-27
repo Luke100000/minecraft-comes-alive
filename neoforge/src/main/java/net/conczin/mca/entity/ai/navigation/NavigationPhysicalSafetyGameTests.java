@@ -15,11 +15,13 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.GlobalPos;
 import net.minecraft.core.SectionPos;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.gametest.framework.AfterBatch;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.tags.DamageTypeTags;
 import net.minecraft.world.entity.MobSpawnType;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
@@ -36,6 +38,7 @@ import net.minecraft.world.entity.ai.village.poi.PoiTypes;
 import net.minecraft.world.entity.schedule.Activity;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.level.EmptyBlockGetter;
 import net.minecraft.world.level.PathNavigationRegion;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.SlabBlock;
@@ -69,6 +72,7 @@ import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 import net.neoforged.neoforge.registries.RegisterEvent;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.HashMap;
 import java.util.List;
@@ -82,11 +86,17 @@ public final class NavigationPhysicalSafetyGameTests {
     private static Block halfDepthShelf;
     private static Block westFacingShelf;
     private static final String CLIMB_SAFETY_BATCH = "mca_climb_pose_hazards";
+    private static final String DROP_SHAPE_BATCH = "mca_drop_shapes";
     private static final Set<ChunkPos> CLIMB_SAFETY_CHUNKS = new HashSet<>();
     private static final List<Entity> CLIMB_SAFETY_ACTORS = new ArrayList<>();
     private static final Map<BlockPos, BlockState> CLIMB_SAFETY_BLOCKS = new HashMap<>();
 
     private NavigationPhysicalSafetyGameTests() {
+    }
+
+    @AfterBatch(batch = DROP_SHAPE_BATCH)
+    public static void cleanupDropShapeFixtures(ServerLevel level) {
+        cleanupClimbSafetyFixtures(level);
     }
 
     @AfterBatch(batch = CLIMB_SAFETY_BATCH)
@@ -974,6 +984,248 @@ public final class NavigationPhysicalSafetyGameTests {
         helper.assertTrue(!neighborsAtPlannedNode(level, traveler, perch).contains(landing),
                 "Feet still on the hatch start the fall too high for " + landing);
         helper.succeed();
+    }
+
+    /** Where a block can sit beside a three-block drop. Offsets are from the feet cell the villager leaves. */
+    private enum DropSpot {
+        AHEAD(1, 0, 0, 1),
+        OUTER_CORNER(1, 1, 0, 1),
+        INNER_CORNER(-1, 1, 0, 1),
+        CUT_CORNER(0, 1, 1, 1),
+        FLOOR(0, 1, 0, 1);
+
+        private final int x, z, landingX, landingZ;
+
+        DropSpot(int x, int z, int landingX, int landingZ) {
+            this.x = x;
+            this.z = z;
+            this.landingX = landingX;
+            this.landingZ = landingZ;
+        }
+    }
+
+    private record DropCase(DropSpot spot, int height, BlockState state) {
+    }
+
+    private static final class DropLane {
+        private final DropCase drop;
+        private final VillagerEntityMCA villager;
+        private final BlockPos landing;
+        private final boolean offered;
+        private boolean hurt;
+        private double start;
+
+        private DropLane(DropCase drop, VillagerEntityMCA villager, BlockPos landing, boolean offered) {
+            this.drop = drop;
+            this.villager = villager;
+            this.landing = landing;
+            this.offered = offered;
+        }
+    }
+
+    /** Every vanilla collision shape that can raise the take-off, or lower the landing, of a drop at the fall limit. */
+    @GameTest(batch = DROP_SHAPE_BATCH, templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 6000)
+    public static void noBlockBesideAThreeBlockDropHurtsTheVillager(GameTestHelper helper) {
+        int across = 12;
+        int pitch = 5;
+        ServerLevel level = helper.getLevel();
+        BlockPos center = helper.absolutePos(new BlockPos(56, 1, 56));
+        var forced = new ArrayList<ChunkPos>();
+        GameTestTerrain.prepareFlatArea(helper, center, across * pitch / 2 + 2, 7, forced);
+        CLIMB_SAFETY_CHUNKS.addAll(forced);
+        var walkers = new ArrayList<VillagerEntityMCA>();
+        for (int i = 0; i < across * across; i++) {
+            BlockPos ground = dropLane(center, i, across, pitch);
+            var walker = spawnScaffoldingTraveler(level, ground.offset(-2, 0, -2));
+            CLIMB_SAFETY_ACTORS.add(walker);
+            walkers.add(walker);
+        }
+        helper.assertTrue(walkers.get(0).getMaxFallDistance() == 3, "Expected the ordinary three-block fall tolerance");
+        List<DropCase> cases = dropCases(walkers.get(0));
+        var wave = new ArrayList<DropLane>();
+        var unsafe = new ArrayList<String>();
+        var refusedPlain = new ArrayList<String>();
+        int[] next = {0};
+        int[] age = {0};
+        int[] totals = new int[4];
+        helper.onEachTick(() -> {
+            for (DropLane lane : wave) {
+                var cause = lane.villager.getLastDamageSource();
+                lane.hurt |= lane.villager.getHealth() < lane.villager.getMaxHealth()
+                        && cause != null && cause.is(DamageTypeTags.IS_FALL);
+            }
+            if (!wave.isEmpty() && ++age[0] < 50) return;
+            for (DropLane lane : wave) {
+                boolean arrived = lane.villager.getY() < lane.landing.getY() + 1.0D;
+                String text = lane.drop.spot + " " + lane.drop.state + " start=+" + lane.start + " end=" + lane.villager.position().subtract(
+                        Vec3.atBottomCenterOf(lane.landing));
+                if (lane.offered) totals[arrived ? 0 : 1]++;
+                else totals[lane.hurt ? 2 : 3]++;
+                if (lane.offered && lane.hurt) unsafe.add(text);
+                boolean plain = lane.drop.state.isAir() || lane.drop.state.is(Blocks.STONE);
+                if (plain && (!lane.offered || !arrived || lane.hurt)) {
+                    refusedPlain.add(text + " offered=" + lane.offered + " hurt=" + lane.hurt);
+                }
+            }
+            wave.clear();
+            age[0] = 0;
+            if (next[0] == cases.size()) {
+                String summary = "cases=" + cases.size() + " offeredAndLanded=" + totals[0] + " offeredNotLanded=" + totals[1]
+                        + " refusedHarmful=" + totals[2] + " refusedHarmless=" + totals[3] + " unsafe=" + unsafe.size();
+                MCA.LOGGER.info("Drop shapes {}", summary);
+                unsafe.forEach(text -> MCA.LOGGER.info("Drop shape hurts: {}", text));
+                helper.assertTrue(unsafe.isEmpty() && refusedPlain.isEmpty(),
+                        summary + " first=" + unsafe.stream().limit(3).toList() + " plain=" + refusedPlain);
+                helper.succeed();
+                return;
+            }
+            for (int i = 0; i < walkers.size() && next[0] < cases.size(); i++) {
+                wave.add(startDrop(level, walkers.get(i), dropLane(center, i, across, pitch), cases.get(next[0]++)));
+            }
+        });
+    }
+
+    private static BlockPos dropLane(BlockPos center, int index, int across, int pitch) {
+        return center.offset((index % across - across / 2) * pitch + 2, 0, (index / across - across / 2) * pitch + 2);
+    }
+
+    /** One state per block type and collision shape. Plain air and stone are the controls that must stay usable. */
+    private static List<DropCase> dropCases(VillagerEntityMCA villager) {
+        var cases = new ArrayList<DropCase>();
+        for (DropSpot spot : DropSpot.values()) {
+            cases.add(new DropCase(spot, 0, (spot == DropSpot.FLOOR ? Blocks.STONE : Blocks.AIR).defaultBlockState()));
+        }
+        cases.add(new DropCase(DropSpot.AHEAD, 0, Blocks.STONE.defaultBlockState()));
+        cases.add(new DropCase(DropSpot.OUTER_CORNER, 0, Blocks.STONE.defaultBlockState()));
+        var seen = new HashSet<String>();
+        for (Block block : BuiltInRegistries.BLOCK) {
+            if (!BuiltInRegistries.BLOCK.getKey(block).getNamespace().equals("minecraft")) continue;
+            for (BlockState state : block.getStateDefinition().getPossibleStates()) {
+                if (!state.getFluidState().isEmpty()) continue;
+                VoxelShape shape = state.getCollisionShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO, CollisionContext.of(villager));
+                if (shape.isEmpty()) continue;
+                var boxes = shape.toAabbs();
+                boolean step = boxes.stream().anyMatch(box -> box.maxY > 0.0D && box.maxY <= 0.6D);
+                boolean tall = boxes.stream().anyMatch(box -> box.maxY > 1.0D && box.maxY <= 1.6D);
+                if (step || tall) {
+                    if (seen.add(block.getClass() + boxes.toString())) {
+                        for (DropSpot spot : DropSpot.values()) {
+                            if (spot != DropSpot.FLOOR) cases.add(new DropCase(spot, step ? 0 : -1, state));
+                        }
+                    }
+                }
+                if (!Block.isFaceFull(shape, Direction.UP) && seen.add("floor" + boxes)) {
+                    cases.add(new DropCase(DropSpot.FLOOR, 0, state));
+                }
+            }
+        }
+        return cases;
+    }
+
+    private static DropLane startDrop(ServerLevel level, VillagerEntityMCA walker, BlockPos ground, DropCase drop) {
+        int flags = Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE;
+        for (int x = -2; x <= 2; x++) {
+            for (int z = -2; z <= 2; z++) {
+                for (int y = -2; y <= 6; y++) {
+                    level.setBlock(ground.offset(x, y, z), (y < 0 ? Blocks.STONE : Blocks.AIR).defaultBlockState(), flags);
+                }
+            }
+        }
+        BlockPos perch = ground.above(3);
+        BlockPos landing = ground.offset(drop.spot.landingX, 0, drop.spot.landingZ);
+        for (int y = 0; y < 3; y++) {
+            for (BlockPos column : List.of(ground, ground.east(), ground.offset(drop.spot.x, 0, drop.spot.z))) {
+                if (!column.equals(landing)) level.setBlock(column.above(y), Blocks.STONE.defaultBlockState(), flags);
+            }
+        }
+        BlockPos placed = drop.spot == DropSpot.FLOOR ? landing.below() : perch.offset(drop.spot.x, drop.height, drop.spot.z);
+        level.setBlock(placed, drop.state, flags);
+
+        walker.getNavigation().stop();
+        walker.setHealth(walker.getMaxHealth());
+        walker.setDeltaMovement(Vec3.ZERO);
+        walker.fallDistance = 0.0F;
+        walker.setPos(Vec3.atBottomCenterOf(ground.offset(-2, 0, -2)));
+        BlockPos planned = neighborsAtPlannedNode(level, walker, perch).stream()
+                .filter(pos -> pos.getX() == landing.getX() && pos.getZ() == landing.getZ() && pos.getY() < perch.getY())
+                .findFirst().orElse(null);
+        DropLane lane = new DropLane(drop, walker, planned == null ? landing : planned, planned != null);
+
+        // Walking feet overshoot the middle of the cell. Start from the highest place they can stand on that side.
+        VoxelShape shape = level.getBlockState(placed).getCollisionShape(level, placed, CollisionContext.of(walker));
+        var heights = new ArrayList<Double>();
+        if (drop.spot != DropSpot.FLOOR) {
+            shape.toAabbs().forEach(box -> heights.add(drop.height + box.maxY));
+        }
+        heights.removeIf(height -> height <= 0.0D || height > 0.6D);
+        heights.sort(Comparator.reverseOrder());
+        heights.add(0.0D);
+        Vec3 middle = Vec3.atBottomCenterOf(perch);
+        start:
+        for (double lean : new double[]{0.38D, 0.18D, 0.0D}) {
+            boolean sideways = drop.spot != DropSpot.CUT_CORNER;
+            double toward = drop.spot == DropSpot.INNER_CORNER ? -lean : lean;
+            if (drop.spot == DropSpot.FLOOR && lean > 0.0D) continue;
+            for (double height : heights) {
+                Vec3 feet = middle.add(sideways ? toward : 0.0D, height, sideways ? 0.0D : toward);
+                AABB body = walker.getDimensions(walker.getPose()).makeBoundingBox(feet);
+                if (level.noBlockCollision(walker, body) && !level.noBlockCollision(walker, body.move(0.0D, -0.01D, 0.0D))) {
+                    walker.setPos(feet);
+                    lane.start = height;
+                    break start;
+                }
+            }
+        }
+        walker.setOnGround(true);
+        walker.getNavigation().moveTo(new Path(List.of(walkable(perch), walkable(lane.landing)), lane.landing, true), 0.6D);
+        return lane;
+    }
+
+    /** The lower half of a stair on the outside of a turn can lift the walker just before takeoff. */
+    @GameTest(batch = CLIMB_SAFETY_BATCH, templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 120)
+    public static void turningDropCountsLowerStepOfSideStair(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        BlockPos ground = helper.absolutePos(new BlockPos(16, 1, 16));
+        BlockPos perch = ground.above(3);
+        BlockPos landing = ground.south();
+        BlockPos corner = perch.east().south();
+        var forced = new ArrayList<ChunkPos>();
+        GameTestTerrain.prepareFlatArea(helper, ground, 6, 9, forced);
+        CLIMB_SAFETY_CHUNKS.addAll(forced);
+        for (int dx = 0; dx <= 3; dx++) {
+            for (int dy = 0; dy < 3 + dx; dy++) {
+                level.setBlock(ground.west(dx).above(dy), Blocks.WHITE_TERRACOTTA.defaultBlockState(), 3);
+            }
+        }
+        for (int dy = 1; dy <= 3; dy++) {
+            level.setBlock(perch.east().below(dy), Blocks.COBBLED_DEEPSLATE.defaultBlockState(), 3);
+            level.setBlock(corner.below(dy), Blocks.COBBLED_DEEPSLATE.defaultBlockState(), 3);
+        }
+        var traveler = spawnScaffoldingTraveler(level, perch.west(3).above(3));
+        CLIMB_SAFETY_ACTORS.add(traveler);
+        helper.assertTrue(traveler.getMaxFallDistance() == 3, "Expected ordinary three-block tolerance");
+        level.setBlock(corner, Blocks.STONE_SLAB.defaultBlockState().setValue(SlabBlock.TYPE, SlabType.TOP), 3);
+        helper.assertTrue(neighborsAtPlannedNode(level, traveler, perch).contains(landing),
+                "A slab underside cannot raise the departing feet");
+        var stair = Blocks.COBBLED_DEEPSLATE_STAIRS.defaultBlockState()
+                .setValue(BlockStateProperties.HORIZONTAL_FACING, Direction.EAST);
+        level.setBlock(corner, stair.setValue(BlockStateProperties.HALF, Half.TOP), 3);
+        helper.assertTrue(neighborsAtPlannedNode(level, traveler, perch).contains(landing),
+                "An upside-down stair has no exposed half step");
+        level.setBlock(corner, stair, 3);
+        helper.assertTrue(!neighborsAtPlannedNode(level, traveler, perch).contains(landing),
+                "The lower tread raises this three-block drop to a damaging 3.5 blocks");
+
+        level.setBlock(landing, Blocks.STONE.defaultBlockState(), 3);
+        var nav = (MCAGroundPathNavigation) traveler.getNavigation();
+        var path = nav.createPathForPersistentIntent(Set.of(landing.above()), 0);
+        helper.assertTrue(path != null && path.canReach() && nav.moveTo(path, 0.6D),
+                "The supported descent with a 2.5-block drop must stay usable: " + describePath(path));
+        requireUndamagedDescent(helper, traveler);
+        helper.succeedWhen(() -> helper.assertTrue(traveler.onGround() && traveler.blockPosition().equals(landing.above()),
+                "Expected a safe landing beside the stair, got " + traveler.position()));
     }
 
     /** A closed hatch over the shaft is a door, not a ceiling: the villager opens it on the way up. */
