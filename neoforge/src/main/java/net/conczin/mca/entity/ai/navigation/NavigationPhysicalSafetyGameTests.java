@@ -1557,6 +1557,35 @@ public final class NavigationPhysicalSafetyGameTests {
         helper.succeed();
     }
 
+    /** A builder dropped into a cobweb. It sinks one block in about 250 ticks, so it hung there while its crew waited. Walking through one is only slow. */
+    @GameTest(batch = CLIMB_SAFETY_BATCH, templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 60)
+    public static void villagerDoesNotDropIntoACobweb(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        BlockPos ground = helper.absolutePos(new BlockPos(16, 1, 16));
+        BlockPos perch = ground.above(5);
+        var forced = new ArrayList<ChunkPos>();
+        GameTestTerrain.prepareFlatArea(helper, ground, 4, 9, forced);
+        CLIMB_SAFETY_CHUNKS.addAll(forced);
+        for (int dy = 1; dy <= 5; dy++) level.setBlock(perch.below(dy), Blocks.STONE.defaultBlockState(), 3);
+        var traveler = spawnScaffoldingTraveler(level, ground.south(3));
+        CLIMB_SAFETY_ACTORS.add(traveler);
+        int flags = Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE;
+        for (int drop = 0; drop <= 3; drop++) {
+            BlockPos landing = perch.west().below(drop);
+            level.setBlock(landing.below(), Blocks.STONE.defaultBlockState(), flags);
+            helper.assertTrue(neighborsAtPlannedNode(level, traveler, perch).contains(landing), "A drop of " + drop + " onto stone is safe");
+            for (int web = 0; web <= drop; web++) {
+                level.setBlock(landing.above(web), Blocks.COBWEB.defaultBlockState(), flags);
+                helper.assertTrue(neighborsAtPlannedNode(level, traveler, perch).contains(landing) == (drop == 0),
+                        "Drop of " + drop + " with a cobweb " + web + " above the floor");
+                level.setBlock(landing.above(web), Blocks.AIR.defaultBlockState(), flags);
+            }
+            level.setBlock(landing.below(), Blocks.AIR.defaultBlockState(), flags);
+        }
+        helper.succeed();
+    }
+
     /** A builder was sent away in the middle of a hop. It landed a block above the start of its route, then took the drop anyway. */
     @GameTest(batch = CLIMB_SAFETY_BATCH, templateNamespace = "mca",
             template = "gametest/isolated_ai_arena", timeoutTicks = 200)

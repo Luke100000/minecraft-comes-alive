@@ -10,6 +10,7 @@
 * Fixed villagers treating an open trapdoor as a floor and falling through it.
 * Fixed villagers falling too far when they were given a new route in the middle of a jump.
 * Fixed villagers dropping onto the point of a stalagmite.
+* Fixed villagers dropping into cobwebs and hanging there.
 
 # 7.8.6
 

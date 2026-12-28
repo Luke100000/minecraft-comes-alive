@@ -626,9 +626,10 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
         if (!leavingClimbable && origin.y - destination.y > limit) return true;
         // Even a climber stepping off sideways cannot land underneath a suspended
         // bottom plate: the plate catches its feet above the planned waypoint.
-        for (int y = origin.y; y > destination.y; y--) {
+        // A cobweb holds a falling body for about 250 ticks a block, so it is no way down either.
+        for (int y = origin.y; y >= destination.y; y--) {
             BlockState state = this.currentContext.getBlockState(this.collisionPos.set(destination.x, y, destination.z));
-            if (state.is(Blocks.SCAFFOLDING) && state.getValue(ScaffoldingBlock.BOTTOM)) {
+            if (state.is(Blocks.COBWEB) || y > destination.y && state.is(Blocks.SCAFFOLDING) && state.getValue(ScaffoldingBlock.BOTTOM)) {
                 return true;
             }
         }
