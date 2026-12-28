@@ -372,6 +372,54 @@ public final class StairDoorNavigationGameTests {
         helper.succeed();
     }
 
+    @GameTest(batch = BATCH, templateNamespace = "mca", template = "gametest/isolated_ai_arena", timeoutTicks = 120)
+    public static void villagerStepsUpParallelToAnOpenDoor(GameTestHelper helper) {
+        walkUpBesideDoor(helper, Direction.WEST, true);
+    }
+
+    @GameTest(batch = BATCH, templateNamespace = "mca", template = "gametest/isolated_ai_arena", timeoutTicks = 120)
+    public static void villagerStepsUpThroughAClosedDoor(GameTestHelper helper) {
+        walkUpBesideDoor(helper, Direction.NORTH, false);
+    }
+
+    // Leave the doorway for a step one block higher. Only walking across the panel needs it open.
+    private static void walkUpBesideDoor(GameTestHelper helper, Direction facing, boolean open) {
+        var level = helper.getLevel();
+        BlockPos door = helper.absolutePos(new BlockPos(10, 3, 10));
+        prepareArea(helper, door, 5, 5);
+        var lower = Blocks.SPRUCE_DOOR.defaultBlockState().setValue(DoorBlock.FACING, facing)
+                .setValue(DoorBlock.HINGE, DoorHingeSide.LEFT).setValue(DoorBlock.OPEN, open);
+        level.setBlock(door, lower, 3);
+        level.setBlock(door.above(), lower.setValue(DoorBlock.HALF, DoubleBlockHalf.UPPER), 3);
+        for (int z = 1; z <= 3; z++) level.setBlock(door.south(z), Blocks.DEEPSLATE_BRICKS.defaultBlockState(), 3);
+        for (int z = -1; z <= 3; z++) {
+            for (int h = 0; h < 4; h++) {
+                level.setBlock(door.south(z).above(h).east(), Blocks.STONE.defaultBlockState(), 3);
+                level.setBlock(door.south(z).above(h).west(), Blocks.STONE.defaultBlockState(), 3);
+            }
+        }
+        var actor = spawnProbe(helper, Vec3.atBottomCenterOf(door));
+        var target = door.south(2).above();
+        var path = actor.getNavigation().createPath(target, 0);
+        helper.assertTrue(path != null && path.canReach(), "The doorway needs a real route: " + describe(path));
+        helper.assertTrue(level.getBlockState(door).getValue(DoorBlock.OPEN) == open, "Searching must not move the door");
+        float health = actor.getHealth();
+        startWalking(helper, actor, target, true);
+        boolean[] moved = {false};
+        helper.onEachTick(() -> {
+            moved[0] |= level.getBlockState(door).getValue(DoorBlock.OPEN) != open;
+            helper.assertTrue(actor.getHealth() == health && actor.hurtTime == 0, "Injured while stepping out of the doorway");
+            if (actor.onGround() && actor.blockPosition().equals(target)) {
+                helper.assertTrue(moved[0], "The villager bypassed the panel");
+                actor.discard();
+                helper.succeed();
+            } else if (helper.getTick() >= 80) {
+                helper.fail("Stuck stepping out of " + level.getBlockState(door) + ", relative position "
+                        + actor.position().subtract(Vec3.atLowerCornerOf(door)) + ", path " + describe(actor.getNavigation().getPath()));
+            }
+        });
+    }
+
     @GameTest(batch = BATCH, templateNamespace = "mca", template = "gametest/isolated_ai_arena", timeoutTicks = 180)
     public static void villagerLeavesDoorwayWithoutReplanning(GameTestHelper helper) {
         BlockPos door = prepareSnowDoorCorridor(helper).east();
