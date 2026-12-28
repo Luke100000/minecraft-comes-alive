@@ -851,12 +851,15 @@ public class VillagerTasksMCA {
 
     private static ImmutableList<Pair<Integer, ? extends BehaviorControl<? super VillagerEntityMCA>>> getAdventurerPackage(float speedModifier) {
         return ImmutableList.of(
-                Pair.of(5, InteractWith.of(EntitiesMCA.FEMALE_VILLAGER, 8, MemoryModuleType.INTERACTION_TARGET, speedModifier, 2)),
-                Pair.of(5, InteractWith.of(EntitiesMCA.MALE_VILLAGER, 8, MemoryModuleType.INTERACTION_TARGET, speedModifier, 2)),
+                // Guests can notice residents without following them home.
+                Pair.of(5, new RunOne<>(ImmutableList.of(
+                        Pair.of(SetEntityLookTarget.create(target -> target instanceof VillagerEntityMCA && !target.isSleeping(), 8.0F), 1),
+                        Pair.of(new DoNothing(30, 60), 1)
+                ))),
                 Pair.of(5, InteractWith.of(EntityType.CAT, 8, MemoryModuleType.INTERACTION_TARGET, speedModifier, 2)),
                 Pair.of(5, new VillagerStrollTask(VillageBoundRandomStroll.create(speedModifier))),
-                Pair.of(5, SetWalkTargetFromLookTarget.create(speedModifier, 2)),
-                Pair.of(5, new EnterBuildingTask("inn", 0.5f))
+                Pair.of(5, new EnterBuildingTask("inn", 0.5f)),
+                Pair.of(99, updateScheduleOutsidePanic())
         );
     }
 

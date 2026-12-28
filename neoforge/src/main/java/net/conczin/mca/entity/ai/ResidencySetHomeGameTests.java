@@ -8,6 +8,7 @@ import net.conczin.mca.entity.ai.brain.tasks.ExtendedWalkTowardsTask;
 import net.conczin.mca.entity.ai.brain.tasks.WanderOrTeleportToTargetTask;
 import net.conczin.mca.entity.ai.navigation.BedApproachTarget;
 import net.conczin.mca.gametest.GameTestTerrain;
+import net.conczin.mca.registry.ProfessionsMCA;
 import net.conczin.mca.server.world.data.Building;
 import net.conczin.mca.server.world.data.FloorGeometry;
 import net.conczin.mca.server.world.data.Structure;
@@ -27,9 +28,11 @@ import net.minecraft.nbt.ListTag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.world.entity.MobSpawnType;
+import net.minecraft.world.entity.ai.behavior.EntityTracker;
 import net.minecraft.world.entity.ai.behavior.ValidateNearbyPoi;
 import net.minecraft.world.entity.ai.behavior.OneShot;
 import net.minecraft.world.entity.ai.memory.MemoryModuleType;
+import net.minecraft.world.entity.ai.memory.NearestVisibleLivingEntities;
 import net.minecraft.world.entity.ai.memory.WalkTarget;
 import net.minecraft.world.entity.ai.village.poi.PoiManager;
 import net.minecraft.world.entity.ai.village.poi.PoiTypes;
@@ -56,6 +59,7 @@ import java.util.UUID;
 @PrefixGameTestTemplate(false)
 public final class ResidencySetHomeGameTests {
     private static final List<VillagerEntityMCA> REPLACEMENT_VILLAGERS = new ArrayList<>();
+    private static final List<ChunkPos> GUEST_CHUNKS = new ArrayList<>();
     // This fixture exercises natural HOME acquisition and sleeping, not the shared world's clock.
     private static final Schedule REPLACEMENT_REST_SCHEDULE = new ScheduleBuilder(new Schedule())
             .changeActivityAt(0, Activity.REST).build();
@@ -1040,6 +1044,77 @@ public final class ResidencySetHomeGameTests {
         helper.succeed();
     }
 
+    @AfterBatch(batch = "mca_guest_rest")
+    public static void releaseGuestChunks(ServerLevel level) {
+        GUEST_CHUNKS.forEach(chunk -> level.setChunkForced(chunk.x, chunk.z, false));
+        GUEST_CHUNKS.clear();
+    }
+
+    @GameTest(templateNamespace = "mca", template = "gametest/isolated_ai_arena", batch = "mca_guest_rest", timeoutTicks = 300)
+    public static void idleInnGuestsSleepInTheirOwnBedsAtBedtime(GameTestHelper helper) {
+        BlockPos center = helper.absolutePos(new BlockPos(56, 1, 56));
+        GameTestTerrain.prepareFlatArea(helper, center, 12, 3, GUEST_CHUNKS);
+        BlockPos first = placeBed(helper, center.east(3), Direction.EAST);
+        BlockPos second = placeBed(helper, center.east(3).north(2), Direction.EAST);
+        VillagerEntityMCA adventurer = claimGuestBed(helper, first);
+        VillagerEntityMCA cultist = claimGuestBed(helper, second);
+        adventurer.setProfession(ProfessionsMCA.ADVENTURER);
+        cultist.setProfession(ProfessionsMCA.CULTIST);
+        for (var guest : List.of(adventurer, cultist)) {
+            guest.setDespawnDelay(600);
+            guest.getBrain().setActiveActivityIfPossible(Activity.IDLE);
+            guest.getBrain().setSchedule(REPLACEMENT_REST_SCHEDULE);
+            guest.setNoAi(false);
+        }
+        helper.startSequence().thenIdle(40).thenExecute(() -> {
+            helper.assertTrue(adventurer.getBrain().isActive(Activity.REST) && cultist.getBrain().isActive(Activity.REST),
+                    "Guests missed bedtime: adventurer=" + adventurer.getBrain().getActiveNonCoreActivity()
+                            + ", cultist=" + cultist.getBrain().getActiveNonCoreActivity());
+        }).thenWaitUntil(() -> {
+            assertGuestSleeping(helper, adventurer, first);
+            assertGuestSleeping(helper, cultist, second);
+        }).thenSucceed();
+    }
+
+    private static void assertGuestSleeping(GameTestHelper helper, VillagerEntityMCA guest, BlockPos bed) {
+        helper.assertTrue(guest.getSleepingPos().filter(bed::equals).isPresent(),
+                guest.getProfession() + " did not sleep at " + bed + ", pos=" + guest.position()
+                        + ", home=" + guest.getBrain().getMemory(MemoryModuleType.HOME)
+                        + ", activity=" + guest.getBrain().getActiveNonCoreActivity()
+                        + ", walk=" + guest.getBrain().getMemory(MemoryModuleType.WALK_TARGET).map(WalkTarget::getTarget)
+                        + ", ticks=" + guest.tickCount + ", bed=" + helper.getLevel().getBlockState(bed));
+    }
+
+    @GameTest(templateNamespace = "minecraft", template = "bastion/blocks/air", batch = "mca_guest_social")
+    public static void idleInnGuestsDoNotFollowResidents(GameTestHelper helper) {
+        placeFloor(helper, 1, 10, 2, 8);
+        BlockPos bed = placeBed(helper, helper.absolutePos(new BlockPos(7, 1, 5)), Direction.EAST);
+        var resident = spawnVillager(helper, bed.north());
+        for (boolean sleeping : List.of(false, true)) {
+            if (sleeping) resident.startSleeping(bed);
+            for (var profession : List.of(ProfessionsMCA.ADVENTURER, ProfessionsMCA.CULTIST)) {
+                var guest = spawnVillager(helper, bed.west(5));
+                guest.setProfession(profession);
+                var brain = guest.getMCABrain();
+                brain.setActiveActivityIfPossible(Activity.IDLE);
+                brain.setMemory(MemoryModuleType.NEAREST_VISIBLE_LIVING_ENTITIES,
+                        new NearestVisibleLivingEntities(guest, List.of(resident)));
+                brain.tick(helper.getLevel(), guest);
+                var target = brain.getMemory(MemoryModuleType.WALK_TARGET).map(WalkTarget::getTarget);
+                helper.assertFalse(target.orElse(null) instanceof EntityTracker tracker && tracker.getEntity() == resident,
+                        profession + " followed the resident, sleeping=" + sleeping);
+                if (sleeping) {
+                    helper.assertFalse(brain.getMemory(MemoryModuleType.LOOK_TARGET).orElse(null) instanceof EntityTracker tracker
+                            && tracker.getEntity() == resident, profession + " watched a sleeping resident");
+                }
+                guest.discard();
+            }
+        }
+        resident.stopSleeping();
+        resident.discard();
+        helper.succeed();
+    }
+
     private static BlockPos placeGuestBed(GameTestHelper helper) {
         placeFloor(helper, 1, 10, 2, 8);
         ServerLevel level = helper.getLevel();
@@ -1053,7 +1128,7 @@ public final class ResidencySetHomeGameTests {
 
     private static VillagerEntityMCA claimGuestBed(GameTestHelper helper, BlockPos head) {
         ServerLevel level = helper.getLevel();
-        VillagerEntityMCA guest = spawnVillager(helper, helper.absolutePos(new BlockPos(2, 1, 5)));
+        VillagerEntityMCA guest = spawnVillager(helper, head.west(6));
         guest.setDespawnDelay(100);
         helper.assertTrue(!guest.requiresHome(), "fixture villager is not a temporary guest");
         helper.assertTrue(level.getPoiManager().take(poi -> poi.is(PoiTypes.HOME),
