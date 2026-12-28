@@ -7,6 +7,9 @@
 * Fixed villagers hopping at a wall they had slid off and could not jump back onto.
 * Fixed villagers hurting themselves on three-block drops by stepping onto a stair or another low block beside the edge first.
 * Fixed villagers hurting themselves by stepping off a fence onto an open trapdoor.
+* Fixed villagers treating an open trapdoor as a floor and falling through it.
+* Fixed villagers falling too far when they were given a new route in the middle of a jump.
+* Fixed villagers dropping onto the point of a stalagmite.
 
 # 7.8.6
 

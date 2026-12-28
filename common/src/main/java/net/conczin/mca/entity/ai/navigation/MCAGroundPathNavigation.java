@@ -1671,6 +1671,14 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
 
         int currentIndex = path.getNextNodeIndex();
         int verticalGap = next.getY() - feet.getY();
+        if (-verticalGap >= this.mob.getMaxFallDistance() && !this.climbTraversal.isClimbable(next)
+                && !this.level.getFluidState(next).is(FluidTags.WATER)
+                && this.mob.getY() - getStandingPosition(next, path.getNextEntityPos(this.mob)).y
+                        > this.mob.getMaxFallDistance() + 2 * PathNodeGeometry.FLOOR_EPSILON) {
+            // A route planned during a hop starts from the ground below it. Landing higher makes its safe drop too long.
+            replanAfterFall(path);
+            return;
+        }
         if (currentIndex == 0 && next.equals(feet.above())
                 && next.getY() - this.mob.getY() >= 1.0D && !this.mob.isInLiquid()) {
             // Arrival checks the node height; passable plants can put the movement floor lower.

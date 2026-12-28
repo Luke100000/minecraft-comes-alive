@@ -1500,6 +1500,115 @@ public final class NavigationPhysicalSafetyGameTests {
         helper.succeed();
     }
 
+    /** A builder walked along the top of open trapdoors on a wall. The panels stand upright, so it fell between them. */
+    @GameTest(batch = CLIMB_SAFETY_BATCH, templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 40)
+    public static void openTrapdoorIsNoFloorToWalkOver(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        BlockPos ground = helper.absolutePos(new BlockPos(16, 1, 16));
+        BlockPos perch = ground.above(5);
+        BlockPos over = perch.west();
+        var forced = new ArrayList<ChunkPos>();
+        GameTestTerrain.prepareFlatArea(helper, ground, 4, 9, forced);
+        CLIMB_SAFETY_CHUNKS.addAll(forced);
+        for (int dy = 1; dy <= 5; dy++) level.setBlock(perch.below(dy), Blocks.STONE.defaultBlockState(), 3);
+        var traveler = spawnScaffoldingTraveler(level, ground.south(3));
+        CLIMB_SAFETY_ACTORS.add(traveler);
+        var hatch = Blocks.OAK_TRAPDOOR.defaultBlockState();
+        level.setBlock(over.below(), hatch.setValue(TrapDoorBlock.HALF, Half.TOP), 3);
+        helper.assertTrue(neighborsAtPlannedNode(level, traveler, perch).contains(over), "A closed trapdoor is a floor");
+        for (Direction facing : Direction.Plane.HORIZONTAL) {
+            level.setBlock(over.below(), hatch.setValue(TrapDoorBlock.OPEN, true).setValue(TrapDoorBlock.FACING, facing), 3);
+            var offered = neighborsAtPlannedNode(level, traveler, perch);
+            helper.assertTrue(!offered.contains(over) && !offered.contains(over.below()),
+                    "Nothing holds the villager up over a panel facing " + facing + ": " + offered);
+        }
+        level.setBlock(over.below(2), Blocks.STONE.defaultBlockState(), 3);
+        var offered = neighborsAtPlannedNode(level, traveler, perch);
+        helper.assertTrue(!offered.contains(over) && offered.contains(over.below()),
+                "With a floor under the panel the villager steps down beside it: " + offered);
+        helper.succeed();
+    }
+
+    /** The point of a stalagmite adds two blocks to any fall and doubles the damage, so only a level step onto it is harmless. */
+    @GameTest(batch = CLIMB_SAFETY_BATCH, templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 60)
+    public static void villagerDoesNotDropOntoAStalagmite(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        BlockPos ground = helper.absolutePos(new BlockPos(16, 1, 16));
+        BlockPos perch = ground.above(5);
+        var forced = new ArrayList<ChunkPos>();
+        GameTestTerrain.prepareFlatArea(helper, ground, 4, 9, forced);
+        CLIMB_SAFETY_CHUNKS.addAll(forced);
+        for (int dy = 1; dy <= 5; dy++) level.setBlock(perch.below(dy), Blocks.STONE.defaultBlockState(), 3);
+        var traveler = spawnScaffoldingTraveler(level, ground.south(3));
+        CLIMB_SAFETY_ACTORS.add(traveler);
+        int flags = Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE;
+        for (int drop = 1; drop <= 2; drop++) {
+            BlockPos landing = perch.west().below(drop);
+            level.setBlock(landing.below(2), Blocks.STONE.defaultBlockState(), flags);
+            level.setBlock(landing.below(), Blocks.STONE.defaultBlockState(), flags);
+            helper.assertTrue(neighborsAtPlannedNode(level, traveler, perch).contains(landing), "A drop of " + drop + " onto stone is safe");
+            level.setBlock(landing.below(), Blocks.POINTED_DRIPSTONE.defaultBlockState(), flags);
+            helper.assertTrue(!neighborsAtPlannedNode(level, traveler, perch).contains(landing), "A drop of " + drop + " onto the point hurts");
+            level.setBlock(landing.below(), Blocks.AIR.defaultBlockState(), flags);
+            level.setBlock(landing.below(2), Blocks.AIR.defaultBlockState(), flags);
+        }
+        helper.succeed();
+    }
+
+    /** A builder was sent away in the middle of a hop. It landed a block above the start of its route, then took the drop anyway. */
+    @GameTest(batch = CLIMB_SAFETY_BATCH, templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 200)
+    public static void routePlannedInAHopIsNotFollowedOffAHigherBlock(GameTestHelper helper) {
+        followRouteFromLedge(helper, true);
+    }
+
+    @GameTest(batch = CLIMB_SAFETY_BATCH, templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 200)
+    public static void routeOffTheLedgeItWasPlannedFromIsKept(GameTestHelper helper) {
+        followRouteFromLedge(helper, false);
+    }
+
+    private static void followRouteFromLedge(GameTestHelper helper, boolean landsHigher) {
+        ServerLevel level = helper.getLevel();
+        BlockPos ground = helper.absolutePos(new BlockPos(16, 1, 16));
+        BlockPos ledge = ground.above(3);
+        BlockPos higher = ledge.east().above();
+        BlockPos destination = ground.south(3);
+        var forced = new ArrayList<ChunkPos>();
+        GameTestTerrain.prepareFlatArea(helper, ground, 5, 8, forced);
+        CLIMB_SAFETY_CHUNKS.addAll(forced);
+        for (int y = 0; y <= 3; y++) {
+            if (y < 3) level.setBlock(ground.above(y), Blocks.STONE.defaultBlockState(), 3);
+            level.setBlock(ground.east().above(y), Blocks.STONE.defaultBlockState(), 3);
+        }
+        var villager = spawnClimbSafetyVillager(level, ledge);
+        float health = villager.getHealth();
+        Path[] planned = {null};
+        helper.onEachTick(() -> {
+            var navigation = villager.getNavigation();
+            if (planned[0] == null) {
+                if (!villager.onGround()) return;
+                planned[0] = navigation.createPath(destination, 0);
+                helper.assertTrue(planned[0] != null && planned[0].canReach()
+                        && planned[0].getNodePos(1).equals(ground.south()), "Expected the three-block drop off the ledge: " + planned[0]);
+                navigation.moveTo(planned[0], 0.5D);
+                if (landsHigher) {
+                    // Where the hop ends: over the edge of the higher block. The ledge was ticked off on the way up.
+                    villager.setPos(higher.getX() + 0.1D, higher.getY(), higher.getZ() + 0.6D);
+                    planned[0].setNextNodeIndex(1);
+                }
+                return;
+            }
+            helper.assertTrue(villager.getHealth() == health, "The villager was hurt at " + villager.position());
+            if (villager.onGround() && villager.blockPosition().getY() == ground.getY()) helper.succeed();
+            else if (!landsHigher && villager.onGround()) {
+                helper.assertTrue(navigation.getPath() == planned[0], "A safe route must not be planned again");
+            }
+        });
+    }
+
     /** A builder slid off a wall and hopped at it for 100 ticks. Its path began on top, and the wall is too tall to jump back onto. */
     @GameTest(batch = CLIMB_SAFETY_BATCH, templateNamespace = "mca",
             template = "gametest/isolated_ai_arena", timeoutTicks = 40)

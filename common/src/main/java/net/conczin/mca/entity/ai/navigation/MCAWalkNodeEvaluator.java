@@ -14,6 +14,7 @@ import net.minecraft.world.level.PathNavigationRegion;
 import net.minecraft.world.level.block.*;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.level.block.state.properties.DripstoneThickness;
 import net.minecraft.world.level.block.state.properties.Half;
 import net.minecraft.world.level.block.state.properties.SlabType;
 import net.minecraft.world.level.pathfinder.*;
@@ -615,7 +616,13 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
             return false;
         }
         boolean leavingClimbable = isClimbable(origin.x, origin.y, origin.z);
-        int limit = this.mob.getMaxFallDistance();
+        BlockState landing = this.currentContext.getBlockState(
+                this.collisionPos.set(destination.x, destination.y - 1, destination.z));
+        // The point of a stalagmite adds two blocks to the fall.
+        boolean point = landing.is(Blocks.POINTED_DRIPSTONE)
+                && landing.getValue(PointedDripstoneBlock.TIP_DIRECTION) == Direction.UP
+                && landing.getValue(PointedDripstoneBlock.THICKNESS) == DripstoneThickness.TIP;
+        int limit = this.mob.getMaxFallDistance() - (point ? 2 : 0);
         if (!leavingClimbable && origin.y - destination.y > limit) return true;
         // Even a climber stepping off sideways cannot land underneath a suspended
         // bottom plate: the plate catches its feet above the planned waypoint.
@@ -628,7 +635,8 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
         // Vanilla counts whole node levels. An actor can land on a lower tread, including by overhanging
         // the far edge of the block, or start from a fence top. Together those can hide one more level.
         boolean panel = destination.type == PathType.TRAPDOOR || destination.type == PathType.DANGER_TRAPDOOR;
-        if (leavingClimbable || origin.y - destination.y < limit - 1 || destination.type != PathType.WALKABLE && !panel) return false;
+        if (leavingClimbable || origin.y - destination.y < limit - 1
+                || destination.type != PathType.WALKABLE && !panel && !point) return false;
 
         var level = this.currentContext.level();
         BlockPos support = this.collisionPos.set(destination.x, destination.y - 1, destination.z);
@@ -823,8 +831,7 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
     }
 
     boolean isOpenTrapdoor(int x, int y, int z) {
-        BlockState state = terrainAt(x, y, z).state;
-        return state.getBlock() instanceof TrapDoorBlock && state.getValue(TrapDoorBlock.OPEN);
+        return isOpenTrapdoor(terrainAt(x, y, z).state);
     }
 
     private boolean hasSupportedFenceDiagonal(Node origin, Node candidate,
@@ -1115,6 +1122,7 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
         }
 
         PathType type = super.getPathType(context, x, y, z);
+        if (isOverOpenTrapdoor(context, type, state, x, y, z)) type = PathType.OPEN;
         if (type == PathType.OPEN && mob != null && y > context.level().getMinBuildHeight()) {
             BlockPos supportPos = this.collisionPos.set(x, y - 1, z);
             BlockState support = terrain != null ? terrainAt(supportPos).state : context.getBlockState(supportPos);
@@ -1131,6 +1139,22 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
             }
         }
         return type;
+    }
+
+    /** Vanilla calls any trapdoor a floor. An open one stands upright, so only what is under it can hold a villager. */
+    private boolean isOverOpenTrapdoor(PathfindingContext context, PathType type, BlockState feet, int x, int y, int z) {
+        int hatchY = type == PathType.TRAPDOOR ? y : type == PathType.DANGER_TRAPDOOR ? y - 1 : Integer.MIN_VALUE;
+        if (hatchY <= context.level().getMinBuildHeight()) return false;
+        BlockState hatch = hatchY == y ? feet : context.getBlockState(this.collisionPos.set(x, hatchY, z));
+        if (!isOpenTrapdoor(hatch)) return false;
+        BlockState below = context.getBlockState(this.collisionPos.set(x, hatchY - 1, z));
+        // A ladder or scaffold under the hatch is a way down, and the climb rules judge it.
+        if (below.is(BlockTags.CLIMBABLE)) return false;
+        return hatchY < y || isOpenTrapdoor(below) || context.getPathTypeFromState(x, hatchY - 1, z) == PathType.OPEN;
+    }
+
+    private static boolean isOpenTrapdoor(BlockState state) {
+        return state.getBlock() instanceof TrapDoorBlock && state.getValue(TrapDoorBlock.OPEN);
     }
 
     private byte getScaffoldingSupport(BlockPos origin) {
