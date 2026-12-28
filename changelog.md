@@ -11,6 +11,7 @@
 * Fixed villagers falling too far when they were given a new route in the middle of a jump.
 * Fixed villagers dropping onto the point of a stalagmite.
 * Fixed villagers dropping into cobwebs and hanging there.
+* Fixed villagers getting stuck when they leaned into a wall while standing on another.
 
 # 7.8.6
 

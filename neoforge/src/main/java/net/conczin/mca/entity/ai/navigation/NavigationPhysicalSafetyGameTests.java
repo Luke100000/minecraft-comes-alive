@@ -1586,6 +1586,36 @@ public final class NavigationPhysicalSafetyGameTests {
         helper.succeed();
     }
 
+    /** A builder stood on the arm of a low wall, its back just inside the post above. No route left that spot, so it blocked its crew. */
+    @GameTest(batch = CLIMB_SAFETY_BATCH, templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 100)
+    public static void villagerLeaningIntoAWallCanStepAway(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        BlockPos ground = helper.absolutePos(new BlockPos(16, 1, 16));
+        BlockPos feet = ground.above(4);
+        var forced = new ArrayList<ChunkPos>();
+        GameTestTerrain.prepareFlatArea(helper, ground, 4, 9, forced);
+        CLIMB_SAFETY_CHUNKS.addAll(forced);
+        int flags = Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE;
+        BlockState post = Blocks.COBBLED_DEEPSLATE_WALL.defaultBlockState();
+        level.setBlock(feet.below(), Blocks.STONE.defaultBlockState(), flags);
+        level.setBlock(feet.north(), Blocks.STONE.defaultBlockState(), flags);
+        level.setBlock(feet.south().below(), post.setValue(BlockStateProperties.NORTH_WALL, WallSide.LOW), flags);
+        level.setBlock(feet.south(), post, flags);
+        var traveler = spawnScaffoldingTraveler(level, ground.south(3));
+        CLIMB_SAFETY_ACTORS.add(traveler);
+        double half = traveler.getBbWidth() / 2;
+        // Vanilla lets a body rest this far inside a block that was placed beside it.
+        traveler.setPos(feet.getX() + 0.44D, feet.getY() + 0.5D, feet.getZ() + 1.25D - half + 0.01D);
+        traveler.setOnGround(true);
+        BlockPos beside = feet.north().above();
+        var path = traveler.getNavigation().createPath(beside, 0);
+        helper.assertTrue(path != null && path.canReach(), "No route onto the block beside it: " + path);
+        traveler.getNavigation().moveTo(path, 0.5D);
+        helper.succeedWhen(() -> helper.assertTrue(traveler.blockPosition().equals(beside) && traveler.onGround(),
+                "Stayed at " + traveler.position()));
+    }
+
     /** A builder was sent away in the middle of a hop. It landed a block above the start of its route, then took the drop anyway. */
     @GameTest(batch = CLIMB_SAFETY_BATCH, templateNamespace = "mca",
             template = "gametest/isolated_ai_arena", timeoutTicks = 200)

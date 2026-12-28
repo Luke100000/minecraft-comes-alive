@@ -470,9 +470,9 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
         double settledFloor = getMobBoxAt(origin).minY;
         for (int i = 0; i < settled; i++) {
             Node candidate = offered[i];
-            // Settling gives up the higher footing, so only a level step or a descent is left.
+            // Settling gives up the higher footing, so an ascent has to be a jump from the settled floor.
             // The body can still leave from its present height, so that is the fall to measure.
-            if (getMobBoxAt(candidate).minY <= settledFloor + BOX_EPSILON
+            if (getMobBoxAt(candidate).minY <= settledFloor + PathNodeGeometry.jumpHeight(this.mob) + BOX_EPSILON
                     && !Arrays.asList(nodes).subList(0, direct).contains(candidate) && !hasUnsafeDrop(origin, candidate)) {
                 nodes[accepted++] = candidate;
             }
