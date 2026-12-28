@@ -16,6 +16,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.Style;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.*;
+import net.minecraft.world.level.block.DispenserBlock;
 
 import java.util.*;
 import java.util.stream.Collectors;
@@ -204,6 +205,13 @@ public interface ItemsMCA {
     }
 
     static void registerItems(MCA.RegisterHelper<Item> helper) {
-        ITEMS.forEach(helper::register);
+        // Vanilla registers its egg behavior before mod items exist. It reads the type from the dispensed stack.
+        var spawnEggBehavior = DispenserBlock.DISPENSER_REGISTRY.get(Items.VILLAGER_SPAWN_EGG);
+        ITEMS.forEach((id, item) -> {
+            helper.register(id, item);
+            if (item instanceof SpawnEggItem) {
+                DispenserBlock.registerBehavior(item, spawnEggBehavior);
+            }
+        });
     }
 }

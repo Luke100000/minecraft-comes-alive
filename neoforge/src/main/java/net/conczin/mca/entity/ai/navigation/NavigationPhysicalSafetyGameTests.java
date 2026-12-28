@@ -8,6 +8,7 @@ import net.conczin.mca.entity.ai.PathingBlockInteraction;
 import net.conczin.mca.entity.ai.Traits;
 import net.conczin.mca.entity.ai.brain.VillagerTasksMCA;
 import net.conczin.mca.entity.ai.brain.tasks.ExtendedWalkTowardsTask;
+import net.conczin.mca.entity.ai.brain.tasks.VillagerStrollTask;
 import net.conczin.mca.entity.ai.brain.tasks.WanderOrTeleportToTargetTask;
 import net.conczin.mca.entity.ai.relationship.Gender;
 import net.conczin.mca.gametest.GameTestTerrain;
@@ -33,8 +34,9 @@ import net.minecraft.world.entity.vehicle.ChestBoat;
 import net.minecraft.world.entity.npc.Villager;
 import net.minecraft.world.entity.ai.behavior.Behavior;
 import net.minecraft.world.entity.ai.behavior.BehaviorUtils;
-import net.minecraft.world.entity.ai.behavior.VillageBoundRandomStroll;
 import net.minecraft.world.entity.ai.behavior.MoveToTargetSink;
+import net.minecraft.world.entity.ai.behavior.StrollAroundPoi;
+import net.minecraft.world.entity.ai.behavior.VillageBoundRandomStroll;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.ai.memory.MemoryModuleType;
 import net.minecraft.world.entity.ai.memory.WalkTarget;
@@ -1500,6 +1502,103 @@ public final class NavigationPhysicalSafetyGameTests {
         helper.succeed();
     }
 
+    @GameTest(batch = CLIMB_SAFETY_BATCH, templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 40)
+    public static void bellStrollCooldownPreservesDirectedWalk(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        BlockPos start = prepareHole(helper).above(2);
+        var villager = spawnClimbSafetyVillager(level, start);
+        var brain = villager.getBrain();
+        brain.setMemory(MemoryModuleType.MEETING_POINT, GlobalPos.of(level.dimension(), start));
+        var stroll = new VillagerStrollTask(StrollAroundPoi.create(MemoryModuleType.MEETING_POINT, 0.4F, 40));
+        long now = level.getGameTime() + 1;
+        helper.assertTrue(stroll.trigger(level, villager, now), "Expected a stroll near the bell");
+        var directed = new WalkTarget(start.east(), 0.5F, 0);
+        brain.setMemory(MemoryModuleType.WALK_TARGET, directed);
+        helper.assertTrue(stroll.trigger(level, villager, now + 1), "Expected the vanilla cooldown");
+        helper.assertTrue(brain.getMemory(MemoryModuleType.WALK_TARGET).orElseThrow() == directed,
+                "A stroll on cooldown replaced the current walk target");
+        helper.succeed();
+    }
+
+    /** Strolling villagers hopped down into holes they could never climb out of. */
+    @GameTest(batch = CLIMB_SAFETY_BATCH, templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 650)
+    public static void strollingVillagerStaysOutOfAHoleItCannotLeave(GameTestHelper helper) {
+        strollBesideHole(helper, false);
+    }
+
+    @GameTest(batch = CLIMB_SAFETY_BATCH, templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 650)
+    public static void strollingVillagerUsesTheStepDown(GameTestHelper helper) {
+        strollBesideHole(helper, true);
+    }
+
+    private static void strollBesideHole(GameTestHelper helper, boolean step) {
+        ServerLevel level = helper.getLevel();
+        BlockPos base = prepareHole(helper);
+        if (step) level.setBlock(base.east(2), Blocks.STONE.defaultBlockState(), 3);
+        var villager = spawnClimbSafetyVillager(level, base.above(2));
+        villager.getBrain().addActivity(Activity.CORE, ImmutableList.of(
+                Pair.of(0, new MoveToTargetSink()),
+                Pair.of(1, new VillagerStrollTask(VillageBoundRandomStroll.create(0.5F)))));
+        boolean[] walked = {false};
+        helper.onEachTick(() -> {
+            walked[0] |= !villager.blockPosition().equals(base.above(2));
+            boolean down = villager.onGround() && villager.getY() < base.getY() + 1;
+            helper.assertTrue(step || !down, "Villager strolled into a hole it cannot leave");
+            if (down || !step && helper.getTick() >= 600) {
+                helper.assertTrue(walked[0], "The villager never strolled at all");
+                helper.succeed();
+            }
+        });
+    }
+
+    @GameTest(batch = CLIMB_SAFETY_BATCH, templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 300)
+    public static void villagerDropsDownWhenTheWalkGoesOnToItsDestination(GameTestHelper helper) {
+        walkAcrossHole(helper, true);
+    }
+
+    private static void walkAcrossHole(GameTestHelper helper, boolean open) {
+        ServerLevel level = helper.getLevel();
+        BlockPos base = prepareHole(helper);
+        BlockPos destination = base.east(7);
+        if (open) {
+            level.removeBlock(base.east(6), false);
+            level.removeBlock(base.east(6).above(), false);
+        }
+        var villager = spawnClimbSafetyVillager(level, base.above(2));
+        villager.getBrain().addActivity(Activity.CORE, ImmutableList.of(Pair.of(0, new MoveToTargetSink())));
+        boolean[] walked = {false};
+        helper.onEachTick(() -> {
+            walked[0] |= !villager.blockPosition().equals(base.above(2));
+            if (villager.getBrain().getMemoryInternal(MemoryModuleType.WALK_TARGET).isEmpty()) {
+                villager.getBrain().setMemory(MemoryModuleType.WALK_TARGET, new WalkTarget(destination, 0.5F, 0));
+            }
+            boolean down = villager.onGround() && villager.getY() < base.getY() + 1;
+            helper.assertTrue(open || !down, "Villager dropped into a hole on the way to somewhere it cannot reach");
+            if (open ? villager.blockPosition().equals(destination) : helper.getTick() >= 250) {
+                helper.assertTrue(walked[0], "The villager never set off");
+                helper.succeed();
+            }
+        });
+    }
+
+    /** A small platform with a walled hole, two blocks deep, all around it. */
+    private static BlockPos prepareHole(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        BlockPos base = helper.absolutePos(new BlockPos(16, 1, 16));
+        var forced = new ArrayList<ChunkPos>();
+        GameTestTerrain.prepareFlatArea(helper, base, 7, 7, forced);
+        CLIMB_SAFETY_CHUNKS.addAll(forced);
+        for (BlockPos cell : BlockPos.betweenClosed(base.offset(-6, 0, -6), base.offset(6, 4, 6))) {
+            int away = Math.max(Math.abs(cell.getX() - base.getX()), Math.abs(cell.getZ() - base.getZ()));
+            if (away == 6 || away <= 1 && cell.getY() < base.getY() + 2) level.setBlock(cell, Blocks.STONE.defaultBlockState(), 3);
+        }
+        return base;
+    }
+
     /** A builder walked along the top of open trapdoors on a wall. The panels stand upright, so it fell between them. */
     @GameTest(batch = CLIMB_SAFETY_BATCH, templateNamespace = "mca",
             template = "gametest/isolated_ai_arena", timeoutTicks = 40)
@@ -1527,6 +1626,10 @@ public final class NavigationPhysicalSafetyGameTests {
         var offered = neighborsAtPlannedNode(level, traveler, perch);
         helper.assertTrue(!offered.contains(over) && offered.contains(over.below()),
                 "With a floor under the panel the villager steps down beside it: " + offered);
+        level.setBlock(over.below(2), Blocks.LAVA.defaultBlockState(), 3);
+        var overLava = neighborsAtPlannedNode(level, traveler, perch);
+        helper.assertTrue(!overLava.contains(over) && !overLava.contains(over.below()),
+                "An open panel over lava must not offer a landing: " + overLava);
         helper.succeed();
     }
 
@@ -1575,7 +1678,7 @@ public final class NavigationPhysicalSafetyGameTests {
             BlockPos landing = perch.west().below(drop);
             level.setBlock(landing.below(), Blocks.STONE.defaultBlockState(), flags);
             helper.assertTrue(neighborsAtPlannedNode(level, traveler, perch).contains(landing), "A drop of " + drop + " onto stone is safe");
-            for (int web = 0; web <= drop; web++) {
+            for (int web = 0; web <= drop + 1; web++) {
                 level.setBlock(landing.above(web), Blocks.COBWEB.defaultBlockState(), flags);
                 helper.assertTrue(neighborsAtPlannedNode(level, traveler, perch).contains(landing) == (drop == 0),
                         "Drop of " + drop + " with a cobweb " + web + " above the floor");

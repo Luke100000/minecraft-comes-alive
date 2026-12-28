@@ -6,10 +6,12 @@ import net.conczin.mca.entity.ai.Traits;
 import net.conczin.mca.entity.ai.relationship.AgeState;
 import net.conczin.mca.entity.ai.relationship.Gender;
 import net.conczin.mca.registry.EntitiesMCA;
+import net.conczin.mca.registry.ItemsMCA;
 import net.conczin.mca.resources.BodySkinList;
 import net.conczin.mca.resources.HairStyleList;
 import net.conczin.mca.resources.SkinVisualIds;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
@@ -24,6 +26,11 @@ import net.minecraft.world.entity.MobSpawnType;
 import net.minecraft.world.entity.animal.horse.AbstractHorse;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.SpawnEggItem;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.DispenserBlock;
+import net.minecraft.world.level.block.entity.DispenserBlockEntity;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 
@@ -38,6 +45,34 @@ public final class VillagerInitializationGameTests {
     private static final float EPSILON = 0.0001F;
 
     private VillagerInitializationGameTests() {
+    }
+
+    @GameTest(batch = BATCH, templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void dispenserSpawnsMcaEggs(GameTestHelper helper) {
+        var level = helper.getLevel();
+        BlockPos pos = helper.absolutePos(new BlockPos(1, 2, 1));
+        var state = Blocks.DISPENSER.defaultBlockState().setValue(DispenserBlock.FACING, Direction.UP);
+        level.setBlockAndUpdate(pos, state);
+        var dispenser = (DispenserBlockEntity) level.getBlockEntity(pos);
+        var output = new AABB(pos.above()).inflate(0.25);
+        helper.assertTrue(level.getEntities((Entity) null, output).isEmpty(), "Dispenser output must start empty");
+        for (var item : List.of(ItemsMCA.MALE_VILLAGER_SPAWN_EGG, ItemsMCA.FEMALE_VILLAGER_SPAWN_EGG,
+                ItemsMCA.MALE_ZOMBIE_VILLAGER_SPAWN_EGG, ItemsMCA.FEMALE_ZOMBIE_VILLAGER_SPAWN_EGG,
+                ItemsMCA.GRIM_REAPER_SPAWN_EGG)) {
+            var stack = new ItemStack(item, 2);
+            var expected = ((SpawnEggItem) item).getType(stack);
+            dispenser.setItem(0, stack);
+            state.tick(level, pos, level.random);
+            var entities = level.getEntities((Entity) null, output);
+            try {
+                helper.assertTrue(entities.size() == 1 && entities.getFirst().getType() == expected,
+                        "Expected one " + expected + " from " + item + ", got " + entities);
+                helper.assertTrue(dispenser.getItem(0).getCount() == 1, "Expected one remaining " + item);
+            } finally {
+                entities.forEach(Entity::discard);
+            }
+        }
+        helper.succeed();
     }
 
     @GameTest(batch = BATCH, templateNamespace = "minecraft", template = "bastion/blocks/air")

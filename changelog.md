@@ -1,17 +1,15 @@
 # 7.8.7
 
-* Fixed villagers getting stuck on stairs or slabs when they stop off-centre beside a post or wall.
-* Fixed villagers getting stuck under a low ceiling while climbing out of scaffolding onto a hanging scaffold.
-* Fixed villagers not using scaffolding right beside a ledge to climb down.
-* Fixed villagers upstairs treating scaffolding towers on the ground as blocked.
-* Fixed villagers hopping at a wall they had slid off and could not jump back onto.
-* Fixed villagers hurting themselves on three-block drops by stepping onto a stair or another low block beside the edge first.
-* Fixed villagers hurting themselves by stepping off a fence onto an open trapdoor.
-* Fixed villagers treating an open trapdoor as a floor and falling through it.
-* Fixed villagers falling too far when they were given a new route in the middle of a jump.
-* Fixed villagers dropping onto the point of a stalagmite.
-* Fixed villagers dropping into cobwebs and hanging there.
-* Fixed villagers getting stuck when they leaned into a wall while standing on another.
+* Fixed a bug that moved the camera up or down with your character’s height in first and third person when MCA player models were disabled.
+* Dispensers now spawn villagers, zombie villagers and the Grim Reaper from MCA spawn eggs instead of dropping the eggs.
+
+## Villager movement
+* Villagers spend less time finding paths around trapdoors and ledges with uneven landings.
+* Villagers on a casual stroll now step down at most one block at a time, so they’re less likely to get stuck in holes.
+* Villagers can climb down scaffolding beside a ledge and find their way to scaffolding on lower floors. They also check for headroom before stepping onto a hanging scaffold.
+* Fixed villagers getting stuck on stairs and slabs beside posts or walls, or repeatedly trying to jump back onto a wall they’d slipped off.
+* Villagers judge drops more accurately near stairs, fences and trapdoors, and when their route changes mid-jump.
+* Villagers no longer mistake open trapdoors for solid floors. They also avoid dropping onto stalagmites or into cobwebs.
 
 # 7.8.6
 

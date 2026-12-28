@@ -55,7 +55,7 @@ public class MCAClient {
     }
 
     public static Optional<VillagerLike<?>> getPlayerData(UUID uuid) {
-        if (!isPlayerRendererAllowed() && !needsPlayerDataForDimensions()) {
+        if (!Config.getServerConfig().scalePlayerHitboxWithSizeAndWidth && !isPlayerRendererAllowed()) {
             return Optional.empty();
         }
 
@@ -90,9 +90,14 @@ public class MCAClient {
         return !isTTSPackActive && Minecraft.getInstance().options.languageCode.equals("en_us") && !Config.getInstance().enableOnlineTTS;
     }
 
-    public static Optional<VillagerLike<?>> getGeneticsPlayerData(UUID uuid) {
-        return getPlayerData(uuid)
-                .filter(data -> data.getPlayerModel() != VillagerLike.PlayerModel.VANILLA);
+    public static float scalePlayerEyeHeight(UUID uuid, float original) {
+        if (!Config.getInstance().scaleEyeHeightWithPlayerHeight
+                || Config.getServerConfig().scalePlayerHitboxWithSizeAndWidth) {
+            return original;
+        }
+        return getRenderedGeneticsPlayerData(uuid)
+                .map(villager -> original * villager.getVisualVerticalScaleFactor())
+                .orElse(original);
     }
 
     public static boolean useGeneticsRenderer(UUID uuid) {
@@ -157,8 +162,8 @@ public class MCAClient {
         }
 
         for (Player player : client.level.players()) {
-            if (needsPlayerDataForDimensions()) {
-                getPlayerData(player.getUUID());
+            if (Config.getServerConfig().scalePlayerHitboxWithSizeAndWidth) {
+                getOrRequestPlayerData(player.getUUID());
             }
             refreshPlayerDimensions(player, "client config refresh");
         }
@@ -168,11 +173,6 @@ public class MCAClient {
         PlayerDimensions.debugRefresh(player, "before " + reason);
         player.refreshDimensions();
         PlayerDimensions.debugRefresh(player, "after " + reason);
-    }
-
-    private static boolean needsPlayerDataForDimensions() {
-        return Config.getServerConfig().scalePlayerHitboxWithSizeAndWidth
-                || Config.getInstance().scaleEyeHeightWithPlayerHeight;
     }
 
     public static boolean isPlayerRendererAllowed() {

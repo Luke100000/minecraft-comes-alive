@@ -368,7 +368,7 @@ public class VillagerTasksMCA {
         return ImmutableList.of(
                 Pair.of(10, new PatrolVillageTask(4, 0.4f)),
                 Pair.of(10, new ConditionalTask<>(
-                        RandomStroll.stroll(0.4f),
+                        new VillagerStrollTask(RandomStroll.stroll(0.4f)),
                         VillagerTasksMCA::shouldUseHomelessGuardStroll
                 )),
                 Pair.of(99, UpdateActivityFromSchedule.create())
@@ -616,7 +616,7 @@ public class VillagerTasksMCA {
                         ImmutableList.of(
                                 Pair.of(InteractWith.of(EntityType.VILLAGER, 8, MemoryModuleType.INTERACTION_TARGET, speedModifier, 2), 2),
                                 Pair.of(InteractWith.of(EntityType.CAT, 8, MemoryModuleType.INTERACTION_TARGET, speedModifier, 2), 1),
-                                Pair.of(VillageBoundRandomStroll.create(speedModifier), 1),
+                                Pair.of(new VillagerStrollTask(VillageBoundRandomStroll.create(speedModifier)), 1),
                                 Pair.of(SetWalkTargetFromLookTarget.create(speedModifier, 2), 1),
                                 Pair.of(new JumpOnBed(speedModifier), 2),
                                 Pair.of(new DoNothing(20, 40), 2)
@@ -727,7 +727,7 @@ public class VillagerTasksMCA {
 
     public static ImmutableList<Pair<Integer, ? extends BehaviorControl<? super VillagerEntityMCA>>> getMeetPackage(float speedModifier) {
         var socializingTasks = ImmutableList.<Pair<? extends BehaviorControl<? super VillagerEntityMCA>, Integer>>builder()
-                .add(Pair.of(StrollAroundPoi.create(MemoryModuleType.MEETING_POINT, 0.4F, 40), 2))
+                .add(Pair.of(new VillagerStrollTask(StrollAroundPoi.create(MemoryModuleType.MEETING_POINT, 0.4F, 40)), 2))
                 .add(Pair.of(SocializeAtBell.create(), 2));
 
         if (MCA.platformHelper.isModLoaded("immersive_melodies")) {
@@ -766,7 +766,7 @@ public class VillagerTasksMCA {
                                 Pair.of(InteractWith.of(EntitiesMCA.FEMALE_VILLAGER, 8, MemoryModuleType.INTERACTION_TARGET, speedModifier, 2), 2),
                                 Pair.of(InteractWith.of(EntitiesMCA.MALE_VILLAGER, 8, MemoryModuleType.INTERACTION_TARGET, speedModifier, 2), 2),
                                 Pair.of(InteractWith.of(EntityType.CAT, 8, MemoryModuleType.INTERACTION_TARGET, speedModifier, 2), 1),
-                                Pair.of(VillageBoundRandomStroll.create(speedModifier), 1),
+                                Pair.of(new VillagerStrollTask(VillageBoundRandomStroll.create(speedModifier)), 1),
                                 Pair.of(SetWalkTargetFromLookTarget.create(speedModifier, 2), 1),
                                 Pair.of(new JumpOnBed(speedModifier), 1),
                                 Pair.of(new DoNothing(30, 60), 1)
@@ -854,7 +854,7 @@ public class VillagerTasksMCA {
                 Pair.of(5, InteractWith.of(EntitiesMCA.FEMALE_VILLAGER, 8, MemoryModuleType.INTERACTION_TARGET, speedModifier, 2)),
                 Pair.of(5, InteractWith.of(EntitiesMCA.MALE_VILLAGER, 8, MemoryModuleType.INTERACTION_TARGET, speedModifier, 2)),
                 Pair.of(5, InteractWith.of(EntityType.CAT, 8, MemoryModuleType.INTERACTION_TARGET, speedModifier, 2)),
-                Pair.of(5, VillageBoundRandomStroll.create(speedModifier)),
+                Pair.of(5, new VillagerStrollTask(VillageBoundRandomStroll.create(speedModifier))),
                 Pair.of(5, SetWalkTargetFromLookTarget.create(speedModifier, 2)),
                 Pair.of(5, new EnterBuildingTask("inn", 0.5f))
         );
@@ -862,7 +862,7 @@ public class VillagerTasksMCA {
 
     private static ImmutableList<Pair<Integer, ? extends BehaviorControl<? super VillagerEntityMCA>>> getMercenaryPackage(float speedModifier) {
         return ImmutableList.of(
-                Pair.of(5, VillageBoundRandomStroll.create(speedModifier)),
+                Pair.of(5, new VillagerStrollTask(VillageBoundRandomStroll.create(speedModifier))),
                 Pair.of(5, SetWalkTargetFromLookTarget.create(speedModifier, 2))
         );
     }

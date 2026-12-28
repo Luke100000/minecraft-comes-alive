@@ -6,6 +6,7 @@ import net.conczin.mca.entity.VillagerEntityMCA;
 import net.conczin.mca.entity.ai.PathingBlockInteraction;
 import net.conczin.mca.entity.ai.brain.WalkTargetFailureMemory;
 import net.conczin.mca.entity.ai.brain.tasks.ExtendedWalkTowardsTask;
+import net.conczin.mca.entity.ai.brain.tasks.VillagerStrollTask.StrollWalkTarget;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
@@ -516,6 +517,16 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
         WalkTarget walkTarget = this.mob.getBrain()
                 .getMemoryInternal(MemoryModuleType.WALK_TARGET)
                 .orElse(null);
+        if (walkTarget instanceof StrollWalkTarget && targets.size() == 1
+                && targets.contains(searchBlock(walkTarget.getTarget().currentBlockPosition()))) {
+            var evaluator = (MCAWalkNodeEvaluator) this.nodeEvaluator;
+            evaluator.setStrolling(true);
+            try {
+                return super.createPath(targets, radiusOffset, above, reachRange, ordinaryPathLength);
+            } finally {
+                evaluator.setStrolling(false);
+            }
+        }
         if (!targetsCurrentPersistentWalkTarget(targets, walkTarget)) {
             return super.createPath(targets, radiusOffset, above, reachRange, ordinaryPathLength);
         }

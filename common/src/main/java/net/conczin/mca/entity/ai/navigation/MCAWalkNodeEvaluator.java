@@ -46,6 +46,7 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
     private final Long2BooleanMap clearanceCache = new Long2BooleanOpenHashMap();
     private double liveOverhangDepartureFloor = Double.NEGATIVE_INFINITY;
     private boolean departFromSettledStart;
+    private boolean strolling;
     private final Long2ObjectMap<Terrain> terrainByPos = new Long2ObjectOpenHashMap<>();
     private final IdentityHashMap<BlockState, Terrain> terrainByState = new IdentityHashMap<>();
     private final LongSet terminalClimbNodes = new LongOpenHashSet();
@@ -317,6 +318,15 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
         return rejectBlockedTransitions(nodes, super.getNeighbors(nodes, origin), origin, false);
     }
 
+    void setStrolling(boolean strolling) {
+        this.strolling = strolling;
+    }
+
+    /** A casual stroll should not take a drop the villager cannot jump back up. */
+    private int maxGroundDrop() {
+        return strolling ? Math.min(1, this.mob.getMaxFallDistance()) : this.mob.getMaxFallDistance();
+    }
+
     /** A closed hatch beneath the feet is a valid route only to safe ground in its own column. */
     private int addClosedHatchDescent(Node[] nodes, int nodeCount, Node origin) {
         if (nodeCount >= nodes.length) return nodeCount;
@@ -340,7 +350,7 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
                 this.currentContext.level(), origin, destination, this.mob);
         AABB from = getDepartureBox(origin);
         AABB to = getMobBoxAt(destination);
-        if (from.minY < to.minY || from.minY - to.minY > this.mob.getMaxFallDistance()
+        if (from.minY < to.minY || from.minY - to.minY > maxGroundDrop()
                 || !projection.noBlockCollision(this.mob, to)) return nodeCount;
 
         for (int step = 1; step <= 16; step++) {
@@ -622,14 +632,14 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
         boolean point = landing.is(Blocks.POINTED_DRIPSTONE)
                 && landing.getValue(PointedDripstoneBlock.TIP_DIRECTION) == Direction.UP
                 && landing.getValue(PointedDripstoneBlock.THICKNESS) == DripstoneThickness.TIP;
-        int limit = this.mob.getMaxFallDistance() - (point ? 2 : 0);
+        int limit = maxGroundDrop() - (point ? 2 : 0);
         if (!leavingClimbable && origin.y - destination.y > limit) return true;
-        // Even a climber stepping off sideways cannot land underneath a suspended
-        // bottom plate: the plate catches its feet above the planned waypoint.
-        // A cobweb holds a falling body for about 250 ticks a block, so it is no way down either.
-        for (int y = origin.y; y >= destination.y; y--) {
+        // A web catches any part of the falling body. A suspended scaffold plate only catches the feet.
+        AABB body = getDepartureBox(origin);
+        for (int y = floorMax(body.maxY); y >= destination.y; y--) {
             BlockState state = this.currentContext.getBlockState(this.collisionPos.set(destination.x, y, destination.z));
-            if (state.is(Blocks.COBWEB) || y > destination.y && state.is(Blocks.SCAFFOLDING) && state.getValue(ScaffoldingBlock.BOTTOM)) {
+            if (state.is(Blocks.COBWEB) || y <= origin.y && y > destination.y
+                    && state.is(Blocks.SCAFFOLDING) && state.getValue(ScaffoldingBlock.BOTTOM)) {
                 return true;
             }
         }
@@ -647,7 +657,6 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
 
         // Even a full landing can be too low if the departure stands above its node
         // (for example, on a wall top). Use the same physical threshold for both shapes.
-        AABB body = getDepartureBox(origin);
         double safeLandingY = highestFootingBeforeDrop(origin, destination, body.minY) - limit - 2 * FLOOR_EPSILON;
         if (Block.isFaceFull(shape, Direction.UP)) return destination.y < safeLandingY;
 
@@ -657,8 +666,25 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
         Vec3 center = new Vec3(destination.x + 0.5D, y, destination.z + 0.5D);
         var centers = AABB.ofSize(center, 1 + body.getXsize() - 2 * FLOOR_EPSILON, FLOOR_EPSILON,
                 1 + body.getZsize() - 2 * FLOOR_EPSILON);
-        return level.findFreePosition(this.mob, Shapes.create(centers), center,
-                body.getXsize(), body.getYsize(), body.getZsize()).isPresent();
+        return hasFreeLandingCenter(level, centers, body);
+    }
+
+    private boolean hasFreeLandingCenter(CollisionGetter level, AABB centers, AABB body) {
+        // Use findFreePosition's clearance and border rules. We only need to know whether
+        // any center remains, so subtract obstacles directly and stop when none do.
+        VoxelShape free = Shapes.create(centers);
+        var border = level.getWorldBorder();
+        AABB search = centers.inflate(body.getXsize(), body.getYsize(), body.getZsize());
+        for (VoxelShape collision : level.getBlockCollisions(this.mob, search)) {
+            if (border != null && !border.isWithinBounds(collision.bounds())) continue;
+            for (AABB box : collision.toAabbs()) {
+                AABB blocked = box.inflate(body.getXsize() * 0.5D, body.getYsize() * 0.5D, body.getZsize() * 0.5D);
+                if (!centers.intersects(blocked)) continue;
+                free = Shapes.joinUnoptimized(free, Shapes.create(blocked), BooleanOp.ONLY_FIRST);
+                if (free.isEmpty()) return false;
+            }
+        }
+        return true;
     }
 
     /** The body can still rest on, or step onto, any slightly taller neighbor as it leaves, so the fall starts from there. */
@@ -804,6 +830,12 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
         // A descent must clear the departure panel before the body can fall to the next floor.
         double travelX = destination.minX - departure.minX;
         double travelZ = destination.minZ - departure.minZ;
+        // A clear sweep covers every sample. If it clips a corner or a step, check the exact footprints below.
+        AABB sweep = departure.expandTowards(travelX, 0.0D, travelZ);
+        if (collisions.noBlockCollision(this.mob, sweep)) return true;
+        if (stepUp > 0.0D && stepUp <= this.mob.maxUpStep()
+                && collisions.noBlockCollision(this.mob, sweep.move(0.0D, stepUp + FLOOR_EPSILON, 0.0D))) return true;
+
         int steps = Mth.ceil(Math.max(Math.abs(travelX), Math.abs(travelZ)) * 16.0D);
         for (int step = 1; step <= steps; step++) {
             double fraction = (double) step / steps;
@@ -1151,7 +1183,12 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
         BlockState below = context.getBlockState(this.collisionPos.set(x, hatchY - 1, z));
         // A ladder or scaffold under the hatch is a way down, and the climb rules judge it.
         if (below.is(BlockTags.CLIMBABLE)) return false;
-        return hatchY < y || isOpenTrapdoor(below) || context.getPathTypeFromState(x, hatchY - 1, z) == PathType.OPEN;
+        if (hatchY < y || isOpenTrapdoor(below)) return true;
+        // Match vanilla's unsupported air cells so the search evaluates the fluid or floor below the panel.
+        return switch (context.getPathTypeFromState(x, hatchY - 1, z)) {
+            case OPEN, WATER, LAVA, WALKABLE -> true;
+            default -> false;
+        };
     }
 
     private static boolean isOpenTrapdoor(BlockState state) {
