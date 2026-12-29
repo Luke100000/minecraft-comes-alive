@@ -757,7 +757,11 @@ public interface VillagerLike<E extends Entity & VillagerLike<E>> extends CTrack
                 source.stopSleeping();
                 converted.copyPosition(source);
             }
-            if (source instanceof Villager villager) villager.releasePoi(MemoryModuleType.HOME);
+            if (source instanceof Villager villager) {
+                villager.releasePoi(MemoryModuleType.HOME);
+                // Infection can convert a living villager. Vanilla already released the bell on death.
+                if (!villager.isDeadOrDying()) villager.releasePoi(MemoryModuleType.MEETING_POINT);
+            }
             transferred.forEach(stack -> stack.setCount(0));
             source.discard();
         })) return null;

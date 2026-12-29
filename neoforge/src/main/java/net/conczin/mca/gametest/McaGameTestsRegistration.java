@@ -81,6 +81,7 @@ import net.conczin.mca.server.PlayerMarriageGameTests;
 import net.conczin.mca.server.VillagerLifecycleMaintenanceGameTests;
 import net.conczin.mca.server.command.AdminCooldownGameTests;
 import net.conczin.mca.server.world.data.ConversionOwnershipGameTests;
+import net.conczin.mca.server.world.data.InnGuestLifecycleGameTests;
 import net.conczin.mca.server.world.data.VillageEconomyGameTests;
 import net.conczin.mca.server.world.data.CopiedOpenHouseGameTests;
 import net.conczin.mca.server.world.data.FloorScannerGameTests;
@@ -217,8 +218,9 @@ public final class McaGameTestsRegistration {
             SavedDataDiskRecoveryGameTests.class
     );
 
-    // Profiling requires a local Spark installation. Only an explicit selector should run it.
-    private static final List<Class<?>> PROFILES = List.of(
+    // Profiles require Spark. The full-day inn investigation needs its own world clock and spawn config.
+    private static final List<Class<?>> EXPLICIT_TESTS = List.of(
+            InnGuestLifecycleGameTests.class,
             McaSparkFullBrainProfileGameTests.class,
             McaSparkPathProfileGameTests.class
     );
@@ -336,7 +338,7 @@ public final class McaGameTestsRegistration {
             }
         }
         Class<?> selected = null;
-        for (Class<?> testClass : java.util.stream.Stream.concat(GAME_TEST_CLASSES.stream(), PROFILES.stream()).toList()) {
+        for (Class<?> testClass : java.util.stream.Stream.concat(GAME_TEST_CLASSES.stream(), EXPLICIT_TESTS.stream()).toList()) {
             boolean matches = testClass.getSimpleName().equalsIgnoreCase(requestedName)
                     || testClass.getName().equalsIgnoreCase(requestedName);
             if (!matches) {

@@ -1,3 +1,10 @@
+# 7.8.8
+
+* Adventurers and cultists now gather at the village bell in the afternoon and head back to their inn in the evening. They still socialise during the day, but stop following villagers who go to sleep.
+* Fixed inn guests and idle mercenaries staying awake all night despite having a bed. Mercenaries still obey follow and stay orders at bedtime.
+* Fixed villagers taking up a spot at the village bell after turning into zombies.
+* Fixed villagers getting stuck when stepping up beside an open door.
+
 # 7.8.7
 
 * Fixed a bug that moved the camera up or down with your character’s height in first and third person when MCA player models were disabled.

@@ -7,13 +7,16 @@ import net.minecraft.world.entity.schedule.Schedule;
 import net.minecraft.world.entity.schedule.ScheduleBuilder;
 
 public interface SchedulesMCA {
+    int EVENING = 11000;
+    int BEDTIME = 12500;
+
     //DEFAULT (500 ticks longer awaken)
     Schedule DEFAULT = new ScheduleBuilder(new Schedule())
             .changeActivityAt(10, Activity.IDLE)
             .changeActivityAt(2000, Activity.WORK)
             .changeActivityAt(9000, Activity.MEET)
-            .changeActivityAt(11000, Activity.IDLE)
-            .changeActivityAt(12500, Activity.REST)
+            .changeActivityAt(EVENING, Activity.IDLE)
+            .changeActivityAt(BEDTIME, Activity.REST)
             .build();
 
     // NIGHT DEFAULT (500 ticks longer awaken)
@@ -45,7 +48,7 @@ public interface SchedulesMCA {
     //Schedule for inn guests
     Schedule GUESTS = new ScheduleBuilder(new Schedule())
             .changeActivityAt(10, Activity.IDLE)
-            .changeActivityAt(12500, Activity.REST)
+            .changeActivityAt(BEDTIME, Activity.REST)
             .build();
 
     // Guards share two schedules. Resolve each time through vanilla once, even when
