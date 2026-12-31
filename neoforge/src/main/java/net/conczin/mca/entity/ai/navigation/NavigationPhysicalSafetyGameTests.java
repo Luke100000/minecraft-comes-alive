@@ -3251,6 +3251,54 @@ public final class NavigationPhysicalSafetyGameTests {
         helper.succeed();
     }
 
+    @GameTest(batch = "mca_panel_jump", templateNamespace = "mca", template = "gametest/isolated_ai_arena", timeoutTicks = 100)
+    public static void jumpAroundUprightPanelsToReachRaisedFloor(GameTestHelper helper) {
+        walkUpBesidePanels(helper, Direction.WEST, true);
+    }
+
+    @GameTest(batch = "mca_panel_jump", templateNamespace = "mca", template = "gametest/isolated_ai_arena", timeoutTicks = 100)
+    public static void jumpAlongsideUprightPanelsToReachRaisedFloor(GameTestHelper helper) {
+        walkUpBesidePanels(helper, Direction.SOUTH, true);
+    }
+
+    @GameTest(batch = "mca_panel_jump", templateNamespace = "mca", template = "gametest/isolated_ai_arena", timeoutTicks = 100)
+    public static void jumpOverSingleUprightPanelToReachRaisedFloor(GameTestHelper helper) {
+        walkUpBesidePanels(helper, Direction.WEST, false);
+    }
+
+    private static void walkUpBesidePanels(GameTestHelper helper, Direction facing, boolean upperPanel) {
+        ServerLevel level = helper.getLevel();
+        BlockPos start = helper.absolutePos(new BlockPos(8, 2, 8));
+        BlockPos goal = start.east().above();
+        prepareGround(level, start);
+        level.setBlock(goal.below(), Blocks.CRAFTING_TABLE.defaultBlockState(), 3);
+        BlockState panel = Blocks.OAK_TRAPDOOR.defaultBlockState().setValue(TrapDoorBlock.OPEN, true)
+                .setValue(TrapDoorBlock.FACING, facing);
+        level.setBlock(start, panel, 3);
+        if (upperPanel) level.setBlock(start.above(), panel.setValue(TrapDoorBlock.HALF, Half.TOP), 3);
+
+        VillagerEntityMCA villager = spawnScaffoldingTraveler(level, start);
+        float health = villager.getHealth();
+        boolean direct = !upperPanel || facing != Direction.WEST;
+        boolean offered = neighborsAtPlannedNode(level, villager, start).contains(goal);
+        Path path = villager.getNavigation().createPath(goal, 0);
+        helper.assertTrue(level.noBlockCollision(villager, villager.getBoundingBox())
+                        && path != null && path.canReach() && villager.getNavigation().moveTo(path, 0.55D),
+                "Expected a legal route onto the raised floor: " + describePath(path));
+        boolean[] wentAround = {false};
+        helper.onEachTick(() -> {
+            Vec3 pos = villager.position();
+            if (Math.abs(pos.z - (start.getZ() + 0.5D)) > 0.5D) wentAround[0] = true;
+            boolean arrived = villager.onGround() && villager.blockPosition().equals(goal);
+            if (!arrived && helper.getTick() < 80) return;
+            villager.discard();
+            helper.assertTrue(offered == direct && wentAround[0] != direct && arrived && villager.getHealth() == health,
+                    "Panel jump offered=" + offered + ", detour=" + wentAround[0] + ", arrived=" + arrived
+                            + ", pos=" + pos + ", " + describePath(path));
+            helper.succeed();
+        });
+    }
+
     @GameTest(batch = "mca_exact_trapdoor_target", templateNamespace = "minecraft",
             template = "bastion/blocks/air", timeoutTicks = 40)
     public static void exactWalkTargetInsideOpenTrapdoorKeepsRequestedHeight(GameTestHelper helper) {

@@ -810,15 +810,17 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
                                             @Nullable AABB departure, @Nullable AABB destination) {
         int dx = Math.abs(origin.x - candidate.x);
         int dz = Math.abs(origin.z - candidate.z);
-        if (candidate.y > origin.y || dx > 1 || dz > 1 || dx + dz == 0) {
+        if (dx > 1 || dz > 1 || dx + dz == 0) {
             return true;
         }
 
-        boolean crossesTrapdoor = isOpenTrapdoor(origin.x, origin.y, origin.z)
+        // Cross the lip at the higher floor. A jump clears a lower panel but not one above it.
+        int crossingY = Math.max(origin.y, candidate.y);
+        boolean crossesTrapdoor = isOpenTrapdoor(origin.x, crossingY, origin.z)
                 || isOpenTrapdoor(candidate.x, candidate.y, candidate.z)
                 || (dx == 1 && dz == 1
-                    && (isOpenTrapdoor(origin.x, origin.y, candidate.z)
-                        || isOpenTrapdoor(candidate.x, origin.y, origin.z)));
+                    && (isOpenTrapdoor(origin.x, crossingY, candidate.z)
+                        || isOpenTrapdoor(candidate.x, crossingY, origin.z)));
         if (!crossesTrapdoor) {
             return true;
         }
@@ -827,7 +829,9 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
         if (departure == null) departure = getDepartureBox(origin);
         if (destination == null) destination = getMobBoxAt(candidate);
         CollisionGetter collisions = new PathingCollisionView(this.currentContext.level(), origin, candidate, this.mob);
-        // A descent must clear the departure panel before the body can fall to the next floor.
+        if (candidate.y > origin.y) {
+            departure = departure.move(0.0D, destination.minY - departure.minY, 0.0D);
+        }
         double travelX = destination.minX - departure.minX;
         double travelZ = destination.minZ - departure.minZ;
         // A clear sweep covers every sample. If it clips a corner or a step, check the exact footprints below.
