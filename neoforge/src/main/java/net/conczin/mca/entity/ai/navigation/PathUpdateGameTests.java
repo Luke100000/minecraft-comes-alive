@@ -1,9 +1,11 @@
 package net.conczin.mca.entity.ai.navigation;
 
+import com.google.common.collect.ImmutableList;
 import net.conczin.mca.entity.VillagerEntityMCA;
 import net.conczin.mca.entity.VillagerFactory;
 import net.conczin.mca.entity.ai.Genetics;
 import net.conczin.mca.entity.ai.Traits;
+import net.conczin.mca.entity.ai.brain.tasks.WanderOrTeleportToTargetTask;
 import net.conczin.mca.gametest.GameTestTerrain;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -13,6 +15,9 @@ import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.MobSpawnType;
+import net.minecraft.world.entity.ai.memory.MemoryModuleType;
+import net.minecraft.world.entity.ai.memory.WalkTarget;
+import net.minecraft.world.entity.schedule.Activity;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
@@ -120,6 +125,133 @@ public final class PathUpdateGameTests {
     public static void gateToggleStillInvalidatesPartialPath(GameTestHelper helper) {
         BlockState gate = Blocks.OAK_FENCE_GATE.defaultBlockState();
         checkUpdate(helper, gate, gate.setValue(BlockStateProperties.OPEN, true), 0, 0, true, true);
+    }
+
+    @GameTest(batch = BATCH, templateNamespace = "mca", template = "gametest/isolated_ai_arena", timeoutTicks = 180)
+    public static void turningJumpAvoidsLandingBlockedDuringRecomputeCooldown(GameTestHelper helper) {
+        crossChangingCorner(helper, true, false);
+    }
+
+    @GameTest(batch = BATCH, templateNamespace = "mca", template = "gametest/isolated_ai_arena", timeoutTicks = 180)
+    public static void turningJumpWithFreeLandingSurvivesNearbyUpdate(GameTestHelper helper) {
+        crossChangingCorner(helper, false, false);
+    }
+
+    @GameTest(batch = BATCH, templateNamespace = "mca", template = "gametest/isolated_ai_arena", timeoutTicks = 180)
+    public static void turningJumpAllowsTheBrainToRecoverFromABlockedLanding(GameTestHelper helper) {
+        crossChangingCorner(helper, true, true);
+    }
+
+    private static void crossChangingCorner(GameTestHelper helper, boolean blockLanding, boolean brain) {
+        var level = helper.getLevel();
+        var tread = helper.absolutePos(new BlockPos(10, 5, 10));
+        var start = tread.north().above();
+        var landing = tread.west().south().above();
+        var goal = tread.west().south(6);
+        for (BlockPos pos : BlockPos.betweenClosed(tread.offset(-4, -4, -2), tread.offset(3, 4, 8))) {
+            level.setBlockAndUpdate(pos, (pos.getY() == tread.getY() - 4 ? Blocks.STONE : Blocks.AIR).defaultBlockState());
+        }
+        for (BlockPos pos : List.of(start.below(), tread.below(), tread.west().below(), goal.below())) {
+            level.setBlockAndUpdate(pos, Blocks.STONE_BRICKS.defaultBlockState());
+        }
+        for (int i = 0; i < 5; i++) level.setBlockAndUpdate(landing.below().south(i), Blocks.STONE_BRICKS.defaultBlockState());
+        var villager = VillagerFactory.newVillager(level).withAge(0)
+                .withPosition(Vec3.atBottomCenterOf(start).add(-0.3D, 0, 0.2D)).spawn(MobSpawnType.STRUCTURE);
+        ACTORS.add(villager);
+        villager.getTraits().removeTrait(Traits.DWARFISM);
+        villager.getGenetics().setGene(Genetics.SIZE, 0.5F);
+        villager.getGenetics().setGene(Genetics.WIDTH, 0.5F);
+        villager.refreshDimensions();
+        villager.refreshBrain(level);
+        villager.getBrain().removeAllBehaviors();
+        villager.setOnGround(true);
+        var nav = (MCAGroundPathNavigation) villager.getNavigation();
+        if (brain) {
+            villager.getBrain().addActivity(Activity.CORE, 1, ImmutableList.of(new WanderOrTeleportToTargetTask()));
+        } else {
+            var path = nav.createPath(goal, 0);
+            helper.assertTrue(path != null && path.canReach() && nav.moveTo(path, 0.55D), "Must reach the far end");
+        }
+        boolean[] primed = {false};
+        int[] requests = {0};
+        var lastPosition = new Vec3[]{villager.position()};
+        float health = villager.getHealth();
+        boolean[] crossed = {false};
+        boolean[] changed = {false};
+        helper.onEachTick(() -> {
+            var feet = villager.blockPosition();
+            helper.assertTrue(lastPosition[0].distanceToSqr(villager.position()) < 4, "Expected physical movement");
+            lastPosition[0] = villager.position();
+            if (brain && !feet.equals(goal) && !villager.getBrain().hasMemoryValue(MemoryModuleType.WALK_TARGET)) {
+                villager.getBrain().setMemory(MemoryModuleType.WALK_TARGET, new WalkTarget(new PersistentPathTarget(goal), 0.55F, 0));
+                requests[0]++;
+            }
+            if (!primed[0] && !nav.isDone()) {
+                helper.assertTrue(!brain || nav.hasAdmittedWalkTarget(
+                        villager.getBrain().getMemoryInternal(MemoryModuleType.WALK_TARGET).orElseThrow()), "No admitted walk");
+                nav.recomputePath();
+                primed[0] = true;
+            }
+            if (!crossed[0] && villager.onGround() && feet.equals(tread)) {
+                crossed[0] = true;
+                var searches = PathRequestDiagnostics.snapshot(villager);
+                level.setBlockAndUpdate(tread.west(), Blocks.STONE_BRICKS.defaultBlockState());
+                helper.runAfterDelay(3, () -> {
+                    helper.assertTrue(!nav.isDone() && nav.getPath().getNextNodePos().equals(landing) && villager.onGround(),
+                            "Expected the diagonal takeoff before the update at " + villager.position()
+                                    + " next=" + (nav.isDone() ? null : nav.getPath().getNextNodePos()));
+                    if (blockLanding) {
+                        level.setBlockAndUpdate(landing, Blocks.STONE_BRICKS.defaultBlockState());
+                    } else {
+                        helper.runAfterDelay(2, () -> {
+                            var current = PathRequestDiagnostics.snapshot(villager);
+                            helper.assertTrue(current.ordinarySearches() == searches.ordinarySearches()
+                                            && current.extendedSearches() == searches.extendedSearches(),
+                                    "A nearby change should not force an early search on an open landing");
+                        });
+                    }
+                    changed[0] = true;
+                });
+            }
+            helper.assertTrue(villager.getY() >= tread.getY() && villager.getHealth() == health && villager.hurtTime == 0,
+                    "Fell from the corner at " + villager.position() + ", tick " + helper.getTick());
+            if (changed[0] && feet.equals(goal) && villager.onGround()) {
+                helper.assertTrue(!brain || requests[0] <= 2, "Unnecessary reissues " + requests[0]);
+                helper.succeed();
+            }
+        });
+    }
+
+    @GameTest(batch = BATCH, templateNamespace = "mca", template = "gametest/isolated_ai_arena", timeoutTicks = 120)
+    public static void blockedRiseOnFirstWaypointDoesNotLaunchTheVillager(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var start = helper.absolutePos(new BlockPos(10, 4, 10));
+        var goal = start.east(4).above();
+        var landing = start.east().above();
+        for (BlockPos pos : BlockPos.betweenClosed(start.offset(-2, -1, -3), start.offset(6, 4, 3))) {
+            int floor = pos.getX() > start.getX() ? start.getY() : start.getY() - 1;
+            level.setBlockAndUpdate(pos, (pos.getY() <= floor ? Blocks.STONE : Blocks.AIR).defaultBlockState());
+        }
+        var walker = VillagerFactory.newVillager(level).withAge(0)
+                .withPosition(Vec3.atBottomCenterOf(start)).spawn(MobSpawnType.STRUCTURE);
+        ACTORS.add(walker);
+        walker.refreshBrain(level);
+        walker.getBrain().removeAllBehaviors();
+        walker.setOnGround(true);
+        var nav = (MCAGroundPathNavigation) walker.getNavigation();
+        helper.assertTrue(nav.moveTo(nav.createPath(goal, 0), 0.55D), "Must reach the upper floor");
+        nav.recomputePath();
+        var route = nav.getPath();
+        helper.assertTrue(route != null && route.canReach() && route.getNextNodePos().equals(start)
+                        && route.getNodePos(1).equals(landing), "Expected a first step straight up");
+        level.setBlockAndUpdate(landing, Blocks.STONE.defaultBlockState());
+        helper.onEachTick(() -> {
+            boolean towardWall = Math.abs(walker.getZ() - start.getZ() - 0.5D) < 0.1D;
+            if (towardWall && walker.getX() < landing.getX()) {
+                helper.assertTrue(walker.getY() <= start.getY(), "Walked into the blocked rise before the next navigation tick");
+            }
+            if (walker.onGround() && walker.blockPosition().equals(goal)) helper.succeed();
+        });
     }
 
     private static BlockState door(boolean open) {

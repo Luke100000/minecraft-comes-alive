@@ -1631,7 +1631,16 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
     @Override
     protected void doStuckDetection(Vec3 position) {
         if (this.path != null && !this.path.isDone()) {
-            if (!this.path.getNextNodePos().equals(this.timeoutCachedNode)) {
+            BlockPos next = this.path.getNextNodePos();
+            // The waypoint can advance this tick. Check the step vanilla is about to send to MoveControl,
+            // even while its normal block-update recalculation is delayed.
+            if (this.hasDelayedRecomputation && this.mob.onGround() && next.getY() > this.mob.getBlockY()
+                    && !this.mob.onClimbable() && !this.climbTraversal.ownsMovement(this.path, this.tick)
+                    && this.level.getBlockState(next).isCollisionShapeFullBlock(this.level, next)) {
+                replanAfterFall(this.path);
+                return;
+            }
+            if (!next.equals(this.timeoutCachedNode)) {
                 // Vanilla accumulates this timer across waypoints. Long MCA routes
                 // then time out despite steady progress; time only the current node.
                 // Keep vanilla's separate physical-progress check and stalled-node limit.
