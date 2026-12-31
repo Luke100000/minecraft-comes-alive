@@ -254,6 +254,81 @@ public final class PathUpdateGameTests {
         });
     }
 
+    @GameTest(batch = BATCH, templateNamespace = "mca", template = "gametest/isolated_ai_arena", timeoutTicks = 100)
+    public static void shortRouteReplansWhenTheTakeoffCeilingCloses(GameTestHelper helper) {
+        approachShortRise(helper, RiseUpdate.AT_TAKEOFF);
+    }
+
+    @GameTest(batch = BATCH, templateNamespace = "mca", template = "gametest/isolated_ai_arena", timeoutTicks = 100)
+    public static void shortRouteReplansWhenTheCeilingClosesDuringCooldown(GameTestHelper helper) {
+        approachShortRise(helper, RiseUpdate.DURING_COOLDOWN);
+    }
+
+    @GameTest(batch = BATCH, templateNamespace = "mca", template = "gametest/isolated_ai_arena", timeoutTicks = 100)
+    public static void shortRouteKeepsItsJumpWhenTheNextLaneIsCovered(GameTestHelper helper) {
+        approachShortRise(helper, RiseUpdate.NEXT_LANE);
+    }
+
+    @GameTest(batch = BATCH, templateNamespace = "mca", template = "gametest/isolated_ai_arena", timeoutTicks = 100)
+    public static void shortRouteReplansWhenTheCeilingClosesBeforeTheFirstStep(GameTestHelper helper) {
+        approachShortRise(helper, RiseUpdate.BEFORE_FIRST_STEP);
+    }
+
+    private enum RiseUpdate { AT_TAKEOFF, DURING_COOLDOWN, NEXT_LANE, BEFORE_FIRST_STEP }
+
+    private static void approachShortRise(GameTestHelper helper, RiseUpdate update) {
+        var level = helper.getLevel();
+        var tread = helper.absolutePos(new BlockPos(10, 4, 10));
+        boolean firstStep = update == RiseUpdate.BEFORE_FIRST_STEP;
+        var start = firstStep ? tread : tread.south(2);
+        var landing = tread.north().above();
+        var goal = firstStep ? landing : landing.north();
+        for (BlockPos pos : BlockPos.betweenClosed(tread.offset(-3, -1, -4), tread.offset(3, 4, 4))) {
+            int floor = pos.getZ() < tread.getZ() ? tread.getY() : tread.getY() - 1;
+            level.setBlockAndUpdate(pos, (pos.getY() <= floor ? Blocks.STONE : Blocks.AIR).defaultBlockState());
+        }
+        var walker = VillagerFactory.newVillager(level).withAge(0)
+                .withPosition(Vec3.atBottomCenterOf(start)).spawn(MobSpawnType.STRUCTURE);
+        ACTORS.add(walker);
+        walker.getTraits().removeTrait(Traits.DWARFISM);
+        walker.getGenetics().setGene(Genetics.SIZE, 0.5F);
+        walker.refreshDimensions();
+        walker.refreshBrain(level);
+        walker.getBrain().removeAllBehaviors();
+        walker.setOnGround(true);
+        var nav = (MCAGroundPathNavigation) walker.getNavigation();
+        var route = nav.createPath(goal, 0);
+        helper.assertTrue(route != null && route.canReach() && nav.moveTo(route, 0.55D), "Must reach the upper floor");
+        if (update == RiseUpdate.DURING_COOLDOWN) nav.recomputePath();
+        var admitted = nav.getPath();
+        boolean[] changed = {false};
+        float health = walker.getHealth();
+        if (firstStep) {
+            helper.assertTrue(admitted.getNodeCount() == 2 && admitted.getNextNodeIndex() == 0
+                    && admitted.getNodePos(1).equals(landing), "Expected an immediate jump");
+            level.setBlockAndUpdate(tread.above(2), Blocks.STONE_BRICKS.defaultBlockState());
+            changed[0] = true;
+        }
+        helper.onEachTick(() -> {
+            if (!changed[0] && walker.onGround() && walker.blockPosition().equals(tread)
+                    && !nav.isDone() && nav.getPath().getNextNodePos().equals(landing)) {
+                helper.assertTrue(nav.getPath().getNodeCount() - nav.getPath().getNextNodeIndex() == 2,
+                        "Expected the last rise and the goal");
+                var edit = update == RiseUpdate.NEXT_LANE ? tread.east() : tread;
+                level.setBlockAndUpdate(edit.above(2), Blocks.STONE_BRICKS.defaultBlockState());
+                changed[0] = true;
+            }
+            if (update == RiseUpdate.NEXT_LANE) {
+                helper.assertTrue(nav.getPath() == admitted, "An unrelated edit restarted the short route");
+            }
+            helper.assertTrue(walker.getHealth() == health && walker.hurtTime == 0, "Injured beside the new ceiling");
+            if (walker.onGround() && walker.blockPosition().equals(goal)) {
+                helper.assertTrue(changed[0], "Did not exercise the takeoff");
+                helper.succeed();
+            }
+        });
+    }
+
     private static BlockState door(boolean open) {
         return Blocks.OAK_DOOR.defaultBlockState().setValue(BlockStateProperties.HORIZONTAL_FACING, Direction.EAST)
                 .setValue(BlockStateProperties.OPEN, open);

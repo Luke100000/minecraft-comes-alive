@@ -976,20 +976,22 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
             return true;
         }
         Path activePath = this.path;
+        if (activePath == null || activePath.isDone() || this.hasDelayedRecomputation) return false;
         Vec3 position = this.mob.position();
+        boolean inRange;
         if (activePath instanceof ProbePath probe && probe.isProjected()) {
-            if (this.hasDelayedRecomputation || probe.isDone()) return false;
             // Vanilla's radius test uses the raw end node. A plot edit and the mob
             // must be compared in that same frame before checking individual nodes.
             Node end = probe.getEndNode();
             position = probe.inPathSpace(position);
             Vec3 middle = position.lerp(new Vec3(end.x, end.y, end.z), 0.5D);
-            if (!changed.closerToCenterThan(middle, probe.getNodeCount() - probe.getNextNodeIndex())) return false;
-        } else if (!super.shouldRecomputePath(changed)) {
-            return false;
+            inRange = changed.closerToCenterThan(middle, probe.getNodeCount() - probe.getNextNodeIndex());
+        } else {
+            inRange = super.shouldRecomputePath(changed);
         }
+        if (!inRange && !coversJumpTakeoff(activePath, changed)) return false;
         boolean shouldRecompute;
-        if (activePath == null || !activePath.canReach()) {
+        if (!activePath.canReach()) {
             // Other changes outside a partial path can make its destination reachable.
             shouldRecompute = true;
         } else if (before != null && after != null && isOnlyOpenToggle(before, after)
@@ -1023,6 +1025,20 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
             PathRequestDiagnostics.recordBlockRecompute(this.mob, changed, activePath);
         }
         return shouldRecompute;
+    }
+
+    // The next node may be the takeoff or, just after advancing, the landing. Vanilla's shrinking
+    // radius can miss the space above the takeoff in either case. Compare raw nodes in path space.
+    private boolean coversJumpTakeoff(Path route, BlockPos changed) {
+        if (!route.canReach()) return false;
+        int next = route.getNextNodeIndex();
+        for (int i = Math.max(0, next - 1); i <= next && i + 1 < route.getNodeCount(); i++) {
+            Node from = route.getNode(i);
+            if (from.x != changed.getX() || from.z != changed.getZ() || changed.getY() <= from.y) continue;
+            Node to = route.getNode(i + 1);
+            if (to.y > from.y && changed.getY() < to.y + this.mob.getBbHeight()) return true;
+        }
+        return false;
     }
 
     private static boolean isOnlyOpenToggle(BlockState before, BlockState after) {
