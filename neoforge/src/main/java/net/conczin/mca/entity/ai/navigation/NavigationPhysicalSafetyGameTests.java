@@ -536,6 +536,29 @@ public final class NavigationPhysicalSafetyGameTests {
 
     @GameTest(batch = CLIMB_SAFETY_BATCH, templateNamespace = "mca",
             template = "gametest/isolated_ai_arena", timeoutTicks = 90)
+    public static void villagerTransfersToTheOpenScaffoldTopUnderAPane(GameTestHelper helper) {
+        crossToOpenScaffoldTop(helper, true);
+    }
+
+    @GameTest(batch = CLIMB_SAFETY_BATCH, templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 90)
+    public static void villagerClimbsOntoTheNextScaffoldTopWithClearHeadroom(GameTestHelper helper) {
+        crossToOpenScaffoldTop(helper, false);
+    }
+
+    private static void crossToOpenScaffoldTop(GameTestHelper helper, boolean capped) {
+        var level = helper.getLevel();
+        BlockPos top = prepareClimbSafetyFixture(helper).east(2).above(4);
+        for (int i = 4; i >= 0; i--) {
+            placeScaffold(level, top.below(i));
+            placeScaffold(level, top.below(i).east());
+        }
+        if (capped) placeLedgeFixtureBlock(level, top.above(2), Blocks.GREEN_STAINED_GLASS_PANE.defaultBlockState());
+        checkScaffoldCrossing(helper, top, top.east().above(), top);
+    }
+
+    @GameTest(batch = CLIMB_SAFETY_BATCH, templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 90)
     public static void scaffoldDescentUnderCeilingPrecedesHigherSideExit(GameTestHelper helper) {
         var level = helper.getLevel();
         BlockPos start = prepareClimbSafetyFixture(helper).east(2).above(4);
