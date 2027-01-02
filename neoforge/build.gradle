@@ -20,8 +20,8 @@ if (focusedGameTest.getOrElse('').toLowerCase(Locale.ROOT).contains('earthplatfo
 if (focusedGameTest.getOrElse('').toLowerCase(Locale.ROOT).contains('sablenavigationgametests')) {
     sourceSets.main.java.srcDir('src/sableTest/java')
     dependencies {
-        // Sable 2.0.6 is only needed to assemble a moving structure in this GameTest.
-        def sable = 'maven.modrinth:sable:fg9dTRz9'
+        // Sable 2.0.7 is only needed to assemble a moving structure in this GameTest.
+        def sable = 'maven.modrinth:sable:vmXpTRHT'
         compileOnly sable
         runtimeOnly sable
     }
