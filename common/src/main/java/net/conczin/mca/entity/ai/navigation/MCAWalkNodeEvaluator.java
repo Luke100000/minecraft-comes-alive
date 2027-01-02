@@ -71,7 +71,8 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
             this.currentContext = new PathfindingContext(region, mob) {
                 @Override
                 public PathType getPathTypeFromState(int x, int y, int z) {
-                    // Proposed states and recycled Sable plot coordinates cannot share the world path-type cache.
+                    // Raw block and fluid hooks can inspect other cells in this region.
+                    // Neither projections nor recycled Sable coordinates can share the live-world cache.
                     // NeoForge's adjacent path-type hooks also read the inherited evaluation position.
                     return MCAWalkNodeEvaluator.getPathTypeFromState(region, this.mutablePos.set(x, y, z));
                 }

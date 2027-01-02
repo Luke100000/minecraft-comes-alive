@@ -46,12 +46,13 @@ import static net.conczin.mca.gametest.GameTestTerrain.prepareFlatArea;
 @EventBusSubscriber(modid = MCA.MOD_ID)
 public final class MCAWalkNodeEvaluatorLookupGameTests {
     private static Block adjacentHazardProxy;
+    private static Block neighborPathTypeProxy;
 
     private MCAWalkNodeEvaluatorLookupGameTests() {
     }
 
     @SubscribeEvent
-    public static void registerAdjacentHazardProxy(RegisterEvent event) {
+    public static void registerPathTypeProxies(RegisterEvent event) {
         if (event.getRegistryKey() != Registries.BLOCK || !Boolean.getBoolean("mca.gametest.enabled")) return;
         event.register(Registries.BLOCK, MCA.locate("gametest_adjacent_hazard"), () -> {
             adjacentHazardProxy = new Block(BlockBehaviour.Properties.of().noCollission().noOcclusion()) {
@@ -62,6 +63,17 @@ public final class MCAWalkNodeEvaluatorLookupGameTests {
                 }
             };
             return adjacentHazardProxy;
+        });
+        event.register(Registries.BLOCK, MCA.locate("gametest_neighbor_path_type"), () -> {
+            neighborPathTypeProxy = new Block(BlockBehaviour.Properties.of().noCollission().noOcclusion()) {
+                @Override
+                public PathType getBlockPathType(BlockState state, BlockGetter level, BlockPos pos, Mob mob) {
+                    // NeoForge does not restrict a raw path-type hook to the state at pos.
+                    return level.getBlockState(pos.east(2)).is(Blocks.STONE)
+                            ? PathType.DAMAGE_OTHER : PathType.WALKABLE;
+                }
+            };
+            return neighborPathTypeProxy;
         });
     }
 
@@ -98,6 +110,94 @@ public final class MCAWalkNodeEvaluatorLookupGameTests {
         } finally {
             level.setBlock(hazard, Blocks.AIR.defaultBlockState(), 3);
             villager.discard();
+        }
+    }
+
+    @GameTest(batch = "mca_projection_cache_regressions", templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 100)
+    public static void projectedRawPathTypeDoesNotReuseLiveNeighborEvidence(GameTestHelper helper) {
+        verifyProjectedNeighborPathType(helper, ProjectionLookup.LIVE_THEN_PROJECTED);
+    }
+
+    @GameTest(batch = "mca_projection_cache_regressions", templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 100)
+    public static void projectedRawPathTypeDoesNotPolluteLiveNeighborEvidence(GameTestHelper helper) {
+        verifyProjectedNeighborPathType(helper, ProjectionLookup.PROJECTED_THEN_LIVE);
+    }
+
+    @GameTest(batch = "mca_projection_cache_regressions", templateNamespace = "mca",
+            template = "gametest/isolated_ai_arena", timeoutTicks = 100)
+    public static void successiveProjectedRawPathTypesUseTheirOwnNeighborEvidence(GameTestHelper helper) {
+        verifyProjectedNeighborPathType(helper, ProjectionLookup.SUCCESSIVE_PROJECTIONS);
+    }
+
+    private enum ProjectionLookup { LIVE_THEN_PROJECTED, PROJECTED_THEN_LIVE, SUCCESSIVE_PROJECTIONS }
+
+    private static void verifyProjectedNeighborPathType(GameTestHelper helper, ProjectionLookup order) {
+        ServerLevel level = helper.getLevel();
+        BlockPos origin = helper.absolutePos(new BlockPos(8, 2, 8));
+        BlockPos target = origin.east(2);
+        BlockPos dependency = target.east(2);
+        helper.assertTrue(helper.getBounds().contains(Vec3.atCenterOf(origin.offset(-4, 0, -4)))
+                        && helper.getBounds().contains(Vec3.atCenterOf(origin.offset(4, 0, 4))),
+                "Projection regression floor must fit within its arena");
+        prepareTransitionFloor(level, origin);
+        level.setBlock(target, neighborPathTypeProxy.defaultBlockState(), 3);
+        level.setBlock(dependency, Blocks.AIR.defaultBlockState(), 3);
+        VillagerEntityMCA villager = VillagerFactory.newVillager(level).withAge(0)
+                .withPosition(Vec3.atBottomCenterOf(origin)).spawn(MobSpawnType.STRUCTURE);
+        villager.setNoAi(true);
+
+        DescendingCountingEvaluator evaluator = new DescendingCountingEvaluator();
+        BlockPos min = origin.offset(-5, -3, -5);
+        BlockPos max = origin.offset(5, 4, 5);
+        try {
+            // Start the raw cache at a known state without changing the world between queries.
+            level.getPathTypeCache().invalidate(target);
+            if (order == ProjectionLookup.LIVE_THEN_PROJECTED) {
+                helper.assertTrue(classifyInRegion(evaluator, new PathNavigationRegion(level, min, max),
+                                villager, target) == PathType.WALKABLE,
+                        "The live raw hook must see the clear neighboring state");
+            }
+
+            var projected = new ProjectedPathNavigationRegion(level, min, max,
+                    Map.of(dependency, Blocks.STONE.defaultBlockState()));
+            PathType projectedType = classifyInRegion(evaluator, projected, villager, target);
+            helper.assertTrue(projectedType == PathType.DAMAGE_OTHER,
+                    "The projected raw hook saw stale live neighbor evidence: " + projectedType);
+
+            if (order == ProjectionLookup.SUCCESSIVE_PROJECTIONS) {
+                var clearProjection = new ProjectedPathNavigationRegion(level, min, max,
+                        Map.of(dependency, Blocks.AIR.defaultBlockState()));
+                PathType clearType = classifyInRegion(evaluator, clearProjection, villager, target);
+                helper.assertTrue(clearType == PathType.WALKABLE,
+                        "A new projection reused the previous projection's hazard: " + clearType);
+                helper.assertTrue(classifyInRegion(evaluator, projected, villager, target) == PathType.DAMAGE_OTHER,
+                        "A later hazardous projection must still classify the neighbor correctly");
+            } else {
+                PathType liveType = classifyInRegion(evaluator, new PathNavigationRegion(level, min, max),
+                        villager, target);
+                helper.assertTrue(liveType == PathType.WALKABLE,
+                        "The projected raw hook polluted the live cache: " + liveType);
+            }
+            helper.assertTrue(level.getBlockState(target).is(neighborPathTypeProxy)
+                            && level.getBlockState(dependency).isAir(),
+                    "A projected query must not mutate either block");
+            helper.succeed();
+        } finally {
+            level.getPathTypeCache().invalidate(target);
+            level.setBlock(target, Blocks.AIR.defaultBlockState(), 3);
+            villager.discard();
+        }
+    }
+
+    private static PathType classifyInRegion(DescendingCountingEvaluator evaluator, PathNavigationRegion region,
+                                            Mob mob, BlockPos target) {
+        evaluator.prepare(region, mob);
+        try {
+            return evaluator.classify(target);
+        } finally {
+            evaluator.done();
         }
     }
 
