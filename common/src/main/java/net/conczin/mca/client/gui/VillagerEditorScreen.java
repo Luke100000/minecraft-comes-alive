@@ -43,6 +43,7 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.client.player.RemotePlayer;
 import net.minecraft.client.resources.DefaultPlayerSkin;
+import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.player.PlayerSkin;
 import net.minecraft.world.entity.player.PlayerModelPart;
@@ -56,8 +57,10 @@ import net.minecraft.client.renderer.entity.state.EntityRenderState;
 import net.minecraft.client.renderer.entity.state.LivingEntityRenderState;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.NbtOps;
 import net.minecraft.network.chat.CommonComponents;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.ComponentSerialization;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.resources.Identifier;
 import net.minecraft.util.ARGB;
@@ -160,7 +163,7 @@ public class VillagerEditorScreen extends Screen implements AppearanceCatalogUpd
     private ButtonWidget villagerSkinWidget;
     private ButtonWidget playerSkinWidget;
     private ButtonWidget vanillaSkinWidget;
-    private ButtonWidget doneWidget;
+    protected ButtonWidget doneWidget;
     private ButtonWidget presetsButton;
     private ButtonWidget exportSkinButton;
     private ButtonWidget genderButtonFemale;
@@ -1924,52 +1927,42 @@ public class VillagerEditorScreen extends Screen implements AppearanceCatalogUpd
     }
 
     public Component getName() {
-        Component villagerName = null;
-        boolean isPlayer = villagerUUID.equals(playerUUID);
-        if (isPlayer) {
-            if (minecraft.player != null) {
-                villagerName = minecraft.player.getCustomName();
-            }
-        } else if (villager.hasCustomName()) {
-            villagerName = villager.getCustomName();
+        Component name = villager.getCustomName();
+        if (name != null && !MCA.isBlankString(name.getString())) {
+            return name;
         }
-
-        if (villagerName == null || MCA.isBlankString(villagerName.getString())) {
-            if (isPlayer) {
-                if (minecraft.player != null) {
-                    villagerName = minecraft.player.getName();
-                }
-                if (villagerName != null && !MCA.isBlankString(villagerName.getString())) {
-                    updateName(villagerName.getString());
-                }
-            } else {
-                String familyTreeName = villagerData == null ? "" : villagerData.getString("FamilyTreeName").orElse("");
-                villagerName = !MCA.isBlankString(familyTreeName)
-                        ? Component.literal(familyTreeName)
-                        : Component.empty();
-            }
+        if (villagerUUID.equals(playerUUID)) {
+            return minecraft.player == null ? Component.empty() : minecraft.player.getName();
         }
-
-        return villagerName;
+        String familyTreeName = villagerData == null ? "" : villagerData.getString("FamilyTreeName").orElse("");
+        return Component.literal(familyTreeName);
     }
 
     public void updateName(String name) {
         if (!MCA.isBlankString(name)) {
-            Component newName = Component.nullToEmpty(name);
-            boolean isPlayer = villagerUUID.equals(playerUUID);
-            if (isPlayer) {
-                if (minecraft.player != null) {
-                    final Component realName = minecraft.player.getName();
-                    if (realName.getString().equals(name)) {
-                        // Remove Custom name if it is the same as our actual name
-                        newName = null;
-                    }
-                    minecraft.player.setCustomName(newName);
-                    minecraft.player.setCustomNameVisible(newName != null);
-                }
+            Component newName = Component.literal(name);
+            if (villagerUUID.equals(playerUUID) && minecraft.player != null && minecraft.player.getName().getString().equals(name)) {
+                // The account name does not need a separate MCA custom name.
+                newName = null;
             }
             villager.setCustomName(newName);
+            villagerVisualization.setCustomName(newName);
         }
+    }
+
+    protected CompoundTag createNamePatch() {
+        Component name = villager.getCustomName();
+        Component previous = villagerData == null ? null : VillagerLike.parseCustomName(villager.registryAccess(), villagerData).orElse(null);
+        CompoundTag patch = new CompoundTag();
+        if (!Objects.equals(previous, name)) {
+            if (name == null) {
+                patch.putString("CustomName", "");
+            } else {
+                ComponentSerialization.CODEC.encodeStart(villager.registryAccess().createSerializationContext(NbtOps.INSTANCE), name)
+                        .result().ifPresent(tag -> patch.put("CustomName", tag));
+            }
+        }
+        return patch;
     }
 
     void drawGender(int x, int y) {
@@ -2553,8 +2546,10 @@ public class VillagerEditorScreen extends Screen implements AppearanceCatalogUpd
 
         this.villagerData = villagerData;
         if (commandsInFlightCount == 0) {
-            villager.readAdditionalSaveDataForEditor(villagerData);
-            villagerVisualization.readAdditionalSaveDataForEditor(villagerData);
+            villager.setCustomName(null);
+            villager.syncFromEditor(villagerData);
+            villagerVisualization.setCustomName(null);
+            villagerVisualization.syncFromEditor(villagerData);
         }
 
         int hairDye = villager.getHairDye();
@@ -2610,6 +2605,10 @@ public class VillagerEditorScreen extends Screen implements AppearanceCatalogUpd
 
     private CompoundTag createEditorData() {
         CompoundTag nbt = saveEntityData(villager);
+        if (villagerUUID.equals(playerUUID)) {
+            nbt.remove("CustomName");
+            nbt.merge(createNamePatch());
+        }
         copyEditorFields(nbt,
                 "FamilyTreeNewFatherName",
                 "FamilyTreeNewMotherName",
@@ -2746,7 +2745,10 @@ public class VillagerEditorScreen extends Screen implements AppearanceCatalogUpd
 
         float scale = Math.round(size * previewZoom);
         int markerY = y1 - 3;
-        Vector3f translation = new Vector3f(0.0F, renderState.boundingBoxHeight / 2.0F + offsetY, 0.0F);
+        // Keep the main preview feet aligned independently of the entity collision height.
+        float anchorHeight = galleryLayout == null && !isSelectionPage()
+                ? EntityType.PLAYER.getDimensions().height() : renderState.boundingBoxHeight;
+        Vector3f translation = new Vector3f(0.0F, anchorHeight / 2.0F + offsetY, 0.0F);
         if (galleryLayout != null) {
             float modelHeight = Math.max(renderState.boundingBoxHeight, villagerVisualization.getVisualVerticalScaleFactor() * 2.0F);
             float modelWidth = Math.max(renderState.boundingBoxWidth, villagerVisualization.getVisualHorizontalScaleFactor() * 1.13F);

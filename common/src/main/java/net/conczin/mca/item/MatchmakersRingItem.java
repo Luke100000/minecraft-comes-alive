@@ -30,11 +30,17 @@ public class MatchmakersRingItem extends Item implements SpecialCaseGift {
             return InteractionResult.FAIL;
         }
 
+        if (villager.getRelationships().isEngaged() || villager.getRelationships().isPromised()) {
+            villager.sendChatMessage(player, "interaction.matchmaker.fail.engaged");
+            return InteractionResult.FAIL;
+        }
+
         // look for partner
         Optional<VillagerEntityMCA> target = WorldUtils.getCloseEntities(villager.level(), villager, 5.0).stream()
                 .filter(v -> v != villager && v instanceof VillagerEntityMCA)
                 .map(VillagerEntityMCA.class::cast)
                 .filter(v -> !v.isBaby() && !v.getRelationships().isMarried())
+                .filter(v -> !v.getRelationships().isEngaged() && !v.getRelationships().isPromised())
                 .filter(v -> !v.getRelationships().getFamilyEntry().isRelative(villager.getUUID()))
                 .filter(villager::canBeAttractedTo)
                 .min(Comparator.comparingDouble(villager::distanceTo));

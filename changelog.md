@@ -3,6 +3,7 @@
 ## Villagers and villages
 * Fixed a bug that made players' adult children less likely to get married because of their affection for their parents.
 * Matchmaking no longer favours the same villagers when heart counts are tied. If one villager can't find a partner, other couples can still get married.
+* The Matchmaker's Ring no longer pairs villagers who are already engaged or promised to someone else.
 * Spouses and children use dialogue written for their family relationship more often instead of generic personality lines.
 * Villagers only accept answers to their current dialogue question. Closing the conversation clears the unanswered question.
 * Adventurers and cultists gather at the village bell in the afternoon and head back to their inn in the evening. They stop following villagers who go to sleep.
@@ -18,6 +19,9 @@
 * Renamed the Asexual trait to Aromantic.
 * Fixed the camera height changing with a character's height when MCA's player models are disabled.
 * Fixed Blueprint hover tooltips and resetting the Villager Editor preview with R on high-DPI displays.
+* Fixed character previews shifting up or down when switching model types in the Villager Editor.
+* Fixed custom character names reverting after rejoining or respawning. Setting your character name back to your Minecraft username now clears the custom name.
+* The limited Villager Editor now has a Done button for saving name changes. Previewing a different name and closing without saving no longer changes your character's name.
 
 ## Configuration and compatibility
 * Added the `villagersFleeFromEntities` setting to configure additional entities villagers flee from.

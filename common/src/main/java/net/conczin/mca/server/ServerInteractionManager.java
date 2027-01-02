@@ -152,11 +152,14 @@ public class ServerInteractionManager {
             PlayerSaveData.showMailNotification(player);
         }
 
+        playerData.restoreCustomName(player);
         refreshAndSyncPlayerDimensions(player, playerData, "server join refresh");
     }
 
     public void onPlayerRespawn(ServerPlayer player) {
-        refreshAndSyncPlayerDimensions(player, PlayerSaveData.get(player), "server respawn refresh");
+        PlayerSaveData playerData = PlayerSaveData.get(player);
+        playerData.restoreCustomName(player);
+        refreshAndSyncPlayerDimensions(player, playerData, "server respawn refresh");
     }
 
     private void refreshAndSyncPlayerDimensions(ServerPlayer player, PlayerSaveData playerData, String reason) {

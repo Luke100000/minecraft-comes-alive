@@ -442,6 +442,22 @@ public class PlayerSaveData extends SavedData implements EntityRelationship {
         refreshPlayerDimensions();
     }
 
+    public void restoreCustomName(ServerPlayer player) {
+        if (hasUnreadableSavedData()) {
+            return;
+        }
+        try {
+            VillagerLike.parseCustomName(player.registryAccess(), entityData)
+                    .filter(name -> !MCA.isBlankString(name.getString()))
+                    .ifPresent(name -> {
+                        player.setCustomName(name);
+                        player.setCustomNameVisible(true);
+                    });
+        } catch (RuntimeException exception) {
+            MCA.LOGGER.warn("Failed to restore MCA player custom name for {}", player.getUUID(), exception);
+        }
+    }
+
     public CompoundTag getEntityData() {
         return entityData.copy();
     }

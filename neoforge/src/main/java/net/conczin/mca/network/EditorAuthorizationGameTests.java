@@ -39,7 +39,9 @@ import net.conczin.mca.neoforge.gametest.GameTestHolder;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.NbtOps;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.ComponentSerialization;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.permissions.PermissionSet;
 import net.minecraft.server.permissions.Permissions;
@@ -451,6 +453,113 @@ public final class EditorAuthorizationGameTests {
             target.discard();
             distantTarget.discard();
             ownedChunks.forEach(chunk -> helper.getLevel().setChunkForced(chunk.x(), chunk.z(), false));
+        }
+        helper.succeed();
+    }
+
+    @GameTest(batch = "mca_editor_authorization", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void acceptedPlayerNameEditUpdatesVanillaCustomNameAndReset(GameTestHelper helper) {
+        ServerPlayer player = createPlayer(helper, "actual-name-editor", new BlockPos(2, 2, 2));
+        helper.getLevel().addNewPlayer(player);
+        boolean originalLimited = Config.getInstance().allowLimitedPlayerEditor;
+        boolean originalFull = Config.getInstance().allowFullPlayerEditor;
+        try {
+            Config.getInstance().allowLimitedPlayerEditor = true;
+            Config.getInstance().allowFullPlayerEditor = false;
+            PlayerSaveData save = PlayerSaveData.get(player);
+            Component chosen = Component.literal("Arturo");
+            String account = player.getName().getString();
+            String display = player.getDisplayName().getString();
+            CompoundTag patch = new CompoundTag();
+            patch.put("CustomName", ComponentSerialization.CODEC.encodeStart(player.registryAccess().createSerializationContext(NbtOps.INSTANCE), chosen).getOrThrow());
+            new VillagerEditorSyncRequest("sync", player.getUUID(), patch).handleServer(player);
+
+            helper.assertTrue(patch.get("CustomName").equals(save.getEntityData().get("CustomName")),
+                    "authorized name must be saved in MCA player data");
+            helper.assertTrue("Arturo".equals(save.getFamilyEntry().getName()), "family tree must have the approved name");
+            helper.assertTrue(chosen.equals(player.getCustomName()), "approved rename must update the actual vanilla player CustomName");
+            helper.assertTrue(account.equals(player.getName().getString()) && display.equals(player.getDisplayName().getString()),
+                    "MCA character name must not change vanilla account or display name");
+
+            Config.getInstance().allowLimitedPlayerEditor = false;
+            patch.putString("CustomName", "\"Rejected\"");
+            new VillagerEditorSyncRequest("sync", player.getUUID(), patch).handleServer(player);
+            helper.assertTrue(chosen.equals(player.getCustomName()) && "Arturo".equals(save.getFamilyEntry().getName()),
+                    "denied changes must not affect player CustomName or family tree");
+
+            Config.getInstance().allowLimitedPlayerEditor = true;
+            patch.putString("CustomName", "");
+            new VillagerEditorSyncRequest("sync", player.getUUID(), patch).handleServer(player);
+            helper.assertTrue(!save.getEntityData().contains("CustomName") && player.getCustomName() == null,
+                    "explicit reset must clear both MCA and actual vanilla custom names");
+            helper.assertTrue(account.equals(save.getFamilyEntry().getName()), "reset must restore the family name to the account username");
+        } finally {
+            Config.getInstance().allowLimitedPlayerEditor = originalLimited;
+            Config.getInstance().allowFullPlayerEditor = originalFull;
+            helper.getLevel().removePlayerImmediately(player, Entity.RemovalReason.DISCARDED);
+        }
+        helper.succeed();
+    }
+
+    @GameTest(batch = "mca_editor_authorization", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void loginRestoresSavedPlayerCustomNameWithoutHitboxScaling(GameTestHelper helper) {
+        assertSavedPlayerNameRestored(helper, true);
+    }
+
+    @GameTest(batch = "mca_editor_authorization", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void respawnRestoresSavedPlayerCustomNameWithoutHitboxScaling(GameTestHelper helper) {
+        assertSavedPlayerNameRestored(helper, false);
+    }
+
+    private static void assertSavedPlayerNameRestored(GameTestHelper helper, boolean joining) {
+        ServerPlayer player = createPlayer(helper, joining ? "name-join" : "name-respawn", new BlockPos(2, 2, 2));
+        helper.getLevel().addNewPlayer(player);
+        boolean originalScaling = Config.getInstance().scalePlayerHitboxWithSizeAndWidth;
+        try {
+            Config.getInstance().scalePlayerHitboxWithSizeAndWidth = false;
+            PlayerSaveData save = PlayerSaveData.get(player);
+            CompoundTag stored = save.getEntityData();
+            Component name = Component.literal("Arturo");
+            stored.put("CustomName", ComponentSerialization.CODEC.encodeStart(player.registryAccess().createSerializationContext(NbtOps.INSTANCE), name).getOrThrow());
+            save.setEntityData(stored);
+            save.setEntityDataSet(true);
+            // Model a new player entity which has not yet received its MCA identity.
+            player.setCustomName(null);
+            if (joining) {
+                ServerInteractionManager.getInstance().onPlayerJoin(player);
+            } else {
+                ServerInteractionManager.getInstance().onPlayerRespawn(player);
+            }
+            helper.assertTrue(name.equals(player.getCustomName()),
+                    "MCA must restore the saved name on " + (joining ? "login" : "respawn") + " even when hitbox scaling is disabled");
+        } finally {
+            Config.getInstance().scalePlayerHitboxWithSizeAndWidth = originalScaling;
+            helper.getLevel().removePlayerImmediately(player, Entity.RemovalReason.DISCARDED);
+        }
+        helper.succeed();
+    }
+
+    @GameTest(batch = "mca_editor_authorization", templateNamespace = "minecraft", template = "bastion/blocks/air")
+    public static void playerWithoutMcaNameRetainsExistingVanillaCustomName(GameTestHelper helper) {
+        ServerPlayer player = createPlayer(helper, "no-mca-name", new BlockPos(2, 2, 2));
+        helper.getLevel().addNewPlayer(player);
+        boolean originalScaling = Config.getInstance().scalePlayerHitboxWithSizeAndWidth;
+        try {
+            Config.getInstance().scalePlayerHitboxWithSizeAndWidth = false;
+            PlayerSaveData save = PlayerSaveData.get(player);
+            CompoundTag stored = save.getEntityData();
+            stored.remove("CustomName");
+            save.setEntityData(stored);
+            save.setEntityDataSet(true);
+            Component externalName = Component.literal("External custom name");
+            player.setCustomName(externalName);
+            ServerInteractionManager.getInstance().onPlayerJoin(player);
+            helper.assertTrue(externalName.equals(player.getCustomName()), "join without an MCA name must not erase a vanilla name owned elsewhere");
+            ServerInteractionManager.getInstance().onPlayerRespawn(player);
+            helper.assertTrue(externalName.equals(player.getCustomName()), "respawn without an MCA name must not erase a vanilla name owned elsewhere");
+        } finally {
+            Config.getInstance().scalePlayerHitboxWithSizeAndWidth = originalScaling;
+            helper.getLevel().removePlayerImmediately(player, Entity.RemovalReason.DISCARDED);
         }
         helper.succeed();
     }
