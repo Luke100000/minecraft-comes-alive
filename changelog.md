@@ -5,6 +5,8 @@
 * Fixed villagers getting stuck when climbing between neighbouring scaffolding columns.
 * Improved villager pathfinding around open trapdoors.
 * Villagers now reconsider jumps if a block is placed above them or in their landing spot.
+* Fixed a bug that made players’ adult children less likely to get married because of their affection for their parents.
+* Matchmaking no longer favours the same villagers when heart counts are tied. If one villager can’t find a partner, other couples can still get married.
 
 # 7.8.8
 

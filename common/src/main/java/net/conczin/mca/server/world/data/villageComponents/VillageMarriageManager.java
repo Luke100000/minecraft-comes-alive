@@ -4,12 +4,13 @@ import net.conczin.mca.Config;
 import net.conczin.mca.entity.VillagerEntityMCA;
 import net.conczin.mca.entity.ai.Memories;
 import net.conczin.mca.server.world.data.Village;
+import net.minecraft.Util;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
-import java.util.stream.Collectors;
 
 public class VillageMarriageManager {
     private final Village village;
@@ -18,46 +19,55 @@ public class VillageMarriageManager {
         this.village = village;
     }
 
-    // if the amount of couples is low, let them marry
+    private record Candidate(VillagerEntityMCA villager, int hearts) {
+    }
+
     public void marry(ServerLevel world) {
         if (world.random.nextFloat() >= Config.getInstance().marriageChancePerMinute) {
             return;
         }
 
-        //list all lonely villagers
         List<VillagerEntityMCA> allVillagers = village.getResidents(world);
         List<VillagerEntityMCA> availableVillagers = allVillagers.stream()
                 .filter(v -> !v.isBaby())
                 .filter(v -> !v.getRelationships().isMarried())
                 .filter(v -> !v.getRelationships().isEngaged())
                 .filter(v -> !v.getRelationships().isPromised())
-                .collect(Collectors.toList());
+                .toList();
 
         if (availableVillagers.size() <= 1 || availableVillagers.size() <= allVillagers.size() * (1.0 - village.getMarriageThreshold())) {
-            return; // The village is too small.
+            return;
         }
 
-        //use the one with the least max hearts
-        //this feels random yet respects relationships
-        availableVillagers.sort(Comparator.comparingInt(a -> a.getVillagerBrain().getMemories().values().stream().map(Memories::getHearts).max(Integer::compare).orElse(0)));
+        List<Candidate> candidates = new ArrayList<>(availableVillagers.size());
+        for (VillagerEntityMCA villager : availableVillagers) {
+            var family = villager.getRelationships().getFamilyEntry();
+            int hearts = villager.getVillagerBrain().getMemories().values().stream()
+                    .filter(memory -> !family.isRelative(memory.getPlayerUUID()))
+                    .mapToInt(Memories::getHearts).max().orElse(0);
+            candidates.add(new Candidate(villager, hearts));
+        }
+        // Stable sorting preserves the shuffled order among equally ranked villagers.
+        Util.shuffle(candidates, world.random);
+        candidates.sort(Comparator.comparingInt(Candidate::hearts));
 
-        VillagerEntityMCA suitor = availableVillagers.removeFirst();
+        // Attraction and kinship are mutual, so each pair only needs one check.
+        for (int i = 0; i < candidates.size() - 1; i++) {
+            VillagerEntityMCA suitor = candidates.get(i).villager();
+            for (int j = i + 1; j < candidates.size(); j++) {
+                VillagerEntityMCA mate = candidates.get(j).villager();
+                if (!suitor.canBeAttractedTo(mate) || suitor.getRelationships().getFamilyEntry().isRelative(mate.getUUID())) {
+                    continue;
+                }
 
-        // Find a potential mate
-        availableVillagers.stream()
-                .filter(suitor::canBeAttractedTo)
-                .filter(i -> !suitor.getRelationships().getFamilyEntry().isRelative(i.getUUID()))
-                .findFirst().ifPresent(mate -> {
-                    suitor.getRelationships().marry(mate);
-                    mate.getRelationships().marry(suitor);
-
-                    // tell everyone about it
-                    if (Config.getInstance().villagerMarriageNotification) {
-                        village.broadCastMessage(world, "events.marry", suitor, mate);
-                    }
-
-                    // civil entry
-                    village.getCivilRegistry().ifPresent(r -> r.addText(Component.translatable("events.marry", suitor.getName(), mate.getName())));
-                });
+                suitor.getRelationships().marry(mate);
+                mate.getRelationships().marry(suitor);
+                if (Config.getInstance().villagerMarriageNotification) {
+                    village.broadCastMessage(world, "events.marry", suitor, mate);
+                }
+                village.getCivilRegistry().ifPresent(r -> r.addText(Component.translatable("events.marry", suitor.getName(), mate.getName())));
+                return;
+            }
+        }
     }
 }

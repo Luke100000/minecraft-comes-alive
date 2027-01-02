@@ -94,6 +94,7 @@ import net.conczin.mca.server.world.data.SavedDataDiskRecoveryGameTests;
 import net.conczin.mca.server.world.data.ReportedFloorInteractionGameTests;
 import net.conczin.mca.server.world.data.ReportedStairHouseGameTests;
 import net.conczin.mca.server.world.data.TaigaFloorPerformanceGameTests;
+import net.conczin.mca.server.world.data.VillageMarriageGameTests;
 import net.conczin.mca.server.world.data.VillageMourningGameTests;
 import net.minecraft.gametest.framework.AfterBatch;
 import net.minecraft.gametest.framework.BeforeBatch;
@@ -211,6 +212,7 @@ public final class McaGameTestsRegistration {
             ReportedFloorInteractionGameTests.class,
             ReportedStairHouseGameTests.class,
             TaigaFloorPerformanceGameTests.class,
+            VillageMarriageGameTests.class,
             VillageMourningGameTests.class,
             MourningFailureGameTests.class,
             PlayerSaveDataDimensionGameTests.class,
