@@ -2,11 +2,15 @@
 
 * Fixed building tooltips not appearing when hovering over the Blueprint on Retina and other high-DPI displays.
 * Fixed pressing R over the Villager Editor preview failing to reset the camera on high-DPI displays.
+* Fixed character previews shifting up or down when switching model types in the Villager Editor.
+* Fixed custom character names reverting after rejoining or respawning. Setting your character name back to your Minecraft username now clears the custom name.
+* The limited Villager Editor now has a Done button for saving name changes. Previewing a different name and closing without saving no longer changes your character's name.
 * Fixed villagers getting stuck when climbing between neighbouring scaffolding columns.
 * Improved villager pathfinding around open trapdoors.
 * Villagers now reconsider jumps if a block is placed above them or in their landing spot.
 * Fixed a bug that made players’ adult children less likely to get married because of their affection for their parents.
 * Matchmaking no longer favours the same villagers when heart counts are tied. If one villager can’t find a partner, other couples can still get married.
+* The Matchmaker's Ring no longer pairs villagers who are already engaged or promised to someone else.
 
 # 7.8.8
 

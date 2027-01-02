@@ -155,6 +155,10 @@ public record VillagerEditorSyncRequest(String command, UUID uuid, CompoundTag d
         CompoundTag merged = serverData.copy();
         for (String key : patch.getAllKeys()) {
             if (isAllowedTopLevelKey(key) || isAllowedMcaKey(key)) {
+                if (key.equals("CustomName") && isNameReset(patch)) {
+                    merged.remove("CustomName");
+                    continue;
+                }
                 if (key.equals("EyeHeight") && (!patch.contains(key, Tag.TAG_INT)
                         || VillagerLike.normalizeEyeHeight(patch.getInt(key)) != patch.getInt(key))) {
                     continue;
@@ -168,6 +172,10 @@ public record VillagerEditorSyncRequest(String command, UUID uuid, CompoundTag d
             }
         }
         return merged;
+    }
+
+    private static boolean isNameReset(CompoundTag patch) {
+        return patch.contains("CustomName", Tag.TAG_STRING) && patch.getString("CustomName").isEmpty();
     }
 
     @Override
@@ -214,15 +222,24 @@ public record VillagerEditorSyncRequest(String command, UUID uuid, CompoundTag d
         if (target instanceof ServerPlayer targetPlayer) {
             playerData.setEntityData(merged);
             playerData.setEntityDataSet(true);
+            if (!playerData.hasUnreadableSavedData() && approved.patch().contains("CustomName", Tag.TAG_STRING)
+                    && !Objects.equals(serverData.get("CustomName"), approved.patch().get("CustomName"))) {
+                if (isNameReset(approved.patch())) {
+                    targetPlayer.setCustomName(null);
+                    targetPlayer.setCustomNameVisible(false);
+                } else {
+                    playerData.restoreCustomName(targetPlayer);
+                }
+            }
             CompoundTag saved = playerData.getEntityData();
-            syncFamilyTree(sender, targetPlayer, merged, approved.fullEditor());
+            syncFamilyTree(sender, targetPlayer, merged, approved.fullEditor(), isNameReset(approved.patch()));
             targetPlayer.serverLevel().players().forEach(player ->
                     Network.sendToPlayer(new PlayerDataMessage(targetPlayer.getUUID(), saved), player));
             Network.sendToPlayer(new GetVillagerResponse(saved), sender);
         } else if (target instanceof VillagerLike<?> villager) {
             villager.syncFromEditor(merged);
             target.refreshDimensions();
-            syncFamilyTree(sender, target, merged, approved.fullEditor());
+            syncFamilyTree(sender, target, merged, approved.fullEditor(), false);
             if (target instanceof VillagerEntityMCA mcaVillager) {
                 mcaVillager.getResidency().getHomeVillage().ifPresent(village -> village.updateResident(mcaVillager));
                 if (profession != null) {
@@ -483,12 +500,14 @@ public record VillagerEditorSyncRequest(String command, UUID uuid, CompoundTag d
         }
     }
 
-    private void syncFamilyTree(ServerPlayer player, Entity entity, CompoundTag villagerData, boolean fullEditor) {
+    private void syncFamilyTree(ServerPlayer player, Entity entity, CompoundTag villagerData, boolean fullEditor, boolean resetName) {
         FamilyTree tree = FamilyTree.get((ServerLevel) entity.level());
         FamilyTreeNode entry = tree.getOrCreate(entity);
         entry.setGender(getGender(villagerData));
 
-        if (villagerData.contains("CustomName", 8)) {
+        if (resetName && entity instanceof ServerPlayer) {
+            entry.setName(entity.getName().getString());
+        } else if (villagerData.contains("CustomName", Tag.TAG_STRING)) {
             String serializedName = villagerData.getString("CustomName");
             if (!serializedName.isEmpty()) {
                 try {

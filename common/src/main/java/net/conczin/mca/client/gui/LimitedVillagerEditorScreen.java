@@ -1,9 +1,14 @@
 package net.conczin.mca.client.gui;
 
+import net.conczin.mca.MCA;
 import net.conczin.mca.entity.VillagerLike;
+import net.conczin.mca.network.Network;
+import net.conczin.mca.network.c2s.VillagerEditorSyncRequest;
+import net.conczin.mca.util.compat.ButtonWidget;
 import net.conczin.mca.util.localization.FlowingText;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.network.chat.Component;
+import net.minecraft.nbt.CompoundTag;
 
 import java.util.List;
 import java.util.UUID;
@@ -46,6 +51,15 @@ public class LimitedVillagerEditorScreen extends VillagerEditorScreen {
                 y += 24;
             }
             addSlimToggle(width / 2, y);
+            doneWidget = addRenderableWidget(new ButtonWidget(width / 2 - DATA_WIDTH + 20, height / 2 + 98,
+                    DATA_WIDTH - 40, 20, Component.translatable("gui.done"), button -> {
+                CompoundTag patch = createNamePatch();
+                if (!patch.isEmpty()) {
+                    Network.sendToServer(new VillagerEditorSyncRequest("sync", villagerUUID, patch));
+                }
+                onClose();
+            }));
+            doneWidget.active = !MCA.isBlankString(getName().getString());
         }
     }
 

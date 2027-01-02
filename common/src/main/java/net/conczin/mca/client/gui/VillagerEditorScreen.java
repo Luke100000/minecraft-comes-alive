@@ -49,6 +49,7 @@ import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Pose;
 import net.minecraft.world.entity.npc.VillagerProfession;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.player.PlayerModelPart;
 import org.apache.commons.io.FileUtils;
 import org.jetbrains.annotations.Nullable;
@@ -130,7 +131,7 @@ public class VillagerEditorScreen extends Screen implements AppearanceCatalogUpd
     private ButtonWidget villagerSkinWidget;
     private ButtonWidget playerSkinWidget;
     private ButtonWidget vanillaSkinWidget;
-    private ButtonWidget doneWidget;
+    protected ButtonWidget doneWidget;
     private float previewRotation;
     private float previewZoom = 1.0F;
     private boolean draggingPreview;
@@ -1868,52 +1869,38 @@ public class VillagerEditorScreen extends Screen implements AppearanceCatalogUpd
     }
 
     public Component getName() {
-        Component villagerName = null;
-        boolean isPlayer = villagerUUID.equals(playerUUID);
-        if (isPlayer) {
-            if (minecraft.player != null) {
-                villagerName = minecraft.player.getCustomName();
-            }
-        } else if (villager.hasCustomName()) {
-            villagerName = villager.getCustomName();
+        Component name = villager.getCustomName();
+        if (name != null && !MCA.isBlankString(name.getString())) {
+            return name;
         }
-
-        if (villagerName == null || MCA.isBlankString(villagerName.getString())) {
-            if (isPlayer) {
-                if (minecraft.player != null) {
-                    villagerName = minecraft.player.getName();
-                }
-                if (villagerName != null && !MCA.isBlankString(villagerName.getString())) {
-                    updateName(villagerName.getString());
-                }
-            } else {
-                String familyTreeName = villagerData == null ? "" : villagerData.getString("FamilyTreeName");
-                villagerName = !MCA.isBlankString(familyTreeName)
-                        ? Component.literal(familyTreeName)
-                        : Component.empty();
-            }
+        if (villagerUUID.equals(playerUUID)) {
+            return minecraft.player == null ? Component.empty() : minecraft.player.getName();
         }
-
-        return villagerName;
+        String familyTreeName = villagerData == null ? "" : villagerData.getString("FamilyTreeName");
+        return Component.literal(familyTreeName);
     }
 
     public void updateName(String name) {
         if (!MCA.isBlankString(name)) {
-            Component newName = Component.nullToEmpty(name);
-            boolean isPlayer = villagerUUID.equals(playerUUID);
-            if (isPlayer) {
-                if (minecraft.player != null) {
-                    final Component realName = minecraft.player.getName();
-                    if (realName.getString().equals(name)) {
-                        // Remove Custom name if it is the same as our actual name
-                        newName = null;
-                    }
-                    minecraft.player.setCustomName(newName);
-                    minecraft.player.setCustomNameVisible(newName != null);
-                }
+            Component newName = Component.literal(name);
+            if (villagerUUID.equals(playerUUID) && minecraft.player != null && minecraft.player.getName().getString().equals(name)) {
+                // The account name does not need a separate MCA custom name.
+                newName = null;
             }
             villager.setCustomName(newName);
+            villagerVisualization.setCustomName(newName);
         }
+    }
+
+    protected CompoundTag createNamePatch() {
+        Component name = villager.getCustomName();
+        String previous = villagerData == null ? "" : villagerData.getString("CustomName");
+        String updated = name == null ? "" : Component.Serializer.toJson(name, villager.registryAccess());
+        CompoundTag patch = new CompoundTag();
+        if (!previous.equals(updated)) {
+            patch.putString("CustomName", updated);
+        }
+        return patch;
     }
 
     void drawGender(int x, int y) {
@@ -2472,8 +2459,12 @@ public class VillagerEditorScreen extends Screen implements AppearanceCatalogUpd
             entity.yHeadRot = entity.getYRot();
             entity.yHeadRotO = entity.getYRot();
 
-            float scale = Math.max(1.0F, size * previewZoom) / entity.getScale();
-            Vector3f translate = new Vector3f(0.0F, entity.getBbHeight() / 2.0F, 0.0F);
+            float entityScale = entity.getScale();
+            float scale = Math.max(1.0F, size * previewZoom) / entityScale;
+            // Keep the main preview feet aligned independently of the entity's collision height.
+            float anchorHeight = galleryLayout == null && !isSelectionPage()
+                    ? Player.STANDING_DIMENSIONS.height() * entityScale : entity.getBbHeight();
+            Vector3f translate = new Vector3f(0.0F, anchorHeight / 2.0F, 0.0F);
             int markerY = y1 - 3;
             if (galleryLayout != null) {
                 // Collision dimensions cap genetic size at 0.999; the renderer uses raw size.
@@ -2554,8 +2545,10 @@ public class VillagerEditorScreen extends Screen implements AppearanceCatalogUpd
         if (villager != null) {
             this.villagerData = villagerData;
             if (commandsInFlightCount == 0) {
-                villager.readAdditionalSaveDataForEditor(villagerData);
-                villagerVisualization.readAdditionalSaveDataForEditor(villagerData);
+                villager.setCustomName(null);
+                villager.syncFromEditor(villagerData);
+                villagerVisualization.setCustomName(null);
+                villagerVisualization.syncFromEditor(villagerData);
             }
 
             int hairDye = villager.getHairDye();
@@ -2618,6 +2611,10 @@ public class VillagerEditorScreen extends Screen implements AppearanceCatalogUpd
 
     private CompoundTag createEditorData() {
         CompoundTag nbt = saveEntityData(villager);
+        if (villagerUUID.equals(playerUUID)) {
+            nbt.remove("CustomName");
+            nbt.merge(createNamePatch());
+        }
         copyEditorFields(nbt,
                 "FamilyTreeNewFatherName",
                 "FamilyTreeNewMotherName",
