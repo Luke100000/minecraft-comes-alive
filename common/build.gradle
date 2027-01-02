@@ -114,10 +114,6 @@ tasks.register('prepareCommonResources', Sync) {
     duplicatesStrategy = DuplicatesStrategy.FAIL
 }
 
-tasks.named('sourcesJar') {
-    dependsOn(':fabric:runDatagen')
-}
-
 artifacts {
     commonJava sourceSets.main.java.sourceDirectories.singleFile
     commonResources(commonResourcesOutput) {
