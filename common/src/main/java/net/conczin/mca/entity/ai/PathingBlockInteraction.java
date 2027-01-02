@@ -131,7 +131,8 @@ public final class PathingBlockInteraction {
 
     public static boolean shouldBeOpenForMovement(BlockState state, BlockPos node, @Nullable BlockPos adjacent) {
         Direction.Axis axis = null;
-        if (adjacent != null && adjacent.getY() == node.getY()) {
+        // A step changes the height of the walk, but the door still swings across the same axis.
+        if (adjacent != null && (adjacent.getY() == node.getY() || state.getBlock() instanceof DoorBlock)) {
             boolean changesX = adjacent.getX() != node.getX();
             boolean changesZ = adjacent.getZ() != node.getZ();
             if (changesX != changesZ) axis = changesX ? Direction.Axis.X : Direction.Axis.Z;

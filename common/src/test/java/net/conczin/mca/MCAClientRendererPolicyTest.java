@@ -103,16 +103,47 @@ class MCAClientRendererPolicyTest {
     }
 
     @Test
-    void disablingRenderingRetainsDimensionOnlyDataAccess() {
+    void visualEyeHeightFollowsRenderedGenetics() {
+        Config config = Config.getInstance();
+        config.scaleEyeHeightWithPlayerHeight = true;
+        Config.getServerConfig().scalePlayerHitboxWithSizeAndWidth = false;
+        float original = 1.62F;
+        assertEquals(original * 1.2F, MCAClient.scalePlayerEyeHeight(playerId, original));
+
+        config.enableVillagerPlayerModel = false;
+        assertEquals(original, MCAClient.scalePlayerEyeHeight(playerId, original));
+        config.enableVillagerPlayerModel = true;
+        blacklist.put(installedMod, "block_player");
+        assertEquals(original, MCAClient.scalePlayerEyeHeight(playerId, original));
+
+        blacklist.clear();
+        playerData.put(playerId, playerData(VillagerLike.PlayerModel.VANILLA));
+        assertEquals(original, MCAClient.scalePlayerEyeHeight(playerId, original));
+        playerData.put(playerId, playerData(VillagerLike.PlayerModel.PLAYER));
+        assertEquals(original * 1.2F, MCAClient.scalePlayerEyeHeight(playerId, original));
+        Config.getServerConfig().scalePlayerHitboxWithSizeAndWidth = true;
+        assertEquals(original, MCAClient.scalePlayerEyeHeight(playerId, original));
+        Config.getServerConfig().scalePlayerHitboxWithSizeAndWidth = false;
+        config.scaleEyeHeightWithPlayerHeight = false;
+        assertEquals(original, MCAClient.scalePlayerEyeHeight(playerId, original));
+    }
+
+    @Test
+    void disabledRenderingOnlyNeedsPlayerDataForPhysicalScaling() {
         Config config = Config.getInstance();
         config.enableVillagerPlayerModel = false;
         config.scaleEyeHeightWithPlayerHeight = true;
         Config.getServerConfig().scalePlayerHitboxWithSizeAndWidth = false;
+        assertTrue(MCAClient.getPlayerData(playerId).isEmpty());
+
+        Config.getServerConfig().scalePlayerHitboxWithSizeAndWidth = true;
         assertSame(playerData.get(playerId), MCAClient.getPlayerData(playerId).orElseThrow());
         assertSame(playerData.get(playerId), MCAClient.getGeneticsRendererData(playerId).orElseThrow());
         assertTrue(MCAClient.getRenderedGeneticsPlayerData(playerId).isEmpty());
 
         config.scaleEyeHeightWithPlayerHeight = false;
+        assertSame(playerData.get(playerId), MCAClient.getPlayerData(playerId).orElseThrow());
+        Config.getServerConfig().scalePlayerHitboxWithSizeAndWidth = false;
         assertTrue(MCAClient.getPlayerData(playerId).isEmpty());
         assertTrue(playerDataRequests.contains(playerId));
     }
@@ -156,6 +187,9 @@ class MCAClientRendererPolicyTest {
                 new Class<?>[]{VillagerLike.class}, (proxy, method, args) -> {
                     if (method.getName().equals("getPlayerModel")) {
                         return model;
+                    }
+                    if (method.getName().equals("getVisualVerticalScaleFactor")) {
+                        return 1.2F;
                     }
                     throw new UnsupportedOperationException(method.getName());
                 });

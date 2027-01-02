@@ -174,7 +174,7 @@ public final class DynamicSkinCache {
                 && (EMPTY_LIBRARY_TEXTURE.equals(body.clothes()) || !VillagerLayer.canUse(body.clothes())))) {
             return null;
         }
-        EyeTextureLayers.Appearance face = Config.getInstance().bakePlayerFace && player == client.player
+        EyeTextureLayers.Appearance face = Config.getInstance().bakePlayerFace && player == client.player && !visuals.eyes().emissiveIris()
                 ? visuals.eyes().withStaticColors() : null;
         PlayerBodyKey key = new PlayerBodyKey(body, face);
         BodyBake baked = PLAYER_BODY_CACHE.get(key);

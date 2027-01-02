@@ -308,6 +308,38 @@ class FaceLayerTextureIdTest {
         }
     }
 
+    @Test
+    void separateEyeRenderingKeepsDistinctIrisColoursAndFixedArtwork() {
+        FamilyTreeTestSupport.bootstrapMinecraft();
+        var id = Identifier.parse("test:custom_eyes.png");
+        var definition = new EyeDefinition(id, null, 1, Map.of(
+                1, new EyeDefinition.Tones(0, 0xFF112233, 0xFFFFFFFF),
+                2, new EyeDefinition.Tones(0, 0xFF445566, 0xFFFFFFFF)));
+        try (var textures = new TestTextures(); var image = new NativeImage(8, 2, true)) {
+            image.setPixel(0, 0, 0xFFFFFFFF);
+            image.setPixel(1, 0, 0xFE00FF00);
+            image.setPixel(6, 0, 0xFE00FF00);
+            var layers = FaceLayer.generateLayers(new FaceLayer.EyeLayerKey(id, 0), image,
+                    EyeTextureLayers.findBounds(image), textures);
+            try {
+                var iris = new java.util.HashSet<Integer>();
+                var fixed = new java.util.ArrayList<Identifier>();
+                FaceLayer.drawEyes(definition, layers, 2, 1, 0.5F, true,
+                        (FaceLayer.DrawEyePass) (texture, tint, pass) -> {
+                            switch (pass) {
+                                case IRIS -> iris.add(tint);
+                                case FIXED -> fixed.add(texture);
+                                case COMPOSED -> throw new AssertionError("Separate iris rendering must not compose the fixed artwork");
+                            }
+                        });
+                assertEquals(java.util.Set.of(0xFF112233, 0xFF445566), iris);
+                assertEquals(java.util.List.of(layers.fixed()), fixed);
+            } finally {
+                layers.release();
+            }
+        }
+    }
+
     private static NativeImage faceImage() {
         var image = new NativeImage(8, 2, true);
         image.setPixel(0, 0, 0xFFFFFFFF);

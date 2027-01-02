@@ -293,6 +293,7 @@
   "childp.interaction.sethome.success/8": "Is this all mine?!",
   "childp.interaction.sethome.success/9": "Can you help me decorate it more later!",
   "child.interaction.sethome.success/1": "Ini keren, kayaknya.",
+  "interaction.sethome.already_assigned/1": "This is already my home; I'll keep it as my assigned home.",
   "interaction.sethome.temporary/1": "Terima kasih, tapi aku di sini untuk waktu yang tidak lama.",
   "interaction.sethome.temporary/2": "Tempat ini terlihat bagus %1$s, tapi aku baru saja melewatinya.",
   "interaction.sethome.temporary/3": "Aku tidak bisa berada di sini lebih lama lagi, mungkin lain kali.",

@@ -12,6 +12,7 @@ import net.conczin.mca.resources.EyeDefinition;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.model.player.PlayerModel;
 import net.minecraft.client.renderer.SubmitNodeCollector;
+import net.minecraft.client.renderer.rendertype.RenderTypes;
 import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.client.renderer.entity.state.AvatarRenderState;
 import net.minecraft.client.renderer.entity.LivingEntityRenderer;
@@ -83,25 +84,52 @@ public class FaceLayer extends VillagerLayer {
         float time = visuals.tickCount() + tickDelta;
         int right = eyes.color(time, false);
         int left = eyes.heterochromia() ? eyes.color(time, true) : right;
-        drawEyes(eyes.definition(), layers, left, right, eyes.brightness(), eyes.rainbow(),
-                (texture, tint) -> renderModel(poseStack, collector, light, state, modelState, tint, texture, overlay, visibility));
+        boolean emissiveIris = eyes.emissiveIris();
+        boolean separateLayers = eyes.rainbow() || emissiveIris;
+        EyeRenderSettings settings = customizeEyes(visuals, tickDelta, left, right, separateLayers, emissiveIris);
+        if (settings != null) {
+            left = settings.leftColor();
+            right = settings.rightColor();
+            emissiveIris = settings.emissiveIris();
+            separateLayers = eyes.rainbow() || settings.separateLayers() || emissiveIris;
+        }
+        final boolean glow = emissiveIris && visibility == Visibility.VISIBLE;
+        drawEyes(eyes.definition(), layers, left, right, eyes.brightness(), separateLayers,
+                (DrawEyePass) (texture, tint, pass) -> {
+                    if (glow && pass == EyePass.IRIS) {
+                        renderModelWithVisibleType(poseStack, collector, light, state, modelState, tint, texture,
+                                overlay, visibility, RenderTypes.eyes(texture));
+                    } else {
+                        renderModel(poseStack, collector, light, state, modelState, tint, texture, overlay, visibility);
+                    }
+                });
     }
 
+    /** Optional live-eye override for addons, based on the captured 26.1.2 render appearance. */
+    protected @Nullable EyeRenderSettings customizeEyes(VillagerVisuals appearance, float tickDelta,
+                                                        int leftColor, int rightColor,
+                                                        boolean separateLayers, boolean emissiveIris) {
+        return null;
+    }
+
+    /** Iris base colours and rendering preferences; fixed artwork and visibility remain unchanged. */
+    public record EyeRenderSettings(int leftColor, int rightColor, boolean separateLayers, boolean emissiveIris) {}
+
     static void drawEyes(EyeDefinition definition, EyeLayerTextures layers,
-                         int left, int right, float brightness, boolean rainbow, DrawTone draw) {
+                         int left, int right, float brightness, boolean separateLayers, DrawTone draw) {
         if (layers.masks().length != 0) {
-            if (!rainbow) {
-                var rightTones = EyeTextureLayers.resolveTones(definition, right, brightness);
-                var leftTones = left == right ? rightTones : EyeTextureLayers.resolveTones(definition, left, brightness);
+            var rightTones = EyeTextureLayers.resolveTones(definition, right, brightness);
+            var leftTones = left == right ? rightTones : EyeTextureLayers.resolveTones(definition, left, brightness);
+            if (!separateLayers) {
                 Identifier composed = getOrCompose(layers, rightTones, leftTones);
                 if (composed != null) {
-                    draw.draw(composed, OPAQUE_WHITE);
+                    draw.draw(composed, OPAQUE_WHITE, EyePass.COMPOSED);
                     return;
                 }
             }
-            layers.renderTones(definition, left, right, brightness, draw);
+            layers.renderTones(rightTones, leftTones, draw);
         }
-        if (layers.fixed() != null) draw.draw(layers.fixed(), OPAQUE_WHITE);
+        if (layers.fixed() != null) draw.draw(layers.fixed(), OPAQUE_WHITE, EyePass.FIXED);
     }
 
     private static @Nullable Identifier getOrCompose(EyeLayerTextures layers, EyeDefinition.Tones rightTones,
@@ -301,17 +329,37 @@ public class FaceLayer extends VillagerLayer {
 
     record EyeLayerKey(Identifier id, int height) {}
 
+    enum EyePass { COMPOSED, IRIS, FIXED }
+
+    interface DrawEyePass extends DrawTone {
+        @Override
+        default void draw(Identifier texture, int color) {
+            draw(texture, color, EyePass.IRIS);
+        }
+
+        @Override
+        void draw(Identifier texture, int color, EyePass pass);
+    }
+
     interface DrawTone {
         void draw(Identifier texture, int color);
+
+        default void draw(Identifier texture, int color, EyePass pass) {
+            draw(texture, color);
+        }
     }
 
     record EyeLayerTextures(TextureStore textures, @Nullable Identifier fixed, ToneMask[] masks) {
         void renderTones(EyeDefinition definition, int left, int right, float brightness, DrawTone draw) {
-            var rightTones = definition.tones(right);
-            var leftTones = left == right ? rightTones : definition.tones(left);
+            var rightTones = EyeTextureLayers.resolveTones(definition, right, brightness);
+            var leftTones = left == right ? rightTones : EyeTextureLayers.resolveTones(definition, left, brightness);
+            renderTones(rightTones, leftTones, draw);
+        }
+
+        private void renderTones(EyeDefinition.Tones rightTones, EyeDefinition.Tones leftTones, DrawTone draw) {
             for (ToneMask mask : masks) {
-                int rightColor = mask.color(rightTones, brightness);
-                int leftColor = leftTones == rightTones ? rightColor : mask.color(leftTones, brightness);
+                int rightColor = mask.toneColor(rightTones);
+                int leftColor = leftTones == rightTones ? rightColor : mask.toneColor(leftTones);
                 if (leftColor != rightColor && mask.left && mask.right && mask.ensureSplit()) {
                     draw.draw(mask.leftId, leftColor);
                     draw.draw(mask.rightId, rightColor);
@@ -405,10 +453,6 @@ public class FaceLayer extends VillagerLayer {
                 case PRIMARY -> tones.primary();
                 case HIGHLIGHT -> tones.highlight();
             };
-        }
-
-        int color(EyeDefinition.Tones tones, float brightness) {
-            return EyeTextureLayers.applyBrightness(toneColor(tones), brightness);
         }
 
         boolean ensureSplit() {

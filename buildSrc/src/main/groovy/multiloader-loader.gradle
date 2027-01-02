@@ -26,12 +26,10 @@ dependencies {
 }
 
 tasks.named('compileJava', JavaCompile) {
-    dependsOn(configurations.commonJava)
     source(configurations.commonJava)
 }
 
 processResources {
-    dependsOn(configurations.commonResources)
     from(configurations.commonResources)
 }
 
@@ -52,7 +50,6 @@ def developmentPackageGlobs = developmentPackagePaths.collect { it + '**' }
 def developmentResourceGlobs = developmentResourcePaths.collect { it + '**' }
 
 tasks.named('javadoc', Javadoc).configure {
-    dependsOn(configurations.commonJava)
     source(configurations.commonJava)
     // Exclude inputs, not generated HTML alone: Javadoc search indexes must
     // not advertise the excluded classes or packages either.
@@ -63,9 +60,7 @@ tasks.named('javadoc', Javadoc).configure {
 }
 
 tasks.named('sourcesJar', Jar) {
-    dependsOn(configurations.commonJava)
     from(configurations.commonJava)
-    dependsOn(configurations.commonResources)
     from(configurations.commonResources)
     exclude developmentPackageGlobs
     exclude developmentResourceGlobs

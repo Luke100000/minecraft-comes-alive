@@ -128,7 +128,7 @@ public final class EyeTextureLayers {
         int right = getBaseEyeColor(villager, false, 0, heterochromia, false);
         return new Appearance(style, texture, definition, height, right,
                 heterochromia ? getBaseEyeColor(villager, true, 0, true, false) : right, heterochromia,
-                traits.hasTrait(Traits.RAINBOW_EYES), villager.getGenetics().getGene(Genetics.EYE_BRIGHTNESS));
+                traits.hasTrait(Traits.RAINBOW_EYES), villager.getGenetics().getGene(Genetics.EYE_BRIGHTNESS), traits.hasTrait(Traits.GLOWING_EYES));
     }
 
     public static Appearance captureStatic(VillagerLike<?> villager) {
@@ -137,15 +137,15 @@ public final class EyeTextureLayers {
 
     public record Appearance(Identifier style, Identifier texture, EyeDefinition definition, int height,
                              int rightColor, int leftColor, boolean heterochromia,
-                             boolean rainbow, float brightness) {
+                             boolean rainbow, float brightness, boolean emissiveIris) {
         public Appearance(Identifier texture, EyeDefinition definition, int height, int rightColor,
                           int leftColor, boolean heterochromia, boolean rainbow, float brightness) {
-            this(texture, texture, definition, height, rightColor, leftColor, heterochromia, rainbow, brightness);
+            this(texture, texture, definition, height, rightColor, leftColor, heterochromia, rainbow, brightness, false);
         }
 
         public Appearance withStaticColors() {
             if (!rainbow) return this;
-            return new Appearance(style, texture, definition, height, rightColor, leftColor, heterochromia, false, brightness);
+            return new Appearance(style, texture, definition, height, rightColor, leftColor, heterochromia, false, brightness, emissiveIris);
         }
 
         public int staticColor(boolean left) {

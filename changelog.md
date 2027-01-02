@@ -1,3 +1,30 @@
+# 8.2.4
+
+## Villagers and villages
+* Fixed a bug that made players' adult children less likely to get married because of their affection for their parents.
+* Matchmaking no longer favours the same villagers when heart counts are tied. If one villager can't find a partner, other couples can still get married.
+* Spouses and children use dialogue written for their family relationship more often instead of generic personality lines.
+* Villagers only accept answers to their current dialogue question. Closing the conversation clears the unanswered question.
+* Adventurers and cultists gather at the village bell in the afternoon and head back to their inn in the evening. They stop following villagers who go to sleep.
+* Fixed inn guests staying awake at bedtime despite having a bed. Hiring a guest as a mercenary clears their old inn visit. Mercenaries still obey follow and stay orders.
+* Fixed villagers keeping their reservation at the village bell after turning into zombies.
+
+## Villager movement
+* Villagers check their footing and headroom more carefully when climbing scaffolding, stepping down ledges and jumping around open trapdoors.
+* Villagers on a casual stroll step down no more than one block at a time, so they are less likely to get stuck in holes.
+
+## Appearance
+* Added Glowing Eyes, a rare inherited trait that makes the irises glow in the dark.
+* Renamed the Asexual trait to Aromantic.
+* Fixed the camera height changing with a character's height when MCA's player models are disabled.
+* Fixed Blueprint hover tooltips and resetting the Villager Editor preview with R on high-DPI displays.
+
+## Configuration and compatibility
+* Added the `villagersFleeFromEntities` setting to configure additional entities villagers flee from.
+* Datapack authors can run commands as villagers through dialogue actions.
+* Players without access to ChatAI no longer see its command in command suggestions.
+* Updated translations.
+
 # 8.2.3
 
 ## Villagers

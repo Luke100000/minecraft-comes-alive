@@ -996,6 +996,7 @@ public final class PlayerSaveDataDimensionGameTests {
                     "repairing the original journal did not make its history available on reload");
         } finally {
             world.getDataStorage().set(journalType(world, key), new CivilRegistryManager(world));
+            world.getDataStorage().saveAndJoin();
             Files.deleteIfExists(file);
         }
         h.succeed();
@@ -1153,6 +1154,7 @@ public final class PlayerSaveDataDimensionGameTests {
             world.getDataStorage().set(journalType(world, oldKey), new CivilRegistryManager(world));
             world.getDataStorage().set(journalType(world, survivorKey), new CivilRegistryManager(world));
             world.getDataStorage().set(journalType(world, unrelatedKey), new CivilRegistryManager(world));
+            world.getDataStorage().saveAndJoin();
             Files.deleteIfExists(oldFile);
             world.setBlock(bridge, Blocks.AIR.defaultBlockState(), 3);
             world.setBlock(bridge.below(), Blocks.AIR.defaultBlockState(), 3);

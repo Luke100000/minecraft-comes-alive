@@ -109,13 +109,29 @@ public abstract class VillagerLayer extends RenderLayer<AvatarRenderState, Playe
                                         VillagerVisuals visuals, float tickDelta, Visibility visibility);
     protected void renderModel(PoseStack poseStack, SubmitNodeCollector collector, int light, AvatarRenderState state,
                                AvatarRenderState modelState, int color, Identifier texture, int overlay, Visibility visibility) {
+        renderModelWithVisibleType(poseStack, collector, light, state, modelState, color, texture, overlay, visibility,
+                visibility == Visibility.VISIBLE ? visibleRenderType(state, texture) : null);
+    }
+
+    /** Addon overlays may override the material for a visible layer without changing visibility rules. */
+    protected RenderType visibleRenderType(AvatarRenderState state, Identifier texture) {
+        if (!(state instanceof VillagerRenderState)) {
+            // Player skins use the vanilla translucent submission, where their pose is ready.
+            return cullBackFaces() ? RenderTypes.entityTranslucentCullItemTarget(texture) : model.renderType(texture);
+        }
+        return Visibility.VISIBLE.renderType(model, texture, cullBackFaces());
+    }
+
+    @Nullable RenderType resolveRenderType(Identifier texture, Visibility visibility, @Nullable RenderType visibleType) {
+        return visibility == Visibility.VISIBLE ? visibleType : visibility.renderType(model, texture, cullBackFaces());
+    }
+
+    /** Draw with a special visible material while retaining MCA's invisibility and outline policy. */
+    protected final void renderModelWithVisibleType(PoseStack poseStack, SubmitNodeCollector collector, int light,
+            AvatarRenderState state, AvatarRenderState modelState, int color, Identifier texture, int overlay,
+            Visibility visibility, @Nullable RenderType visibleType) {
         boolean villagerBody = state instanceof VillagerRenderState;
-        boolean playerLayer = !villagerBody && visibility == Visibility.VISIBLE;
-        // Player skins still use the vanilla translucent submission. Do not place their
-        // dependent layers in an earlier solid pass, where the rendered pose is not ready.
-        RenderType layer = playerLayer
-                ? (cullBackFaces() ? RenderTypes.entityTranslucentCullItemTarget(texture) : model.renderType(texture))
-                : visibility.renderType(model, texture, cullBackFaces());
+        RenderType layer = resolveRenderType(texture, visibility, visibleType);
         if (layer == null) return;
         int tint = visibility.tint(color);
         // Solid texture buckets have no guaranteed order. Consume the primary pose after

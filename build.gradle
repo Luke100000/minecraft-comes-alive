@@ -30,21 +30,28 @@ allprojects {
 }
 
 def getAppVersion = { ->
+    def tags
     try {
-        def result = providers.exec {
+        tags = providers.exec {
             commandLine 'git', 'tag', '--points-at', 'HEAD'
-        }.standardOutput.asText.get().trim()
-        def tag = result
-        if (tag.isEmpty()) {
-            return rootProject.minecraft_version + "-SNAPSHOT"
-        }
-        return tag
+        }.standardOutput.asText.get().readLines()
     } catch (Exception e) {
         println "Warning: ${e.message}, is git installed?"
         return rootProject.minecraft_version + "-DEV"
     }
-} as Object
 
+    // Only release tags for this Minecraft version can name the published artifacts.
+    def releases = tags.findAll { tag ->
+        tag.endsWith("+${rootProject.minecraft_version}") &&
+                tag ==~ /[0-9]+[.][0-9]+[.][0-9]+(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?[+][0-9]+([.][0-9]+){1,2}/
+    }
+    if (releases.size() > 1) {
+        throw new IllegalStateException("Multiple MCA release tags at HEAD: ${releases.join(', ')}")
+    }
+    return releases ? releases.first() : rootProject.minecraft_version + "-SNAPSHOT"
+}
+
+def appVersion = getAppVersion()
 allprojects {
-    version = getAppVersion()
+    version = appVersion
 }

@@ -124,7 +124,7 @@ public class VillagerTasksMCA {
             SensorsMCA.SLEEP_AWARE_ITEMS,
             SensorsMCA.SLEEP_AWARE_BED,
             SensorType.HURT_BY,
-            SensorType.VILLAGER_HOSTILES,
+            SensorsMCA.CONFIGURED_HOSTILES,
             SensorsMCA.SLEEP_AWARE_SECONDARY_POIS,
             SensorsMCA.SLEEP_AWARE_GOLEM,
             SensorsMCA.VILLAGER_BABIES,
@@ -179,14 +179,21 @@ public class VillagerTasksMCA {
             brain.addActivity(ActivitiesMCA.CHORE, VillagerTasksMCA.getChorePackage(), ImmutableSet.of(), ImmutableSet.of());
             noDefault = true;
         } else if (!villager.requiresHome()) {
-            brain.setSchedule(SchedulesMCA.GUESTS);
+            boolean innGuest = villager.isInnGuest();
+            // Without a WORK package the vanilla brain falls back to IDLE during working hours.
+            brain.setSchedule(innGuest ? SchedulesMCA.DEFAULT : SchedulesMCA.GUESTS);
             brain.addActivity(Activity.CORE, VillagerTasksMCA.getImportantCorePackage(0.5F), ImmutableSet.of(), ImmutableSet.of());
-            brain.addActivity(Activity.IDLE, VillagerTasksMCA.getAdventurerPackage(0.5f), ImmutableSet.of(), ImmutableSet.of());
+            if (innGuest) {
+                brain.addActivity(Activity.CORE, ImmutableList.of(Pair.of(10, findMeetingPoint())), ImmutableSet.of(), ImmutableSet.of());
+                addMeetingActivity(brain);
+                brain.addActivity(Activity.IDLE, getAdventurerPackage(0.5F), ImmutableSet.of(), ImmutableSet.of());
+            } else {
+                brain.addActivity(Activity.IDLE, getWandererPackage(0.5F), ImmutableSet.of(), ImmutableSet.of());
+            }
             brain.addActivity(Activity.CORE, VillagerTasksMCA.getSelfDefencePackage(), ImmutableSet.of(), ImmutableSet.of());
             brain.addActivity(Activity.PANIC, VillagerTasksMCA.getPanicPackage(0.5F), ImmutableSet.of(), ImmutableSet.of());
             brain.addActivity(Activity.REST, VillagerTasksMCA.getRestPackage(0.5F),
-                    ImmutableSet.of(Pair.of(MemoryModuleType.ATTACK_TARGET, MemoryStatus.VALUE_ABSENT)),
-                    ImmutableSet.of(MemoryModuleTypeMCA.SHELTER_BED));
+                    ImmutableSet.of(Pair.of(MemoryModuleType.ATTACK_TARGET, MemoryStatus.VALUE_ABSENT)), ImmutableSet.of(MemoryModuleTypeMCA.SHELTER_BED));
             noDefault = true;
         } else if (age == AgeState.BABY) {
             brain.setSchedule(EnvironmentAttributes.BABY_VILLAGER_ACTIVITY);
@@ -226,12 +233,7 @@ public class VillagerTasksMCA {
         if (!noDefault) {
             brain.addActivity(Activity.CORE, VillagerTasksMCA.getImportantCorePackage(0.5F), ImmutableSet.of(), ImmutableSet.of());
             brain.addActivity(Activity.CORE, VillagerTasksMCA.getCorePackage(0.5F), ImmutableSet.of(), ImmutableSet.of());
-            brain.addActivity(
-                    Activity.MEET,
-                    VillagerTasksMCA.getMeetPackage(0.5F),
-                    ImmutableSet.of(Pair.of(MemoryModuleType.MEETING_POINT, MemoryStatus.VALUE_PRESENT)),
-                    ImmutableSet.of()
-            );
+            addMeetingActivity(brain);
             brain.addActivity(Activity.REST, VillagerTasksMCA.getRestPackage(0.5F),
                     ImmutableSet.of(Pair.of(MemoryModuleType.ATTACK_TARGET, MemoryStatus.VALUE_ABSENT)),
                     ImmutableSet.of(MemoryModuleTypeMCA.SHELTER_BED));
@@ -289,18 +291,25 @@ public class VillagerTasksMCA {
                 Pair.of(0, ReactToBell.create()),
                 Pair.of(0, SetRaidStatus.create()),
                 Pair.of(5, GoToWantedItem.create(speedModifier, false, WANTED_ITEM_RANGE)),
-                Pair.of(10, new ExtendedFindPointOfInterestTask(registryEntry -> registryEntry.is(PoiTypes.MEETING), MemoryModuleType.MEETING_POINT, true, Optional.of((byte) 14), (villager) -> {
-                    //report a town bell, the only building always added
-                    villager.getBrain().getMemoryInternal(MemoryModuleType.MEETING_POINT).ifPresent(p -> {
-                        if (villager.level().dimension() == p.dimension()) {
-                            VillageManager manager = VillageManager.get((ServerLevel) villager.level());
-                            manager.reportBuildingImmediately(p.pos());
-
-                            villager.getResidency().reconcileVillageMembership();
-                        }
-                    });
-                }))
+                Pair.of(10, findMeetingPoint())
         );
+    }
+
+    private static ExtendedFindPointOfInterestTask findMeetingPoint() {
+        return new ExtendedFindPointOfInterestTask(poi -> poi.is(PoiTypes.MEETING), MemoryModuleType.MEETING_POINT,
+                true, Optional.of((byte) 14), villager -> {
+            if (!villager.requiresHome()) return;
+            villager.getBrain().getMemory(MemoryModuleType.MEETING_POINT)
+                    .filter(p -> p.dimension() == villager.level().dimension()).ifPresent(p -> {
+                        VillageManager.get((ServerLevel) villager.level()).reportBuildingImmediately(p.pos());
+                        villager.getResidency().reconcileVillageMembership();
+                    });
+        });
+    }
+
+    private static void addMeetingActivity(Brain<VillagerEntityMCA> brain) {
+        brain.addActivity(Activity.MEET, getMeetPackage(0.5F),
+                ImmutableSet.of(Pair.of(MemoryModuleType.MEETING_POINT, MemoryStatus.VALUE_PRESENT)), ImmutableSet.of());
     }
 
     public static ImmutableList<Pair<Integer, ? extends BehaviorControl<? super VillagerEntityMCA>>> getWorkingCorePackage(VillagerProfession profession, float speedModifier) {
@@ -391,7 +400,7 @@ public class VillagerTasksMCA {
         return ImmutableList.of(
                 Pair.of(10, new PatrolVillageTask(4, 0.4f)),
                 Pair.of(10, new ConditionalTask<>(
-                        RandomStroll.stroll(0.4f),
+                        new VillagerStrollTask(RandomStroll.stroll(0.4f)),
                         VillagerTasksMCA::shouldUseHomelessGuardStroll
                 )),
                 Pair.of(99, UpdateActivityFromSchedule.create())
@@ -636,7 +645,7 @@ public class VillagerTasksMCA {
                         ImmutableList.of(
                                 Pair.of(InteractWith.of(EntityType.VILLAGER, 8, MemoryModuleType.INTERACTION_TARGET, speedModifier, 2), 2),
                                 Pair.of(InteractWith.of(EntityType.CAT, 8, MemoryModuleType.INTERACTION_TARGET, speedModifier, 2), 1),
-                                Pair.of(VillageBoundRandomStroll.create(speedModifier), 1),
+                                Pair.of(new VillagerStrollTask(VillageBoundRandomStroll.create(speedModifier)), 1),
                                 Pair.of(SetWalkTargetFromLookTarget.create(speedModifier, 2), 1),
                                 Pair.of(new JumpOnBed(speedModifier), 2),
                                 Pair.of(new DoNothing(20, 40), 2)
@@ -744,7 +753,7 @@ public class VillagerTasksMCA {
 
     public static ImmutableList<Pair<Integer, ? extends BehaviorControl<? super VillagerEntityMCA>>> getMeetPackage(float speedModifier) {
         var socializingTasks = ImmutableList.<Pair<? extends BehaviorControl<? super VillagerEntityMCA>, Integer>>builder()
-                .add(Pair.of(StrollAroundPoi.create(MemoryModuleType.MEETING_POINT, 0.4F, 40), 2))
+                .add(Pair.of(new VillagerStrollTask(StrollAroundPoi.create(MemoryModuleType.MEETING_POINT, 0.4F, 40)), 2))
                 .add(Pair.of(SocializeAtBell.create(), 2));
 
         if (MCA.platformHelper.isModLoaded("immersive_melodies")) {
@@ -783,7 +792,7 @@ public class VillagerTasksMCA {
                                 Pair.of(InteractWith.of(EntitiesMCA.FEMALE_VILLAGER, 8, MemoryModuleType.INTERACTION_TARGET, speedModifier, 2), 2),
                                 Pair.of(InteractWith.of(EntitiesMCA.MALE_VILLAGER, 8, MemoryModuleType.INTERACTION_TARGET, speedModifier, 2), 2),
                                 Pair.of(InteractWith.of(EntityType.CAT, 8, MemoryModuleType.INTERACTION_TARGET, speedModifier, 2), 1),
-                                Pair.of(VillageBoundRandomStroll.create(speedModifier), 1),
+                                Pair.of(new VillagerStrollTask(VillageBoundRandomStroll.create(speedModifier)), 1),
                                 Pair.of(SetWalkTargetFromLookTarget.create(speedModifier, 2), 1),
                                 Pair.of(new JumpOnBed(speedModifier), 1),
                                 Pair.of(new DoNothing(30, 60), 1)
@@ -867,11 +876,49 @@ public class VillagerTasksMCA {
     }
 
     private static ImmutableList<Pair<Integer, ? extends BehaviorControl<? super VillagerEntityMCA>>> getAdventurerPackage(float speedModifier) {
+        var daytime = new RunOne<VillagerEntityMCA>(
+                ImmutableMap.of(MemoryModuleType.ATTACK_TARGET, MemoryStatus.VALUE_ABSENT),
+                ImmutableList.of(
+                        Pair.of(InteractWith.of(EntitiesMCA.FEMALE_VILLAGER, 8, v -> true, v -> !v.isSleeping(),
+                                MemoryModuleType.INTERACTION_TARGET, speedModifier, 2), 1),
+                        Pair.of(InteractWith.of(EntitiesMCA.MALE_VILLAGER, 8, v -> true, v -> !v.isSleeping(),
+                                MemoryModuleType.INTERACTION_TARGET, speedModifier, 2), 1),
+                        Pair.of(InteractWith.of(EntityType.CAT, 8, MemoryModuleType.INTERACTION_TARGET, speedModifier, 2), 1),
+                        Pair.of(new VillagerStrollTask(VillageBoundRandomStroll.create(speedModifier)), 3),
+                        Pair.of(new EnterBuildingTask("inn", speedModifier), 2),
+                        Pair.of(SetWalkTargetFromLookTarget.create(speedModifier, 2), 1),
+                        Pair.of(new DoNothing(30, 60), 2)));
+        var evening = new RunOne<VillagerEntityMCA>(ImmutableList.of(
+                Pair.of(new EnterBuildingTask("inn", speedModifier), 1),
+                Pair.of(new DoNothing(30, 60), 1)));
+        return ImmutableList.of(
+                // A villager may fall asleep after a social approach has already started.
+                Pair.of(0, EraseMemoryIf.<VillagerEntityMCA>create(v -> tracksSleeper(
+                        v.getBrain().getMemory(MemoryModuleType.LOOK_TARGET).orElse(null)), MemoryModuleType.LOOK_TARGET)),
+                Pair.of(0, EraseMemoryIf.<VillagerEntityMCA>create(v -> tracksSleeper(
+                        v.getBrain().getMemory(MemoryModuleType.WALK_TARGET).orElseThrow().getTarget()), MemoryModuleType.WALK_TARGET)),
+                Pair.of(5, new ConditionalTask<>(daytime, v -> !isInnEvening(v))),
+                Pair.of(5, new ConditionalTask<>(evening, VillagerTasksMCA::isInnEvening)),
+                Pair.of(99, updateScheduleOutsidePanic())
+        );
+    }
+
+    private static boolean isInnEvening(VillagerEntityMCA guest) {
+        long time = guest.level().getOverworldClockTime() % 24000L;
+        return time >= SchedulesMCA.EVENING && time < SchedulesMCA.BEDTIME;
+    }
+
+    private static boolean tracksSleeper(PositionTracker position) {
+        return position instanceof EntityTracker tracker
+                && tracker.getEntity() instanceof LivingEntity target && target.isSleeping();
+    }
+
+    private static ImmutableList<Pair<Integer, ? extends BehaviorControl<? super VillagerEntityMCA>>> getWandererPackage(float speedModifier) {
         return ImmutableList.of(
                 Pair.of(5, InteractWith.of(EntitiesMCA.FEMALE_VILLAGER, 8, MemoryModuleType.INTERACTION_TARGET, speedModifier, 2)),
                 Pair.of(5, InteractWith.of(EntitiesMCA.MALE_VILLAGER, 8, MemoryModuleType.INTERACTION_TARGET, speedModifier, 2)),
                 Pair.of(5, InteractWith.of(EntityType.CAT, 8, MemoryModuleType.INTERACTION_TARGET, speedModifier, 2)),
-                Pair.of(5, VillageBoundRandomStroll.create(speedModifier)),
+                Pair.of(5, new VillagerStrollTask(VillageBoundRandomStroll.create(speedModifier))),
                 Pair.of(5, SetWalkTargetFromLookTarget.create(speedModifier, 2)),
                 Pair.of(5, new EnterBuildingTask("inn", 0.5f))
         );
@@ -879,8 +926,9 @@ public class VillagerTasksMCA {
 
     private static ImmutableList<Pair<Integer, ? extends BehaviorControl<? super VillagerEntityMCA>>> getMercenaryPackage(float speedModifier) {
         return ImmutableList.of(
-                Pair.of(5, VillageBoundRandomStroll.create(speedModifier)),
-                Pair.of(5, SetWalkTargetFromLookTarget.create(speedModifier, 2))
+                Pair.of(5, new VillagerStrollTask(VillageBoundRandomStroll.create(speedModifier))),
+                Pair.of(5, SetWalkTargetFromLookTarget.create(speedModifier, 2)),
+                Pair.of(99, updateScheduleOutsidePanic())
         );
     }
 

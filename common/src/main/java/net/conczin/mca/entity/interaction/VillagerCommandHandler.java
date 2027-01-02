@@ -9,9 +9,12 @@ import net.conczin.mca.entity.ai.MoveState;
 import net.conczin.mca.entity.ai.Traits;
 import net.conczin.mca.entity.ai.relationship.AgeState;
 import net.conczin.mca.entity.ai.relationship.RelationshipState;
+import net.conczin.mca.network.Network;
+import net.conczin.mca.network.s2c.InteractionDialogueResponse;
 import net.conczin.mca.registry.CriterionMCA;
 import net.conczin.mca.registry.ItemsMCA;
 import net.conczin.mca.registry.ProfessionsMCA;
+import net.conczin.mca.resources.data.dialogue.Question;
 import net.conczin.mca.server.world.data.FamilyTree;
 import net.conczin.mca.server.world.data.FamilyTreeNode;
 import net.conczin.mca.server.world.data.PlayerSaveData;
@@ -40,8 +43,11 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.UUID;
 
 public class VillagerCommandHandler extends EntityCommandHandler<VillagerEntityMCA> {
     enum ProcreateDecision {
@@ -50,6 +56,11 @@ public class VillagerCommandHandler extends EntityCommandHandler<VillagerEntityM
         TOO_SOON,
         START
     }
+
+    /**
+     * The dialogue question each player has to answer.
+     */
+    private final Map<UUID, String> pendingQuestions = new HashMap<>();
 
     public VillagerCommandHandler(VillagerEntityMCA entity) {
         super(entity);
@@ -67,6 +78,35 @@ public class VillagerCommandHandler extends EntityCommandHandler<VillagerEntityM
 
     private static boolean canRideMount(Entity mount) {
         return mount.getPassengers().size() < (mount instanceof Camel || mount instanceof AbstractBoat ? 2 : 1);
+    }
+
+    @Override
+    public void stopInteracting() {
+        if (interactingPlayer instanceof ServerPlayer player) {
+            clearPendingQuestion(player);
+        }
+        super.stopInteracting();
+    }
+
+    public void stopInteracting(ServerPlayer player) {
+        if (interactingPlayer == player) {
+            stopInteracting();
+        } else {
+            clearPendingQuestion(player);
+        }
+    }
+
+    public void askQuestion(ServerPlayer player, Question question) {
+        pendingQuestions.put(player.getUUID(), question.getName());
+        Network.sendToPlayer(new InteractionDialogueResponse(question, player, entity), player);
+    }
+
+    public boolean isQuestionPending(ServerPlayer player, String question) {
+        return question.equals(pendingQuestions.get(player.getUUID()));
+    }
+
+    public void clearPendingQuestion(ServerPlayer player) {
+        pendingQuestions.remove(player.getUUID());
     }
 
     static String[] splitCommand(String command) {

@@ -990,6 +990,8 @@ public final class SavedDataDiskRecoveryGameTests {
                         "player save lost its unreadable guard");
             }
         } finally {
+            // Complete any scheduled saved-data writes before removing the test fixture.
+            world.getDataStorage().saveAndJoin();
             Files.deleteIfExists(file);
         }
     }

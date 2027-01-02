@@ -29,6 +29,10 @@
               "constraints": "toddler"
             },
             {
+              "chance": -100,
+              "constraints": "family"
+            },
+            {
               "chance": 100,
               "rank": "peasant"
             },

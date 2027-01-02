@@ -5,6 +5,7 @@ import net.conczin.mca.entity.VillagerEntityMCA;
 import net.conczin.mca.entity.ai.PathingBlockInteraction;
 import net.conczin.mca.entity.ai.brain.WalkTargetFailureMemory;
 import net.conczin.mca.entity.ai.brain.tasks.ExtendedWalkTowardsTask;
+import net.conczin.mca.entity.ai.brain.tasks.VillagerStrollTask.StrollWalkTarget;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
@@ -513,6 +514,16 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
         WalkTarget walkTarget = this.mob.getBrain()
                 .getMemoryInternal(MemoryModuleType.WALK_TARGET)
                 .orElse(null);
+        if (walkTarget instanceof StrollWalkTarget && targets.size() == 1
+                && targets.contains(walkTarget.getTarget().currentBlockPosition())) {
+            var evaluator = (MCAWalkNodeEvaluator) this.nodeEvaluator;
+            evaluator.setStrolling(true);
+            try {
+                return super.createPath(targets, radiusOffset, above, reachRange, ordinaryPathLength);
+            } finally {
+                evaluator.setStrolling(false);
+            }
+        }
         if (!targetsCurrentPersistentWalkTarget(targets, walkTarget)) {
             return super.createPath(targets, radiusOffset, above, reachRange, ordinaryPathLength);
         }
@@ -961,11 +972,11 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
             return true;
         }
         Path activePath = this.path;
-        if (!super.shouldRecomputePath(changed)) {
-            return false;
-        }
+        if (activePath == null || activePath.isDone() || this.hasDelayedRecomputation) return false;
+        boolean inRange = super.shouldRecomputePath(changed);
+        if (!inRange && !coversJumpTakeoff(activePath, changed)) return false;
         boolean shouldRecompute;
-        if (activePath == null || !activePath.canReach()) {
+        if (!activePath.canReach()) {
             // Other changes outside a partial path can make its destination reachable.
             shouldRecompute = true;
         } else if (before != null && after != null && isOnlyOpenToggle(before, after)
@@ -999,6 +1010,20 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
             PathRequestDiagnostics.recordBlockRecompute(this.mob, changed, activePath);
         }
         return shouldRecompute;
+    }
+
+    // The next node may be the takeoff or, just after advancing, the landing. Vanilla's shrinking
+    // radius can miss the space above the takeoff in either case. Compare raw nodes in path space.
+    private boolean coversJumpTakeoff(Path route, BlockPos changed) {
+        if (!route.canReach()) return false;
+        int next = route.getNextNodeIndex();
+        for (int i = Math.max(0, next - 1); i <= next && i + 1 < route.getNodeCount(); i++) {
+            Node from = route.getNode(i);
+            if (from.x != changed.getX() || from.z != changed.getZ() || changed.getY() <= from.y) continue;
+            Node to = route.getNode(i + 1);
+            if (to.y > from.y && changed.getY() < to.y + this.mob.getBbHeight()) return true;
+        }
+        return false;
     }
 
     private static boolean isOnlyOpenToggle(BlockState before, BlockState after) {
@@ -1627,7 +1652,16 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
     @Override
     protected void doStuckDetection(Vec3 position) {
         if (this.path != null && !this.path.isDone()) {
-            if (!this.path.getNextNodePos().equals(this.timeoutCachedNode)) {
+            BlockPos next = this.path.getNextNodePos();
+            // The waypoint can advance this tick. Check the step vanilla is about to send to MoveControl,
+            // even while its normal block-update recalculation is delayed.
+            if (this.hasDelayedRecomputation && this.mob.onGround() && next.getY() > this.mob.getBlockY()
+                    && !this.mob.onClimbable() && !this.climbTraversal.ownsMovement(this.path, this.tick)
+                    && this.level.getBlockState(next).isCollisionShapeFullBlock(this.level, next)) {
+                replanAfterFall(this.path);
+                return;
+            }
+            if (!next.equals(this.timeoutCachedNode)) {
                 // Vanilla accumulates this timer across waypoints. Long MCA routes
                 // then time out despite steady progress; time only the current node.
                 // Keep vanilla's separate physical-progress check and stalled-node limit.
@@ -1678,6 +1712,14 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
 
         int currentIndex = path.getNextNodeIndex();
         int verticalGap = next.getY() - feet.getY();
+        if (-verticalGap >= this.mob.getMaxFallDistance() && !this.climbTraversal.isClimbable(next)
+                && !this.level.getFluidState(next).is(FluidTags.WATER)
+                && this.mob.getY() - getStandingPosition(next, path.getNextEntityPos(this.mob)).y
+                        > this.mob.getMaxFallDistance() + 2 * PathNodeGeometry.FLOOR_EPSILON) {
+            // A route planned during a hop starts from the ground below it. Landing higher makes its safe drop too long.
+            replanAfterFall(path);
+            return;
+        }
         if (currentIndex == 0 && next.equals(feet.above())
                 && next.getY() - this.mob.getY() >= 1.0D && !this.mob.isInLiquid()) {
             // Arrival checks the node height; passable plants can put the movement floor lower.
@@ -1690,13 +1732,16 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
                 return;
             }
         }
-        if (verticalGap < FALL_RESYNC_MIN_VERTICAL_DROP) {
+        // A wall is one cell high but stands a block and a half tall, so a one-cell gap can still be too high to jump.
+        boolean tooHighToJump = verticalGap > 0 && getStandingPosition(next, path.getNextEntityPos(this.mob)).y - this.mob.getY()
+                > PathNodeGeometry.jumpHeight(this.mob) + PathNodeGeometry.FLOOR_EPSILON;
+        if (!tooHighToJump && verticalGap < FALL_RESYNC_MIN_VERTICAL_DROP) {
             return;
         }
 
         // Partial-height floors quantize blockPosition downward although the physical body
         // has not fallen two blocks. Preserve the unreached raised waypoint in that case.
-        if (next.getY() - this.mob.getBoundingBox().minY < FALL_RESYNC_MIN_VERTICAL_DROP) {
+        if (!tooHighToJump && next.getY() - this.mob.getBoundingBox().minY < FALL_RESYNC_MIN_VERTICAL_DROP) {
             return;
         }
 
