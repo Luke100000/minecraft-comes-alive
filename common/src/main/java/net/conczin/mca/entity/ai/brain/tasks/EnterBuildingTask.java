@@ -8,6 +8,7 @@ import net.conczin.mca.resources.data.BuildingType;
 import net.conczin.mca.server.world.data.Building;
 import net.conczin.mca.server.world.data.RoomTypeResolver;
 import net.conczin.mca.server.world.data.Village;
+import net.conczin.mca.util.WorldUtils;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
@@ -81,6 +82,9 @@ public class EnterBuildingTask extends Behavior<VillagerEntityMCA> {
     }
 
     protected List<Building> getMatchingBuildings(VillagerEntityMCA villager, String buildingType) {
+        if ("inn".equals(buildingType) && villager.isInnGuest()) {
+            return villager.getResidency().getGuestInn().map(List::of).orElse(List.of());
+        }
         return getMatchingBuildings(villager, getCandidateBuildings(villager), buildingType);
     }
 
@@ -115,8 +119,10 @@ public class EnterBuildingTask extends Behavior<VillagerEntityMCA> {
                 .map(village -> village.getEffectiveFloorCells(b))
                 .orElseGet(b::getFloorCells);
         if (!effectiveFloorCells.isEmpty()) {
+            boolean guest = villager.isInnGuest();
             List<BlockPos> floorTargets = effectiveFloorCells.stream()
-                    .filter(pos -> isGoodFloorWalkTarget(world, villager, pos))
+                    .filter(pos -> (!guest || WorldUtils.isBlockLoaded(world, pos))
+                            && isGoodFloorWalkTarget(world, villager, pos))
                     .toList();
             if (floorTargets.isEmpty()) {
                 return Optional.empty();
@@ -207,13 +213,12 @@ public class EnterBuildingTask extends Behavior<VillagerEntityMCA> {
     protected Optional<BlockPos> getPositionInAvailableBuilding(VillagerEntityMCA villager, List<Building> matching,
                                                                  String buildingType) {
         selectedBuildingType = buildingType;
+        boolean guest = villager.isInnGuest();
         for (Building candidate : matching) {
+            if (guest && isInsideBuilding(candidate, villager)) break;
             Optional<BlockPos> position = getRandomPositionIn(candidate, villager.level(), villager);
             if (position.isPresent()) {
-                if (isInsideBuilding(candidate, villager)) {
-                    return Optional.empty();
-                }
-                return position;
+                return !guest && isInsideBuilding(candidate, villager) ? Optional.empty() : position;
             }
         }
         if (!matching.isEmpty()) {

@@ -21,6 +21,7 @@ import net.conczin.mca.neoforge.gametest.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.conczin.mca.neoforge.gametest.AfterBatch;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
 
 import net.minecraft.world.entity.schedule.Activity;
@@ -385,6 +386,47 @@ public final class CreeperSafetyGameTests {
                     projectile -> projectile.getOwner() == villager).isEmpty(), "no projectile may be fired at creeper");
             helper.succeed();
         } finally { SensorTestFixtures.restore(helper); villager.discard(); creeper.discard(); }
+    }
+
+    @GameTest(batch = "mca_configured_threats", templateNamespace = "mca", template = "gametest/isolated_ai_arena", timeoutTicks = 200)
+    public static void villagersFleeFromConfiguredEntities(GameTestHelper helper) {
+        var config = Config.getInstance();
+        var previous = config.villagersFleeFromEntities;
+        var villager = villager(helper);
+        var cow = helper.spawn(EntityTypes.COW, new BlockPos(59, 2, 56));
+        var zombie = helper.spawn(EntityTypes.ZOMBIE, new BlockPos(56, 2, 59));
+        cow.setNoAi(true);
+        zombie.setNoAi(true);
+        var threats = new ConfiguredHostilesSensor();
+        try {
+            helper.assertTrue(!threats.isMatchingEntity(helper.getLevel(), villager, cow) && threats.isMatchingEntity(helper.getLevel(), villager, zombie),
+                    "the default config must keep the vanilla threats");
+            config.villagersFleeFromEntities = Map.of("minecraft:cow", 2, "minecraft:zombie", 0);
+            helper.assertTrue(!threats.isMatchingEntity(helper.getLevel(), villager, cow), "the cow is still beyond its configured distance");
+            helper.assertTrue(!threats.isMatchingEntity(helper.getLevel(), villager, zombie), "a distance of zero must ignore the entity");
+            zombie.discard();
+            config.villagersFleeFromEntities = Map.of("minecraft:cow", 8);
+        } catch (RuntimeException e) {
+            config.villagersFleeFromEntities = previous;
+            throw e;
+        }
+        // From here on the real brain has to notice the cow on its own.
+        villager.refreshBrain(helper.getLevel());
+        villager.setNoAi(false);
+        helper.onEachTick(() -> {
+            if (villager.getBrain().isActive(Activity.PANIC) && villager.distanceTo(cow) > 6) {
+                config.villagersFleeFromEntities = previous;
+                SensorTestFixtures.restore(helper);
+                villager.discard();
+                cow.discard();
+                helper.succeed();
+            }
+        });
+    }
+
+    @AfterBatch(batch = "mca_configured_threats")
+    public static void resetConfiguredThreats(ServerLevel level) {
+        Config.getInstance().villagersFleeFromEntities = Map.of();
     }
 
     private static void scanThreats(GameTestHelper helper, VillagerEntityMCA villager) {

@@ -293,6 +293,7 @@
   "childp.interaction.sethome.success/8": "Is this all mine?!",
   "childp.interaction.sethome.success/9": "Can you help me decorate it more later!",
   "child.interaction.sethome.success/1": "ฉันว่ามันเจ๋งดี",
+  "interaction.sethome.already_assigned/1": "This is already my home; I'll keep it as my assigned home.",
   "interaction.sethome.temporary/1": "ขอบคุณ แต่ฉันคงไม่อยู่ที่นี่นาน",
   "interaction.sethome.temporary/2": "ที่นี่ดูดีนะ %1$s, แต่ฉันแค่แวะผ่านมาเท่านั้น",
   "interaction.sethome.temporary/3": "ฉันอยู่นานกว่านี้ไม่ได้จริงๆ ไว้คราวหลังนะ",

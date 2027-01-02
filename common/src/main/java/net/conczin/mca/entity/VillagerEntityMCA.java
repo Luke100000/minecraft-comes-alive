@@ -71,6 +71,7 @@ import net.minecraft.world.entity.ai.behavior.SetWalkTargetAwayFrom;
 import net.minecraft.world.entity.ai.control.BodyRotationControl;
 import net.minecraft.world.entity.ai.memory.MemoryModuleType;
 import net.minecraft.world.entity.ai.memory.WalkTarget;
+import net.minecraft.world.entity.schedule.Activity;
 import net.minecraft.world.entity.ai.navigation.PathNavigation;
 import net.minecraft.world.entity.animal.equine.AbstractHorse;
 import net.minecraft.world.entity.animal.golem.IronGolem;
@@ -196,9 +197,6 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
         inventory.addListener(this::onInvChange);
         this.moveControl = new MCAMoveControl<>(this);
         genetics.setGender(gender);
-        this.setPathfindingMalus(PathType.WATER_BORDER, 8.0F);
-        this.setPathfindingMalus(PathType.TRAPDOOR, 8.0F);
-        this.setPathfindingMalus(PathType.ON_TOP_OF_TRAPDOOR, 8.0F);
         this.setPathfindingMalus(PathType.WATER, 16.0F);
         refreshDimensions();
     }
@@ -457,6 +455,10 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
 
     public final VillagerProfession getProfession() {
         return getVillagerData().profession().value();
+    }
+
+    public boolean isInnGuest() {
+        return getProfession() == ProfessionsMCA.ADVENTURER || getProfession() == ProfessionsMCA.CULTIST;
     }
 
     public final void setProfession(VillagerProfession profession) {
@@ -1503,6 +1505,11 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
         return moveControl instanceof MCAMoveControl control && control.sneakToEdge(support, face);
     }
 
+    /** Walks to the middle of the block the villager already stands on. Call each tick; false once there, or if it can't. */
+    public boolean stepToCenter(BlockPos feet) {
+        return moveControl instanceof MCAMoveControl control && control.stepToCenter(feet);
+    }
+
     public boolean isSneakingOn(BlockPos support) {
         return moveControl instanceof MCAMoveControl control && control.isSneakingOn(support);
     }
@@ -2351,6 +2358,7 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
                     stopSleeping();
                 }
                 releasePoi(MemoryModuleType.HOME);
+                releasePoi(MemoryModuleType.MEETING_POINT);
                 residency.clearGuestHomeClaims();
                 this.discard();
             }
@@ -2366,6 +2374,19 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
     }
 
     public void makeMercenary() {
+        if (isInnGuest()) {
+            var brain = getBrain();
+            var meeting = brain.getMemory(MemoryModuleType.MEETING_POINT);
+            var walk = brain.getMemory(MemoryModuleType.WALK_TARGET).map(WalkTarget::getTarget).orElse(null);
+            if (walk instanceof PersistentPathTarget trip && trip.isRequiredFor(Activity.IDLE)
+                    || walk instanceof BlockPosTracker && brain.isActive(Activity.MEET)
+                    && meeting.filter(p -> p.pos().equals(walk.currentBlockPosition())).isPresent()) {
+                brain.eraseMemory(MemoryModuleType.WALK_TARGET);
+                if (brain.isMemoryValue(MemoryModuleType.LOOK_TARGET, walk)) brain.eraseMemory(MemoryModuleType.LOOK_TARGET);
+            }
+            releasePoi(MemoryModuleType.MEETING_POINT);
+            brain.eraseMemory(MemoryModuleType.MEETING_POINT);
+        }
         setProfession(ProfessionsMCA.MERCENARY);
 
         inventory.addItem(new ItemStack(Items.IRON_SWORD));

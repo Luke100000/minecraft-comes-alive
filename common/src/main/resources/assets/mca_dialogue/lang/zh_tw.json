@@ -293,6 +293,7 @@
   "childp.interaction.sethome.success/8": "這都是我的？！",
   "childp.interaction.sethome.success/9": "你以後可以幫我多裝飾一點嗎！",
   "child.interaction.sethome.success/1": "我猜這很酷。",
+  "interaction.sethome.already_assigned/1": "This is already my home; I'll keep it as my assigned home.",
   "interaction.sethome.temporary/1": "謝謝，但我不會在這裡待太久。",
   "interaction.sethome.temporary/2": "這個地方看起來很不錯， %1$s，但我只是路過。",
   "interaction.sethome.temporary/3": "我真的不能待太久，也許下次吧。",

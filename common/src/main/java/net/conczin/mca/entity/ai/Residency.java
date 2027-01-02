@@ -7,6 +7,7 @@ import net.conczin.mca.entity.ai.brain.WalkTargetFailureMemory;
 import net.conczin.mca.entity.ai.brain.tasks.ExtendedWalkTowardsTask;
 import net.conczin.mca.entity.ai.navigation.BedApproachTarget;
 import net.conczin.mca.entity.ai.navigation.MCAGroundPathNavigation;
+import net.conczin.mca.server.world.data.Building;
 import net.conczin.mca.server.world.data.GraveyardManager;
 import net.conczin.mca.server.world.data.Village;
 import net.conczin.mca.server.world.data.VillageManager;
@@ -467,12 +468,23 @@ public class Residency {
 
     /** Evaluate the bed's registered room, even if the villager is closer to a different village. */
     public boolean canClaimNewHome(VillageManager manager, BlockPos candidate) {
-        var villages = manager.findVillages(village -> village.isWithinBorder(candidate, 0));
-        if (entity.requiresHome()) {
-            return villages.allMatch(village -> village.isPositionValidBed(candidate));
-        }
-        return villages.anyMatch(village -> village.getBuildingAt(candidate)
-                .map(village::getEffectiveBuildingType).filter(type -> type.name().equals("inn")).isPresent());
+        if (!entity.requiresHome()) return innAt(manager, candidate).isPresent();
+        return manager.findVillages(village -> village.isWithinBorder(candidate, 0))
+                .allMatch(village -> village.isPositionValidBed(candidate));
+    }
+
+    /** A guest's bed identifies its room without making the guest a resident. */
+    public Optional<Building> getGuestInn() {
+        if (!(entity.level() instanceof ServerLevel level)) return Optional.empty();
+        return getHome().filter(home -> home.dimension() == level.dimension() && WorldUtils.isBlockLoaded(level, home.pos()))
+                .flatMap(home -> innAt(VillageManager.get(level), home.pos()));
+    }
+
+    private static Optional<Building> innAt(VillageManager manager, BlockPos bed) {
+        return manager.findVillages(village -> village.isWithinBorder(bed, 0))
+                .flatMap(village -> village.getBuildingAt(bed)
+                        .filter(room -> village.getEffectiveBuildingType(room).name().equals("inn")).stream())
+                .findFirst();
     }
 
     private static boolean hasHomeTicket(PoiManager pois, BlockPos pos) {

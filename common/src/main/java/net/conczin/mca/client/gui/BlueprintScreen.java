@@ -478,12 +478,11 @@ public class BlueprintScreen extends ExtendedScreen {
     }
 
     @Override
-    public void extractRenderState(GuiGraphicsExtractor context, int sizeX, int sizeY, float offset) {
-        super.extractRenderState(context, sizeX, sizeY, offset);
+    public void extractRenderState(GuiGraphicsExtractor context, int mouseX, int mouseY, float offset) {
+        super.extractRenderState(context, mouseX, mouseY, offset);
 
-        assert minecraft != null;
-        this.mouseX = (int) (minecraft.mouseHandler.xpos() * width / minecraft.getWindow().getWidth());
-        this.mouseY = (int) (minecraft.mouseHandler.ypos() * height / minecraft.getWindow().getHeight());
+        this.mouseX = mouseX;
+        this.mouseY = mouseY;
 
         switch (page) {
             case "waiting" ->

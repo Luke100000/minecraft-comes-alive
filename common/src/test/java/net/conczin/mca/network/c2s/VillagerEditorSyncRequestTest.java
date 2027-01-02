@@ -9,6 +9,39 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class VillagerEditorSyncRequestTest {
     @Test
+    void anExplicitCustomNameResetClearsTheOldNameWithoutChangingOtherData() {
+        CompoundTag stored = new CompoundTag();
+        stored.putString("CustomName", "\"Arturo\"");
+        stored.putInt("DespawnDelay", 42);
+        CompoundTag appearance = new CompoundTag();
+        appearance.putBoolean("Slim", true);
+        stored.put("MCAData", appearance);
+        CompoundTag outgoing = new CompoundTag();
+        outgoing.putString("CustomName", "");
+
+        CompoundTag merged = VillagerEditorSyncRequest.mergeAllowedEditorPatch(stored,
+                VillagerEditorSyncRequest.createEditorPatch(outgoing));
+
+        assertFalse(merged.contains("CustomName"));
+        assertEquals(42, merged.getIntOr("DespawnDelay", 0));
+        assertEquals(appearance, merged.getCompound("MCAData").orElseThrow());
+        assertEquals("\"Arturo\"", stored.getString("CustomName").orElseThrow());
+    }
+
+    @Test
+    void aPatchWithoutNameDoesNotClearTheSavedName() {
+        CompoundTag stored = new CompoundTag();
+        stored.putString("CustomName", "\"Arturo\"");
+        CompoundTag outgoing = new CompoundTag();
+        outgoing.putBoolean("Slim", true);
+
+        CompoundTag merged = VillagerEditorSyncRequest.mergeAllowedEditorPatch(stored,
+                VillagerEditorSyncRequest.createEditorPatch(outgoing));
+
+        assertEquals("\"Arturo\"", merged.getString("CustomName").orElseThrow());
+    }
+
+    @Test
     void editorPatchPreservesSlimAppearanceFlag() {
         CompoundTag source = new CompoundTag();
         source.putBoolean("Slim", true);

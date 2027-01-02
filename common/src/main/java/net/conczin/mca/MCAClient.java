@@ -54,7 +54,7 @@ public class MCAClient {
     }
 
     public static Optional<VillagerLike<?>> getPlayerData(UUID uuid) {
-        if (!isPlayerRendererAllowed() && !needsPlayerDataForDimensions()) {
+        if (!Config.getServerConfig().scalePlayerHitboxWithSizeAndWidth && !isPlayerRendererAllowed()) {
             return Optional.empty();
         }
 
@@ -87,6 +87,16 @@ public class MCAClient {
             return pack.packId().contains("MCAVoices");
         });
         return !isTTSPackActive && Minecraft.getInstance().options.languageCode.equals("en_us") && !Config.getInstance().enableOnlineTTS;
+    }
+
+    public static float scalePlayerEyeHeight(UUID uuid, float original) {
+        if (!Config.getInstance().scaleEyeHeightWithPlayerHeight
+                || Config.getServerConfig().scalePlayerHitboxWithSizeAndWidth) {
+            return original;
+        }
+        return getRenderedGeneticsPlayerData(uuid)
+                .map(villager -> original * villager.getVisualVerticalScaleFactor())
+                .orElse(original);
     }
 
     public static boolean useGeneticsRenderer(UUID uuid) {
@@ -180,16 +190,11 @@ public class MCAClient {
         }
 
         for (Player player : client.level.players()) {
-            if (needsPlayerDataForDimensions()) {
-                getPlayerData(player.getUUID());
+            if (Config.getServerConfig().scalePlayerHitboxWithSizeAndWidth) {
+                getOrRequestPlayerData(player.getUUID());
             }
             player.refreshDimensions();
         }
-    }
-
-    private static boolean needsPlayerDataForDimensions() {
-        return Config.getServerConfig().scalePlayerHitboxWithSizeAndWidth
-                || Config.getInstance().scaleEyeHeightWithPlayerHeight;
     }
 
     public static boolean isPlayerRendererAllowed() {

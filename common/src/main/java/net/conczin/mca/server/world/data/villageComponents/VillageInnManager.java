@@ -7,7 +7,9 @@ import net.conczin.mca.registry.ProfessionsMCA;
 import net.conczin.mca.registry.TagsMCA;
 import net.conczin.mca.resources.Names;
 import net.conczin.mca.server.world.data.Village;
+import net.conczin.mca.util.WorldUtils;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.Holder;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
@@ -32,15 +34,27 @@ public class VillageInnManager {
     public void updateInn(ServerLevel world) {
         village.getBuildingsOfType("inn").forEach(b -> {
             if (world.getRandom().nextFloat() < Config.getInstance().adventurerAtInnChancePerMinute) {
-                List<BlockPos> values = new ArrayList<>(village.getEffectiveBlocks(b).values().stream().flatMap(Collection::stream).toList());
+                List<BlockPos> values = new ArrayList<>(village.getEffectiveBlocks(b).values().stream().flatMap(Collection::stream).map(BlockPos::above).toList());
+                if (values.stream().noneMatch(p -> world.isPositionEntityTicking(p) && doesNotSuffocateAt(world, p))) {
+                    // Low ceilings leave no room on top of the furniture.
+                    values = new ArrayList<>(village.getEffectiveFloorCells(b));
+                    values.removeIf(p -> !hasFloorSupport(world, p));
+                }
                 Collections.shuffle(values);
                 for (BlockPos p : values) {
-                    if (trySpawnAdventurer(world, p.above())) {
+                    if (trySpawnAdventurer(world, p)) {
                         break;
                     }
                 }
             }
         });
+    }
+
+    private boolean hasFloorSupport(ServerLevel world, BlockPos pos) {
+        if (!world.isPositionEntityTicking(pos)) return false;
+        BlockPos below = pos.below();
+        var state = WorldUtils.getLoadedBlockState(world, below);
+        return state != null && state.isFaceSturdy(world, below, Direction.UP);
     }
 
     private boolean doesNotSuffocateAt(BlockGetter world, BlockPos pos) {

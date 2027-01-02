@@ -4,6 +4,7 @@ import com.mojang.serialization.MapCodec;
 import net.conczin.mca.MCA;
 import net.conczin.mca.block.TombstoneBlockGameTests;
 import net.conczin.mca.item.ScytheEnchantmentGameTests;
+import net.conczin.mca.item.MatchmakersRingGameTests;
 import net.conczin.mca.entity.VillagerBedAlignmentGameTests;
 import net.conczin.mca.entity.VillagerCarryPositionGameTests;
 import net.conczin.mca.entity.VillagerChildSuffocationGameTests;
@@ -65,11 +66,15 @@ import net.conczin.mca.entity.ai.navigation.StairDoorNavigationGameTests;
 import net.conczin.mca.server.DestinyLocationResolverGameTests;
 import net.conczin.mca.server.PlayerMarriageGameTests;
 import net.conczin.mca.network.BabyNamingValidationGameTests;
+import net.conczin.mca.network.DialogueAnswerGameTests;
+import net.conczin.mca.server.command.ChatAICommandGameTests;
 import net.conczin.mca.network.EditorAuthorizationGameTests;
 import net.conczin.mca.network.VillagerTrackerGameTests;
 import net.conczin.mca.network.WhistleAuthorizationGameTests;
 import net.conczin.mca.server.VillagerLifecycleMaintenanceGameTests;
 import net.conczin.mca.server.command.AdminCooldownGameTests;
+import net.conczin.mca.server.world.data.InnGuestLifecycleGameTests;
+import net.conczin.mca.server.world.data.FloorBatchRefreshGameTests;
 import net.conczin.mca.server.world.data.PlayerSaveDataDimensionGameTests;
 import net.conczin.mca.server.world.data.PlayerSaveDataSafetyGameTests;
 import net.conczin.mca.server.world.data.SavedDataDiskRecoveryGameTests;
@@ -81,6 +86,7 @@ import net.conczin.mca.server.world.data.ReportedFloorInteractionGameTests;
 import net.conczin.mca.server.world.data.ReportedStairHouseGameTests;
 import net.conczin.mca.server.world.data.ConversionOwnershipGameTests;
 import net.conczin.mca.server.world.data.VillageEconomyGameTests;
+import net.conczin.mca.server.world.data.VillageMarriageGameTests;
 import net.conczin.mca.server.world.data.VillageMourningGameTests;
 import net.conczin.mca.server.world.data.VillageInnGameTests;
 import net.conczin.mca.server.world.data.MourningFailureGameTests;
@@ -97,7 +103,6 @@ import net.conczin.mca.entity.ai.navigation.HollowBlockNavigationGameTests;
 import net.conczin.mca.entity.ai.navigation.NavigationOutcomeGameTests;
 import net.conczin.mca.entity.ai.navigation.StairSteppingGameTests;
 import net.conczin.mca.entity.ai.navigation.PathUpdateGameTests;
-import net.conczin.mca.server.world.data.FloorBatchRefreshGameTests;
 import net.minecraft.core.Holder;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.gametest.framework.FunctionGameTestInstance;
@@ -143,6 +148,7 @@ public final class McaGameTestRegistration {
     private static final Identifier ISOLATED_AIR_TEMPLATE = MCA.locate("ported_1_21_1/isolated_air");
     private static final List<Class<?>> TEST_CLASSES = List.of(
             ScytheEnchantmentGameTests.class,
+            MatchmakersRingGameTests.class,
             CreeperSafetyGameTests.class,
             SleepingVillagerSensorGameTests.class,
             ArcherTerrainCombatGameTests.class,
@@ -217,11 +223,14 @@ public final class McaGameTestRegistration {
             HarvestingTaskGameTests.class,
             HuntingTaskGameTests.class,
             BabyNamingValidationGameTests.class,
+            DialogueAnswerGameTests.class,
+            ChatAICommandGameTests.class,
             EditorAuthorizationGameTests.class,
             VillagerTrackerGameTests.class,
             WhistleAuthorizationGameTests.class,
             VillagerLifecycleMaintenanceGameTests.class,
             AdminCooldownGameTests.class,
+            VillageMarriageGameTests.class,
             PlayerSaveDataDimensionGameTests.class,
             PlayerSaveDataSafetyGameTests.class,
             SavedDataDiskRecoveryGameTests.class,
@@ -238,8 +247,9 @@ public final class McaGameTestRegistration {
             MourningFailureGameTests.class
     );
 
-    // Profiling requires a local Spark installation. Only an explicit selector should run it.
-    private static final List<Class<?>> PROFILES = List.of(
+    // Profiles require Spark. The full-day inn investigation needs its own world clock and spawn config.
+    private static final List<Class<?>> EXPLICIT_TESTS = List.of(
+            InnGuestLifecycleGameTests.class,
             McaSparkFullBrainProfileGameTests.class,
             McaSparkPathProfileGameTests.class
     );
@@ -412,7 +422,7 @@ public final class McaGameTestRegistration {
 
     private static Class<?> findClass(String requestedName) {
         Class<?> selected = null;
-        for (Class<?> testClass : java.util.stream.Stream.concat(TEST_CLASSES.stream(), PROFILES.stream()).toList()) {
+        for (Class<?> testClass : java.util.stream.Stream.concat(TEST_CLASSES.stream(), EXPLICIT_TESTS.stream()).toList()) {
             boolean matches = testClass.getSimpleName().equalsIgnoreCase(requestedName)
                     || testClass.getName().equalsIgnoreCase(requestedName);
             if (!matches) continue;

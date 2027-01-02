@@ -156,6 +156,8 @@ public final class PlayerSaveDataSafetyGameTests {
             Config.getInstance().launchIntoDestiny = originalLaunchDestiny;
             ServerInteractionManager.getInstance().clearDestinySession(playerUuid);
             try {
+                // Complete any scheduled saved-data writes before removing the test fixture.
+                overworld.getDataStorage().saveAndJoin();
                 Files.deleteIfExists(saveFile);
             } catch (Exception ignored) {
             }

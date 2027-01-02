@@ -293,6 +293,7 @@
   "childp.interaction.sethome.success/8": "Burası tamamen benim mi?!",
   "childp.interaction.sethome.success/9": "Daha sonra süslememe yardım eder misin!",
   "child.interaction.sethome.success/1": "Sanırsam burası baya havalı bir yer.",
+  "interaction.sethome.already_assigned/1": "This is already my home; I'll keep it as my assigned home.",
   "interaction.sethome.temporary/1": "Teşekkürler, fakat burada uzun süre durmayacağım.",
   "interaction.sethome.temporary/2": "Burası güzel görünüyor %1$s, ama sadece buradan geçiyorum.",
   "interaction.sethome.temporary/3": "Çok uzun süre kalamam, belki başka sefere.",

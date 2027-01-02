@@ -52,6 +52,7 @@ public class Command {
                 .then(register("mail", Command::mail))
                 .then(register("verify").then(Commands.argument("email", StringArgumentType.greedyString()).executes(Command::verify)))
                 .then(register("chatAI")
+                        .requires(source -> canAccessLocalAiCommands(source) || ChatAIContext.canEdit(source))
                         .executes(Command::chatAIHelp)
                         .then(Commands.literal("context").requires(ChatAIContext::canEdit).executes(Command::openChatAIContext))
                         .then(Commands.literal("disable")

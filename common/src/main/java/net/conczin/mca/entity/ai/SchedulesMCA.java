@@ -12,6 +12,9 @@ import java.util.HashMap;
 import java.util.Map;
 
 public interface SchedulesMCA {
+    int EVENING = 11000;
+    int BEDTIME = 12500;
+
     Map<Identifier, EnvironmentAttribute<Activity>> SCHEDULES = new HashMap<>();
 
     EnvironmentAttribute<Activity> DEFAULT = schedule("gameplay/default_villager_activity", Activity.IDLE);

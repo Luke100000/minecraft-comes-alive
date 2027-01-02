@@ -363,11 +363,13 @@ final class SelectedFloorScanner {
         // down than the ceiling ray can reach cannot enclose the selected position.
         int descentLimit = world.isOutsideBuildHeight(seed)
                 ? FloorCeilingResolver.MAX_SCAN_HEIGHT : world.getHeight();
-        while (isOpen(world, seed)) {
-            if (descentLimit-- <= 0 || !ceilings.canReadHeight(below)) return Optional.empty();
-            if (!isOpen(world, below)) break;
-            seed = below;
-            below = seed.below();
+        if (isOpen(world, seed)) {
+            while (true) {
+                if (descentLimit-- <= 0 || !ceilings.canReadHeight(below)) return Optional.empty();
+                if (!isOpen(world, below)) break;
+                seed = below;
+                below = seed.below();
+            }
         }
         if (isLowObstacle(world, below)) {
             Optional<SurfaceCell> underlying = inspectSurfaceCell(world, below, ceilings, true);

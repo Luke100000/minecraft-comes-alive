@@ -33,6 +33,33 @@ class VillagerLayerVisibilityTest {
     }
 
     @Test
+    void addonVisibleMaterialDoesNotOverrideInvisibilityOrOutline() {
+        FamilyTreeTestSupport.bootstrapMinecraft();
+        var texture = Identifier.parse("test:overlay");
+        var model = new net.conczin.mca.client.model.VillagerOverlayModel(LayerDefinition.create(
+                net.conczin.mca.client.model.MCAModelGeometry.overlayData(CubeDeformation.NONE, false), 64, 64).bakeRoot(), false);
+        var layer = new VillagerLayer(null, model) {
+            @Override
+            protected net.minecraft.client.renderer.rendertype.RenderType visibleRenderType(
+                    net.minecraft.client.renderer.entity.state.AvatarRenderState state, Identifier id) {
+                return RenderTypes.entityTranslucent(id);
+            }
+
+            @Override
+            protected void renderFinal(com.mojang.blaze3d.vertex.PoseStack poseStack,
+                    net.minecraft.client.renderer.SubmitNodeCollector collector, int light,
+                    net.minecraft.client.renderer.entity.state.AvatarRenderState state,
+                    net.conczin.mca.client.render.VillagerVisuals visuals, float tickDelta, Visibility visibility) {
+            }
+        };
+        var state = new net.minecraft.client.renderer.entity.state.AvatarRenderState();
+        assertSame(RenderTypes.entityTranslucent(texture), layer.resolveRenderType(texture, Visibility.VISIBLE, layer.visibleRenderType(state, texture)));
+        assertSame(RenderTypes.entityTranslucentCullItemTarget(texture), layer.resolveRenderType(texture, Visibility.TRANSLUCENT, layer.visibleRenderType(state, texture)));
+        assertSame(RenderTypes.outline(texture), layer.resolveRenderType(texture, Visibility.OUTLINE, layer.visibleRenderType(state, texture)));
+        assertNull(layer.resolveRenderType(texture, Visibility.HIDDEN, layer.visibleRenderType(state, texture)));
+    }
+
+    @Test
     void villagerModelsUseCutoutInsteadOfTranslucentWhenOpaque() {
         FamilyTreeTestSupport.bootstrapMinecraft();
         var texture = Identifier.parse("test:skin");

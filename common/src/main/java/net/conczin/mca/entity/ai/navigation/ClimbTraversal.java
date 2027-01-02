@@ -6,6 +6,7 @@ import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.ScaffoldingBlock;
 import net.minecraft.world.level.pathfinder.Node;
 import net.minecraft.world.level.pathfinder.Path;
 import net.minecraft.world.phys.Vec3;
@@ -296,7 +297,7 @@ final class ClimbTraversal {
                         ? EXIT_VERTICAL_BIAS
                         : UPWARD_EXIT_CLEARANCE_SPEED;
                 controlledY = Math.max(controlledY, minimumUpwardSpeed);
-            } else if (isLowerExit(context) && !landsOnAdjacentScaffoldTop(context)) {
+            } else if (isLowerExit(context) && !landsOnAdjacentScaffoldTop(context, -1)) {
                 controlledY = Math.min(controlledY, -EXIT_VERTICAL_BIAS);
             }
         }
@@ -304,14 +305,15 @@ final class ClimbTraversal {
         return controlledY;
     }
 
-    private boolean landsOnAdjacentScaffoldTop(Context context) {
+    private boolean landsOnAdjacentScaffoldTop(Context context, int rise) {
         BlockPos from = context.climbableNode().asBlockPos();
         BlockPos landing = context.targetNode().asBlockPos();
-        // Let the clamped approach stop at the top plate instead of forcing a descent through it.
-        return from.getY() == landing.getY() + 1 && from.distManhattan(landing) == 2
-                && this.level.getBlockState(from).is(Blocks.SCAFFOLDING)
-                && this.level.getBlockState(landing).isAir()
-                && this.level.getBlockState(landing.below()).is(Blocks.SCAFFOLDING);
+        if (landing.getY() - from.getY() != rise || from.distManhattan(landing) != 2
+                || !this.level.getBlockState(from).is(Blocks.SCAFFOLDING)
+                || !this.level.getBlockState(landing).isAir()) return false;
+        var support = this.level.getBlockState(landing.below());
+        // A hanging frame accepts a landing from above but its bottom plate blocks entry from below.
+        return support.is(Blocks.SCAFFOLDING) && (rise < 0 || !support.getValue(ScaffoldingBlock.BOTTOM));
     }
 
     private boolean ownsMotion(Context context) {
@@ -362,7 +364,10 @@ final class ClimbTraversal {
                 && context.targetNode().y == context.climbableNode().y) {
             return hasReachedHeight(targetY, context.verticalDirection(), DESCENT_NODE_TOLERANCE);
         }
-        return isAtExitHeight(context, targetY);
+        // The evaluator lets a climber enter the next open frame before rising above a capped shaft.
+        return isAtExitHeight(context, targetY)
+                || context.verticalDirection() > 0 && this.mob.getY() >= targetY - 1.0D
+                && landsOnAdjacentScaffoldTop(context, 1);
     }
 
     private boolean hasReachedHeight(double targetY, int verticalDirection, double tolerance) {
