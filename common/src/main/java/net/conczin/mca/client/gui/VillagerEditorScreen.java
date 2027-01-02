@@ -2136,8 +2136,8 @@ public class VillagerEditorScreen extends Screen implements AppearanceCatalogUpd
                 return true;
             }
             if (keyCode == GLFW.GLFW_KEY_R) {
-                double mouseX = minecraft.mouseHandler.xpos() * width / minecraft.getWindow().getWidth();
-                double mouseY = minecraft.mouseHandler.ypos() * height / minecraft.getWindow().getHeight();
+                double mouseX = minecraft.mouseHandler.xpos() * width / minecraft.getWindow().getScreenWidth();
+                double mouseY = minecraft.mouseHandler.ypos() * height / minecraft.getWindow().getScreenHeight();
                 if (isMouseOverPreview(mouseX, mouseY)) {
                     if (!isAppearanceGallery()) {
                         zoomPreview(1.0F - previewZoom);

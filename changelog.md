@@ -1,3 +1,11 @@
+# 7.8.9
+
+* Fixed building tooltips not appearing when hovering over the Blueprint on Retina and other high-DPI displays.
+* Fixed pressing R over the Villager Editor preview failing to reset the camera on high-DPI displays.
+* Fixed villagers getting stuck when climbing between neighbouring scaffolding columns.
+* Improved villager pathfinding around open trapdoors.
+* Villagers now reconsider jumps if a block is placed above them or in their landing spot.
+
 # 7.8.8
 
 * Adventurers and cultists now gather at the village bell in the afternoon and head back to their inn in the evening. They still socialise during the day, but stop following villagers who go to sleep.
